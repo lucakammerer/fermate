@@ -89,3 +89,27 @@ mark.cloze {
   color: var(--color-signal);
   font-weight: 650;
 }
+
+.card-body > * + * { margin-top: 0.6em; }
+.card-body ul, .card-body ol { padding-left: 1.2em; }
+.card-body ul { list-style: square; }
+.card-body ol { list-style: decimal; }
+.card-body li::marker { color: var(--g-muted); }
+.card-body li + li { margin-top: 0.2em; }
+.card-body code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: var(--g-wash); padding: 0 0.25em; }
+.card-body pre { background: var(--g-wash); padding: 0.75em 1em; overflow-x: auto; font-size: 0.7em; }
+.card-body table { border-collapse: collapse; font-size: 0.8em; }
+.card-body th, .card-body td { border: 1px solid var(--g-line); padding: 0.25em 0.6em; text-align: left; }
+.card-body a { text-decoration: underline; text-decoration-color: var(--g-line); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.card-body a:hover { text-decoration-color: var(--color-signal); }
+.card-body .katex-display { margin: 0.4em 0; }
+
+.bar { fill: #cfd5d4; }
+.dark .bar { fill: #3b4549; }
+.heat-0 { fill: var(--g-wash); }
+.heat-1 { fill: color-mix(in srgb, var(--color-signal) 30%, var(--g-wash)); }
+.heat-2 { fill: color-mix(in srgb, var(--color-signal) 55%, var(--g-wash)); }
+.heat-3 { fill: color-mix(in srgb, var(--color-signal) 78%, var(--g-wash)); }
+.heat-4 { fill: var(--color-signal); }
+.bar-fill { background: #cfd5d4; }
+.dark .bar-fill { background: #3b4549; }
