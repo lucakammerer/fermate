@@ -1,3 +1,4 @@
+import { hashString } from "./cards"
 import { type Block, parseBlocks, splitLines, stripEol } from "./markdown"
 
 export function newBlockId(): string {
@@ -38,4 +39,20 @@ export function replaceBlockText(source: string, b: Block, text: string): string
 
 export function lineEnding(source: string): string {
   return source.includes("\r\n") ? "\r\n" : "\n"
+}
+
+export function assignIds(path: string, source: string, tempIds: string[]): { source: string; ids: Map<string, string> } {
+  const ids = new Map<string, string>()
+  let out = source
+  const blocks = parseBlocks(source)
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]
+    if (b.id) continue
+    const temp = `h-${hashString(`${path}\n${source.slice(b.start, b.end)}`)}`
+    if (!tempIds.includes(temp)) continue
+    const id = newBlockId()
+    out = insertBlockId(out, b, id)
+    ids.set(temp, id)
+  }
+  return { source: out, ids }
 }

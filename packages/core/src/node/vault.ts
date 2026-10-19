@@ -3,10 +3,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
-import { type Card, cardsFromNote, hashString } from "../cards"
+import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, examStart, isCourseFile } from "../course"
-import { findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
-import { basename, parseBlocks, parseNote } from "../markdown"
+import { assignIds, findBlockById, lineEnding, replaceBlockText } from "../edit"
+import { basename, parseNote } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -20,7 +20,7 @@ import {
   preview,
   replay,
 } from "../schedule"
-import { type Stats, computeStats, daysUntil, endOfDay, newIntroducedToday, newPerDay, studyPlan } from "../stats"
+import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
 import { ConflictError, Mutex, atomicWrite, sha1 } from "./fs"
 
@@ -392,20 +392,12 @@ export class Vault extends EventEmitter {
   }
 
   async ensureIds(rel: string, tempIds: string[]): Promise<Map<string, string>> {
-    const map = new Map<string, string>()
+    let map = new Map<string, string>()
     await this.edit(rel, (src) => {
-      let out = src
-      const blocks = parseBlocks(src)
-      for (let i = blocks.length - 1; i >= 0; i--) {
-        const b = blocks[i]
-        const temp = `h-${hashString(`${rel}\n${src.slice(b.start, b.end)}`)}`
-        if (!tempIds.includes(temp) || b.id) continue
-        const id = newBlockId()
-        this.assigned.set(temp, id)
-        out = insertBlockId(out, b, id)
-        map.set(temp, id)
-      }
-      return out
+      const r = assignIds(rel, src, tempIds)
+      map = r.ids
+      for (const [t, id] of r.ids) this.assigned.set(t, id)
+      return r.source
     })
     for (const t of tempIds) if (!map.has(t) && this.assigned.has(t)) map.set(t, this.assigned.get(t)!)
     return map
@@ -437,11 +429,6 @@ export class Vault extends EventEmitter {
     return this.states.get(key)
   }
 
-  private inCourse(c: CardRow, course?: string): boolean {
-    if (course === undefined) return true
-    return c.course === course || (!!c.course && c.course.startsWith(`${course}/`))
-  }
-
   toDue(c: CardRow, now = this.now()): DueCard {
     const s = this.states.get(c.key)
     const p = preview(s?.card, now, this.optsFor(c.key))
@@ -456,33 +443,9 @@ export class Vault extends EventEmitter {
 
   due(opts: { course?: string; limit?: number; now?: Date } = {}): DueCard[] {
     const now = opts.now ?? this.now()
-    const end = endOfDay(now).getTime()
-    const all = this.cards()
-    const cards = all.filter((c) => this.inCourse(c, opts.course))
-    const overdue: CardRow[] = []
-    const later: CardRow[] = []
-    const fresh = new Map<string, CardRow[]>()
-    for (const c of cards) {
-      const s = this.states.get(c.key)
-      if (!s) {
-        const k = c.course ?? ""
-        fresh.set(k, [...(fresh.get(k) ?? []), c])
-      } else if (s.card.state !== State.New) {
-        const t = s.card.due.getTime()
-        if (t <= now.getTime()) overdue.push(c)
-        else if (t < end) later.push(c)
-      }
-    }
-    const byDue = (a: CardRow, b: CardRow) => this.states.get(a.key)!.card.due.getTime() - this.states.get(b.key)!.card.due.getTime()
-    overdue.sort(byDue)
-    later.sort(byDue)
-    const news: CardRow[] = []
-    for (const [course, list] of fresh) {
-      const c = this.courses.find((x) => x.id === course)
-      const allowed = newPerDay(c, list.length, now) - newIntroducedToday(all, this.states, now, course || undefined)
-      news.push(...list.slice(0, Math.max(0, allowed)))
-    }
-    return [...overdue, ...news, ...later].slice(0, opts.limit ?? 500).map((c) => this.toDue(c, now))
+    return dueQueue(this.cards(), this.states, this.courses, now, opts.course)
+      .slice(0, opts.limit ?? 500)
+      .map((c) => this.toDue(c, now))
   }
 
   async grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date } = {}): Promise<DueCard> {
@@ -531,7 +494,7 @@ export class Vault extends EventEmitter {
   }
 
   stats(course?: string, now = this.now()): Stats {
-    const cards = this.cards().filter((c) => this.inCourse(c, course))
+    const cards = this.cards().filter((c) => inCourse(c, course))
     const courses = course === undefined ? this.courses : this.courses.filter((c) => c.id === course)
     return computeStats(cards, this.states, courses, now)
   }

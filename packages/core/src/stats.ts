@@ -1,4 +1,5 @@
 import { type Course, examStart } from "./course"
+import type { CardRow } from "./types"
 import { type CardState, State, retrievability } from "./schedule"
 
 export interface CardRef {
@@ -87,11 +88,12 @@ export function newIntroducedToday(cards: CardRef[], states: Map<string, CardSta
 }
 
 export function newPerDay(course: Course | undefined, newRemaining: number, now: Date): number {
+  const base = course?.newPerDay ?? DEFAULT_NEW_PER_DAY
   if (course?.exam && course.examMode) {
     const left = daysUntil(course.exam, now)
-    if (left > 0) return Math.max(course.newPerDay ?? 0, Math.ceil(newRemaining / Math.max(1, left - 2)))
+    if (left > 0) return Math.max(base, Math.ceil(newRemaining / Math.max(1, left - 2)))
   }
-  return course?.newPerDay ?? DEFAULT_NEW_PER_DAY
+  return base
 }
 
 function readiness(cards: CardRef[], states: Map<string, CardState>, exam: string | undefined, now: Date): number | null {
@@ -207,4 +209,38 @@ export function studyPlan(cards: CardRef[], states: Map<string, CardState>, cour
     days.push({ day, items })
   }
   return { courses: planCourses, days }
+}
+
+export function inCourse(c: CardRef, course?: string): boolean {
+  if (course === undefined) return true
+  return c.course === course || (!!c.course && c.course.startsWith(`${course}/`))
+}
+
+export function dueQueue<T extends CardRow>(all: T[], states: Map<string, CardState>, courses: Course[], now: Date, course?: string): T[] {
+  const end = endOfDay(now).getTime()
+  const overdue: T[] = []
+  const later: T[] = []
+  const fresh = new Map<string, T[]>()
+  for (const c of all) {
+    if (!inCourse(c, course)) continue
+    const s = states.get(c.key)
+    if (!s) {
+      const k = c.course ?? ""
+      fresh.set(k, [...(fresh.get(k) ?? []), c])
+    } else if (s.card.state !== State.New) {
+      const t = s.card.due.getTime()
+      if (t <= now.getTime()) overdue.push(c)
+      else if (t < end) later.push(c)
+    }
+  }
+  const byDue = (a: T, b: T) => states.get(a.key)!.card.due.getTime() - states.get(b.key)!.card.due.getTime()
+  overdue.sort(byDue)
+  later.sort(byDue)
+  const news: T[] = []
+  for (const [k, list] of fresh) {
+    const c = courses.find((x) => x.id === k)
+    const allowed = newPerDay(c, list.length, now) - newIntroducedToday(all, states, now, k || undefined)
+    news.push(...list.slice(0, Math.max(0, allowed)))
+  }
+  return [...overdue, ...news, ...later]
 }
