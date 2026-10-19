@@ -1,0 +1,17 @@
+{
+  "name": "@gyrus/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "dev": "tsx watch src/dev.ts"
+  },
+  "dependencies": {
+    "@gyrus/core": "workspace:*",
+    "@hono/node-server": "^2.1.5",
+    "hono": "^4.13.13"
+  }
+}

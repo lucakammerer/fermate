@@ -1,0 +1,13 @@
+{
+  "name": "@gyrus/obsidian",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "node build.mjs"
+  },
+  "dependencies": { "@gyrus/core": "workspace:*" },
+  "devDependencies": { "esbuild": "^0.28.2", "obsidian": "^1.14.4" }
+}
