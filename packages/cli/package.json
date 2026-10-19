@@ -14,7 +14,8 @@
   "dependencies": {
     "@gyrus/core": "workspace:*",
     "@gyrus/server": "workspace:*",
-    "commander": "^15.0.0"
+    "commander": "^15.0.0",
+    "@gyrus/mcp": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
