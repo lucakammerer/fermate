@@ -86,7 +86,7 @@ export function Note({ path }: { path: string }) {
             extensions: [
               editorExtensions({
                 indent: detectIndent(content),
-                placeholder: "…",
+                placeholder: t("emptyNote"),
                 names: () =>
                   filesRef.current
                     .filter((f) => f.kind !== "asset")
