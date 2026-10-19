@@ -5,3 +5,5 @@ dist/
 .gyrus/
 plugins/obsidian/main.js
 test-results/
+.run/
+vault/

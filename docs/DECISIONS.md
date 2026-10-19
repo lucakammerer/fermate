@@ -56,3 +56,10 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Logseq.** `pages/a___b.md` and `a%2Fb.md` become `a/b.md`, journals become `Journal/YYYY-MM-DD.md`. Page properties become frontmatter, `id::` becomes a `^lq-...` block id so `((uuid))` refs and embeds turn into `[[Page#^id]]`, `#card` blocks become `>>>` cards with their children as the answer, `{{cloze x}}` becomes `{{x}}`, TODO and DONE become task boxes. UI properties (`collapsed`, `card-*` scheduling) are dropped. Remaining block properties are written as `key: value` so they do not turn into concept cards.
 - **Notion.** The 32 character ids are removed from every path, relative links become wikilinks, images become embeds, the property lines under a database page title become frontmatter and every CSV export becomes a Markdown table note (`_all.csv` duplicates are skipped).
 - **Markdown folders** are copied byte for byte, skipping `.obsidian`, `.trash` and `.gyrus`.
+
+## Milestone 6: Deploy
+
+- **The CLI bundle is the whole server.** esbuild bundles the CLI, server, MCP, Anki and importer code with all npm dependencies into one `gyrus.js` (about 3 MB) and copies the web build next to it. The runtime image is `node:24-slim` plus that folder, with no `node_modules` and no native modules.
+- **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY` and `GYRUS_TOKEN` through.
+- **The image was not built here.** Building would pull base images into Docker storage outside the repository on a disk that is 85% full. The bundle was verified to run from a folder without `node_modules`, which is exactly what the runtime stage does.
+- **The demo runs on a copy.** `pnpm demo` copies `demo-vault/` to the git-ignored `.run/demo-vault`, moves the exam dates to 3 and 7 weeks from today and simulates 40 days of review history, so the running demo never dirties tracked files and always has an exam three weeks out.
