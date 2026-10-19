@@ -132,4 +132,7 @@ vaultOpt(anki.command("sync"))
     await vault.close()
   })
 
-await program.parseAsync()
+await program.parseAsync().catch((e: Error) => {
+  console.error(`gyrus: ${e.message}`)
+  process.exitCode = 1
+})
