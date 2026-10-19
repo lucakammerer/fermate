@@ -1,0 +1,92 @@
+import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
+import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown"
+import { HighlightStyle, codeFolding, foldKeymap, indentUnit, syntaxHighlighting } from "@codemirror/language"
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
+import type { Extension } from "@codemirror/state"
+import { EditorView, drawSelection, keymap, placeholder } from "@codemirror/view"
+import { tags } from "@lezer/highlight"
+import { frontmatter, linkCompletion, outliner } from "./outliner"
+import { badgeField, livePreview } from "./preview"
+
+const highlight = HighlightStyle.define([
+  { tag: tags.heading, fontWeight: "760", fontStretch: "112%" },
+  { tag: tags.strong, fontWeight: "680" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.link, color: "var(--g-fg)" },
+  { tag: tags.url, color: "var(--g-muted)" },
+  { tag: [tags.processingInstruction, tags.meta, tags.contentSeparator], color: "var(--g-muted)" },
+  { tag: tags.monospace, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "0.88em" },
+  { tag: tags.quote, color: "var(--g-muted)" },
+])
+
+const theme = EditorView.theme({
+  "&": { color: "var(--g-fg)", backgroundColor: "transparent", fontSize: "17px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.65", overflow: "visible" },
+  ".cm-content": { padding: "0 0 40vh", caretColor: "var(--color-signal)" },
+  ".cm-line": { padding: "0" },
+  ".cm-cursor": { borderLeftColor: "var(--color-signal)", borderLeftWidth: "2px" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "color-mix(in srgb, var(--color-signal) 22%, transparent) !important" },
+  ".cm-h": { fontWeight: "760", fontStretch: "112%", letterSpacing: "-0.02em" },
+  ".cm-h1": { fontSize: "2.1em", fontWeight: "800", lineHeight: "1.15", paddingTop: "0.2em", paddingBottom: "0.2em" },
+  ".cm-h2": { fontSize: "1.45em", lineHeight: "1.25", paddingTop: "0.7em" },
+  ".cm-h3": { fontSize: "1.2em", paddingTop: "0.5em" },
+  ".cm-h4, .cm-h5, .cm-h6": { fontSize: "1em", paddingTop: "0.4em" },
+  ".cm-bullet": { display: "inline-flex", alignItems: "center", width: "1.2em", height: "1em", verticalAlign: "-0.14em", cursor: "pointer" },
+  ".cm-bullet::before": { content: '""', width: "5px", height: "5px", marginLeft: "0.25em", backgroundColor: "var(--g-muted)" },
+  ".cm-bullet-card::before": { backgroundColor: "var(--color-signal)" },
+  ".cm-bullet-folded::before": { outline: "1px solid var(--g-muted)", outlineOffset: "2px" },
+  ".cm-indent": { display: "inline-block", borderLeft: "1px solid transparent" },
+  ".cm-olmark": { color: "var(--g-muted)" },
+  ".cm-delim": { color: "var(--color-signal)", fontWeight: "700" },
+  ".cm-cloze": { color: "var(--color-signal)", textDecoration: "underline", textDecorationThickness: "2px", textUnderlineOffset: "4px" },
+  ".cm-tag": { color: "var(--g-muted)" },
+  ".cm-blockid": { color: "var(--g-muted)", fontSize: "0.8em" },
+  ".cm-wikilink, .cm-mdlink": {
+    cursor: "pointer",
+    textDecoration: "underline",
+    textDecorationColor: "var(--g-line)",
+    textDecorationThickness: "2px",
+    textUnderlineOffset: "4px",
+  },
+  ".cm-wikilink:hover, .cm-mdlink:hover": { textDecorationColor: "var(--color-signal)" },
+  ".cm-embed": { color: "var(--g-muted)" },
+  ".cm-wikilink-src": { color: "var(--g-muted)" },
+  ".cm-badge": { marginLeft: "0.75em", fontSize: "12px", color: "var(--g-muted)", fontVariantNumeric: "tabular-nums", userSelect: "none" },
+  ".cm-badge-due": { color: "var(--color-signal)" },
+  ".cm-frontmatter": { color: "var(--g-muted)", fontSize: "14px", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+  ".cm-codeblock": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "14px", backgroundColor: "var(--g-wash)", paddingLeft: "0.75em !important" },
+  ".cm-math-display": { display: "inline-block", width: "100%", textAlign: "center" },
+  ".cm-foldPlaceholder": { background: "transparent", border: "none", color: "var(--g-muted)", padding: "0 0.4em" },
+  ".cm-tooltip": { border: "1px solid var(--g-line)", backgroundColor: "var(--g-bg)", color: "var(--g-fg)" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--g-wash)", color: "var(--g-fg)", borderLeft: "2px solid var(--color-signal)" },
+  ".cm-tooltip-autocomplete ul li": { padding: "2px 10px !important", borderLeft: "2px solid transparent" },
+  ".cm-completionDetail": { color: "var(--g-muted)", fontStyle: "normal", marginLeft: "0.75em", fontSize: "12px" },
+  ".cm-panels": { backgroundColor: "var(--g-bg)", color: "var(--g-fg)", borderTop: "1px solid var(--g-line)" },
+  ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--color-signal) 25%, transparent)" },
+  ".cm-placeholder": { color: "var(--g-muted)" },
+})
+
+export function editorExtensions(opts: { indent: string; names: () => { label: string; detail: string }[]; placeholder: string }): Extension[] {
+  return [
+    history(),
+    drawSelection(),
+    EditorView.lineWrapping,
+    indentUnit.of(opts.indent),
+    markdown({ base: markdownLanguage, extensions: [frontmatter], addKeymap: false }),
+    syntaxHighlighting(highlight),
+    codeFolding({ placeholderText: "…" }),
+    closeBrackets(),
+    autocompletion({ override: [linkCompletion(opts.names)], icons: false }),
+    search({ top: true }),
+    highlightSelectionMatches(),
+    badgeField,
+    livePreview,
+    outliner(),
+    placeholder(opts.placeholder),
+    keymap.of([...markdownKeymap, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+    theme,
+  ]
+}
