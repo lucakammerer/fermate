@@ -1,0 +1,128 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
+import type { Server } from "node:http"
+import { extname, join, normalize } from "node:path"
+import { serve } from "@hono/node-server"
+import { type Grade4 } from "@gyrus/core"
+import { ConflictError, NotFoundError, type Vault, type VaultEvent } from "@gyrus/core/node"
+import { type Context, Hono } from "hono"
+import { streamSSE } from "hono/streaming"
+
+export interface ServerOptions {
+  vault: Vault
+  webDir?: string
+  extend?: (app: Hono) => void
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".pdf": "application/pdf",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+}
+
+const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
+
+export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
+  const app = new Hono()
+
+  app.onError((err, c) => {
+    if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
+    if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
+    if (err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
+    console.error(err)
+    return c.json({ error: err.message }, 500)
+  })
+
+  const q = (c: Context, k: string) => c.req.query(k) ?? ""
+  const path = (c: Context) => {
+    const p = q(c, "path")
+    if (!p) throw new Error("Invalid path: missing")
+    return p
+  }
+
+  app.get("/api/health", (c) => c.json({ ok: true, root: vault.root }))
+  app.get("/api/files", (c) => c.json(vault.files()))
+  app.get("/api/file", (c) => c.json(vault.read(path(c))))
+  app.put("/api/file", async (c) => {
+    const body = await c.req.json<{ path: string; content: string; baseHash?: string | null }>()
+    return c.json(await vault.write(body.path, body.content, body.baseHash))
+  })
+  app.post("/api/file", async (c) => {
+    const body = await c.req.json<{ path: string; content?: string }>()
+    return c.json(await vault.create(body.path, body.content ?? ""))
+  })
+  app.get("/api/raw", (c) => {
+    const p = path(c)
+    return c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" })
+  })
+  app.get("/api/search", (c) => c.json(vault.search(q(c, "q"), Number(q(c, "limit")) || 30)))
+  app.get("/api/backlinks", (c) => c.json(vault.backlinks(path(c))))
+  app.get("/api/resolve", (c) => c.json({ path: vault.resolve(q(c, "target"), q(c, "from") || undefined) ?? null }))
+  app.get("/api/tags", (c) => c.json(vault.tags()))
+  app.get("/api/cards", (c) => {
+    const p = q(c, "path")
+    return c.json(vault.cards().filter((x) => !p || x.path === p).map((x) => vault.toDue(x)))
+  })
+  app.get("/api/due", (c) => c.json(vault.due({ course: c.req.query("course"), limit: Number(q(c, "limit")) || undefined })))
+  app.post("/api/grade", async (c) => {
+    const { key, rating, ms } = await c.req.json<{ key: string; rating: number; ms?: number }>()
+    if (!isGrade(rating)) return c.json({ error: "rating must be 1-4" }, 400)
+    return c.json(await vault.grade(key, rating, { ms, src: "web" }))
+  })
+  app.post("/api/undo", (c) => {
+    const r = vault.undo()
+    const card = r && vault.cardByKey(r.key)
+    return c.json({ card: card ? vault.toDue(card) : null })
+  })
+  app.get("/api/stats", (c) => c.json(vault.stats(c.req.query("course"))))
+  app.get("/api/courses", (c) => c.json(vault.courses))
+  app.patch("/api/courses", async (c) => {
+    const { path: p, ...patch } = await c.req.json<{ path: string; exam?: string | null; exam_mode?: boolean; retention?: number }>()
+    return c.json(await vault.updateFrontmatter(p, patch))
+  })
+  app.get("/api/plan", (c) => c.json(vault.plan()))
+  app.get("/api/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const send = (e: VaultEvent) => void stream.writeSSE({ data: JSON.stringify(e) })
+      vault.on("event", send)
+      const ping = setInterval(() => void stream.writeSSE({ event: "ping", data: "" }), 25_000)
+      await new Promise<void>((resolve) => stream.onAbort(resolve))
+      clearInterval(ping)
+      vault.off("event", send)
+    }),
+  )
+
+  extend?.(app)
+
+  if (webDir && existsSync(webDir)) {
+    const index = join(webDir, "index.html")
+    app.get("*", (c) => {
+      const rel = normalize(decodeURIComponent(new URL(c.req.url).pathname)).replace(/^(\.\.[/\\])+/, "")
+      let file = join(webDir, rel)
+      if (!file.startsWith(webDir) || !existsSync(file) || !statSync(file).isFile()) file = index
+      const headers: Record<string, string> = { "Content-Type": MIME[extname(file)] ?? "application/octet-stream" }
+      if (file.includes(`${join(webDir, "assets")}`)) headers["Cache-Control"] = "public, max-age=31536000, immutable"
+      return c.body(new Uint8Array(readFileSync(file)), 200, headers)
+    })
+  }
+  return app
+}
+
+export function startServer(opts: ServerOptions & { port: number; hostname?: string }): Promise<Server> {
+  const app = createApp(opts)
+  return new Promise((resolve) => {
+    const server = serve({ fetch: app.fetch, port: opts.port, hostname: opts.hostname ?? "127.0.0.1" }, () => resolve(server as Server))
+  })
+}
