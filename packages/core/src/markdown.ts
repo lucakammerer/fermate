@@ -1,0 +1,280 @@
+import { parse as parseYaml } from "yaml"
+
+export type BlockKind = "frontmatter" | "heading" | "item" | "paragraph" | "code" | "math" | "table" | "quote" | "blank"
+
+export interface Block {
+  kind: BlockKind
+  start: number
+  end: number
+  line: number
+  lineCount: number
+  indent: number
+  level: number
+  marker: string
+  text: string
+  id?: string
+  parent: number
+}
+
+export interface Link {
+  target: string
+  embed: boolean
+  line: number
+}
+
+export interface ParsedNote {
+  frontmatter: Record<string, unknown>
+  blocks: Block[]
+  links: Link[]
+  tags: string[]
+  title: string
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const HEADING = /^ {0,3}(#{1,6})[ \t]+/
+const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+\[.\])?(?:[ \t]+|$)/
+const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
+
+export function splitLines(text: string): string[] {
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+}
+
+export function stripEol(line: string): string {
+  return line.replace(/\r?\n$/, "")
+}
+
+export function indentWidth(s: string): number {
+  let w = 0
+  for (const ch of s) {
+    if (ch === "\t") w += 4 - (w % 4)
+    else if (ch === " ") w++
+    else break
+  }
+  return w
+}
+
+function frontmatterLines(lines: string[]): number {
+  if (lines.length < 2 || stripEol(lines[0]) !== "---") return 0
+  for (let i = 1; i < lines.length; i++) {
+    const l = stripEol(lines[i])
+    if (l === "---" || l === "...") return i + 1
+  }
+  return 0
+}
+
+export function parseBlocks(text: string): Block[] {
+  const lines = splitLines(text)
+  const blocks: Block[] = []
+  const offsets: number[] = []
+  let off = 0
+  for (const l of lines) {
+    offsets.push(off)
+    off += l.length
+  }
+  offsets.push(off)
+
+  const push = (kind: BlockKind, from: number, to: number, extra: Partial<Block> = {}) => {
+    blocks.push({ kind, start: offsets[from], end: offsets[to], line: from, lineCount: to - from, indent: 0, level: 0, marker: "", text: "", parent: -1, ...extra })
+  }
+
+  let i = frontmatterLines(lines)
+  if (i > 0) push("frontmatter", 0, i)
+
+  while (i < lines.length) {
+    const line = stripEol(lines[i])
+    const from = i
+    const fence = FENCE.exec(line)
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence[1][0]}{${fence[1].length},}[ \\t]*$`)
+      i++
+      while (i < lines.length && !close.test(stripEol(lines[i]))) i++
+      i = Math.min(i + 1, lines.length)
+      push("code", from, i)
+      continue
+    }
+    if (/^\s*\$\$/.test(line)) {
+      const single = /^\s*\$\$.*\$\$\s*$/.test(line) && line.trim().length > 4
+      i++
+      if (!single) {
+        while (i < lines.length && !/\$\$\s*$/.test(stripEol(lines[i]))) i++
+        i = Math.min(i + 1, lines.length)
+      }
+      push("math", from, i)
+      continue
+    }
+    if (line.trim() === "") {
+      while (i < lines.length && stripEol(lines[i]).trim() === "") i++
+      push("blank", from, i)
+      continue
+    }
+    const heading = HEADING.exec(line)
+    if (heading) {
+      i++
+      push("heading", from, i, { level: heading[1].length, marker: heading[0], text: line.slice(heading[0].length) })
+      continue
+    }
+    const item = ITEM.exec(line)
+    if (item) {
+      const indent = indentWidth(item[1])
+      i++
+      while (i < lines.length) {
+        const l = stripEol(lines[i])
+        if (l.trim() === "" || ITEM.test(l) || FENCE.test(l) || indentWidth(l) <= indent) break
+        i++
+      }
+      const body = lines.slice(from, i).map(stripEol)
+      body[0] = body[0].slice(item[0].length)
+      push("item", from, i, { indent, marker: item[0], text: body.map((l, k) => (k === 0 ? l : l.trim())).join("\n") })
+      continue
+    }
+    if (/^ {0,3}>/.test(line)) {
+      while (i < lines.length && /^ {0,3}>/.test(stripEol(lines[i]))) i++
+      push("quote", from, i, { text: lines.slice(from, i).map((l) => stripEol(l).replace(/^ {0,3}> ?/, "")).join("\n") })
+      continue
+    }
+    if (/^\s*\|/.test(line)) {
+      while (i < lines.length && /^\s*\|/.test(stripEol(lines[i]))) i++
+      push("table", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
+      continue
+    }
+    i++
+    while (i < lines.length) {
+      const l = stripEol(lines[i])
+      if (l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || /^\s*\$\$/.test(l)) break
+      i++
+    }
+    push("paragraph", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
+  }
+
+  const stack: number[] = []
+  let heading = -1
+  blocks.forEach((b, idx) => {
+    if (b.kind === "item" || b.kind === "paragraph" || b.kind === "heading") {
+      const m = BLOCK_ID.exec(b.text)
+      if (m) {
+        b.id = m[1]
+        b.text = b.text.slice(0, m.index)
+      }
+    }
+    if (b.kind === "heading") {
+      stack.length = 0
+      while (heading >= 0 && blocks[heading].level >= b.level) heading = blocks[heading].parent
+      b.parent = heading
+      heading = idx
+      return
+    }
+    if (b.kind === "blank") return
+    if (b.kind !== "item") {
+      stack.length = 0
+      b.parent = heading
+      return
+    }
+    while (stack.length && blocks[stack[stack.length - 1]].indent >= b.indent) stack.pop()
+    b.parent = stack.length ? stack[stack.length - 1] : heading
+    stack.push(idx)
+  })
+  return blocks
+}
+
+export function children(blocks: Block[], idx: number): number[] {
+  const out: number[] = []
+  for (let j = idx + 1; j < blocks.length; j++) {
+    const b = blocks[j]
+    if (b.kind === "blank") continue
+    if (b.kind !== "item" || b.indent <= blocks[idx].indent) break
+    if (b.parent === idx) out.push(j)
+  }
+  return out
+}
+
+export function subtreeEnd(blocks: Block[], idx: number): number {
+  const root = blocks[idx]
+  let end = root.end
+  for (let j = idx + 1; j < blocks.length; j++) {
+    const b = blocks[j]
+    if (b.kind === "blank") continue
+    if (root.kind === "item" ? b.kind !== "item" || b.indent <= root.indent : true) break
+    end = b.end
+  }
+  return end
+}
+
+const MASK = "\u0001"
+const maskWith = (s: string, re: RegExp) => s.replace(re, (m) => MASK.repeat(m.length))
+
+export function maskInline(text: string): string {
+  let s = text
+  s = maskWith(s, /<!--[\s\S]*?-->|%%[\s\S]*?%%/g)
+  s = maskWith(s, /(`+)[\s\S]*?\1/g)
+  s = maskWith(s, /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g)
+  s = maskWith(s, /!?\[\[[^\]\n]*\]\]/g)
+  s = maskWith(s, /\]\([^)\s]*\)/g)
+  s = maskWith(s, /<https?:[^>\s]*>|https?:\/\/[^\s)>\]]+/g)
+  s = maskWith(s, /<\/?[a-zA-Z][^<>\n]*>/g)
+  return s
+}
+
+const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
+const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s]+\.md)(?:#[^)\s]*)?\)/g
+const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
+
+export function extractLinks(text: string, line: number): Link[] {
+  const out: Link[] = []
+  const code = maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), /<!--[\s\S]*?-->/g)
+  for (const m of code.matchAll(WIKILINK)) {
+    const target = text.slice(m.index! + m[1].length + 2, m.index! + m[1].length + 2 + m[2].length).trim()
+    if (target) out.push({ target, embed: m[1] === "!", line: line + countNl(text, m.index!) })
+  }
+  for (const m of code.matchAll(MDLINK)) {
+    out.push({ target: decodeURI(m[2]), embed: m[1] === "!", line: line + countNl(text, m.index!) })
+  }
+  return out
+}
+
+function countNl(s: string, upto: number): number {
+  let n = 0
+  for (let k = 0; k < upto; k++) if (s.charCodeAt(k) === 10) n++
+  return n
+}
+
+export function extractTags(text: string): string[] {
+  const masked = maskInline(text)
+  const out: string[] = []
+  for (const m of masked.matchAll(TAG)) if (!/^\d+$/.test(m[2])) out.push(m[2])
+  return out
+}
+
+export function parseFrontmatter(raw: string): Record<string, unknown> {
+  const body = splitLines(raw).slice(1, -1).join("")
+  try {
+    const v = parseYaml(body)
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function basename(path: string): string {
+  const name = path.split("/").pop() ?? path
+  return name.replace(/\.md$/i, "")
+}
+
+export function parseNote(path: string, text: string): ParsedNote {
+  const blocks = parseBlocks(text)
+  const fmBlock = blocks[0]?.kind === "frontmatter" ? blocks[0] : undefined
+  const frontmatter = fmBlock ? parseFrontmatter(text.slice(fmBlock.start, fmBlock.end)) : {}
+  const links: Link[] = []
+  const tags = new Set<string>()
+  const fmTags = frontmatter.tags
+  for (const t of Array.isArray(fmTags) ? fmTags : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : []) {
+    if (t) tags.add(String(t).replace(/^#/, ""))
+  }
+  for (const b of blocks) {
+    if (b.kind === "code" || b.kind === "frontmatter" || b.kind === "blank" || b.kind === "math") continue
+    links.push(...extractLinks(text.slice(b.start, b.end), b.line))
+    for (const t of extractTags(b.text)) tags.add(t)
+  }
+  const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1)
+  const title = typeof frontmatter.title === "string" ? frontmatter.title : h1 ? h1.text.trim() : basename(path)
+  return { frontmatter, blocks, links, tags: [...tags], title }
+}
