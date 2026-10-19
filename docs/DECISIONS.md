@@ -29,3 +29,13 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Charts follow the homepage.** Neutral bars with today in signal, heatmap intensity as signal mixed into the wash color. No gradients, shadows or rounded corners.
 - **Review actions are serialized.** Grades and undo run through one promise chain, so a fast `3` then `U` never drops the undo.
 - **Browser checks are scripts.** `scripts/e2e.mjs` (review keys, undo, autosave, live external edit, Cmd+K) and `scripts/screenshots.mjs` need a running server and Chromium, so they are not part of `pnpm test`.
+
+## Milestone 3: Agents
+
+- **One tool set, two transports.** `createMcpServer(vault)` is shared by stdio (`gyrus mcp`) and HTTP (`/mcp` on the web server). HTTP is stateless: every request gets a fresh server and a web-standard streamable transport with JSON responses, which fits Hono without Node request adapters.
+- **Agent-created cards get ids immediately.** `create_cards` writes `^g-xxxxxx` ids so the returned keys stay valid; lazy ids (milestone 1) only apply to cards a human typed.
+- **`quiz` hides the answer.** The agent asks the user, then calls `grade_card`. `reveal: true` returns the answer when the agent should judge a free-form reply.
+- **Trimmed `stats` for agents.** The MCP `stats` tool returns 30 days of activity and a 14 day forecast instead of the full year, to save tokens.
+- **Optional bearer token.** `GYRUS_TOKEN` protects `/mcp` when the server is exposed beyond localhost. The default bind address is 127.0.0.1.
+- **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.parse` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
+- **CLI commands arrive with their milestone.** `import`, `export apkg` and `anki sync` are added in milestones 4 and 5 together with the code they call.
