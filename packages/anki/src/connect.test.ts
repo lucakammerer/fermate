@@ -1,0 +1,66 @@
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, relative } from "node:path"
+import { Vault } from "@gyrus/core/node"
+import { afterEach, expect, it } from "vitest"
+import { AnkiConnect, syncAnki } from "./connect"
+import { MockAnki } from "./mock"
+
+const cleanup: (() => unknown)[] = []
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f()
+})
+
+function files(dir: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (!e.name.startsWith("index.db")) out[relative(dir, p)] = readFileSync(p, "utf8")
+    }
+  }
+  walk(dir)
+  return out
+}
+
+it("syncs both ways and a repeated sync changes nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
+  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  const vault = await Vault.open(dir)
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
+  mock.addNote("Basic", "Gyrus", { Front: "Made in <b>Anki</b>", Back: "on the phone" })
+
+  const first = await syncAnki(vault, { client: new AnkiConnect(url) })
+  expect(first.added).toBe(vault.cards().length - 1)
+  expect(first.pulledNotes).toBe(1)
+  expect(readFileSync(join(dir, "Anki Inbox.md"), "utf8")).toContain("- Made in **Anki** >> on the phone ^g-")
+  expect(vault.cards().every((c) => c.blockId)).toBe(true)
+
+  const quiet = new AnkiConnect(url)
+  const snapshot = files(dir)
+  const second = await syncAnki(vault, { client: quiet })
+  expect(quiet.mutations).toEqual([])
+  expect(second).toMatchObject({ added: 0, updated: 0, deleted: 0, pulledEdits: 0, pulledNotes: 0, pulledReviews: 0, dueUpdates: 0 })
+  expect(files(dir)).toEqual(snapshot)
+
+  const card = vault.cards().find((c) => c.front === "Dimension of $V$")!
+  const [noteId] = [...mock.notes].find(([, n]) => n.fields.Key === card.key)!
+  mock.notes.get(noteId)!.fields.Back = "Length of any basis of \\(V\\)"
+  const cid = mock.notes.get(noteId)!.cards[0]
+  mock.revlog.push([Date.now() - 60_000, cid, -1, 3, 4, 1, 2500, 5200, 1])
+
+  const third = await syncAnki(vault, { client: new AnkiConnect(url) })
+  expect(third).toMatchObject({ pulledEdits: 1, pulledReviews: 1, dueUpdates: 1 })
+  expect(readFileSync(join(dir, card.path), "utf8")).toContain(`- Dimension of $V$ >> Length of any basis of $V$ ^${card.blockId}\n`)
+  expect(vault.state(card.key)?.history.at(-1)?.rating).toBe(3)
+  expect(mock.cards.get(cid)!.due).toMatch(/^\d+$/)
+
+  const last = new AnkiConnect(url)
+  const again = files(dir)
+  await syncAnki(vault, { client: last })
+  expect(last.mutations).toEqual([])
+  expect(files(dir)).toEqual(again)
+})
