@@ -16,3 +16,16 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Exam mode.** New cards are paced so all are introduced two days before the exam, and any interval that would end after the day before the exam is clamped to that day. Within 36 hours of the exam no clamping happens, otherwise the last review would loop.
 - **Conflict-safe writes.** Writes go to a temp file in the same directory, are fsynced and renamed into place. A per-file mutex serializes writers in one process, and full-file writes carry the hash they were based on and fail with 409 on mismatch. Block updates re-read the file and splice by block id, so concurrent edits to different blocks never conflict.
 - **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path.
+
+## Milestone 2: Web
+
+- **Small client stack.** React 19, wouter for routing and plain hooks for state. The vault context refetches on server-sent events instead of keeping a client cache in sync.
+- **Live preview as decorations.** Markup (heading marks, emphasis, wikilink brackets, block ids, cloze braces, inline math) is hidden only on lines without the cursor, so the source stays editable and every keystroke maps to Markdown. Bullets are always drawn as squares; card lines get a signal square, delimiters and clozes are signal colored, and each card line shows its schedule (new, due, in 4 days).
+- **Outliner on plain lists.** Tab and Shift+Tab move an item with its children, Alt+Up/Down swap siblings, clicking a bullet folds its subtree. Indentation follows the file (tabs if the file uses tabs, otherwise two spaces).
+- **Hand-written PWA.** A 40-line service worker caches the app shell and hashed assets and never touches `/api`. vite-plugin-pwa and Workbox would add a large dependency tree for no extra benefit here.
+- **PDF highlights are Markdown.** Highlights go to `<name> highlights.md` next to the PDF as list items with `[[name.pdf#page=N]]` links; a highlight can become a `>>` card directly. No separate annotation store.
+- **Readiness and retention.** Exam readiness is the mean predicted recall on exam day over all course cards, with unseen cards counted as zero. Retention is the pass rate of reviews of mature cards over the last 30 days.
+- **Queue badge.** The sidebar shows today's queue (due reviews plus paced new cards), not the raw new count.
+- **Charts follow the homepage.** Neutral bars with today in signal, heatmap intensity as signal mixed into the wash color. No gradients, shadows or rounded corners.
+- **Review actions are serialized.** Grades and undo run through one promise chain, so a fast `3` then `U` never drops the undo.
+- **Browser checks are scripts.** `scripts/e2e.mjs` (review keys, undo, autosave, live external edit, Cmd+K) and `scripts/screenshots.mjs` need a running server and Chromium, so they are not part of `pnpm test`.
