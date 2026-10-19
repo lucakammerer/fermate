@@ -16,9 +16,9 @@ function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
   const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch)
 
   return (
-    <section className="grid gap-x-10 gap-y-5 border-t border-line pb-10 pt-4 md:grid-cols-[11rem_1fr]">
-      <div>
-        <h2 className="heading text-[22px]">
+    <section className="grid gap-x-10 gap-y-5 border-t border-line pb-10 pt-4 md:grid-cols-[13rem_1fr]">
+      <div className="min-w-0">
+        <h2 className="heading text-[20px] [overflow-wrap:anywhere]">
           <Link href={notePath(course.path)} className="link">
             {course.title}
           </Link>
@@ -97,7 +97,7 @@ export function Courses() {
   useVaultEvents(load)
 
   const create = async () => {
-    const name = prompt(t("courses"))?.trim()
+    const name = prompt(t("newCourse"))?.trim()
     if (!name) return
     const r = await api.create(`${name}/course.md`, `---\ntitle: ${name}\nexam_mode: true\n---\n# ${name}\n\n`)
     refresh()
@@ -109,7 +109,7 @@ export function Courses() {
       title={t("courses")}
       aside={
         <button onClick={() => void create()} className="mb-2 flex items-center gap-2 border border-line px-3 py-1.5 text-[15px] hover:border-signal">
-          <Plus size={15} /> {t("courses")}
+          <Plus size={15} /> {t("newCourse")}
         </button>
       }
     >

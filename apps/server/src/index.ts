@@ -71,6 +71,11 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const p = path(c)
     return c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" })
   })
+  app.get("/api/embed", (c) => {
+    const p = vault.resolve(q(c, "target"))
+    if (!p) return c.json({ error: "not found" }, 404)
+    return c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" })
+  })
   app.get("/api/search", (c) => c.json(vault.search(q(c, "q"), Number(q(c, "limit")) || 30)))
   app.get("/api/backlinks", (c) => c.json(vault.backlinks(path(c))))
   app.get("/api/resolve", (c) => c.json({ path: vault.resolve(q(c, "target"), q(c, "from") || undefined) ?? null }))

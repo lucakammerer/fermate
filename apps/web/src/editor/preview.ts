@@ -62,6 +62,48 @@ class BulletWidget extends WidgetType {
   }
 }
 
+class ImageWidget extends WidgetType {
+  constructor(readonly target: string) {
+    super()
+  }
+  eq(o: ImageWidget) {
+    return o.target === this.target
+  }
+  toDOM() {
+    const img = document.createElement("img")
+    img.className = "cm-image"
+    img.alt = this.target
+    img.src = `/api/embed?target=${encodeURIComponent(this.target)}`
+    return img
+  }
+}
+
+class CheckboxWidget extends WidgetType {
+  constructor(readonly checked: boolean) {
+    super()
+  }
+  eq(o: CheckboxWidget) {
+    return o.checked === this.checked
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement("span")
+    box.className = `cm-task${this.checked ? " cm-task-done" : ""}`
+    box.setAttribute("role", "checkbox")
+    box.setAttribute("aria-checked", String(this.checked))
+    box.onmousedown = (e) => {
+      e.preventDefault()
+      const pos = view.posAtDOM(box)
+      view.dispatch({ changes: { from: pos + 1, to: pos + 2, insert: this.checked ? " " : "x" }, userEvent: "input" })
+    }
+    return box
+  }
+  ignoreEvent() {
+    return true
+  }
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
+
 class IndentWidget extends WidgetType {
   constructor(readonly em: number) {
     super()
@@ -204,6 +246,13 @@ function build(view: EditorView): DecorationSet {
         if (em) replace(0, item[1].length, Decoration.replace({ widget: new IndentWidget(em) }))
         replace(item[1].length, body, Decoration.replace({ widget: new BulletWidget(isFolded, isCard) }))
         out.push(Decoration.line({ attributes: { style: `padding-left: ${em + 1.2}em; text-indent: -${em + 1.2}em` } }).range(line.from))
+        const task = /^\[( |x|X)\]\s/.exec(text.slice(body))
+        if (task) {
+          const done = task[1] !== " "
+          replace(body, body + 3, Decoration.replace({ widget: new CheckboxWidget(done) }))
+          if (done) out.push(Decoration.mark({ class: "cm-task-text" }).range(line.from + body + 4, line.to))
+          body += task[0].length
+        }
       } else if (ordered) {
         body = ordered[0].length
         out.push(Decoration.mark({ class: "cm-olmark" }).range(line.from + ordered[1].length, line.from + ordered[1].length + ordered[2].length))
@@ -226,7 +275,8 @@ function build(view: EditorView): DecorationSet {
           out.push(Decoration.mark({ class: "cm-wikilink-src" }).range(line.from + a, line.from + b))
         } else {
           const label = m[3] ?? m[2].replace(/#\^?/, " › ")
-          replace(a, b, Decoration.replace({ widget: new LinkWidget(m[2], label, m[1] === "!") }))
+          const image = m[1] === "!" && IMAGE.test(m[2].split("#")[0])
+          replace(a, b, Decoration.replace({ widget: image ? new ImageWidget(m[2].split("#")[0]) : new LinkWidget(m[2], label, m[1] === "!") }))
         }
       }
 

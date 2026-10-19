@@ -247,7 +247,7 @@ export function Note({ path }: { path: string }) {
                   <Link href={`${notePath(b.path)}?line=${b.line}`} className="link text-[15px]">
                     {b.title}
                   </Link>
-                  <p className="mt-0.5 line-clamp-2 text-[13px] text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: renderInline(b.text.replace(/^[-*+]\s+/, "")) }} />
+                  <p className="mt-0.5 line-clamp-2 text-[13px] text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: renderInline(b.text.replace(/^[-*+]\s+(\[.\]\s+)?/, "").replace(/\s\^[\w-]+$/, "")) }} />
                 </li>
               ))}
             </ul>

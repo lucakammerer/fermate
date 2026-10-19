@@ -7,6 +7,7 @@ import type { Extension } from "@codemirror/state"
 import { EditorView, drawSelection, keymap, placeholder } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
 import { frontmatter, linkCompletion, outliner } from "./outliner"
+import { blockWidgets } from "./blocks"
 import { badgeField, livePreview } from "./preview"
 
 const highlight = HighlightStyle.define([
@@ -39,6 +40,14 @@ const theme = EditorView.theme({
   ".cm-bullet-card::before": { backgroundColor: "var(--color-signal)" },
   ".cm-bullet-folded::before": { outline: "1px solid var(--g-muted)", outlineOffset: "2px" },
   ".cm-indent": { display: "inline-block", borderLeft: "1px solid transparent" },
+  ".cm-task": { display: "inline-block", width: "0.8em", height: "0.8em", marginRight: "0.45em", verticalAlign: "-0.06em", border: "1.5px solid var(--g-muted)", cursor: "pointer" },
+  ".cm-task-done": { backgroundColor: "var(--color-signal)", borderColor: "var(--color-signal)" },
+  ".cm-task-text": { color: "var(--g-muted)", textDecoration: "line-through" },
+  ".cm-image": { display: "block", maxWidth: "100%", maxHeight: "28rem", margin: "0.5em 0", border: "1px solid var(--g-line)" },
+  ".cm-math-block": { padding: "0.4em 0", overflowX: "auto" },
+  ".cm-properties": { display: "grid", gridTemplateColumns: "max-content 1fr", gap: "0.15em 1.25em", margin: "0 0 1em", padding: "0.5em 0", borderTop: "1px solid var(--g-line)", borderBottom: "1px solid var(--g-line)", fontSize: "14px", cursor: "text" },
+  ".cm-properties dt": { color: "var(--g-muted)", fontWeight: "650", fontStretch: "108%" },
+  ".cm-properties dd": { margin: "0" },
   ".cm-olmark": { color: "var(--g-muted)" },
   ".cm-delim": { color: "var(--color-signal)", fontWeight: "700" },
   ".cm-cloze": { color: "var(--color-signal)", textDecoration: "underline", textDecorationThickness: "2px", textUnderlineOffset: "4px" },
@@ -83,6 +92,7 @@ export function editorExtensions(opts: { indent: string; names: () => { label: s
     search({ top: true }),
     highlightSelectionMatches(),
     badgeField,
+    blockWidgets,
     livePreview,
     outliner(),
     placeholder(opts.placeholder),
