@@ -3,12 +3,17 @@ import { type Source, isNote, join2, text } from "./source"
 
 const PROP = /^(\s*)([A-Za-z][\w-]*):: ?(.*)$/
 const DROP = /^(collapsed|card-[\w-]+|heading|background-color|logseq\.[\w.-]+)$/
-const blockId = (uuid: string) => `lq-${uuid.replace(/-/g, "").slice(0, 10)}`
+const blockId = (uuid: string) => `lq-${uuid.replace(/-/g, "").slice(-12)}`
 
 export function logseqPath(path: string): string | undefined {
   const m = /^(pages|journals)\/(.+)\.(md|markdown)$/i.exec(path)
   if (!m) return undefined
-  let name = decodeURIComponent(m[2]).replace(/___/g, "/").replace(/%2F/gi, "/")
+  let name = m[2].replace(/%2F/gi, "/").replace(/___/g, "/")
+  try {
+    name = decodeURIComponent(name)
+  } catch {
+    // keep names with a literal %
+  }
   if (m[1] === "journals") {
     const d = /^(\d{4})_(\d{2})_(\d{2})$/.exec(name)
     name = `Journal/${d ? `${d[1]}-${d[2]}-${d[3]}` : name}`

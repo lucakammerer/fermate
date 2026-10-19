@@ -40,9 +40,9 @@ describe("importers", () => {
     })
     expect(Object.keys(out).sort()).toEqual(["Logseq/Biology/Cells.md", "Logseq/Journal/2024-03-01.md"])
     expect(out["Logseq/Biology/Cells.md"]).toBe(
-      '---\ntitle: "Cells"\ntags: ["bio", "exam"]\n---\n\n- Mitochondria >>> ^lq-6650c1a211\n  - powerhouse of the cell\n- [ ] read chapter 2\n- The {{nucleus}} holds DNA\n',
+      '---\ntitle: "Cells"\ntags: ["bio", "exam"]\n---\n\n- Mitochondria >>> ^lq-444455556666\n  - powerhouse of the cell\n- [ ] read chapter 2\n- The {{nucleus}} holds DNA\n',
     )
-    expect(out["Logseq/Journal/2024-03-01.md"]).toBe("- See [[Biology/Cells#^lq-6650c1a211]]\n")
+    expect(out["Logseq/Journal/2024-03-01.md"]).toBe("- See [[Biology/Cells#^lq-444455556666]]\n")
   })
 
   it("strips Notion ids and rewrites links, properties and databases", () => {

@@ -1,3 +1,4 @@
+import { findDelimiter } from "@gyrus/core"
 import { type ImportPlan, emptyPlan } from "@gyrus/core/node"
 import { type Source, isNote, join2, text } from "./source"
 
@@ -45,7 +46,7 @@ export function convertNotionPage(path: string, md: string): string {
     let j = 1
     while (lines[j] === "") j++
     const props: string[] = []
-    while (j < lines.length && /^[^\s:#>|-][^:]{0,40}: \S/.test(lines[j])) props.push(lines[j++])
+    while (j < lines.length && /^[^\s:#>|-][^:]{0,40}: \S/.test(lines[j]) && !findDelimiter(lines[j].slice(lines[j].indexOf(": ") + 2))) props.push(lines[j++])
     if (props.length) {
       const fm = props.map((p) => {
         const [k, ...v] = p.split(": ")
