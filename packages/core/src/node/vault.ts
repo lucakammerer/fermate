@@ -504,6 +504,16 @@ export class Vault extends EventEmitter {
     return this.toDue(card, now)
   }
 
+  importReviews(reviews: Review[]): number {
+    const known = new Set(this.entries.map((e) => e.id))
+    const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
+    if (!fresh.length) return 0
+    appendFileSync(this.reviewsFile, fresh.map((r) => `${JSON.stringify(r)}\n`).join(""))
+    this.loadReviews()
+    this.emit("event", { type: "reviews" } satisfies VaultEvent)
+    return fresh.length
+  }
+
   undo(): { key: string } | undefined {
     const undone = new Set(this.entries.filter(isUndo).map((e) => e.undo))
     for (let i = this.entries.length - 1; i >= 0; i--) {

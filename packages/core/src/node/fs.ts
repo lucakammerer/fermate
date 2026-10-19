@@ -4,12 +4,12 @@ import { dirname, join, basename } from "node:path"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
-export function atomicWrite(abs: string, content: string): void {
+export function atomicWrite(abs: string, content: string | Uint8Array): void {
   mkdirSync(dirname(abs), { recursive: true })
   const tmp = join(dirname(abs), `.${basename(abs)}.${randomBytes(4).toString("hex")}.tmp`)
   const fd = openSync(tmp, "w")
   try {
-    writeSync(fd, content)
+    writeSync(fd, typeof content === "string" ? Buffer.from(content, "utf8") : content)
     fsyncSync(fd)
   } finally {
     closeSync(fd)
