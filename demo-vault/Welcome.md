@@ -11,6 +11,8 @@ This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let
 - [[Rechnerarchitektur/course|Rechnerarchitektur]] with the exam on 2026-12-07
 
 ## Card syntax in one glance
+
+```markdown
 - Forward card >> answer
 - Both directions <> answer
 - Concept :: definition, tested both ways
@@ -19,6 +21,9 @@ This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let
 - Multi-line answer >>>
   - first line
   - second line
+```
+
+See `docs/card-syntax.md` in the Gyrus repository for the full reference.
 
 > [!tip] Keyboard
 > In review press Space to reveal, 1 to 4 to grade and U to undo.
