@@ -1,8 +1,60 @@
+import { lazy, Suspense, useEffect, useState } from "react"
+import { Route, Switch } from "wouter"
+import { Layout } from "./components/Layout"
+import { Palette } from "./components/Palette"
+import { I18nProvider } from "./lib/i18n"
+import { VaultProvider, decodePath } from "./lib/vault"
+import { Courses } from "./pages/Courses"
+import { Dashboard } from "./pages/Dashboard"
+import { Plan } from "./pages/Plan"
+import { Review } from "./pages/Review"
+
+const Pdf = lazy(() => import("./pages/Pdf"))
+const Note = lazy(() => import("./pages/Note").then((m) => ({ default: m.Note })))
+
 export function App() {
+  const [palette, setPalette] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setPalette((p) => !p)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
   return (
-    <main className="mx-auto max-w-5xl px-6 py-16">
-      <h1 className="display text-6xl">Gyrus</h1>
-      <p className="mt-4 text-muted">Local-first notes and flashcards.</p>
-    </main>
+    <I18nProvider>
+      <VaultProvider>
+        <Layout onSearch={() => setPalette(true)}>
+          <Switch>
+            <Route path="/" component={Dashboard} />
+            <Route path="/review" component={Review} />
+            <Route path="/courses" component={Courses} />
+            <Route path="/plan" component={Plan} />
+            <Route path="/note/*">
+              {(p) => (
+                <Suspense fallback={null}>
+                  <Note key={p["*"]} path={decodePath(p["*"])} />
+                </Suspense>
+              )}
+            </Route>
+            <Route path="/pdf/*">
+              {(p) => (
+                <Suspense fallback={null}>
+                  <Pdf key={p["*"]} path={decodePath(p["*"])} />
+                </Suspense>
+              )}
+            </Route>
+            <Route>
+              <p className="p-10 text-muted">404</p>
+            </Route>
+          </Switch>
+        </Layout>
+        {palette && <Palette onClose={() => setPalette(false)} />}
+      </VaultProvider>
+    </I18nProvider>
   )
 }
