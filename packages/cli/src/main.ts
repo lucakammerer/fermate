@@ -1,10 +1,13 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { readFileSync } from "node:fs"
+import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
 import { cardMarkdown, serveStdio } from "@gyrus/mcp"
 import { AI_MODEL, aiAvailable, generateCards, startServer } from "@gyrus/server"
 import { Command } from "commander"
 import { doctor } from "./doctor"
+import { runPlan } from "./importing"
 import { reviewTerminal } from "./review"
 import { openVault, vaultPath } from "./vault"
 
@@ -80,6 +83,50 @@ vaultOpt(cards.command("generate <note>"))
       await vault.append(path, md)
       console.log(`Added ${generated.length} cards to ${path}`)
     } else console.log(md)
+    await vault.close()
+  })
+
+vaultOpt(program.command("import <kind> <source>"))
+  .description("import notes and cards (kind: apkg). Shows a dry run unless --apply is given; never overwrites files")
+  .option("--apply", "write the files")
+  .option("--into <folder>", "target folder inside the vault")
+  .action(async (kind: string, source: string, o: { vault?: string; apply?: boolean; into?: string }) => {
+    const vault = await openVault(o.vault)
+    const plans: Record<string, () => ReturnType<typeof importApkg>> = {
+      apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki" }),
+    }
+    const make = plans[kind]
+    if (!make) throw new Error(`Unknown import kind "${kind}". Use one of: ${Object.keys(plans).join(", ")}`)
+    runPlan(vault, make(), !!o.apply)
+    await vault.close()
+  })
+
+const exp = program.command("export").description("export cards")
+vaultOpt(exp.command("apkg <file>"))
+  .description("write an Anki package with all cards and their review history")
+  .option("-c, --course <id>", "only one course (folder name)")
+  .option("-d, --deck <name>", "root deck name", "Gyrus")
+  .action(async (file: string, o: { vault?: string; course?: string; deck: string }) => {
+    const vault = await openVault(o.vault)
+    const bytes = exportApkg(vault, { course: o.course, deck: o.deck })
+    writeFileSync(file, bytes)
+    console.log(`Wrote ${file}`)
+    await vault.close()
+  })
+
+const anki = program.command("anki").description("Anki integration")
+vaultOpt(anki.command("sync"))
+  .description("two-way sync with Anki through AnkiConnect (Anki must be running)")
+  .option("-u, --url <url>", "AnkiConnect URL", "http://127.0.0.1:8765")
+  .option("-d, --deck <name>", "root deck name", "Gyrus")
+  .action(async (o: { vault?: string; url: string; deck: string }) => {
+    const vault = await openVault(o.vault)
+    const r = await syncAnki(vault, { url: o.url, deck: o.deck })
+    console.log(
+      `Pushed ${r.added} new and ${r.updated} changed notes, deleted ${r.deleted}. Pulled ${r.pulledEdits} edits, ${r.pulledNotes} new notes and ${r.pulledReviews} reviews. Updated ${r.dueUpdates} due dates.`,
+    )
+    for (const c of r.conflicts) console.log(`conflict ${c}: changed on both sides, Gyrus version kept`)
+    for (const s of r.skipped) console.log(`skipped  ${s}`)
     await vault.close()
   })
 
