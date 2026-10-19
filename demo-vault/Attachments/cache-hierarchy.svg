@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 170" font-family="Helvetica, Arial, sans-serif" font-size="15">
+  <rect width="640" height="170" fill="#e4e7e5"/>
+  <g fill="none" stroke="#1d2326" stroke-width="1.5">
+    <rect x="20" y="55" width="90" height="60"/>
+    <rect x="160" y="55" width="90" height="60"/>
+    <rect x="300" y="55" width="90" height="60"/>
+    <rect x="440" y="55" width="90" height="60"/>
+    <path d="M110 85h50M250 85h50M390 85h50M530 85h40"/>
+  </g>
+  <rect x="570" y="55" width="50" height="60" fill="#f25c05"/>
+  <g fill="#1d2326" text-anchor="middle">
+    <text x="65" y="90">CPU</text>
+    <text x="205" y="90">L1</text>
+    <text x="345" y="90">L2</text>
+    <text x="485" y="90">L3</text>
+    <text x="595" y="140" fill="#5b676c">DRAM</text>
+  </g>
+  <g fill="#5b676c" text-anchor="middle" font-size="12">
+    <text x="205" y="140">4 cycles</text>
+    <text x="345" y="140">12 cycles</text>
+    <text x="485" y="140">40 cycles</text>
+    <text x="595" y="40">~200</text>
+  </g>
+</svg>

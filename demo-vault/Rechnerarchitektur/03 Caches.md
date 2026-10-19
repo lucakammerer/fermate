@@ -23,6 +23,8 @@ Reading: [[Caches in a Nutshell.pdf]], highlights in [[Caches in a Nutshell high
 - Durchschnittliche Zugriffszeit (AMAT) >> $t_{hit} + p_{miss} \cdot t_{penalty}$ ^g-u1hwnb
 - LRU steht für {{Least Recently Used}}. ^g-kmfhxg
 
+![[cache-hierarchy.svg]]
+
 | Stufe | Typische Größe | Latenz |
 | --- | --- | --- |
 | L1 | 32 KiB | 4 Takte |

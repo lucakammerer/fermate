@@ -33,6 +33,9 @@ check((await page.locator(".card-body").first().innerText()) === q1, "u brings t
 check(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
 
 await page.goto(`${base}/note/Inbox.md`, { waitUntil: "networkidle" })
+await page.locator(".cm-task").first().click()
+await page.waitForTimeout(1200)
+check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("- [x] Ask the tutor"), "clicking a task box checks it on disk")
 await page.locator(".cm-content").click()
 await page.keyboard.press("Control+End")
 await page.keyboard.type("\nTyped in the browser >> it saves")
