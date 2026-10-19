@@ -32,10 +32,12 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
   const url = await mock.listen()
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
   mock.addNote("Basic", "Gyrus", { Front: "Made in <b>Anki</b>", Back: "on the phone" })
+  mock.models.add("Gyrus")
+  const odd = mock.addNote("Gyrus", "Gyrus", { Front: "x << 1", Back: "", Key: "" })
 
   const first = await syncAnki(vault, { client: new AnkiConnect(url) })
   expect(first.added).toBe(vault.cards().length - 1)
-  expect(first.pulledNotes).toBe(1)
+  expect(first.pulledNotes).toBe(2)
   expect(readFileSync(join(dir, "Anki Inbox.md"), "utf8")).toContain("- Made in **Anki** >> on the phone ^g-")
   expect(vault.cards().every((c) => c.blockId)).toBe(true)
 
@@ -45,6 +47,7 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
   expect(quiet.mutations).toEqual([])
   expect(second).toMatchObject({ added: 0, updated: 0, deleted: 0, pulledEdits: 0, pulledNotes: 0, pulledReviews: 0, dueUpdates: 0 })
   expect(files(dir)).toEqual(snapshot)
+  expect(mock.notes.has(odd)).toBe(true)
 
   const card = vault.cards().find((c) => c.front === "Dimension of $V$")!
   const [noteId] = [...mock.notes].find(([, n]) => n.fields.Key === card.key)!

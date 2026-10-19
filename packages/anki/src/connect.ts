@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type CardRow, type Grade4, type Review, State, dayKey, findDelimiter, startOfDay } from "@gyrus/core"
+import { type CardRow, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
 import { type Vault, atomicWrite } from "@gyrus/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
@@ -33,6 +33,7 @@ interface NoteState {
   deck: string
   model: string
   due?: string
+  pulled?: boolean
 }
 
 interface SyncState {
@@ -118,8 +119,9 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       report.conflicts.push(key)
       continue
     }
-    const delim = findDelimiter(readBlock(vault, card))
-    const simple = card.variant === "f" && (card.kind === "basic" || card.kind === "concept") && delim && delim.delim.length === 2 && ns.model === MODEL
+    const block = readBlock(vault, card)
+    const delim = findDelimiter(block)
+    const simple = card.variant === "f" && (card.kind === "basic" || card.kind === "concept") && delim && delim.delim.length === 2 && ns.model === MODEL && block.slice(delim.index + 2).trim() !== ""
     if (!simple || !delim) {
       report.skipped.push(`${key}: only single-line forward cards can be edited from Anki`)
       Object.assign(ns, { front, back })
@@ -136,7 +138,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const need = new Set<string>([root, ...cards.map(deckFor)])
   for (const d of need) if (!decks.includes(d)) await anki.call("createDeck", { deck: d })
 
-  const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL)
+  const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL && !n.pulled)
   if (stale.length) {
     await anki.call("deleteNotes", { notes: stale.map(([, n]) => n.noteId) })
     for (const [k] of stale) delete state.notes[k]
@@ -199,7 +201,11 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       const [f, b] = fields(info)
       if (!f || (info.modelName === MODEL && info.fields.Key?.value)) continue
       const id = `g-${sha(String(info.noteId)).slice(0, 6)}`
-      lines.push(`- ${fromAnkiHtml(f).replace(/\n/g, " ")} >> ${fromAnkiHtml(b ?? "").replace(/\n/g, " ")} ^${id}`)
+      const front = fromAnkiHtml(f).replace(/\n/g, " ")
+      const back = fromAnkiHtml(b ?? "").replace(/\n/g, " ")
+      const plain = (t: string) => (findDelimiter(t) || hasCloze(t) ? `\`${t.replace(/`/g, "'")}\`` : t)
+      const clean = back && !findDelimiter(front) && !hasCloze(front)
+      lines.push(clean ? `- ${front} >> ${back} ^${id}` : `- ${plain(front)} ^${id}${back ? `\n  - ${plain(back)}` : ""}`)
       pending.push({ key: `${id}:f`, info, deck: cardDecks.get(info.cards[0]) ?? root })
     }
     if (lines.length) {
@@ -209,7 +215,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
         const [f, b] = fields(p.info)
         const card = vault.cardByKey(p.key)
         if (p.info.modelName === MODEL) await anki.call("updateNoteFields", { note: { id: p.info.noteId, fields: { Key: p.key } } })
-        state.notes[p.key] = { noteId: p.info.noteId, hash: card ? sha(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${p.deck}`) : "", front: f, back: b ?? "", deck: p.deck, model: p.info.modelName }
+        state.notes[p.key] = { noteId: p.info.noteId, hash: card ? sha(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${p.deck}`) : "", front: f, back: b ?? "", deck: p.deck, model: p.info.modelName, pulled: true }
+        if (!card) report.skipped.push(`${p.key}: the Anki note does not form a card in Markdown, check ${inbox}`)
         report.pulledNotes++
       }
     }
@@ -226,7 +233,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       const key = byNote.get(notes.get(cid) ?? -1)
       if (key && ease >= 1 && ease <= 4 && type <= 2) reviews.push({ id: `anki-${id}`, key, rating: ease as Grade4, ts: new Date(id).toISOString(), ms: time, src: "anki" })
     }
-    state.reviews[deck] = Math.max(...rows.map((r) => r[0]))
+    state.reviews[deck] = rows.reduce((m, r) => Math.max(m, r[0]), state.reviews[deck] ?? 0)
   }
   report.pulledReviews = vault.importReviews(reviews)
 
