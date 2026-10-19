@@ -13,7 +13,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Cloze beats delimiters.** A block containing `{{cloze}}` produces cloze cards only. Each `{{...}}` is its own card unless Anki-style `{{c1::...}}` groups them.
 - **`::` is always a concept card.** This collides with Dataview inline fields. RemNote compatibility wins; delimiters inside code, math, links and wikilinks are ignored.
 - **Courses are folders.** A folder with a `course.md` is a course; its frontmatter holds `exam`, `exam_mode`, `retention` and `new_per_day`. Exam mode defaults to on when an exam date is set.
-- **Exam mode.** New cards are paced so all are introduced two days before the exam, and any interval that would end after the day before the exam is clamped to that day. Within 36 hours of the exam no clamping happens, otherwise the last review would loop.
+- **Exam mode.** The daily new card limit (`new_per_day`, default 20) is raised when needed so that all new cards are introduced two days before the exam; it is never lowered, so a distant exam does not throttle learning. In addition, and any interval that would end after the day before the exam is clamped to that day. Within 36 hours of the exam no clamping happens, otherwise the last review would loop.
 - **Conflict-safe writes.** Writes go to a temp file in the same directory, are fsynced and renamed into place. A per-file mutex serializes writers in one process, and full-file writes carry the hash they were based on and fail with 409 on mismatch. Block updates re-read the file and splice by block id, so concurrent edits to different blocks never conflict.
 - **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path.
 
@@ -63,3 +63,11 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY` and `GYRUS_TOKEN` through.
 - **The image was not built here.** Building would pull base images into Docker storage outside the repository on a disk that is 85% full. The bundle was verified to run from a folder without `node_modules`, which is exactly what the runtime stage does.
 - **The demo runs on a copy.** `pnpm demo` copies `demo-vault/` to the git-ignored `.run/demo-vault`, moves the exam dates to 3 and 7 weeks from today and simulates 40 days of review history, so the running demo never dirties tracked files and always has an exam three weeks out.
+
+## Milestone 7: Obsidian plugin
+
+- **Same core, same log.** The plugin bundles the browser-safe `@gyrus/core` entry (parser, FSRS replay, queue selection) and reads and appends `.gyrus/reviews.jsonl` through the vault adapter. Reviews done in Obsidian, the web app, the CLI and agents end up in one history. Queue selection and lazy id assignment were moved out of the Node-only `Vault` into pure core functions (`dueQueue`, `assignIds`) so the plugin and the server cannot disagree about what is due.
+- **No index in Obsidian.** The plugin parses only notes that contain card syntax on load and on change. That is fast enough for vaults with thousands of notes and avoids SQLite in the plugin.
+- **Writes use Obsidian's API.** A card's `^g-` id is inserted with `vault.process`, which is atomic inside Obsidian, so the editor never sees a stale file.
+- **Highlighting in both modes.** A CodeMirror view plugin marks card lines, delimiters and clozes in the editor; a post processor marks delimiters in reading view. Styling uses the signal color and Obsidian's own variables for everything else, so it fits any theme.
+- **Tested against a mocked Obsidian API.** Obsidian cannot run in this environment, so the plugin class is tested with an in-memory vault and adapter.
