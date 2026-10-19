@@ -12,6 +12,14 @@ export default tseslint.config(
     rules: { ...reactHooks.configs.recommended.rules, "react-hooks/set-state-in-effect": "off" },
   },
   {
+    files: ["apps/web/public/sw.js"],
+    languageOptions: { globals: { self: "readonly", caches: "readonly", fetch: "readonly", location: "readonly", URL: "readonly" } },
+  },
+  {
+    files: ["**/*.mjs"],
+    languageOptions: { globals: { process: "readonly", console: "readonly", localStorage: "readonly", document: "readonly" } },
+  },
+  {
     rules: {
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
     },
