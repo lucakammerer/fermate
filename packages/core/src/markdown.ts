@@ -33,6 +33,7 @@ export interface ParsedNote {
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const HEADING = /^ {0,3}(#{1,6})[ \t]+/
 const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+\[.\])?(?:[ \t]+|$)/
+const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s*\S/.test(line)
 const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
 
 export function splitLines(text: string): string[] {
@@ -92,7 +93,7 @@ export function parseBlocks(text: string): Block[] {
       push("code", from, i)
       continue
     }
-    if (/^\s*\$\$/.test(line)) {
+    if (MATH_OPEN(line)) {
       const single = /^\s*\$\$.*\$\$\s*$/.test(line) && line.trim().length > 4
       i++
       if (!single) {
@@ -140,7 +141,7 @@ export function parseBlocks(text: string): Block[] {
     i++
     while (i < lines.length) {
       const l = stripEol(lines[i])
-      if (l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || /^\s*\$\$/.test(l)) break
+      if (l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || MATH_OPEN(l)) break
       i++
     }
     push("paragraph", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
@@ -226,9 +227,17 @@ export function extractLinks(text: string, line: number): Link[] {
     if (target) out.push({ target, embed: m[1] === "!", line: line + countNl(text, m.index!) })
   }
   for (const m of code.matchAll(MDLINK)) {
-    out.push({ target: decodeURI(m[2]), embed: m[1] === "!", line: line + countNl(text, m.index!) })
+    out.push({ target: safeDecode(m[2]), embed: m[1] === "!", line: line + countNl(text, m.index!) })
   }
   return out
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURI(s)
+  } catch {
+    return s
+  }
 }
 
 function countNl(s: string, upto: number): number {

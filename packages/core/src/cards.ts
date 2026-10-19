@@ -34,6 +34,30 @@ export function hashString(s: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
 }
 
+interface Cloze {
+  start: number
+  end: number
+  num?: string
+  inner: string
+}
+
+function clozes(text: string): Cloze[] {
+  return [...maskInline(text).matchAll(/\{\{[\s\S]*?\}\}/g)].map((m) => {
+    const raw = /^\{\{(?:c(\d+)::)?([\s\S]*?)\}\}$/.exec(text.slice(m.index!, m.index! + m[0].length))!
+    return { start: m.index!, end: m.index! + m[0].length, num: raw[1], inner: raw[2] }
+  })
+}
+
+export function blockTempIds(path: string, source: string, blocks: Block[]): string[] {
+  const seen = new Map<string, number>()
+  return blocks.map((b) => {
+    const slice = source.slice(b.start, b.end)
+    const n = seen.get(slice) ?? 0
+    seen.set(slice, n + 1)
+    return `h-${hashString(`${path}\n${slice}${n ? `\n${n}` : ""}`)}`
+  })
+}
+
 export function findDelimiter(text: string): { delim: Delim; index: number } | undefined {
   const masked = maskInline(text).replace(/\{\{[\s\S]*?\}\}/g, (m) => "\u0001".repeat(m.length))
   for (let i = 0; i < masked.length; i++) {
@@ -73,31 +97,33 @@ export function stripCardSyntax(text: string): string {
 
 export function cardsFromNote(path: string, note: ParsedNote, source: string): Card[] {
   const out: Card[] = []
+  const temps = blockTempIds(path, source, note.blocks)
   note.blocks.forEach((b, idx) => {
     if (b.kind !== "item" && b.kind !== "paragraph" && b.kind !== "heading") return
     const text = b.text
-    const tempId = `h-${hashString(`${path}\n${source.slice(b.start, b.end)}`)}`
+    const tempId = temps[idx]
     const base = { blockId: b.id, tempId, path, line: b.line, context: contextOf(note, b) }
     const add = (variant: string, kind: CardKind, front: string, back: string) => {
       if (!front.trim() || !back.trim()) return
       out.push({ ...base, key: `${b.id ?? tempId}:${variant}`, variant, kind, front: front.trim(), back: back.trim() })
     }
 
-    if (hasCloze(text)) {
-      const groups = new Map<string, true>()
+    const cz = clozes(text)
+    if (cz.length) {
       let n = 0
-      for (const m of text.matchAll(CLOZE)) groups.set(m[1] ?? `${++n}`, true)
-      for (const g of groups.keys()) {
-        let k = 0
-        const render = (hide: boolean) =>
-          text.replace(CLOZE, (_m, num: string | undefined, inner: string) => {
-            const id = num ?? `${++k}`
-            if (id !== g) return inner
-            return hide ? CLOZE_BLANK : `<mark class="cloze">${inner}</mark>`
+      const ids = cz.map((c) => c.num ?? `${++n}`)
+      for (const g of new Set(ids)) {
+        const render = (hide: boolean) => {
+          let outText = ""
+          let at = 0
+          cz.forEach((c, i) => {
+            outText += text.slice(at, c.start)
+            outText += ids[i] !== g ? c.inner : hide ? CLOZE_BLANK : `<mark class="cloze">${c.inner}</mark>`
+            at = c.end
           })
-        const front = render(true)
-        k = 0
-        add(`c${g}`, "cloze", front, render(false))
+          return outText + text.slice(at)
+        }
+        add(`c${g}`, "cloze", render(true), render(false))
       }
       return
     }

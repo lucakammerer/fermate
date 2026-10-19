@@ -1,4 +1,4 @@
-import { hashString } from "./cards"
+import { blockTempIds } from "./cards"
 import { type Block, parseBlocks, splitLines, stripEol } from "./markdown"
 
 export function newBlockId(): string {
@@ -45,10 +45,11 @@ export function assignIds(path: string, source: string, tempIds: string[]): { so
   const ids = new Map<string, string>()
   let out = source
   const blocks = parseBlocks(source)
+  const temps = blockTempIds(path, source, blocks)
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i]
     if (b.id) continue
-    const temp = `h-${hashString(`${path}\n${source.slice(b.start, b.end)}`)}`
+    const temp = temps[i]
     if (!tempIds.includes(temp)) continue
     const id = newBlockId()
     out = insertBlockId(out, b, id)

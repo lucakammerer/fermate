@@ -128,6 +128,15 @@ describe("vault", () => {
     expect(reopened.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
   })
 
+  it("replays reviews imported out of order", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const key = v.cards().find((c) => c.blockId)!.key
+    const at = (d: number) => new Date(2026, 8, d, 12).toISOString()
+    for (const d of [10, 1, 5]) v.importReviews([{ id: `x${d}`, key, rating: 3, ts: at(d) }])
+    expect(v.state(key)?.history.map((h) => new Date(h.ts).getDate())).toEqual([1, 5, 10])
+  })
+
   it("exam mode keeps every due date before the exam", async () => {
     const dir = copyDemo()
     const now = new Date(2026, 9, 19, 10)

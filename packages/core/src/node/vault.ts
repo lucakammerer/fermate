@@ -297,7 +297,7 @@ export class Vault extends EventEmitter {
     const sorted = added.every((e, i) => !isUndo(e) && e.ts >= (i ? added[i - 1].ts : this.lastTs))
     if (sorted && this.entries.length > added.length) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
     else this.states = replay(this.entries, (k) => this.optsFor(k))
-    this.lastTs = added[added.length - 1].ts
+    for (const e of added) if (e.ts > this.lastTs) this.lastTs = e.ts
     return true
   }
 

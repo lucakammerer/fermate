@@ -80,7 +80,7 @@ export function newIntroducedToday(cards: CardRef[], states: Map<string, CardSta
   const start = startOfDay(now).getTime()
   let n = 0
   for (const c of cards) {
-    if (course !== undefined && c.course !== course) continue
+    if (course !== undefined && (c.course ?? "") !== course) continue
     const first = states.get(c.key)?.history[0]
     if (first && first.ts >= start) n++
   }
@@ -239,7 +239,7 @@ export function dueQueue<T extends CardRow>(all: T[], states: Map<string, CardSt
   const news: T[] = []
   for (const [k, list] of fresh) {
     const c = courses.find((x) => x.id === k)
-    const allowed = newPerDay(c, list.length, now) - newIntroducedToday(all, states, now, k || undefined)
+    const allowed = newPerDay(c, list.length, now) - newIntroducedToday(all, states, now, k)
     news.push(...list.slice(0, Math.max(0, allowed)))
   }
   return [...overdue, ...news, ...later]

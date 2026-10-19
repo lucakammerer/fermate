@@ -37,4 +37,11 @@ describe("card syntax", () => {
     expect(c.key).toBe("g-abc123:f")
     expect(c.back).toBe("b")
   })
+  it("survives the inputs that used to break parsing", () => {
+    expect(cards("- `{{x}}` is Jinja, the answer is {{42}}").map((c) => c[2])).toEqual(['`{{x}}` is Jinja, the answer is <mark class="cloze">[…]</mark>'])
+    expect(cards("$$E=mc^2$$ was found by >> Einstein\n- Q1 >> A1")).toHaveLength(2)
+    expect(() => parseCards("n.md", "- see [x](50%.md) >> y")).not.toThrow()
+    const keys = parseCards("n.md", "- Mito\n  - Function ;;\n    - energy\n- Ribo\n  - Function ;;\n    - protein").map((c) => c.key)
+    expect(new Set(keys).size).toBe(2)
+  })
 })
