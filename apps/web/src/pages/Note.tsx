@@ -6,6 +6,7 @@ import { Link, useLocation, useSearchParams } from "wouter"
 import { detectIndent } from "../editor/outliner"
 import { badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
+import { Generate } from "../components/Generate"
 import { ApiError, api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
@@ -281,6 +282,7 @@ export function Note({ path }: { path: string }) {
             <p className="text-[14px] text-muted">{t("noCards")}</p>
           )}
         </section>
+        <Generate path={path} />
       </aside>
     </div>
   )

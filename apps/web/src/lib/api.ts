@@ -1,5 +1,11 @@
 import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@gyrus/core"
 
+export interface GeneratedCard {
+  type: "basic" | "reverse" | "concept" | "cloze" | "multiline"
+  front: string
+  back: string
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -45,5 +51,8 @@ export const api = {
   plan: () => req<{ courses: PlanCourse[]; days: PlanDay[] }>("GET", "/api/plan"),
   highlight: (body: { pdf: string; page: number; text: string; note?: string; card?: { front: string; back: string } }) =>
     req<{ path: string; blockId: string }>("POST", "/api/highlight", body),
+  aiAvailable: () => req<{ available: boolean }>("GET", "/api/ai"),
+  generate: (path: string) => req<GeneratedCard[]>("POST", "/api/ai/cards", { path }),
+  addCards: (path: string, cards: GeneratedCard[]) => req<{ ok: true }>("POST", "/api/cards", { path, cards }),
   raw: (path: string) => `/api/raw${qs({ path })}`,
 }
