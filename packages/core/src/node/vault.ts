@@ -20,52 +20,14 @@ import {
   preview,
   replay,
 } from "../schedule"
-import { type Stats, computeStats, endOfDay, newIntroducedToday, newPerDay, studyPlan } from "../stats"
+import { type Stats, computeStats, daysUntil, endOfDay, newIntroducedToday, newPerDay, studyPlan } from "../stats"
+import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
 import { ConflictError, Mutex, atomicWrite, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
   now?: () => Date
 }
-
-export interface FileInfo {
-  path: string
-  kind: "note" | "pdf" | "asset"
-  title: string
-  mtime: number
-  size: number
-  hash?: string
-}
-
-export interface CardRow extends Card {
-  course?: string
-}
-
-export interface DueCard extends CardRow {
-  state: State
-  due?: string
-  reps: number
-  intervals: Record<Grade4, string>
-}
-
-export interface SearchHit {
-  path: string
-  title: string
-  line: number
-  blockId?: string
-  snippet: string
-}
-
-export interface Backlink {
-  path: string
-  title: string
-  line: number
-  text: string
-}
-
-export type VaultEvent =
-  | { type: "file"; path: string; hash?: string; deleted?: boolean }
-  | { type: "reviews" }
 
 const SCHEMA = 3
 const IGNORE = new Set(["node_modules"])
@@ -564,8 +526,9 @@ export class Vault extends EventEmitter {
     return computeStats(cards, this.states, courses, now)
   }
 
-  plan(now = this.now(), horizon = 14) {
-    return studyPlan(this.cards(), this.states, this.courses, now, horizon)
+  plan(now = this.now()) {
+    const last = Math.max(0, ...this.courses.map((c) => (c.exam ? daysUntil(c.exam, now) + 1 : 0)))
+    return studyPlan(this.cards(), this.states, this.courses, now, Math.min(60, Math.max(14, last)))
   }
 
   search(q: string, limit = 30): SearchHit[] {

@@ -24,6 +24,8 @@ export interface CourseStats {
 }
 
 export interface Stats {
+  queue?: number
+  newToday?: number
   total: number
   new: number
   due: number

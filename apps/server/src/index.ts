@@ -2,8 +2,8 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
-import { type Grade4 } from "@gyrus/core"
-import { ConflictError, NotFoundError, type Vault, type VaultEvent } from "@gyrus/core/node"
+import { type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
+import { ConflictError, NotFoundError, type Vault } from "@gyrus/core/node"
 import { type Context, Hono } from "hono"
 import { streamSSE } from "hono/streaming"
 
@@ -86,13 +86,30 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const card = r && vault.cardByKey(r.key)
     return c.json({ card: card ? vault.toDue(card) : null })
   })
-  app.get("/api/stats", (c) => c.json(vault.stats(c.req.query("course"))))
+  app.get("/api/stats", (c) => {
+    const course = c.req.query("course")
+    const queue = vault.due({ course })
+    return c.json({ ...vault.stats(course), queue: queue.length, newToday: queue.filter((x) => x.state === 0).length })
+  })
   app.get("/api/courses", (c) => c.json(vault.courses))
   app.patch("/api/courses", async (c) => {
     const { path: p, ...patch } = await c.req.json<{ path: string; exam?: string | null; exam_mode?: boolean; retention?: number }>()
     return c.json(await vault.updateFrontmatter(p, patch))
   })
   app.get("/api/plan", (c) => c.json(vault.plan()))
+  app.post("/api/highlight", async (c) => {
+    const { pdf, page, text, note, card } = await c.req.json<{ pdf: string; page: number; text: string; note?: string; card?: { front: string; back: string } }>()
+    const target = note ?? pdf.replace(/\.pdf$/i, " highlights.md")
+    const name = pdf.split("/").pop()!
+    const one = (s: string) => s.replace(/\s+/g, " ").trim()
+    const blockId = newBlockId()
+    const link = `[[${name}#page=${page}]]`
+    const block = card ? `- ${one(card.front)} >> ${one(card.back)} ^${blockId}\n  - ${link}` : `- ${one(text)} ${link} ^${blockId}`
+    const exists = vault.files().some((f) => f.path === target)
+    const head = exists ? "" : `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
+    await vault.append(target, head + block)
+    return c.json({ path: target, blockId })
+  })
   app.get("/api/events", (c) =>
     streamSSE(c, async (stream) => {
       const send = (e: VaultEvent) => void stream.writeSSE({ data: JSON.stringify(e) })
