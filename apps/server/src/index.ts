@@ -4,6 +4,10 @@ import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
 import { ConflictError, NotFoundError, type Vault } from "@gyrus/core/node"
+import { cardMarkdown, handleHttp } from "@gyrus/mcp"
+import { aiAvailable, generateCards } from "./ai"
+
+export { AI_MODEL, aiAvailable, generateCards } from "./ai"
 import { type Context, Hono } from "hono"
 import { streamSSE } from "hono/streaming"
 
@@ -120,6 +124,25 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
       vault.off("event", send)
     }),
   )
+
+  app.get("/api/ai", (c) => c.json({ available: aiAvailable() }))
+  app.post("/api/ai/cards", async (c) => {
+    if (!aiAvailable()) return c.json({ error: "Set ANTHROPIC_API_KEY to enable card generation" }, 400)
+    const { path: p, text } = await c.req.json<{ path?: string; text?: string }>()
+    const source = text ?? (p ? vault.read(p).content : "")
+    return c.json(await generateCards(source))
+  })
+  app.post("/api/cards", async (c) => {
+    const { path: p, cards } = await c.req.json<{ path: string; cards: { front: string; back?: string; type?: "basic" | "reverse" | "concept" | "cloze" | "multiline" }[] }>()
+    await vault.append(p, cards.map((x) => cardMarkdown(x)).join("\n"))
+    return c.json({ ok: true })
+  })
+
+  app.all("/mcp", (c) => {
+    const token = process.env.GYRUS_TOKEN
+    if (token && c.req.header("authorization") !== `Bearer ${token}`) return c.json({ error: "unauthorized" }, 401)
+    return handleHttp(vault, c.req.raw)
+  })
 
   extend?.(app)
 
