@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { readFileSync } from "node:fs"
 import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
+import { IMPORTERS, readSource } from "@gyrus/importers"
 import { cardMarkdown, serveStdio } from "@gyrus/mcp"
 import { AI_MODEL, aiAvailable, generateCards, startServer } from "@gyrus/server"
 import { Command } from "commander"
@@ -87,13 +88,14 @@ vaultOpt(cards.command("generate <note>"))
   })
 
 vaultOpt(program.command("import <kind> <source>"))
-  .description("import notes and cards (kind: apkg). Shows a dry run unless --apply is given; never overwrites files")
+  .description("import notes and cards (kind: remnote, logseq, notion, markdown, apkg) from a folder or .zip. Shows a dry run unless --apply is given; never overwrites files")
   .option("--apply", "write the files")
   .option("--into <folder>", "target folder inside the vault")
   .action(async (kind: string, source: string, o: { vault?: string; apply?: boolean; into?: string }) => {
     const vault = await openVault(o.vault)
     const plans: Record<string, () => ReturnType<typeof importApkg>> = {
       apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki" }),
+      ...Object.fromEntries(Object.entries(IMPORTERS).map(([k, fn]) => [k, () => fn(readSource(source), o.into)])),
     }
     const make = plans[kind]
     if (!make) throw new Error(`Unknown import kind "${kind}". Use one of: ${Object.keys(plans).join(", ")}`)

@@ -1,3 +1,4 @@
+import { parseCards } from "@gyrus/core"
 import type { ImportPlan, Vault } from "@gyrus/core/node"
 import { applyPlan, resolvePlan } from "@gyrus/core/node"
 
@@ -5,8 +6,8 @@ export function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): void {
   const steps = resolvePlan(vault, plan)
   for (const w of plan.warnings) console.log(`warn   ${w}`)
   for (const s of steps) console.log(`${s.action.padEnd(6)} ${s.target}${s.action === "rename" ? `  (exists: ${s.path})` : ""}`)
-  const cards = plan.files.reduce((n, f) => n + (typeof f.content === "string" ? (f.content.match(/ \^[\w-]+$/gm) ?? []).length : 0), 0)
-  console.log(`\n${steps.filter((s) => s.action !== "skip").length} files, about ${cards} blocks with ids, ${plan.reviews.length} reviews`)
+  const cards = plan.files.reduce((n, f) => n + (typeof f.content === "string" && f.path.endsWith(".md") ? parseCards(f.path, f.content).length : 0), 0)
+  console.log(`\n${steps.filter((s) => s.action !== "skip").length} files, ${cards} cards, ${plan.reviews.length} reviews`)
   if (!apply) {
     console.log("Dry run. Nothing was written. Run again with --apply to import.")
     return
