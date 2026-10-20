@@ -19,10 +19,10 @@ function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
   const ready = stats?.readiness ?? null
 
   return (
-    <li className="grid grid-cols-[4.5rem_1fr] gap-x-4 border-t border-line pb-14 pt-6 sm:grid-cols-[11rem_1fr] sm:gap-x-10">
-      <span className="pt-[6px] tabular-nums text-muted">{date}</span>
+    <li className="grid gap-x-10 gap-y-1 border-t border-line pb-14 pt-6 sm:grid-cols-[11rem_1fr]">
+      <span className="tabular-nums text-muted sm:pt-[6px]">{date}</span>
       <div className="min-w-0 max-w-[62ch]">
-        <h2 className="heading text-[28px]">
+        <h2 className="heading text-[clamp(1.5rem,4vw,1.75rem)] [overflow-wrap:anywhere]">
           <Link href={notePath(course.path)} className="underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
             {course.title}
           </Link>

@@ -21,33 +21,17 @@ export function Plan() {
   return (
     <Page title={t("plan")} aside={<p className="pb-2 text-[15px] text-muted">{t("planHint")}</p>}>
       <Section title={t("courses")}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[34rem] border-collapse text-left tabular-nums">
-            <thead>
-              <tr className="border-b border-line text-[13px] text-muted">
-                <th className="py-2 pr-4 font-normal" />
-                <th className="py-2 pr-4 font-normal">{t("exam")}</th>
-                <th className="py-2 pr-4 text-right font-normal">
-                  {t("new")}, {t("remaining")}
-                </th>
-                <th className="py-2 text-right font-normal">{t("newPerDay")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plan.courses.map((c) => (
-                <tr key={c.id} className="border-b border-line">
-                  <td className="py-2.5 pr-4 font-[650] [font-stretch:108%]">{c.title}</td>
-                  <td className="py-2.5 pr-4 text-[15px]">
-                    {c.exam ? dateFmt.format(new Date(`${c.exam}T12:00:00`)) : t("noExam")}
-                    <span className="ml-2 text-muted">{c.exam ? examLabel(t, c.daysLeft) : ""}</span>
-                  </td>
-                  <td className="py-2.5 pr-4 text-right">{c.newRemaining}</td>
-                  <td className="py-2.5 text-right">{c.newPerDay}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="max-w-[62ch] space-y-5">
+          {plan.courses.map((c) => (
+            <li key={c.id}>
+              <h3 className="heading text-[22px]">{c.title}</h3>
+              <p className="mt-1">
+                {c.exam ? `${t("exam")} ${dateFmt.format(new Date(`${c.exam}T12:00:00`))}, ${examLabel(t, c.daysLeft)}. ` : `${t("noExam")}. `}
+                {t("planCourseLine", { left: c.newRemaining, perDay: c.newPerDay })}
+              </p>
+            </li>
+          ))}
+        </ul>
       </Section>
       <Section title={t("planner")}>
         <ol className="border-t border-line">
