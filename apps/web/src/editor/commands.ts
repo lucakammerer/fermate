@@ -61,7 +61,15 @@ export async function uploadFiles(view: EditorView, files: File[], at: number): 
   return true
 }
 
+let templateCache: { at: number; list: Promise<{ path: string; title: string }[]> } | undefined
+
+function loadTemplates() {
+  if (!templateCache || Date.now() - templateCache.at > 30_000) templateCache = { at: Date.now(), list: api.templates().catch(() => []) }
+  return templateCache.list
+}
+
 export function slashCompletion(env: EditorEnv) {
+  void loadTemplates()
   const t = env.t
   type Item = [label: string, keywords: string, run: (v: EditorView, from: number, to: number) => void, detail?: string]
   const items: Item[] = [
@@ -93,7 +101,7 @@ export function slashCompletion(env: EditorEnv) {
     const m = ctx.matchBefore(/(?:^|[\s(])\/[\p{L}\d-]*$/u)
     if (!m) return null
     const from = m.from + (m.text.startsWith("/") ? 0 : 1)
-    const templates = await api.templates().catch(() => [])
+    const templates = await loadTemplates()
     type Option = Completion & { keywords?: string }
     const options: Option[] = [
       ...items.map(([label, keywords, run, detail]): Option => ({ label, detail, keywords, type: "keyword", apply: (v, _c, _f, to) => run(v, from, to) })),
