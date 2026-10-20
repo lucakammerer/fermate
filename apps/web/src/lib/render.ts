@@ -34,6 +34,18 @@ const marked = new Marked({
       renderer: (t) => math(t.text, false),
     },
     {
+      name: "highlight",
+      level: "inline",
+      start: (src) => src.indexOf("=="),
+      tokenizer(src) {
+        const m = /^==(?=\S)([^=\n]*?\S)==/.exec(src)
+        if (m) return { type: "highlight", raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) }
+      },
+      renderer(t) {
+        return `<mark class="hl">${this.parser.parseInline(t.tokens ?? [])}</mark>`
+      },
+    },
+    {
       name: "wikilink",
       level: "inline",
       start: (src) => src.indexOf("[["),

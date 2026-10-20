@@ -116,3 +116,7 @@ mark.cloze {
 
 .cm-drop-marker { position: fixed; height: 2px; background: var(--color-signal); pointer-events: none; z-index: 60; }
 body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select: none; }
+
+mark.hl { background: color-mix(in srgb, var(--color-signal) 22%, transparent); color: inherit; }
+.cm-embed-body p, .cm-embed-body li p { margin: 0; }
+.cm-embed-body > * + * { margin-top: 0.3em; }

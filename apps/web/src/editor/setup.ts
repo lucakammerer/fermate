@@ -91,6 +91,7 @@ const theme = EditorView.theme({
   ".cm-foldPlaceholder": { background: "transparent", border: "none", color: "var(--g-muted)", padding: "0 0.4em" },
   ".cm-tooltip": { border: "1px solid var(--g-line)", backgroundColor: "var(--g-bg)", color: "var(--g-fg)" },
   ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--g-wash)", color: "var(--g-fg)", borderLeft: "2px solid var(--color-signal)" },
+  ".cm-tooltip-autocomplete ul": { fontFamily: "inherit !important", fontSize: "14px" },
   ".cm-tooltip-autocomplete ul li": { padding: "2px 10px !important", borderLeft: "2px solid transparent" },
   ".cm-completionDetail": { color: "var(--g-muted)", fontStyle: "normal", marginLeft: "0.75em", fontSize: "12px" },
   ".cm-panels": { backgroundColor: "var(--g-bg)", color: "var(--g-fg)", borderTop: "1px solid var(--g-line)" },

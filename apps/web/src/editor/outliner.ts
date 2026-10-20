@@ -195,7 +195,12 @@ function trailOf(state: EditorState, n: number): string {
       ind = indentOf(t)
     }
   }
-  return parts.length ? parts.join(" › ") : "…"
+  if (parts.length) return parts.join(" › ")
+  for (let i = 1; i <= Math.min(state.doc.lines, 40); i++) {
+    const h = /^#\s+(.+)$/.exec(state.doc.line(i).text)
+    if (h) return h[1]
+  }
+  return "…"
 }
 
 function zoomDecorations(state: EditorState, z: Zoom): DecorationSet {
@@ -227,7 +232,10 @@ export function zoomAt(view: EditorView, n: number): boolean {
   return true
 }
 
-const zoomIn: Command = (view) => zoomAt(view, view.state.doc.lineAt(view.state.selection.main.head).number)
+const zoomIn: Command = (view) => {
+  const line = view.state.doc.lineAt(view.state.selection.main.head)
+  return isItem(line.text) || /^#{1,6}\s/.test(line.text) ? zoomAt(view, line.number) : false
+}
 const zoomOut: Command = (view) => {
   if (!view.state.field(zoomField).zoom) return false
   view.dispatch({ effects: setZoom.of(null), scrollIntoView: true })

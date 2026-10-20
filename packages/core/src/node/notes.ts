@@ -35,6 +35,7 @@ export function preview(vault: Vault, target: string, from?: string, maxLines = 
       markdown = source.slice(blocks[i].start, end < 0 ? source.length : blocks[end].start)
     }
   }
+  if (!anchor) markdown = markdown.replace(/^\s*#\s+.*\r?\n/, "")
   const lines = markdown.replace(/\s\^[\w-]+(?=\r?\n|$)/g, "").split(/\r?\n/)
   return { path, title, markdown: lines.slice(0, maxLines).join("\n").trim() + (lines.length > maxLines ? "\n…" : "") }
 }
