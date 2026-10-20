@@ -22,6 +22,27 @@ const pages = [
   { name: "planner", path: "/plan" },
   { name: "courses", path: "/courses" },
   { name: "pdf", path: "/pdf/Rechnerarchitektur/Caches%20in%20a%20Nutshell.pdf", desktopOnly: true },
+  {
+    name: "side-pane",
+    path: "/note/Linear%20Algebra/02%20Linear%20Maps.md",
+    desktopOnly: true,
+    action: async (page) => {
+      await page.waitForSelector(".cm-embed-block .card-body li")
+      await page.locator(".cm-wikilink", { hasText: "01 Vector Spaces" }).first().click({ modifiers: ["Shift"] })
+      await page.waitForTimeout(700)
+    },
+  },
+  {
+    name: "slash-menu",
+    path: "/note/Inbox.md",
+    desktopOnly: true,
+    action: async (page) => {
+      await page.locator(".cm-content").click()
+      await page.keyboard.press("Control+End")
+      await page.keyboard.type("\n- Mitochondria /")
+      await page.waitForSelector(".cm-tooltip-autocomplete li")
+    },
+  },
 ]
 const viewports = [
   { name: "desktop", width: 1440, height: 900, scale: 1 },
@@ -42,11 +63,17 @@ for (const theme of ["light", "dark"]) {
       if (p.desktopOnly && vp.name === "mobile") continue
       await page.goto(base + p.path, { waitUntil: "networkidle" })
       await page.waitForTimeout(p.name === "pdf" ? 900 : 300)
+      if (p.action) await p.action(page)
       if (p.reveal) {
         await page.keyboard.press("Space")
         await page.waitForTimeout(150)
       }
       await page.screenshot({ path: join(out, `${p.name}-${vp.name}-${theme}.png`) })
+      if (p.name === "slash-menu") {
+        await page.keyboard.press("Escape")
+        for (let i = 0; i < 17; i++) await page.keyboard.press("Backspace")
+        await page.waitForTimeout(900)
+      }
     }
     await ctx.close()
   }

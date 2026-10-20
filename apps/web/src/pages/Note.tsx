@@ -56,7 +56,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 
 export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
-  const { files, aliases, pins, togglePin, setSide, refresh } = useVault()
+  const { files, aliases, pins, togglePin, side: sidePath, setSide, refresh } = useVault()
   const [, navigate] = useLocation()
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
@@ -364,13 +364,13 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     )
 
   return (
-    <div className="mx-auto grid max-w-[78rem] gap-x-12 px-5 pb-10 pt-6 sm:px-10 xl:grid-cols-[minmax(0,1fr)_18rem]">
+    <div className={`mx-auto grid max-w-[78rem] gap-x-12 px-5 pb-10 pt-6 sm:px-10 ${sidePath ? "min-[1800px]:grid-cols-[minmax(0,1fr)_18rem]" : "xl:grid-cols-[minmax(0,1fr)_18rem]"}`}>
       <div className="min-w-0">
         {header}
         {conflictBar}
         <div ref={host} className="max-w-[46rem]" />
       </div>
-      <aside className="mt-10 space-y-10 xl:mt-0">
+      <aside className={`mt-10 space-y-10 ${sidePath ? "max-[1799px]:hidden min-[1800px]:mt-0" : "xl:mt-0"}`}>
         {outline.length > 1 && (
           <Panel title={t("outline")}>
             <ul className="space-y-1 text-[14px]">
