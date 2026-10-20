@@ -1,8 +1,45 @@
 import { findDelimiter, hasCloze, maskInline } from "@gyrus/core"
-import { foldable, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
-import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state"
+import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
+import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import katex from "katex"
+import { api } from "../lib/api"
+import { renderMarkdown } from "../lib/render"
+import { bulletDown } from "./outliner"
+
+export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "" })
+export const linkHandler = Facet.define<(target: string, side: boolean) => void, (target: string, side: boolean) => void>({ combine: (v) => v[0] ?? (() => {}) })
+
+class EmbedWidget extends WidgetType {
+  constructor(readonly target: string) {
+    super()
+  }
+  eq(o: EmbedWidget) {
+    return o.target === this.target
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement("div")
+    box.className = "cm-embed-block"
+    const head = document.createElement("a")
+    head.className = "cm-wikilink cm-embed-title"
+    head.dataset.target = this.target
+    head.textContent = this.target.replace(/#\^?/, " › ")
+    const body = document.createElement("div")
+    body.className = "cm-embed-body card-body"
+    box.append(head, body)
+    api.preview(this.target, view.state.facet(notePath)).then(
+      (p) => {
+        body.innerHTML = renderMarkdown(p.markdown)
+        view.requestMeasure()
+      },
+      () => (body.textContent = "…"),
+    )
+    return box
+  }
+  ignoreEvent() {
+    return false
+  }
+}
 
 export interface CardBadge {
   line: number
@@ -162,7 +199,6 @@ class LinkWidget extends WidgetType {
 const hide = Decoration.replace({})
 const delimMark = Decoration.mark({ class: "cm-delim" })
 const clozeMark = Decoration.mark({ class: "cm-cloze" })
-const tagMark = Decoration.mark({ class: "cm-tag" })
 const idMark = Decoration.mark({ class: "cm-blockid" })
 const cardLine = Decoration.line({ class: "cm-card-line" })
 const fmLine = Decoration.line({ class: "cm-frontmatter" })
@@ -171,8 +207,9 @@ const codeLine = Decoration.line({ class: "cm-codeblock" })
 const ITEM = /^(\s*)([-*+])(\s+)/
 const ORDERED = /^(\s*)(\d+[.)])(\s+)/
 
-function activeLines(state: EditorState): Set<number> {
+function activeLines(state: EditorState, focused = true): Set<number> {
   const s = new Set<number>()
+  if (!focused) return s
   for (const r of state.selection.ranges) {
     const a = state.doc.lineAt(r.from).number
     const b = state.doc.lineAt(r.to).number
@@ -190,7 +227,7 @@ function frontmatterEnd(state: EditorState): number {
 function build(view: EditorView): DecorationSet {
   const { state } = view
   const out: Range<Decoration>[] = []
-  const active = view.hasFocus ? activeLines(state) : new Set<number>()
+  const active = activeLines(state, view.hasFocus)
   const fmEnd = frontmatterEnd(state)
   const tree = syntaxTree(state)
   const badges = state.field(badgeField)
@@ -276,7 +313,8 @@ function build(view: EditorView): DecorationSet {
         } else {
           const label = m[3] ?? m[2].replace(/#\^?/, " › ")
           const image = m[1] === "!" && IMAGE.test(m[2].split("#")[0])
-          replace(a, b, Decoration.replace({ widget: image ? new ImageWidget(m[2].split("#")[0]) : new LinkWidget(m[2], label, m[1] === "!") }))
+          const widget = image ? new ImageWidget(m[2].split("#")[0]) : m[1] === "!" ? new EmbedWidget(m[2]) : new LinkWidget(m[2], label, false)
+          replace(a, b, Decoration.replace({ widget }))
         }
       }
 
@@ -309,7 +347,18 @@ function build(view: EditorView): DecorationSet {
 
       for (const m of masked.matchAll(/(^|\s)(#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu)) {
         const a = body + m.index! + m[1].length
-        if (free(a, a + m[2].length)) out.push(tagMark.range(line.from + a, line.from + a + m[2].length))
+        if (free(a, a + m[2].length)) out.push(Decoration.mark({ class: "cm-tag", attributes: { "data-tag": m[2].slice(1) } }).range(line.from + a, line.from + a + m[2].length))
+      }
+
+      for (const m of masked.matchAll(/==(?=\S)([^=\n]*?\S)==/g)) {
+        const a = body + m.index!
+        const b = a + m[0].length
+        if (!free(a, b)) continue
+        if (!isActive) {
+          replace(a, a + 2, hide)
+          replace(b - 2, b, hide)
+        }
+        out.push(Decoration.mark({ class: "cm-highlight" }).range(line.from + a, line.from + b))
       }
 
       if (!isActive) {
@@ -358,19 +407,41 @@ export const livePreview = ViewPlugin.fromClass(
     eventHandlers: {
       mousedown(e, view) {
         const el = e.target as HTMLElement
-        if (el.classList.contains("cm-bullet")) {
-          const pos = view.posAtDOM(el)
-          const line = view.state.doc.lineAt(pos)
-          let range: { from: number; to: number } | null = null
-          foldedRanges(view.state).between(line.to, line.to + 1, (a, b) => {
-            if (a === line.to) range = { from: a, to: b }
-          })
-          if (range) view.dispatch({ effects: unfoldEffect.of(range) })
-          else {
-            const r = foldable(view.state, line.from, line.to)
-            if (r) view.dispatch({ effects: foldEffect.of(r) })
-          }
+        const go = view.state.facet(linkHandler)
+        const mod = e.metaKey || e.ctrlKey
+        const link = el.closest<HTMLElement>(".cm-wikilink")
+        if (link?.dataset.target) {
           e.preventDefault()
+          go(link.dataset.target, e.shiftKey)
+          return true
+        }
+        const md = el.closest<HTMLElement>(".cm-mdlink")
+        if (md?.dataset.href) {
+          e.preventDefault()
+          go(md.dataset.href, e.shiftKey)
+          return true
+        }
+        const tag = el.closest<HTMLElement>(".cm-tag")
+        if (tag?.dataset.tag && (mod || !activeLines(view.state, view.hasFocus).has(view.state.doc.lineAt(view.posAtDOM(tag)).number))) {
+          e.preventDefault()
+          go(`#${tag.dataset.tag}`, e.shiftKey)
+          return true
+        }
+        if (mod && el.closest(".cm-wikilink-src")) {
+          const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
+          const line = pos === null ? null : view.state.doc.lineAt(pos)
+          if (line && pos !== null) {
+            for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+)(?:\|[^\]\n]+)?\]\]/g)) {
+              if (pos - line.from >= m.index! && pos - line.from <= m.index! + m[0].length) {
+                e.preventDefault()
+                go(m[1], e.shiftKey)
+                return true
+              }
+            }
+          }
+        }
+        if (el.classList.contains("cm-bullet")) {
+          bulletDown(e, view, el)
           return true
         }
         return false

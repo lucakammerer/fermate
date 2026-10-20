@@ -6,9 +6,12 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import type { Extension } from "@codemirror/state"
 import { EditorView, drawSelection, keymap, placeholder } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
-import { frontmatter, linkCompletion, outliner } from "./outliner"
+import { languages } from "@codemirror/language-data"
 import { blockWidgets } from "./blocks"
-import { badgeField, livePreview } from "./preview"
+import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteImages, slashCompletion } from "./commands"
+import { linkPreview } from "./hover"
+import { frontmatter, linkCompletion, outliner } from "./outliner"
+import { badgeField, linkHandler, livePreview, notePath } from "./preview"
 
 const highlight = HighlightStyle.define([
   { tag: tags.heading, fontWeight: "760", fontStretch: "112%" },
@@ -20,6 +23,11 @@ const highlight = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.meta, tags.contentSeparator], color: "var(--g-muted)" },
   { tag: tags.monospace, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "0.88em" },
   { tag: tags.quote, color: "var(--g-muted)" },
+  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword], fontWeight: "700" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--g-muted)", fontStyle: "italic" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "color-mix(in srgb, var(--color-signal) 70%, var(--g-fg))" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--g-fg)", fontWeight: "600" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], textDecoration: "underline", textDecorationColor: "var(--g-line)" },
 ])
 
 const theme = EditorView.theme({
@@ -48,10 +56,22 @@ const theme = EditorView.theme({
   ".cm-properties": { display: "grid", gridTemplateColumns: "max-content 1fr", gap: "0.15em 1.25em", margin: "0 0 1em", padding: "0.5em 0", borderTop: "1px solid var(--g-line)", borderBottom: "1px solid var(--g-line)", fontSize: "14px", cursor: "text" },
   ".cm-properties dt": { color: "var(--g-muted)", fontWeight: "650", fontStretch: "108%" },
   ".cm-properties dd": { margin: "0" },
+  ".cm-highlight": { backgroundColor: "color-mix(in srgb, var(--color-signal) 22%, transparent)" },
+  ".cm-tag": { color: "var(--g-muted)", cursor: "pointer" },
+  ".cm-embed-block": { display: "block", margin: "0.25em 0", padding: "0.4em 0.9em 0.6em", borderLeft: "2px solid var(--color-signal)", backgroundColor: "var(--g-wash)", fontSize: "15px", lineHeight: "1.5" },
+  ".cm-embed-title": { display: "inline-block", fontSize: "12px", fontWeight: "650", marginBottom: "0.2em", color: "var(--g-muted)" },
+  ".cm-table": { margin: "0.4em 0", fontSize: "15px", overflowX: "auto" },
+  ".cm-zoom-crumb": { display: "block", margin: "0 0 0.75em", padding: "0.2em 0", fontSize: "13px", color: "var(--g-muted)", borderBottom: "1px solid var(--g-line)", width: "100%", textAlign: "left", cursor: "pointer" },
+  ".cm-format": { display: "flex", border: "1px solid var(--g-fg)", backgroundColor: "var(--g-bg)" },
+  ".cm-format button": { padding: "0.25em 0.6em", fontSize: "13px", fontWeight: "650", borderRight: "1px solid var(--g-line)", fontFamily: "inherit", color: "var(--g-fg)", cursor: "pointer" },
+  ".cm-format button:last-child": { borderRight: "none" },
+  ".cm-format button:hover": { color: "var(--color-signal)" },
+  ".cm-link-preview": { maxWidth: "26rem", maxHeight: "18rem", overflow: "auto", padding: "0.6em 0.9em", fontSize: "14px", lineHeight: "1.5" },
+  ".cm-link-preview-title": { fontWeight: "750", fontStretch: "112%", marginBottom: "0.3em" },
+  ".cm-tooltip.cm-tooltip-hover, .cm-tooltip:has(.cm-format)": { border: "1px solid var(--g-line)", padding: "0" },
   ".cm-olmark": { color: "var(--g-muted)" },
   ".cm-delim": { color: "var(--color-signal)", fontWeight: "700" },
   ".cm-cloze": { color: "var(--color-signal)", textDecoration: "underline", textDecorationThickness: "2px", textUnderlineOffset: "4px" },
-  ".cm-tag": { color: "var(--g-muted)" },
   ".cm-blockid": { color: "var(--g-muted)", fontSize: "0.8em" },
   ".cm-wikilink, .cm-mdlink": {
     cursor: "pointer",
@@ -78,17 +98,29 @@ const theme = EditorView.theme({
   ".cm-placeholder": { color: "var(--g-muted)" },
 })
 
-export function editorExtensions(opts: { indent: string; names: () => { label: string; detail: string }[]; placeholder: string }): Extension[] {
+export function editorExtensions(opts: {
+  indent: string
+  names: () => { label: string; detail: string }[]
+  placeholder: string
+  env: EditorEnv
+  onLink: (target: string, side: boolean) => void
+}): Extension[] {
   return [
+    notePath.of(opts.env.path),
+    linkHandler.of(opts.onLink),
+    formatKeymap,
     history(),
     drawSelection(),
     EditorView.lineWrapping,
     indentUnit.of(opts.indent),
-    markdown({ base: markdownLanguage, extensions: [frontmatter], addKeymap: false }),
+    markdown({ base: markdownLanguage, extensions: [frontmatter], codeLanguages: languages, addKeymap: false }),
     syntaxHighlighting(highlight),
     codeFolding({ placeholderText: "…" }),
     closeBrackets(),
-    autocompletion({ override: [linkCompletion(opts.names)], icons: false }),
+    autocompletion({ override: [linkCompletion(opts.names), blockRefCompletion(), slashCompletion(opts.env)], icons: false }),
+    formatToolbar,
+    linkPreview,
+    pasteImages,
     search({ top: true }),
     highlightSelectionMatches(),
     badgeField,

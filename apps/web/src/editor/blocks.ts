@@ -1,6 +1,25 @@
 import { type EditorState, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view"
 import katex from "katex"
+import { renderMarkdown } from "../lib/render"
+
+class TableBlock extends WidgetType {
+  constructor(readonly md: string) {
+    super()
+  }
+  eq(o: TableBlock) {
+    return o.md === this.md
+  }
+  toDOM() {
+    const el = document.createElement("div")
+    el.className = "cm-table card-body"
+    el.innerHTML = renderMarkdown(this.md)
+    return el
+  }
+  ignoreEvent() {
+    return false
+  }
+}
 
 class MathBlock extends WidgetType {
   constructor(readonly tex: string) {
@@ -68,7 +87,16 @@ function build(state: EditorState, focused: boolean): DecorationSet {
   for (; n <= doc.lines; n++) {
     const line = doc.line(n)
     if (/^\s*(```|~~~)/.test(line.text)) fence = !fence
-    if (fence || !/^\s*\$\$\s*$/.test(line.text)) continue
+    if (fence) continue
+    if (/^\s*\|/.test(line.text) && n < doc.lines && /^\s*\|?\s*:?-{3,}/.test(doc.line(n + 1).text)) {
+      let m = n + 1
+      while (m < doc.lines && /^\s*\|/.test(doc.line(m + 1).text)) m++
+      const to = doc.line(m).to
+      if (!touches(line.from, to)) out.push(Decoration.replace({ widget: new TableBlock(doc.sliceString(line.from, to)), block: true }).range(line.from, to))
+      n = m
+      continue
+    }
+    if (!/^\s*\$\$\s*$/.test(line.text)) continue
     for (let m = n + 1; m <= doc.lines; m++) {
       if (/^\s*\$\$\s*$/.test(doc.line(m).text)) {
         const to = doc.line(m).to

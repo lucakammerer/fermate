@@ -1,7 +1,7 @@
 import { type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete"
-import { foldService, indentUnit } from "@codemirror/language"
-import { EditorSelection, type EditorState, type Extension } from "@codemirror/state"
-import { type Command, keymap } from "@codemirror/view"
+import { foldEffect, foldService, foldable, foldedRanges, indentUnit, unfoldEffect } from "@codemirror/language"
+import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state"
+import { type Command, Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view"
 import type { MarkdownConfig } from "@lezer/markdown"
 
 const indentOf = (text: string) => {
@@ -16,7 +16,7 @@ const indentOf = (text: string) => {
 
 const isItem = (text: string) => /^\s*([-*+]|\d+[.)])(\s|$)/.test(text)
 
-function subtreeEnd(state: EditorState, lineNo: number): number {
+export function subtreeEnd(state: EditorState, lineNo: number): number {
   const base = state.doc.line(lineNo)
   const ind = indentOf(base.text)
   let end = lineNo
@@ -146,10 +146,168 @@ const moveItem =
     return true
   }
 
+function sectionEnd(state: EditorState, n: number): number {
+  const line = state.doc.line(n)
+  const h = /^(#{1,6})\s/.exec(line.text)
+  if (!h) return isItem(line.text) ? subtreeEnd(state, n) : n
+  let end = n
+  for (let i = n + 1; i <= state.doc.lines; i++) {
+    const m = /^(#{1,6})\s/.exec(state.doc.line(i).text)
+    if (m && m[1].length <= h[1].length) break
+    end = i
+  }
+  return end
+}
+
+interface Zoom {
+  from: number
+  to: number
+}
+
+const setZoom = StateEffect.define<Zoom | null>()
+
+class Crumb extends WidgetType {
+  constructor(readonly trail: string) {
+    super()
+  }
+  eq(o: Crumb) {
+    return o.trail === this.trail
+  }
+  toDOM(view: EditorView) {
+    const el = document.createElement("button")
+    el.className = "cm-zoom-crumb"
+    el.textContent = `← ${this.trail}`
+    el.onmousedown = (e) => {
+      e.preventDefault()
+      view.dispatch({ effects: setZoom.of(null) })
+    }
+    return el
+  }
+}
+
+function trailOf(state: EditorState, n: number): string {
+  const parts: string[] = []
+  let ind = indentOf(state.doc.line(n).text)
+  for (let i = n - 1; i >= 1 && ind > 0; i--) {
+    const t = state.doc.line(i).text
+    if (t.trim() && isItem(t) && indentOf(t) < ind) {
+      parts.unshift(t.replace(/^\s*([-*+]|\d+[.)])\s+/, "").replace(/\s\^[\w-]+$/, ""))
+      ind = indentOf(t)
+    }
+  }
+  return parts.length ? parts.join(" › ") : "…"
+}
+
+function zoomDecorations(state: EditorState, z: Zoom): DecorationSet {
+  const doc = state.doc
+  const first = doc.lineAt(z.from)
+  const last = doc.lineAt(Math.min(z.to, doc.length))
+  const out = []
+  if (first.number > 1) out.push(Decoration.replace({ block: true, widget: new Crumb(trailOf(state, first.number)) }).range(0, doc.line(first.number - 1).to))
+  if (last.number < doc.lines) out.push(Decoration.replace({ block: true }).range(doc.line(last.number + 1).from, doc.length))
+  return Decoration.set(out)
+}
+
+const zoomField = StateField.define<{ zoom: Zoom | null; decos: DecorationSet }>({
+  create: () => ({ zoom: null, decos: Decoration.none }),
+  update(v, tr) {
+    let zoom = v.zoom
+    for (const e of tr.effects) if (e.is(setZoom)) zoom = e.value
+    if (zoom && tr.docChanged && zoom === v.zoom) zoom = { from: tr.changes.mapPos(zoom.from, -1), to: tr.changes.mapPos(zoom.to, 1) }
+    if (zoom === v.zoom && !tr.docChanged) return v
+    return { zoom, decos: zoom ? zoomDecorations(tr.state, zoom) : Decoration.none }
+  },
+  provide: (f) => Prec.highest(EditorView.decorations.from(f, (v) => v.decos)),
+})
+
+export function zoomAt(view: EditorView, n: number): boolean {
+  const end = sectionEnd(view.state, n)
+  const line = view.state.doc.line(n)
+  view.dispatch({ effects: setZoom.of({ from: line.from, to: view.state.doc.line(end).to }), selection: EditorSelection.cursor(line.to), scrollIntoView: true })
+  return true
+}
+
+const zoomIn: Command = (view) => zoomAt(view, view.state.doc.lineAt(view.state.selection.main.head).number)
+const zoomOut: Command = (view) => {
+  if (!view.state.field(zoomField).zoom) return false
+  view.dispatch({ effects: setZoom.of(null), scrollIntoView: true })
+  return true
+}
+
+function toggleFold(view: EditorView, n: number) {
+  const line = view.state.doc.line(n)
+  let range: { from: number; to: number } | null = null
+  foldedRanges(view.state).between(line.to, line.to + 1, (a, b) => {
+    if (a === line.to) range = { from: a, to: b }
+  })
+  if (range) view.dispatch({ effects: unfoldEffect.of(range) })
+  else {
+    const r = foldable(view.state, line.from, line.to)
+    if (r) view.dispatch({ effects: foldEffect.of(r) })
+  }
+}
+
+function moveBlock(view: EditorView, src: number, target: number) {
+  const { state } = view
+  const end = subtreeEnd(state, src)
+  if (target >= src && target <= end + 1) return
+  const lines: string[] = []
+  for (let i = src; i <= end; i++) lines.push(state.doc.line(i).text)
+  const from = /^\s*/.exec(lines[0])![0]
+  const anchor = target <= state.doc.lines ? state.doc.line(target).text : ""
+  const to = isItem(anchor) ? /^\s*/.exec(anchor)![0] : from
+  const moved = lines.map((l) => (l.startsWith(from) ? to + l.slice(from.length) : l)).join("\n")
+  const del = { from: state.doc.line(src).from, to: end < state.doc.lines ? state.doc.line(end + 1).from : state.doc.line(end).to }
+  const ins = target <= state.doc.lines ? { from: state.doc.line(target).from, insert: `${moved}\n` } : { from: state.doc.length, insert: `\n${moved}` }
+  view.dispatch({ changes: [del, ins], userEvent: "move.line" })
+}
+
+export function bulletDown(e: MouseEvent, view: EditorView, el: HTMLElement) {
+  e.preventDefault()
+  const src = view.state.doc.lineAt(view.posAtDOM(el)).number
+  const x0 = e.clientX
+  const y0 = e.clientY
+  let marker: HTMLDivElement | null = null
+  let target = 0
+  const move = (m: MouseEvent) => {
+    if (!marker && Math.hypot(m.clientX - x0, m.clientY - y0) < 5) return
+    if (!marker) {
+      marker = document.createElement("div")
+      marker.className = "cm-drop-marker"
+      document.body.append(marker)
+      document.body.classList.add("cm-dragging")
+    }
+    const pos = view.posAtCoords({ x: m.clientX, y: m.clientY }, false)
+    const line = view.state.doc.lineAt(pos)
+    const box = view.coordsAtPos(line.from)
+    const below = box && m.clientY > (box.top + box.bottom) / 2
+    target = below ? line.number + 1 : line.number
+    const at = view.coordsAtPos(target <= view.state.doc.lines ? view.state.doc.line(target).from : view.state.doc.length)
+    const rect = view.contentDOM.getBoundingClientRect()
+    if (at) Object.assign(marker.style, { top: `${below && target > view.state.doc.lines ? at.bottom : at.top}px`, left: `${rect.left}px`, width: `${rect.width}px` })
+  }
+  const up = (u: MouseEvent) => {
+    window.removeEventListener("mousemove", move)
+    window.removeEventListener("mouseup", up)
+    document.body.classList.remove("cm-dragging")
+    if (marker) {
+      marker.remove()
+      moveBlock(view, src, target)
+    } else if (u.altKey || u.metaKey || u.ctrlKey) zoomAt(view, src)
+    else toggleFold(view, src)
+  }
+  window.addEventListener("mousemove", move)
+  window.addEventListener("mouseup", up)
+}
+
 export function outliner(): Extension {
   return [
     itemFold,
+    zoomField,
     keymap.of([
+      { key: "Mod-.", run: zoomIn },
+      { key: "Escape", run: zoomOut },
+      { key: "Mod-Shift-.", run: zoomOut },
       { key: "Tab", run: shiftItems(1) },
       { key: "Shift-Tab", run: shiftItems(-1) },
       { key: "Alt-ArrowUp", run: moveItem(-1) },
