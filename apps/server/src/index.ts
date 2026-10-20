@@ -94,6 +94,11 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const { from, to } = await c.req.json<{ from: string; to: string }>()
     return c.json(await vault.rename(from, to))
   })
+  app.post("/api/rename-folder", async (c) => {
+    const { from, to } = await c.req.json<{ from: string; to: string }>()
+    return c.json(await vault.renameFolder(from, to))
+  })
+  app.get("/api/aliases", (c) => c.json(Object.fromEntries(vault.aliases())))
   app.post("/api/blockref", async (c) => {
     const { path: p, line } = await c.req.json<{ path: string; line: number }>()
     return c.json({ id: await vault.ensureBlockAt(p, line) })

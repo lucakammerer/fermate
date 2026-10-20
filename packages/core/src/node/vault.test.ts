@@ -146,6 +146,13 @@ describe("vault", () => {
     expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toContain("[[Eigenvalues and Eigenvectors#Diagonalization]]")
     expect(readFileSync(join(dir, "Linear Algebra/course.md"), "utf8")).toContain("- [[Eigenvalues and Eigenvectors]]\n- [[04 Determinants]]")
     expect(v.cards().some((c) => c.path === "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")).toBe(true)
+    writeFileSync(join(dir, "Notes.md"), "See [[Lineare Algebra]].\n")
+    v.sync()
+    expect(v.resolve("LA")).toBe("Linear Algebra/course.md")
+    expect(v.backlinks("Linear Algebra/course.md").map((b) => b.path)).toContain("Notes.md")
+    const moved = await v.renameFolder("Linear Algebra/Eigen", "Archive/Eigen")
+    expect(moved.moved).toEqual(["Archive/Eigen/Eigenvalues and Eigenvectors.md"])
+    expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toContain("[[Eigenvalues and Eigenvectors#Diagonalization]]")
     await v.trash("Inbox.md")
     expect(readFileSync(join(dir, ".trash/Inbox.md"), "utf8")).toContain("Eigenvalues and Eigenvectors")
     expect(v.files().some((f) => f.path === "Inbox.md")).toBe(false)
@@ -168,7 +175,7 @@ describe("vault", () => {
     await linkMention(v, "Notes.md", 0, "Rechnerarchitektur/04 Pipelining.md")
     expect(readFileSync(join(dir, "Notes.md"), "utf8")).toBe("Remember the [[04 Pipelining|Pipelining]] hazards.\n")
     expect(await dailyNote(v, new Date(2026, 9, 20))).toBe("Daily/2026-10-20.md")
-    expect(readFileSync(join(dir, "Daily/2026-10-20.md"), "utf8")).toBe("# 2026-10-20\n\n- ")
+    expect(readFileSync(join(dir, "Daily/2026-10-20.md"), "utf8")).toBe("# 2026-10-20\n\n## Plan\n- \n\n## Notes\n- \n")
   })
 
   it("exam mode keeps every due date before the exam", async () => {

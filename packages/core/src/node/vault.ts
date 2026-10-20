@@ -598,7 +598,28 @@ export class Vault extends EventEmitter {
     const dir = from?.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : ""
     const hits = files.filter((p) => normTarget(basename(p)) === name && (!t.includes("/") || normTarget(p).endsWith(t)))
     hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
-    return hits[0]
+    return hits[0] ?? this.aliases().get(t)
+  }
+
+  aliases(): Map<string, string> {
+    const out = new Map<string, string>()
+    for (const r of this.db.prepare("SELECT path, fm FROM files WHERE fm LIKE '%alias%'").all() as { path: string; fm: string }[]) {
+      const fm = JSON.parse(r.fm) as Record<string, unknown>
+      const raw = fm.aliases ?? fm.alias
+      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (String(a).trim()) out.set(normTarget(String(a).trim()), r.path)
+    }
+    return out
+  }
+
+  async renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
+    const prefix = `${from.replace(/\/+$/, "")}/`
+    const target = to.replace(/\/+$/, "")
+    const moved: string[] = []
+    for (const f of this.files().filter((x) => x.path.startsWith(prefix))) {
+      const r = await this.rename(f.path, `${target}/${f.path.slice(prefix.length)}`)
+      moved.push(r.path)
+    }
+    return { moved }
   }
 
   backlinks(rel: string): Backlink[] {
@@ -607,8 +628,9 @@ export class Vault extends EventEmitter {
       .prepare(`SELECT l.path, l.line, l.target, f.title FROM links l JOIN files f ON f.path = l.path WHERE l.path != ? ORDER BY l.path, l.line`)
       .all(rel) as { path: string; line: number; target: string; title: string }[]
     const cache = new Map<string, string[]>()
+    const aliases = new Set([...this.aliases()].filter(([, p]) => p === rel).map(([a]) => a))
     return rows
-      .filter((r) => r.target.split("/").pop() === name && this.resolve(r.target, r.path) === rel)
+      .filter((r) => (r.target.split("/").pop() === name || aliases.has(r.target)) && this.resolve(r.target, r.path) === rel)
       .map((r) => {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
