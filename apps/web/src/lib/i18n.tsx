@@ -15,6 +15,11 @@ const en = {
   light: "Light",
   language: "Deutsch",
   today: "Today",
+  startReviewN_one: "Review 1 card",
+  practiceN_one: "Review 1 card",
+  pageCount_one: "1 page",
+  introEmpty: "Write a line like Question >> Answer in any note and it becomes a card. Open Welcome to see every card type.",
+  noCoursesShort: "Put a course.md into a folder to give it an exam date.",
   planCourseLine: "{left} new cards left, up to {perDay} a day.",
   on: "On",
   off: "Off",
@@ -32,7 +37,6 @@ const en = {
   generateRun: "Suggest cards for this note",
   skylineHow: "One column per day. Outlined columns are reviews still to come.",
   skylineCaption: "{n} reviews so far, {due} due today.",
-  introDue: "{due} cards are due and {fresh} new ones are ready.",
   introDone: "Nothing is due right now.",
   introExam: "{course} is {days} days away. Without more practice you would recall {ready} of it on exam day.",
   startReviewN: "Review {n} cards",
@@ -207,6 +211,11 @@ const de: Dict = {
   light: "Hell",
   language: "English",
   today: "Heute",
+  startReviewN_one: "1 Karte lernen",
+  practiceN_one: "1 Karte lernen",
+  pageCount_one: "1 Seite",
+  introEmpty: "Schreib in eine Notiz eine Zeile wie Frage >> Antwort, daraus wird eine Karte. In Welcome stehen alle Kartentypen.",
+  noCoursesShort: "Leg eine course.md in einen Ordner, um ihm ein Prüfungsdatum zu geben.",
   planCourseLine: "Noch {left} neue Karten, bis zu {perDay} am Tag.",
   on: "An",
   off: "Aus",
@@ -224,7 +233,6 @@ const de: Dict = {
   generateRun: "Karten für diese Notiz vorschlagen",
   skylineHow: "Eine Säule pro Tag. Umrandete Säulen sind kommende Wiederholungen.",
   skylineCaption: "{n} Wiederholungen bisher, {due} heute fällig.",
-  introDue: "{due} Karten sind fällig und {fresh} neue warten.",
   introDone: "Gerade ist nichts fällig.",
   introExam: "{course} ist in {days} Tagen. Ohne weiteres Lernen wüsstest du am Prüfungstag {ready} davon.",
   startReviewN: "{n} Karten lernen",
@@ -406,7 +414,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang
   }, [lang])
   const t = (k: Key, vars?: Record<string, string | number>) => {
-    let s = dicts[lang][k]
+    const one = vars?.n === 1 ? (dicts[lang] as Record<string, string>)[`${k}_one`] : undefined
+    let s = one ?? dicts[lang][k]
     if (vars) for (const [n, v] of Object.entries(vars)) s = s.replace(`{${n}}`, String(v))
     return s
   }

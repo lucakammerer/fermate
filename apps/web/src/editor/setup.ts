@@ -88,6 +88,7 @@ const theme = EditorView.theme({
   ".cm-line:hover .cm-badge, .cm-badge-due": { visibility: "visible" },
   ".cm-frontmatter": { color: "var(--g-muted)", fontSize: "14px", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
   ".cm-codeblock": { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "14px", backgroundColor: "var(--g-wash)", paddingLeft: "0.75em !important" },
+  ".cm-fence": { color: "var(--g-muted)", fontSize: "12px" },
   ".cm-math-display": { display: "inline-block", width: "100%", textAlign: "center" },
   ".cm-foldPlaceholder": { background: "transparent", border: "none", color: "var(--g-muted)", padding: "0 0.4em" },
   ".cm-tooltip": { border: "1px solid var(--g-line)", backgroundColor: "var(--g-bg)", color: "var(--g-fg)" },

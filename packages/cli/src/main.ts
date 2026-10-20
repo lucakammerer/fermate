@@ -26,7 +26,28 @@ program
     if (!existsSync(welcome)) {
       writeFileSync(
         welcome,
-        "# Welcome\n\nWrite notes in Markdown. Turn any line into a flashcard:\n\n- Question >> Answer\n- Term :: Definition\n- The capital of France is {{Paris}}.\n",
+        [
+          "# Welcome",
+          "",
+          "Notes are plain Markdown files in this folder. Any line with card syntax becomes a flashcard:",
+          "",
+          "```markdown",
+          "- Question >> Answer",
+          "- Word <> Translation",
+          "- Term :: Definition",
+          "- Paris is the capital of {{France}}.",
+          "- A question with a list answer >>>",
+          "  - first point",
+          "  - second point",
+          "```",
+          "",
+          "Type / in the editor for every block and card type, [[ to link a note and (( to reference a block.",
+          "",
+          "Your first card, it shows up under Review:",
+          "",
+          "- The capital of Australia >> Canberra",
+          "",
+        ].join("\n"),
       )
     }
     console.log(`Vault ready at ${root}`)

@@ -203,6 +203,7 @@ const idMark = Decoration.mark({ class: "cm-blockid" })
 const cardLine = Decoration.line({ class: "cm-card-line" })
 const fmLine = Decoration.line({ class: "cm-frontmatter" })
 const codeLine = Decoration.line({ class: "cm-codeblock" })
+const fenceLine = Decoration.line({ class: "cm-codeblock cm-fence" })
 
 const ITEM = /^(\s*)([-*+])(\s+)/
 const ORDERED = /^(\s*)(\d+[.)])(\s+)/
@@ -248,7 +249,7 @@ function build(view: EditorView): DecorationSet {
       let inCode = false
       for (let p: typeof node | null = node; p; p = p.parent) if (p.name === "FencedCode" || p.name === "CodeBlock") inCode = true
       if (inCode) {
-        out.push(codeLine.range(line.from))
+        out.push((/^\s*(```|~~~)/.test(text) ? fenceLine : codeLine).range(line.from))
         continue
       }
       const isActive = active.has(n)
