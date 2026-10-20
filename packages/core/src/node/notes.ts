@@ -32,7 +32,7 @@ export function preview(vault: Vault, target: string, from?: string, maxLines = 
     if (i >= 0) {
       const level = blocks[i].level
       const end = blocks.findIndex((b, j) => j > i && b.kind === "heading" && b.level <= level)
-      markdown = source.slice(blocks[i].start, end < 0 ? source.length : blocks[end].start)
+      markdown = source.slice(blocks[i].end, end < 0 ? source.length : blocks[end].start)
     }
   }
   if (!anchor) markdown = markdown.replace(/^\s*#\s+.*\r?\n/, "")

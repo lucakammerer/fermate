@@ -1,5 +1,4 @@
 import type { DueCard } from "@gyrus/core"
-import { Pencil, Undo2 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { api } from "../lib/api"
@@ -120,7 +119,6 @@ export function Review() {
 
   const labels = [t("again"), t("hard"), t("good"), t("easy")]
   const kinds: Record<string, string> = { basic: t("kindBasic"), concept: t("kindConcept"), descriptor: t("kindDescriptor"), cloze: t("kindCloze"), list: t("kindList") }
-  const active = courses.find((c) => c.id === course)
   const cardCourse = courses.find((c) => c.id === card?.course)
   const capped = (iso: string) => {
     if (!cardCourse?.examMode || !cardCourse.exam) return false
@@ -132,60 +130,42 @@ export function Review() {
   const minutes = started ? Math.max(1, Math.round((last - started) / 60_000)) : 0
   const recalled = done ? Math.round((ratings.filter((r) => r > 1).length / done) * 100) : 0
 
+  const key = "font-sans text-[12px] text-muted"
+
   return (
-    <div className="mx-auto flex min-h-full max-w-4xl flex-col px-5 pb-6 pt-8 sm:px-10">
-      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-[15px] max-sm:[&>button]:whitespace-nowrap">
-        <h1 className="heading mr-auto text-[28px] max-sm:w-full">{t("review")}</h1>
-        {notePathFilter && <span className={pill(true)}>{notePathFilter.split("/").pop()!.replace(/\.md$/i, "")}</span>}
-        <button onClick={() => setParams({})} className={pill(!course && !notePathFilter)}>
-          {t("reviewAll")}
-        </button>
-        {courses.map((c) => (
-          <button key={c.id} onClick={() => setParams({ course: c.id })} className={pill(course === c.id)}>
-            {c.title}
+    <div className="mx-auto flex min-h-full max-w-[52rem] flex-col px-5 pb-8 pt-8 sm:px-10">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 text-[15px]">
+        <span className="flex flex-wrap gap-x-5 gap-y-1">
+          {notePathFilter && <span className={pill(true)}>{notePathFilter.split("/").pop()!.replace(/\.md$/i, "")}</span>}
+          <button onClick={() => setParams({})} className={pill(!course && !notePathFilter)}>
+            {t("reviewAll")}
           </button>
-        ))}
-      </div>
-      <div className="relative mt-3 h-px bg-line" role="progressbar" aria-valuenow={done} aria-valuemax={total}>
-        <div className="absolute inset-y-0 left-0 h-[3px] -translate-y-px bg-signal transition-[width] duration-300" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
-      </div>
-      <div className="flex items-center justify-between py-3 text-[14px] text-muted">
-        <span className="tabular-nums">
-          {queue ? `${queue.length} ${t("left")}` : ""}
-          {done ? ` · ${done} ${t("reviewed")}` : ""}
+          {courses.map((c) => (
+            <button key={c.id} onClick={() => setParams({ course: c.id })} className={`whitespace-nowrap ${pill(course === c.id)}`}>
+              {c.title}
+            </button>
+          ))}
         </span>
-        <span className="flex items-center gap-5">
-          {active?.examMode && active.exam && (
-            <span className="max-sm:hidden">
-              {t("examMode")} · {active.exam}
-            </span>
-          )}
-          <button onClick={() => undo()} disabled={!canUndo} className="flex items-center gap-1.5 hover:text-fg disabled:opacity-40" title={`${t("undo")} (U)`}>
-            <Undo2 size={14} /> {t("undo")}
+        <span className="flex items-baseline gap-5 text-muted">
+          <span className="tabular-nums">{queue ? t("progress", { done, total }) : ""}</span>
+          <button onClick={() => undo()} disabled={!canUndo} className="hover:text-fg disabled:opacity-40">
+            {t("undo")} <kbd className={key}>U</kbd>
           </button>
         </span>
+      </div>
+      <div className="relative mt-4 h-px bg-line" role="progressbar" aria-valuenow={done} aria-valuemax={total}>
+        <div className="absolute left-0 top-[-1px] h-[3px] bg-signal transition-[width] duration-300 motion-reduce:transition-none" style={{ width: total ? `${(done / total) * 100}%` : 0 }} />
       </div>
 
       {!queue ? null : !card ? (
-        <div className="border-t border-line py-16">
-          <p className="display text-[clamp(2.4rem,6vw,3.6rem)]">{done ? t("done") : t("nothingDue")}</p>
-          {done > 0 && (
-            <dl className="mt-10 grid max-w-xl grid-cols-3 gap-6 border-t border-line pt-4">
-              {[
-                [done, t("reviewed")],
-                [`${recalled}%`, t("recalled")],
-                [`${minutes} min`, t("time")],
-              ].map(([v, l]) => (
-                <div key={String(l)}>
-                  <dd className="display text-[32px] tabular-nums">{v}</dd>
-                  <dt className="mt-1 text-[14px] text-muted">{l}</dt>
-                </div>
-              ))}
-            </dl>
-          )}
-          <div className="mt-10 flex gap-6">
+        <div className="py-20">
+          <p className="display text-[clamp(3rem,7vw,5.5rem)]">{done ? t("done") : t("nothingDueShort")}</p>
+          <p className="mt-8 max-w-[38ch] text-[clamp(1.3rem,2.4vw,1.75rem)] leading-[1.3]">
+            {done ? t("doneLine", { n: done, pct: `${recalled}%`, min: minutes }) : t("nothingDue")}
+          </p>
+          <div className="mt-10 flex gap-8 text-[17px]">
             <Link href="/" className="link">
-              {t("dashboard")}
+              {t("today")}
             </Link>
             <Link href="/plan" className="link">
               {t("planner")}
@@ -194,47 +174,44 @@ export function Review() {
         </div>
       ) : (
         <div className="flex flex-1 flex-col">
-          <article className="border-t border-line max-md:flex-1" onClick={() => !revealed && setRevealed(true)}>
-            <div className="grid gap-x-10 gap-y-2 border-b border-line py-6 md:grid-cols-[9rem_1fr]">
-              <div className="label">{t("question")}</div>
-              <div className="min-w-0">
-                <p className="mb-3 flex items-baseline justify-between gap-4 text-[13px] text-muted">
-                  <span className="truncate">{card.context}</span>
-                  <span className="shrink-0">{kinds[card.kind]}</span>
-                </p>
-                <div className="card-body text-[24px] leading-snug sm:text-[28px]" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.front) }} />
-              </div>
-            </div>
-            <div className="grid min-h-28 gap-x-10 gap-y-2 py-6 md:grid-cols-[9rem_1fr]">
-              <div className="label">{t("answer")}</div>
-              {revealed && <div className="card-body min-w-0 text-[20px] leading-snug sm:text-[22px]" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.back) }} />}
+          <article className="pt-14 max-md:flex-1 max-md:pt-10" onClick={() => !revealed && setRevealed(true)}>
+            <p className="flex items-baseline justify-between gap-6 text-[14px] text-muted">
+              <span className="truncate">{card.context}</span>
+              <span className="shrink-0">{kinds[card.kind]}</span>
+            </p>
+            <div className="card-body mt-5 text-[clamp(1.6rem,3.2vw,2.4rem)] leading-[1.22] tracking-[-0.01em]" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.front) }} />
+            <div className="mt-12 min-h-32 border-t border-line pt-8">
+              {revealed && <div className="card-body text-[clamp(1.25rem,2.3vw,1.7rem)] leading-[1.32]" dangerouslySetInnerHTML={{ __html: renderMarkdown(card.back) }} />}
             </div>
           </article>
-          <div className="bg-bg pb-1 pt-2 max-md:sticky max-md:bottom-0 md:mt-2">
+          <div className="bg-bg pb-2 pt-4 max-md:sticky max-md:bottom-0">
             {!revealed ? (
-              <button onClick={() => setRevealed(true)} className="flex w-full items-center justify-center gap-3 border border-fg bg-fg py-4 text-[17px] text-bg hover:border-signal hover:bg-signal">
-                {t("showAnswer")} <kbd className="font-sans text-[13px] opacity-70">{t("space")}</kbd>
+              <button onClick={() => setRevealed(true)} className="flex w-full items-baseline justify-between bg-fg px-6 py-4 text-[18px] text-bg hover:bg-signal sm:w-auto sm:min-w-[20rem]">
+                {t("showAnswer")} <kbd className="ml-8 font-sans text-[13px] opacity-60 max-sm:hidden">{t("space")}</kbd>
               </button>
             ) : (
-              <div className="grid grid-cols-4 border-l border-t border-line">
-                {labels.map((l, i) => (
-                  <button key={l} disabled={busy} onClick={() => grade(i + 1)} className="group border-b border-r border-line px-2 py-3 text-left hover:bg-wash sm:px-4">
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className={`font-[650] [font-stretch:108%] group-hover:text-signal ${i === 2 ? "underline decoration-line decoration-2 underline-offset-4" : ""}`}>{l}</span>
-                      <kbd className="font-sans text-[12px] text-muted">{i + 1}</kbd>
-                    </span>
-                    <span className="mt-0.5 block text-[13px] tabular-nums text-muted">
-                      {formatInterval(card.intervals[(i + 1) as 1 | 2 | 3 | 4])}
-                      {capped(card.intervals[(i + 1) as 1 | 2 | 3 | 4]) && <span className="text-signal"> · {t("beforeExam")}</span>}
-                    </span>
-                  </button>
-                ))}
+              <div className="grid grid-cols-4 border-t border-fg">
+                {labels.map((l, i) => {
+                  const iso = card.intervals[(i + 1) as 1 | 2 | 3 | 4]
+                  return (
+                    <button key={l} disabled={busy} onClick={() => grade(i + 1)} className="group border-l border-line px-3 pb-3 pt-3.5 text-left first:border-l-0 first:pl-0 sm:px-5">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="heading text-[18px] group-hover:text-signal sm:text-[21px]">{l}</span>
+                        <kbd className={key}>{i + 1}</kbd>
+                      </span>
+                      <span className="mt-1 block text-[14px] tabular-nums text-muted">
+                        {formatInterval(iso)}
+                        {capped(iso) && <span className="text-fg"> {t("beforeExam")}</span>}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             )}
-            <p className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[12px] text-muted max-sm:hidden">
+            <p className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[13px] text-muted max-sm:hidden">
               <span>{t("keysHint")}</span>
-              <button onClick={edit} className="flex items-center gap-1 hover:text-fg">
-                <Pencil size={12} /> {t("editCard")} <kbd className="font-sans">E</kbd>
+              <button onClick={edit} className="hover:text-fg">
+                {t("editCard")} <kbd className={key}>E</kbd>
               </button>
             </p>
           </div>

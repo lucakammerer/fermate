@@ -1,89 +1,79 @@
 import type { Course, CourseStats } from "@gyrus/core"
-import { Plus } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "wouter"
-import { Meter, Page } from "../components/Section"
+import { Page } from "../components/Section"
 import { api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { notePath, useVault } from "../lib/vault"
 import { examLabel } from "./Dashboard"
 
+const field = "border-b border-line bg-transparent py-0.5 tabular-nums outline-none focus:border-signal"
+
 function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
-  const { t } = useI18n()
-  const [retention, setRetention] = useState(String(course.retention))
-  useEffect(() => setRetention(String(course.retention)), [course.retention])
+  const { t, locale } = useI18n()
+  const [retention, setRetention] = useState(String(Math.round(course.retention * 100)))
+  useEffect(() => setRetention(String(Math.round(course.retention * 100))), [course.retention])
   const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch)
+  const date = course.exam ? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(new Date(`${course.exam}T12:00:00`)) : "–"
+  const ready = stats?.readiness ?? null
 
   return (
-    <section className="grid gap-x-10 gap-y-5 border-t border-line pb-10 pt-4 md:grid-cols-[13rem_1fr]">
-      <div className="min-w-0">
-        <h2 className="heading text-[20px] [overflow-wrap:anywhere]">
-          <Link href={notePath(course.path)} className="link">
+    <li className="grid grid-cols-[4.5rem_1fr] gap-x-4 border-t border-line pb-14 pt-6 sm:grid-cols-[11rem_1fr] sm:gap-x-10">
+      <span className="pt-[6px] tabular-nums text-muted">{date}</span>
+      <div className="min-w-0 max-w-[62ch]">
+        <h2 className="heading text-[28px]">
+          <Link href={notePath(course.path)} className="underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
             {course.title}
           </Link>
         </h2>
-        <p className="mt-1 text-[14px] text-muted">{course.id}/</p>
-      </div>
-      <div className="grid gap-x-10 gap-y-5 sm:grid-cols-2">
-        <label className="block">
-          <span className="label block">{t("exam")}</span>
-          <input
-            type="date"
-            value={course.exam ?? ""}
-            onChange={(e) => update({ exam: e.target.value || null })}
-            className="mt-1 w-full border-b border-line bg-transparent py-1 tabular-nums outline-none focus:border-signal"
-          />
-          <span className="mt-1 block text-[13px] text-muted">{examLabel(t, stats?.daysLeft)}</span>
-        </label>
-        <label className="block">
-          <span className="label block">{t("targetRetention")}</span>
-          <input
-            type="number"
-            min={0.75}
-            max={0.97}
-            step={0.01}
-            value={retention}
-            onChange={(e) => setRetention(e.target.value)}
-            onBlur={() => {
-              const v = Number(retention)
-              if (v >= 0.75 && v <= 0.97 && v !== course.retention) update({ retention: v })
-            }}
-            className="mt-1 w-full border-b border-line bg-transparent py-1 tabular-nums outline-none focus:border-signal"
-          />
-        </label>
-        <label className="flex cursor-pointer items-start gap-3 sm:col-span-2">
-          <input type="checkbox" checked={course.examMode} onChange={(e) => update({ exam_mode: e.target.checked })} className="peer sr-only" />
-          <span className="mt-1 grid size-4 shrink-0 place-content-center border border-fg peer-checked:border-signal peer-checked:bg-signal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-signal">
-            {course.examMode && <span className="block size-1.5 bg-bg" />}
-          </span>
-          <span>
-            <span className="block">{t("examMode")}</span>
-            <span className="block text-[14px] text-muted">{t("examModeHint")}</span>
-          </span>
-        </label>
-        {stats && (
-          <div className="sm:col-span-2">
-            <div className="mb-2 flex flex-wrap gap-x-5 text-[14px] tabular-nums text-muted">
-              <span>
-                <span className={stats.due ? "text-signal" : "text-fg"}>{stats.due}</span> {t("due").toLowerCase()}
-              </span>
-              <span>
-                <span className="text-fg">{stats.new}</span> {t("new").toLowerCase()}
-              </span>
-              <span>
-                <span className="text-fg">{stats.total}</span> {t("cards")}
-              </span>
-              <Link href={`/review?course=${encodeURIComponent(course.id)}`} className="link">
-                {t("startReview")}
-              </Link>
-            </div>
-            <div className="mb-1 text-[12px] text-muted">{t("examReadiness")}</div>
-            <Meter value={stats.readiness} />
+        {stats && <p className="mt-2 text-[17px]">{t("courseLine", { exam: examLabel(t, stats.daysLeft), due: stats.due, fresh: stats.new, total: stats.total })}</p>}
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[15px] text-muted">
+          <div className="relative h-[3px] w-48 bg-bar">
+            <div className="absolute inset-y-0 left-0 bg-fg" style={{ width: `${Math.round((ready ?? 0) * 100)}%` }} />
           </div>
-        )}
+          <span>
+            <span className="tabular-nums text-fg">{ready === null ? "–" : `${Math.round(ready * 100)}%`}</span> {t("readyToday")}
+          </span>
+          <Link href={`/review?course=${encodeURIComponent(course.id)}`} className="link">
+            {t("review")}
+          </Link>
+        </div>
+
+        <div className="mt-8 flex flex-wrap items-baseline gap-x-10 gap-y-4 text-[15px]">
+          <label className="flex items-baseline gap-3">
+            <span className="label">{t("exam")}</span>
+            <input type="date" value={course.exam ?? ""} onChange={(e) => update({ exam: e.target.value || null })} className={field} />
+          </label>
+          <label className="flex items-baseline gap-3">
+            <span className="label">{t("targetRetention")}</span>
+            <input
+              inputMode="numeric"
+              value={retention}
+              onChange={(e) => setRetention(e.target.value.replace(/\D/g, ""))}
+              onBlur={() => {
+                const v = Number(retention) / 100
+                if (v >= 0.75 && v <= 0.97 && v !== course.retention) update({ retention: v })
+                else setRetention(String(Math.round(course.retention * 100)))
+              }}
+              className={`${field} w-10 text-right`}
+              aria-describedby={`${course.id}-pct`}
+            />
+            <span id={`${course.id}-pct`} className="text-muted">
+              %
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-baseline gap-3">
+            <span className="label">{t("examMode")}</span>
+            <input type="checkbox" checked={course.examMode} onChange={(e) => update({ exam_mode: e.target.checked })} className="peer sr-only" />
+            <span className="underline decoration-line decoration-2 underline-offset-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-signal hover:decoration-signal">
+              {course.examMode ? t("on") : t("off")}
+            </span>
+          </label>
+        </div>
+        <p className="mt-2 text-[14px] text-muted">{t("examModeHint")}</p>
       </div>
-    </section>
+    </li>
   )
 }
 
@@ -108,14 +98,20 @@ export function Courses() {
     <Page
       title={t("courses")}
       aside={
-        <button onClick={() => void create()} className="mb-2 flex items-center gap-2 border border-line px-3 py-1.5 text-[15px] hover:border-signal">
-          <Plus size={15} /> {t("newCourse")}
+        <button onClick={() => void create()} className="link mb-3 text-[17px]">
+          {t("newCourse")}
         </button>
       }
     >
-      {courses.map((c) => (
-        <CourseRow key={c.path} course={c} stats={stats.find((s) => s.id === c.id)} />
-      ))}
+      {courses.length ? (
+        <ul>
+          {courses.map((c) => (
+            <CourseRow key={c.path} course={c} stats={stats.find((s) => s.id === c.id)} />
+          ))}
+        </ul>
+      ) : (
+        <p className="max-w-[44ch] text-[22px] leading-snug">{t("noCourses")}</p>
+      )}
     </Page>
   )
 }

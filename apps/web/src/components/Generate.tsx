@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react"
+import { Section } from "./Section"
 import { useEffect, useState } from "react"
 import { type GeneratedCard, api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
@@ -37,20 +37,17 @@ export function Generate({ path }: { path: string }) {
   }
 
   return (
-    <section className="border-t border-line pt-3">
-      <h2 className="label mb-3 flex items-center justify-between">
-        <span>{t("generate")}</span>
-        <button onClick={() => void run()} disabled={state === "busy"} className="flex items-center gap-1.5 text-[13px] font-normal text-fg hover:text-signal disabled:opacity-50">
-          <Sparkles size={13} /> {state === "busy" ? t("generating") : t("generate")}
-        </button>
-      </h2>
+    <Section title={t("generate")} hint={t("generateHint")}>
+      <button onClick={() => void run()} disabled={state === "busy"} className="link disabled:opacity-50">
+        {state === "busy" ? t("generating") : t("generateRun")}
+      </button>
       {state === "error" && <p className="text-[13px] text-signal">{error}</p>}
       {cards && (
         <>
-          <ul className="divide-y divide-line border-y border-line">
+          <ul className="mt-6 max-w-[60ch] divide-y divide-line border-y border-line">
             {cards.map((c, i) => (
               <li key={i}>
-                <label className="flex cursor-pointer gap-2.5 py-2 text-[14px]">
+                <label className="flex cursor-pointer gap-3 py-2.5">
                   <input
                     type="checkbox"
                     checked={picked.has(i)}
@@ -65,11 +62,11 @@ export function Generate({ path }: { path: string }) {
               </li>
             ))}
           </ul>
-          <button onClick={() => void add()} disabled={!picked.size} className="mt-3 w-full border border-fg bg-fg py-1.5 text-[14px] text-bg hover:border-signal hover:bg-signal disabled:opacity-40">
+          <button onClick={() => void add()} disabled={!picked.size} className="mt-5 bg-fg px-5 py-2.5 text-bg hover:bg-signal disabled:opacity-40">
             {t("addCards", { n: picked.size })}
           </button>
         </>
       )}
-    </section>
+    </Section>
   )
 }

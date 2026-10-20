@@ -55,6 +55,11 @@ await page.waitForURL(/Eigenvalues/)
 check(true, "cmd+k opens a note")
 
 const read = (p) => readFileSync(join(vault, p), "utf8")
+const until = async (fn, ms = 6000) => {
+  const end = Date.now() + ms
+  while (!fn() && Date.now() < end) await page.waitForTimeout(100)
+  return fn()
+}
 const fresh = async (path) => {
   await page.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await page.waitForSelector(".cm-content")
@@ -86,9 +91,8 @@ await page.keyboard.type("9.81")
 await page.keyboard.type("\n- see ((rank nullity")
 await page.waitForSelector(".cm-tooltip-autocomplete li")
 await page.keyboard.press("Enter")
-await page.waitForTimeout(1500)
-check(read("Inbox.md").includes("- Gravity >> 9.81"), "slash menu inserts a card delimiter")
-check(/- see \[\[02 Linear Maps#\^g-[a-z0-9]{6}\]\]/.test(read("Inbox.md")), "(( inserts a block reference")
+check(await until(() => read("Inbox.md").includes("- Gravity >> 9.81")), "slash menu inserts a card delimiter")
+check(await until(() => /- see \[\[02 Linear Maps#\^g-[a-z0-9]{6}\]\]/.test(read("Inbox.md"))), "(( inserts a block reference")
 check(/Rank-nullity theorem .* \^g-[a-z0-9]{6}/.test(read("Linear Algebra/02 Linear Maps.md")), "the referenced block got an id")
 
 await fresh("Linear Algebra/03 Eigenvalues.md")
@@ -110,8 +114,7 @@ await page.mouse.move(from.x + 3, from.y + 3)
 await page.mouse.down()
 await page.mouse.move(from.x + 3, to.y + to.height - 2, { steps: 8 })
 await page.mouse.up()
-await page.waitForTimeout(1300)
-check(read("Drag.md") === "- b\n- c\n- a\n", "dragging a bullet moves the block")
+check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bullet moves the block")
 
 await page.goto(`${base}/tag/example`, { waitUntil: "networkidle" })
 check((await page.locator("main").innerText()).includes("Vector Spaces"), "tag pages list tagged blocks")

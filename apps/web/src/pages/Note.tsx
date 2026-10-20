@@ -1,10 +1,10 @@
 import type { Backlink, DueCard } from "@gyrus/core"
 import { EditorSelection, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { Layers, Maximize2, PanelRight, Pencil, Pin, PinOff, Trash2, X } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { Generate } from "../components/Generate"
+import { Section } from "../components/Section"
 import { detectIndent } from "../editor/outliner"
 import { badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
@@ -35,28 +35,9 @@ const outlineOf = (doc: string): Heading[] => {
 
 const snippet = (s: string) => renderInline(s.replace(/^[-*+]\s+(\[.\]\s+)?/, "").replace(/\s\^[\w-]+$/, ""))
 
-function Panel({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
-  return (
-    <section className="border-t border-line pt-3">
-      <h2 className="label mb-3">
-        {title} <span className="tabular-nums">{count || ""}</span>
-      </h2>
-      {children}
-    </section>
-  )
-}
-
-function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button onClick={onClick} title={label} aria-label={label} className="text-muted hover:text-signal">
-      {children}
-    </button>
-  )
-}
-
 export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
-  const { files, aliases, pins, togglePin, side: sidePath, setSide, refresh } = useVault()
+  const { files, aliases, pins, togglePin, setSide, refresh } = useVault()
   const [, navigate] = useLocation()
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
@@ -300,50 +281,54 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   if (missing) return <p className="p-10 text-muted">{t("notFound")}: {path}</p>
 
+  const action = "text-muted underline decoration-transparent decoration-2 underline-offset-4 hover:text-fg hover:decoration-signal"
+  const dueHere = cards.filter((c) => c.state !== 0 && c.due && new Date(c.due).getTime() <= Date.now()).length
+
   const header = (
-    <div className="mb-6 flex items-center justify-between gap-4 border-b border-line pb-2 text-[14px] text-muted">
-      <span className="truncate">
-        {crumbs.map((c, i) => (
+    <div className="mb-10 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 text-[14px]">
+      <span className="min-w-0 truncate text-muted">
+        {crumbs.slice(0, -1).map((c, i) => (
           <span key={i}>
-            {i > 0 && <span className="px-1.5">/</span>}
-            <span className={i === crumbs.length - 1 ? "text-fg" : ""}>{c}</span>
+            {c}
+            <span className="px-1.5">/</span>
           </span>
         ))}
-      </span>
-      <span className="flex shrink-0 items-center gap-3.5">
-        <span className={`tabular-nums ${status === "conflict" ? "text-signal" : ""}`} aria-live="polite">
-          {status === "saved" ? t("saved") : status === "saving" ? t("saving") : status === "unsaved" ? t("unsaved") : "!"}
+        <span className="text-fg">{crumbs[crumbs.length - 1]}</span>
+        <span className={`ml-4 tabular-nums ${status === "conflict" ? "text-signal" : ""}`} aria-live="polite">
+          {status === "saved" ? "" : status === "saving" ? t("saving") : status === "unsaved" ? t("unsaved") : t("conflictShort")}
         </span>
+      </span>
+      <span className="flex shrink-0 flex-wrap items-baseline gap-x-5">
         {cards.length > 0 && (
-          <IconButton label={t("practiceNote")} onClick={() => navigate(`/review?path=${encodeURIComponent(path)}`)}>
-            <Layers size={15} />
-          </IconButton>
+          <button className={action} onClick={() => navigate(`/review?path=${encodeURIComponent(path)}`)}>
+            {t("practiceN", { n: cards.length })}
+          </button>
         )}
-        <IconButton label={pinned ? t("unpin") : t("pin")} onClick={() => togglePin(path)}>
-          {pinned ? <PinOff size={15} /> : <Pin size={15} />}
-        </IconButton>
-        <IconButton label={t("rename")} onClick={() => void rename()}>
-          <Pencil size={15} />
-        </IconButton>
-        <IconButton label={t("delete")} onClick={() => void remove()}>
-          <Trash2 size={15} />
-        </IconButton>
-        {side ? (
+        <button className={action} onClick={() => togglePin(path)}>
+          {pinned ? t("unpin") : t("pin")}
+        </button>
+        <button className={action} onClick={() => void rename()} aria-label={t("rename")}>
+          {t("renameShort")}
+        </button>
+        <button className={action} onClick={() => void remove()}>
+          {t("delete")}
+        </button>
+        {side && (
           <>
-            <IconButton label={t("openFull")} onClick={() => (setSide(null), navigate(notePath(path)))}>
-              <Maximize2 size={15} />
-            </IconButton>
-            <IconButton label={t("close")} onClick={() => setSide(null)}>
-              <X size={16} />
-            </IconButton>
+            <button className={action} onClick={() => (setSide(null), navigate(notePath(path)))}>
+              {t("openFull")}
+            </button>
+            <button className={action} onClick={() => setSide(null)} aria-label={t("close")}>
+              {t("close")}
+            </button>
           </>
-        ) : null}
+        )}
       </span>
     </div>
   )
 
   const conflictBar = conflict && (
-    <div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2 border-l-2 border-signal bg-wash px-4 py-3 text-[15px]">
+    <div className="mb-8 flex flex-wrap items-baseline gap-x-6 gap-y-2 border-l-2 border-signal py-1 pl-4 text-[16px]">
       <span className="flex-1">{t("conflict")}</span>
       <button className="link" onClick={() => void resolveConflict(true)}>
         {t("keepMine")}
@@ -356,7 +341,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   if (side)
     return (
-      <div className="px-6 pb-10 pt-6">
+      <div className="px-8 pb-16 pt-6">
         {header}
         {conflictBar}
         <div ref={host} />
@@ -364,82 +349,87 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     )
 
   return (
-    <div className={`mx-auto grid max-w-[78rem] gap-x-12 px-5 pb-10 pt-6 sm:px-10 ${sidePath ? "min-[1800px]:grid-cols-[minmax(0,1fr)_18rem]" : "xl:grid-cols-[minmax(0,1fr)_18rem]"}`}>
-      <div className="min-w-0">
-        {header}
-        {conflictBar}
-        <div ref={host} className="max-w-[46rem]" />
-      </div>
-      <aside className={`mt-10 space-y-10 ${sidePath ? "max-[1799px]:hidden min-[1800px]:mt-0" : "xl:mt-0"}`}>
-        {outline.length > 1 && (
-          <Panel title={t("outline")}>
-            <ul className="space-y-1 text-[14px]">
+    <div className="mx-auto max-w-6xl px-5 pb-24 pt-8 sm:px-10">
+      {header}
+      <div className="2xl:grid 2xl:grid-cols-[minmax(0,48rem)_1fr] 2xl:gap-x-16">
+        <div className="min-w-0 max-w-[48rem]">
+          {conflictBar}
+          <div ref={host} />
+        </div>
+        {outline.length > 2 && (
+          <nav className="sticky top-8 hidden self-start pt-2 2xl:block" aria-label={t("outline")}>
+            <ul className="space-y-1.5 border-l border-line text-[14px]">
               {outline.map((h) => (
-                <li key={h.line} style={{ paddingLeft: `${(h.level - 1) * 0.75}rem` }}>
-                  <button onClick={() => jump(h.line)} className="text-left hover:text-signal" dangerouslySetInnerHTML={{ __html: renderInline(h.text) }} />
+                <li key={h.line} style={{ paddingLeft: `${0.9 + (h.level - 1) * 0.8}rem` }}>
+                  <button onClick={() => jump(h.line)} className="text-left text-muted hover:text-fg" dangerouslySetInnerHTML={{ __html: renderInline(h.text) }} />
                 </li>
               ))}
             </ul>
-          </Panel>
+          </nav>
         )}
-        <Panel title={t("backlinks")} count={backlinks.length}>
+      </div>
+
+      <div className="mt-24">
+        <Section title={t("backlinks")} hint={backlinks.length ? t("nNotes", { n: new Set(backlinks.map((b) => b.path)).size }) : undefined}>
           {backlinks.length ? (
-            <ul className="space-y-3">
+            <ul className="max-w-[60ch] space-y-6">
               {backlinks.map((b) => (
                 <li key={`${b.path}:${b.line}`}>
-                  <Link href={`${notePath(b.path)}?line=${b.line}`} className="link text-[15px]">
-                    {b.title}
-                  </Link>
-                  <button onClick={() => setSide(b.path)} title={t("openSide")} aria-label={t("openSide")} className="ml-2 align-middle text-muted hover:text-signal">
-                    <PanelRight size={13} />
-                  </button>
-                  <p className="mt-0.5 line-clamp-2 text-[13px] text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: snippet(b.text) }} />
+                  <span className="flex items-baseline gap-4">
+                    <Link href={`${notePath(b.path)}?line=${b.line}`} className="heading text-[19px] underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
+                      {b.title}
+                    </Link>
+                    <button onClick={() => setSide(b.path)} className="text-[13px] text-muted hover:text-signal">
+                      {t("openSideShort")}
+                    </button>
+                  </span>
+                  <p className="mt-1 text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: snippet(b.text) }} />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-[14px] text-muted">{t("noBacklinks")}</p>
+            <p className="text-muted">{t("noBacklinks")}</p>
           )}
-        </Panel>
+        </Section>
         {mentions.length > 0 && (
-          <Panel title={t("mentions")} count={mentions.length}>
-            <ul className="space-y-3">
+          <Section title={t("mentions")} hint={t("mentionsHint")}>
+            <ul className="max-w-[60ch] space-y-6">
               {mentions.map((m) => (
                 <li key={`${m.path}:${m.line}`}>
-                  <span className="flex items-baseline justify-between gap-3">
-                    <Link href={`${notePath(m.path)}?line=${m.line}`} className="link truncate text-[15px]">
+                  <span className="flex items-baseline gap-4">
+                    <Link href={`${notePath(m.path)}?line=${m.line}`} className="heading text-[19px] underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
                       {m.title}
                     </Link>
-                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta)} className="shrink-0 text-[12px] text-muted hover:text-signal">
+                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta)} className="text-[13px] text-muted hover:text-signal">
                       {t("linkIt")}
                     </button>
                   </span>
-                  <p className="mt-0.5 line-clamp-2 text-[13px] text-muted" dangerouslySetInnerHTML={{ __html: snippet(m.text) }} />
+                  <p className="mt-1 text-muted" dangerouslySetInnerHTML={{ __html: snippet(m.text) }} />
                 </li>
               ))}
             </ul>
-          </Panel>
+          </Section>
         )}
-        <Panel title={t("cardsInNote")} count={cards.length}>
+        <Section title={t("cardsInNote")} hint={cards.length ? t("cardsHint", { n: cards.length, due: dueHere }) : undefined}>
           {cards.length ? (
-            <ul className="divide-y divide-line border-y border-line">
+            <ul className="max-w-[60ch]">
               {cards.map((c) => (
-                <li key={c.key} className="grid grid-cols-[1fr_auto] gap-3 py-2 text-[14px]">
+                <li key={c.key} className="grid grid-cols-[1fr_auto] items-baseline gap-6 py-1.5">
                   <button
                     className="min-w-0 truncate text-left hover:text-signal"
                     onClick={() => jump(c.line)}
                     dangerouslySetInnerHTML={{ __html: renderInline(c.front.replace(/<mark class="cloze">\[…\]<\/mark>/g, "[…]")) }}
                   />
-                  <span className={`tabular-nums text-[12px] ${c.state === 0 ? "text-muted" : "text-fg"}`}>{states[c.state]}</span>
+                  <span className="text-[14px] tabular-nums text-muted">{states[c.state]}</span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-[14px] text-muted">{t("noCards")}</p>
+            <p className="text-muted">{t("noCards")}</p>
           )}
-        </Panel>
+        </Section>
         <Generate path={path} />
-      </aside>
+      </div>
     </div>
   )
 }

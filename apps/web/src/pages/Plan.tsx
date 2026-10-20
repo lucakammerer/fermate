@@ -25,7 +25,7 @@ export function Plan() {
           <table className="w-full min-w-[34rem] border-collapse text-left tabular-nums">
             <thead>
               <tr className="border-b border-line text-[13px] text-muted">
-                <th className="py-2 pr-4 font-normal">{t("courses")}</th>
+                <th className="py-2 pr-4 font-normal" />
                 <th className="py-2 pr-4 font-normal">{t("exam")}</th>
                 <th className="py-2 pr-4 text-right font-normal">
                   {t("new")}, {t("remaining")}
@@ -74,7 +74,7 @@ export function Plan() {
                     ))
                   )}
                 </span>
-                <span className="text-right tabular-nums">{total}</span>
+                <span className={`text-right tabular-nums ${total ? "" : "text-muted"}`}>{total || "–"}</span>
               </li>
             )
           })}

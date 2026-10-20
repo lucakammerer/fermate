@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
+import { renderInline } from "../lib/render"
 import { useTheme } from "../lib/theme"
 import { fileHref, notePath, useVault } from "../lib/vault"
 
@@ -12,6 +13,7 @@ interface Item {
   title: string
   hint?: string
   html?: string
+  lead?: boolean
   run: () => void
 }
 
@@ -24,7 +26,14 @@ function score(q: string, s: string): number {
   return i === a.length ? 10 : -1
 }
 
-const snippet = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!).replace(/\[\[\[/g, "<b>").replace(/\]\]\]/g, "</b>")
+const snippet = (s: string) =>
+  renderInline(
+    s
+      .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
+      .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
+      .replace(/\[\[\[/g, "<b>")
+      .replace(/\]\]\]/g, "</b>"),
+  )
 
 export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
   const { t, toggle } = useI18n()
@@ -78,6 +87,7 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
       title: h.title,
       hint: h.path,
       html: snippet(h.snippet),
+      lead: true,
       run: go(`${notePath(h.path)}?line=${h.line}`),
     }))
     const cmds = q ? commands.filter((c) => score(q, c.title) >= 0) : commands
@@ -106,36 +116,36 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
 
   let last = ""
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-ink/40 px-3 pt-[12vh]" onMouseDown={onClose}>
-      <div className="w-full max-w-xl border border-line bg-bg" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={t("search")}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-ink/30 px-3 pt-[12vh] dark:bg-black/40" onMouseDown={onClose}>
+      <div className="w-full max-w-2xl border border-line bg-bg" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={t("search")}>
         <input
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKey}
           placeholder={t("searchPlaceholder")}
-          className="w-full border-b border-line bg-transparent px-4 py-3.5 text-[17px] outline-none placeholder:text-muted"
+          className="w-full border-b border-fg bg-transparent px-5 py-4 text-[21px] outline-none placeholder:text-muted"
           aria-label={t("search")}
         />
-        <ul ref={list} className="max-h-[56vh] overflow-y-auto py-1">
+        <ul ref={list} className="max-h-[58vh] overflow-y-auto pb-2">
           {items.map((it, i) => {
             const head = it.group !== last ? it.group : ""
             last = it.group
             return (
               <li key={it.id}>
-                {head && <div className="label px-4 pb-1 pt-3 text-[12px] uppercase tracking-wide">{head}</div>}
+                {head && <div className="label px-5 pb-1 pt-4 text-[13px]">{head}</div>}
                 <button
                   data-i={i}
                   onMouseMove={() => setSel(i)}
                   onClick={it.run}
-                  className={`block w-full border-l-2 px-4 py-1.5 text-left ${i === sel ? "border-signal bg-wash" : "border-transparent"}`}
+                  className={`flex w-full items-baseline justify-between gap-6 border-l-2 px-5 py-2 text-left ${i === sel ? "border-signal bg-wash" : "border-transparent"}`}
                 >
-                  <span className="block truncate">{it.title}</span>
-                  {it.html ? (
-                    <span className="block truncate text-[13px] text-muted [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: it.html }} />
-                  ) : it.hint ? (
-                    <span className="block truncate text-[13px] text-muted">{it.hint}</span>
-                  ) : null}
+                  {it.lead && it.html ? (
+                    <span className="min-w-0 truncate text-[16px] text-fg/80 [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: it.html }} />
+                  ) : (
+                    <span className="min-w-0 truncate text-[16px]">{it.title}</span>
+                  )}
+                  <span className="shrink-0 truncate text-[13px] text-muted">{it.lead ? it.title : (it.hint?.replace(/\.md$/i, "") ?? "")}</span>
                 </button>
               </li>
             )

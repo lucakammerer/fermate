@@ -1,22 +1,12 @@
 import type { Stats } from "@gyrus/core"
-import { ArrowRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link } from "wouter"
-import { Bars, Heatmap } from "../components/Charts"
-import { Meter, Page, Section } from "../components/Section"
+import { Skyline } from "../components/Charts"
+import { Section } from "../components/Section"
 import { api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { notePath, useVault } from "../lib/vault"
-
-function Figure({ value, label, accent }: { value: string | number; label: string; accent?: boolean }) {
-  return (
-    <div>
-      <div className={`display text-[clamp(2.4rem,5vw,3.6rem)] tabular-nums ${accent ? "text-signal" : ""}`}>{value}</div>
-      <div className="mt-1 text-[14px] text-muted">{label}</div>
-    </div>
-  )
-}
 
 export function examLabel(t: ReturnType<typeof useI18n>["t"], daysLeft?: number) {
   if (daysLeft === undefined) return t("noExam")
@@ -25,6 +15,8 @@ export function examLabel(t: ReturnType<typeof useI18n>["t"], daysLeft?: number)
   return t("examIn", { n: daysLeft })
 }
 
+const pct = (v: number | null) => (v === null ? "–" : `${Math.round(v * 100)}%`)
+
 export function Dashboard() {
   const { t, locale } = useI18n()
   const { courses } = useVault()
@@ -32,79 +24,71 @@ export function Dashboard() {
   const load = () => void api.stats().then(setStats, () => {})
   useEffect(load, [])
   useVaultEvents(load)
+  if (!stats) return null
 
-  const date = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date())
-  const dateFmt = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" })
+  const dateFmt = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" })
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "long" }).format(new Date())
+  const next = stats.courses.filter((c) => c.daysLeft !== undefined && c.daysLeft >= 0).sort((a, b) => a.daysLeft! - b.daysLeft!)[0]
+  const queue = stats.queue ?? stats.due
 
   return (
-    <Page title={t("today")} aside={<p className="pb-2 text-[15px] text-muted">{date}</p>}>
-      {stats && (
-        <>
-          <Section title={t("queue")} hint={t("queueHint")}>
-            <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
-              <Figure value={stats.due} label={t("due")} accent={stats.due > 0} />
-              <Figure value={stats.newToday ?? 0} label={t("newToday")} />
-              <Figure value={stats.reviewsToday} label={t("reviewsToday")} />
-              <Figure value={stats.streak} label={`${t("streak")}, ${t("days")}`} />
-            </div>
-            <Link href="/review" className="mt-8 inline-flex items-center gap-2 border border-fg bg-fg px-5 py-2.5 text-bg hover:border-signal hover:bg-signal">
-              {t("startReview")} <ArrowRight size={16} />
-            </Link>
-          </Section>
+    <div className="mx-auto max-w-6xl px-5 pb-24 pt-8 sm:px-10">
+      <Skyline heatmap={stats.heatmap} forecast={stats.forecast} reviewsToday={stats.reviewsToday} courses={stats.courses} />
 
-          <Section title={t("courses")} hint={t("readinessHint")}>
-            <ul className="divide-y divide-line border-y border-line">
-              {stats.courses.map((c) => {
-                const course = courses.find((x) => x.id === c.id)
-                return (
-                  <li key={c.id} className="grid gap-x-6 gap-y-2 py-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-baseline gap-x-4">
-                        <Link href={course ? notePath(course.path) : "/courses"} className="heading link text-[20px]">
-                          {c.title}
-                        </Link>
-                        <span className="text-[14px] tabular-nums text-muted">
-                          {c.exam ? `${t("exam")} ${dateFmt.format(new Date(`${c.exam}T12:00:00`))}, ${examLabel(t, c.daysLeft)}` : t("noExam")}
-                        </span>
+      <h1 className="display mt-16 text-[clamp(3rem,8vw,6.5rem)]">{weekday}</h1>
+      <p className="mt-10 max-w-[38ch] text-[clamp(1.4rem,2.6vw,1.85rem)] leading-[1.3]">
+        {queue ? t("introDue", { due: stats.due, fresh: stats.newToday ?? 0 }) : t("introDone")}
+        {next && ` ${t("introExam", { course: next.title, days: next.daysLeft!, ready: pct(next.readiness) })}`}
+      </p>
+      <div className="mt-10 flex flex-wrap items-center gap-x-8 gap-y-4">
+        {queue > 0 && (
+          <Link href="/review" className="bg-fg px-6 py-3 text-[17px] text-bg hover:bg-signal">
+            {t("startReviewN", { n: queue })}
+          </Link>
+        )}
+        <Link href="/plan" className="link text-[17px]">
+          {t("seePlan")}
+        </Link>
+      </div>
+
+      <div className="mt-24">
+        <Section title={t("courses")}>
+          <ul className="space-y-10">
+            {stats.courses.map((c) => {
+              const course = courses.find((x) => x.id === c.id)
+              return (
+                <li key={c.id} className="grid grid-cols-[4.5rem_1fr] gap-x-4 sm:grid-cols-[5.5rem_1fr]">
+                  <span className="pt-[5px] tabular-nums text-muted">{c.exam ? dateFmt.format(new Date(`${c.exam}T12:00:00`)) : "–"}</span>
+                  <div className="min-w-0 max-w-[60ch]">
+                    <h3 className="heading text-[24px]">
+                      <Link href={course ? notePath(course.path) : "/courses"} className="underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
+                        {c.title}
+                      </Link>
+                    </h3>
+                    <p className="mt-1.5">{t("courseLine", { exam: examLabel(t, c.daysLeft), due: c.due, fresh: c.new, total: c.total })}</p>
+                    <div className="mt-3 flex items-center gap-4 text-[15px] text-muted">
+                      <div className="relative h-[3px] w-48 bg-bar">
+                        <div className="absolute inset-y-0 left-0 bg-fg" style={{ width: `${Math.round((c.readiness ?? 0) * 100)}%` }} />
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-x-5 text-[14px] tabular-nums text-muted">
-                        <span>
-                          <span className={c.due ? "text-signal" : "text-fg"}>{c.due}</span> {t("due").toLowerCase()}
-                        </span>
-                        <span>
-                          <span className="text-fg">{c.new}</span> {t("new").toLowerCase()}
-                        </span>
-                        <span>
-                          <span className="text-fg">{c.total}</span> {t("cards")}
-                        </span>
-                        <Link href={`/review?course=${encodeURIComponent(c.id)}`} className="link">
-                          {t("review")}
-                        </Link>
-                      </div>
+                      <span>
+                        <span className="tabular-nums text-fg">{pct(c.readiness)}</span> {t("readyToday")}
+                      </span>
+                      <Link href={`/review?course=${encodeURIComponent(c.id)}`} className="link">
+                        {t("review")}
+                      </Link>
                     </div>
-                    <div className="self-center">
-                      <div className="mb-1 text-[12px] text-muted">{t("examReadiness")}</div>
-                      <Meter value={c.readiness} />
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </Section>
-
-          <Section title={t("activity")}>
-            <Heatmap days={stats.heatmap} />
-          </Section>
-
-          <Section title={t("retention")}>
-            <Figure value={stats.retention === null ? "–" : `${Math.round(stats.retention * 100)}%`} label={t("retentionHint")} />
-          </Section>
-
-          <Section title={t("forecast")} hint={t("forecastHint")}>
-            <Bars days={stats.forecast} />
-          </Section>
-        </>
-      )}
-    </Page>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </Section>
+        <Section title={t("retention")}>
+          <p className="max-w-[60ch]">
+            {stats.retention === null ? t("retentionNone") : t("retentionLine", { pct: pct(stats.retention) })} {stats.streak > 1 && t("streakLine", { n: stats.streak })}
+          </p>
+        </Section>
+      </div>
+    </div>
   )
 }
