@@ -86,3 +86,12 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 ## Remote access
 
 - **Optional login with HTTP Basic Auth.** When `GYRUS_PASSWORD` is set, every route asks for user `gyrus` and that password. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `GYRUS_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.
+
+## Redesign (2026-10-20)
+
+- **One accent, used once per screen.** Signal marks where you are (active nav, today's column, progress), focus and hover. Card syntax, clozes, due counts and badges are ink or steel; the first version used signal for all of them and read as noise.
+- **The study skyline is the signature.** Like the contribution skyline on lucakammerer.de, the dashboard opens with one column per day: past reviews in neutral grey, today in signal, the coming reviews as outlines, and every exam as a labelled marker. It starts where your history starts, so a new vault is not two thirds empty.
+- **Sentences instead of stat tiles.** The dashboard says what to do ("9 cards are due and 28 new ones are ready...") in large type under a display-size weekday, then lists courses like the homepage lists projects: date column, title, one line of facts, a thin readiness bar.
+- **Notes get one column.** Backlinks, unlinked mentions, cards and suggestions moved below the note into label-column sections; the outline appears in the margin only on very wide screens. Note titles use the display style of the homepage name.
+- **Text over icons.** Navigation, note actions and settings are words, not icon rows. The sidebar has no icons; folders are labels.
+- **Badges appear on hover.** Each card line shows its schedule only when hovered, except cards due today, so a note reads like a note.
