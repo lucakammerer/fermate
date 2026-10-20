@@ -71,3 +71,14 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Writes use Obsidian's API.** A card's `^g-` id is inserted with `vault.process`, which is atomic inside Obsidian, so the editor never sees a stale file.
 - **Highlighting in both modes.** A CodeMirror view plugin marks card lines, delimiters and clozes in the editor; a post processor marks delimiters in reading view. Styling uses the signal color and Obsidian's own variables for everything else, so it fits any theme.
 - **Tested against a mocked Obsidian API.** Obsidian cannot run in this environment, so the plugin class is tested with an in-memory vault and adapter.
+
+## Note taking (after milestone 7)
+
+- **RemNote features on plain Markdown.** Every feature maps to syntax Obsidian understands: block references are `[[Note#^id]]`, portals are `![[Note#^id]]` embeds, zoom and folding are view state only, daily notes live in `Daily/YYYY-MM-DD.md`, templates in `Templates/` use `{{date}}`, `{{time}}` and `{{title}}` like Obsidian's core plugin, aliases come from the `aliases` frontmatter key. Files under `Templates/` never produce cards, otherwise their placeholders would become clozes.
+- **Embeds are read-only renders.** An embedded note or block shows rendered Markdown with a link to its source; clicking into it edits the embed line itself. Live editing inside a portal would need a second editor per embed and a merge story for concurrent edits of the same block.
+- **Links act on mousedown.** Clicking a rendered link would otherwise move the cursor first, turn the widget back into source text and swallow the click. Shift opens the target in the side pane, Mod or Ctrl click opens links on the line being edited, and tags open their tag page.
+- **Rename rewrites wikilinks and embeds.** Moving a note updates `[[old]]`, `[[old#anchor]]`, `[[old|alias]]` and `![[old]]` in every note that resolved to it, keeping anchors and aliases. Markdown-style `[text](path.md)` links are left alone because their paths are relative to the linking file. Deleting moves the note to `.trash/`, like Obsidian.
+- **Block ids are added on demand.** Referencing a block with `((` writes a `^g-` id into its line only at that moment, with the same byte-preserving splice as card ids.
+- **The slash menu only opens after a space or at line start**, so URLs and paths never trigger it. Card types insert their delimiter with exactly one space on each side.
+- **Pins are per browser.** Pinned notes live in localStorage instead of the vault, because pinning is a personal view preference and should not show up as a diff in a shared vault.
+- **No AI chat sidebar.** As asked, the AI assistant panel was left out; card suggestions per note stay available.
