@@ -1,5 +1,5 @@
 import type { FileInfo } from "@gyrus/core"
-import { BookOpen, CalendarDays, CalendarRange, ChevronRight, FileText, GraduationCap, Hash, LayoutGrid, Layers, Menu, Moon, Pin, Plus, Search, Sun, X } from "lucide-react"
+import { BookOpen, CalendarDays, CalendarRange, ChevronRight, FileText, GraduationCap, Hash, LayoutGrid, Layers, Menu, Moon, Pencil, Pin, Plus, Search, Sun, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react"
 import { Link, useLocation } from "wouter"
 import { api } from "../lib/api"
@@ -61,6 +61,22 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
   const [location] = useLocation()
   const move = useMove()
   const [over, setOver] = useState("")
+  const { refresh } = useVault()
+  const [, navigate] = useLocation()
+  const newIn = async (dir: string) => {
+    const name = prompt(t("noteName"))?.trim()
+    if (!name) return
+    const r = await api.create(`${dir}/${name.replace(/\.md$/i, "")}`, `# ${name}\n\n`)
+    refresh()
+    navigate(notePath(r.path))
+    onNavigate()
+  }
+  const renameDir = async (dir: string) => {
+    const to = prompt(t("renamePrompt"), dir)?.trim()
+    if (!to || to === dir) return
+    await api.renameFolder(dir, to).catch((e: Error) => alert(e.message))
+    refresh()
+  }
   const [open, setOpen] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("gyrus.tree") ?? "{}"))
   const toggle = (p: string) =>
     setOpen((o) => {
@@ -77,17 +93,23 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
           const isOpen = open[d.path] ?? true
           return (
             <li key={d.path}>
-              <button
-                onClick={() => toggle(d.path)}
+              <div
                 onDragOver={(e) => (e.preventDefault(), setOver(d.path))}
                 onDragLeave={() => setOver("")}
                 onDrop={(e) => (setOver(""), move(e, d.path))}
-                style={pad}
-                className={`flex w-full items-center gap-1.5 py-[3px] pr-3 text-left text-[14px] hover:text-fg ${over === d.path ? "bg-wash text-signal" : "text-muted"}`}
+                className={`group flex items-center pr-2 ${over === d.path ? "bg-wash text-signal" : "text-muted"}`}
               >
-                <ChevronRight size={13} className={`shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
-                <span className="truncate font-[620] [font-stretch:108%]">{d.name}</span>
-              </button>
+                <button onClick={() => toggle(d.path)} style={pad} className="flex min-w-0 flex-1 items-center gap-1.5 py-[3px] text-left text-[14px] hover:text-fg">
+                  <ChevronRight size={13} className={`shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                  <span className="truncate font-[620] [font-stretch:108%]">{d.name}</span>
+                </button>
+                <button onClick={() => void newIn(d.path)} title={t("newNote")} aria-label={t("newNote")} className="hidden p-0.5 hover:text-signal group-hover:block">
+                  <Plus size={13} />
+                </button>
+                <button onClick={() => void renameDir(d.path)} title={t("rename")} aria-label={t("rename")} className="hidden p-0.5 hover:text-signal group-hover:block">
+                  <Pencil size={12} />
+                </button>
+              </div>
               {isOpen && <TreeView tree={d} depth={depth + 1} onNavigate={onNavigate} />}
             </li>
           )

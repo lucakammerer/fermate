@@ -56,7 +56,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 
 export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
-  const { files, pins, togglePin, setSide, refresh } = useVault()
+  const { files, aliases, pins, togglePin, setSide, refresh } = useVault()
   const [, navigate] = useLocation()
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
@@ -65,6 +65,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const filesRef = useRef(files)
+  const aliasesRef = useRef(aliases)
   const [status, setStatus] = useState<Status>("saved")
   const [missing, setMissing] = useState(false)
   const [conflict, setConflict] = useState<{ current: string; hash: string } | null>(null)
@@ -77,7 +78,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   useEffect(() => {
     filesRef.current = files
-  }, [files])
+    aliasesRef.current = aliases
+  }, [files, aliases])
 
   const loadMeta = useCallback(() => {
     api.cards(path).then(setCards, () => setCards([]))
@@ -168,10 +170,12 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
                 placeholder: t("emptyNote"),
                 env: { path, t: t as (k: string) => string },
                 onLink: (target, inSide) => void openRef.current(target, inSide),
-                names: () =>
-                  filesRef.current
+                names: () => [
+                  ...filesRef.current
                     .filter((f) => f.kind !== "asset")
                     .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
+                  ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
+                ],
               }),
               EditorView.updateListener.of((u) => {
                 if (!u.docChanged || !u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move") || tr.isUserEvent("indent") || tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return

@@ -5,6 +5,7 @@ import { useVaultEvents } from "./events"
 
 interface VaultState {
   files: FileInfo[]
+  aliases: Record<string, string>
   courses: Course[]
   due: number
   refresh: () => void
@@ -14,10 +15,11 @@ interface VaultState {
   setSide: (path: string | null) => void
 }
 
-const Ctx = createContext<VaultState>({ files: [], courses: [], due: 0, refresh: () => {}, pins: [], togglePin: () => {}, side: null, setSide: () => {} })
+const Ctx = createContext<VaultState>({ files: [], aliases: {}, courses: [], due: 0, refresh: () => {}, pins: [], togglePin: () => {}, side: null, setSide: () => {} })
 
 export function VaultProvider({ children }: { children: ReactNode }) {
   const [files, setFiles] = useState<FileInfo[]>([])
+  const [aliases, setAliases] = useState<Record<string, string>>({})
   const [courses, setCourses] = useState<Course[]>([])
   const [due, setDue] = useState(0)
   const [pins, setPins] = useState<string[]>(() => JSON.parse(localStorage.getItem("gyrus.pins") ?? "[]"))
@@ -31,6 +33,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [])
   const refresh = useCallback(() => {
     api.files().then(setFiles, () => {})
+    api.aliases().then(setAliases, () => {})
     api.courses().then(setCourses, () => {})
     api.stats().then((s) => setDue(s.queue ?? s.due), () => {})
   }, [])
@@ -38,7 +41,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   useVaultEvents((e) => {
     if (e.type === "reviews" || e.type === "file") refresh()
   })
-  return <Ctx.Provider value={{ files, courses, due, refresh, pins, togglePin, side, setSide }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ files, aliases, courses, due, refresh, pins, togglePin, side, setSide }}>{children}</Ctx.Provider>
 }
 
 export const useVault = () => useContext(Ctx)

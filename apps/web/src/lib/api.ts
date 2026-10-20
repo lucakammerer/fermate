@@ -65,6 +65,8 @@ export const api = {
     return (await res.json()) as { path: string }
   },
   append: (path: string, markdown: string) => req<{ hash: string }>("POST", "/api/append", { path, markdown }),
+  aliases: () => req<Record<string, string>>("GET", "/api/aliases"),
+  renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
   grade: (key: string, rating: number, ms?: number) => req<DueCard>("POST", "/api/grade", { key, rating, ms }),
   undo: () => req<{ card: DueCard | null }>("POST", "/api/undo"),
