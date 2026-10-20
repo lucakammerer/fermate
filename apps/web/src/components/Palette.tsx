@@ -26,10 +26,10 @@ function score(q: string, s: string): number {
 
 const snippet = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!).replace(/\[\[\[/g, "<b>").replace(/\]\]\]/g, "</b>")
 
-export function Palette({ onClose }: { onClose: () => void }) {
+export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
   const { t, toggle } = useI18n()
   const [, toggleTheme] = useTheme()
-  const { files } = useVault()
+  const { files, refresh } = useVault()
   const [, navigate] = useLocation()
   const [q, setQ] = useState("")
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -55,6 +55,13 @@ export function Palette({ onClose }: { onClose: () => void }) {
       { id: "c-review", group: t("commands"), title: t("startReview"), run: go("/review") },
       { id: "c-courses", group: t("commands"), title: `${t("goTo")} ${t("courses")}`, run: go("/courses") },
       { id: "c-plan", group: t("commands"), title: `${t("goTo")} ${t("planner")}`, run: go("/plan") },
+      {
+        id: "c-daily",
+        group: t("commands"),
+        title: t("daily"),
+        run: () => void api.daily().then((r) => (refresh(), navigate(notePath(r.path)), onClose())),
+      },
+      { id: "c-help", group: t("commands"), title: t("shortcuts"), run: onHelp },
       { id: "c-theme", group: t("commands"), title: t("toggleTheme"), run: () => (toggleTheme(), onClose()) },
       { id: "c-lang", group: t("commands"), title: t("toggleLanguage"), run: () => (toggle(), onClose()) },
     ]
@@ -74,8 +81,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
       run: go(`${notePath(h.path)}?line=${h.line}`),
     }))
     const cmds = q ? commands.filter((c) => score(q, c.title) >= 0) : commands
-    return [...pages, ...results, ...cmds]
-  }, [files, hits, q, t, navigate, onClose, toggle, toggleTheme])
+    const query: Item[] = q.trim()
+      ? [
+          { id: "q-search", group: t("commands"), title: `${t("searchAll")} "${q.trim()}"`, run: go(`/search?q=${encodeURIComponent(q.trim())}`) },
+          { id: "q-capture", group: t("commands"), title: `${t("capture")}: ${q.trim()}`, run: () => void api.append("Inbox.md", `- ${q.trim()}`).then(() => (refresh(), onClose())) },
+        ]
+      : []
+    return [...pages, ...results, ...cmds, ...query]
+  }, [files, hits, q, t, navigate, onClose, onHelp, refresh, toggle, toggleTheme])
 
   useEffect(() => setSel(0), [q])
   useEffect(() => {

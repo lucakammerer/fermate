@@ -26,6 +26,7 @@ export function Review() {
   const [, navigate] = useLocation()
   const [params, setParams] = useSearchParams()
   const course = params.get("course") ?? undefined
+  const notePathFilter = params.get("path") ?? undefined
   const [queue, setQueue] = useState<DueCard[] | null>(null)
   const [revealed, setRevealed] = useState(false)
   const [ratings, setRatings] = useState<number[]>([])
@@ -36,7 +37,7 @@ export function Review() {
   const shown = useRef(0)
   const card = queue?.[0]
 
-  const load = useCallback(() => api.due(course).then(setQueue), [course])
+  const load = useCallback(() => api.due(course, notePathFilter).then(setQueue), [course, notePathFilter])
   useEffect(() => {
     setQueue(null)
     setRatings([])
@@ -74,11 +75,11 @@ export function Review() {
         setLast(at)
         setRatings((r) => [...r, rating])
         setCanUndo(true)
-        const next = await api.due(course)
+        const next = await api.due(course, notePathFilter)
         current.current = next[0]
         setQueue(next)
       }),
-    [run, course],
+    [run, course, notePathFilter],
   )
 
   const undo = useCallback(
@@ -135,7 +136,8 @@ export function Review() {
     <div className="mx-auto flex min-h-full max-w-4xl flex-col px-5 pb-6 pt-8 sm:px-10">
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-[15px] max-sm:[&>button]:whitespace-nowrap">
         <h1 className="heading mr-auto text-[28px] max-sm:w-full">{t("review")}</h1>
-        <button onClick={() => setParams({})} className={pill(!course)}>
+        {notePathFilter && <span className={pill(true)}>{notePathFilter.split("/").pop()!.replace(/\.md$/i, "")}</span>}
+        <button onClick={() => setParams({})} className={pill(!course && !notePathFilter)}>
           {t("reviewAll")}
         </button>
         {courses.map((c) => (

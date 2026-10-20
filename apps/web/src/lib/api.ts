@@ -1,5 +1,12 @@
 import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@gyrus/core"
 
+export interface Mention {
+  path: string
+  title: string
+  line: number
+  text: string
+}
+
 export interface GeneratedCard {
   type: "basic" | "reverse" | "concept" | "cloze" | "multiline"
   front: string
@@ -42,7 +49,23 @@ export const api = {
   backlinks: (path: string) => req<Backlink[]>("GET", `/api/backlinks${qs({ path })}`),
   resolve: (target: string, from?: string) => req<{ path: string | null }>("GET", `/api/resolve${qs({ target, from })}`),
   cards: (path: string) => req<DueCard[]>("GET", `/api/cards${qs({ path })}`),
-  due: (course?: string) => req<DueCard[]>("GET", `/api/due${qs({ course })}`),
+  due: (course?: string, path?: string) => req<DueCard[]>("GET", `/api/due${qs({ course, path })}`),
+  rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }),
+  trash: (path: string) => req<{ path: string }>("DELETE", `/api/file${qs({ path })}`),
+  blockref: (path: string, line: number) => req<{ id: string }>("POST", "/api/blockref", { path, line }),
+  preview: (target: string, from?: string) => req<{ path: string; title: string; markdown: string }>("GET", `/api/preview${qs({ target, from })}`),
+  tag: (tag: string) => req<{ notes: { path: string; title: string }[]; lines: Mention[] }>("GET", `/api/tag${qs({ tag })}`),
+  unlinked: (path: string) => req<Mention[]>("GET", `/api/unlinked${qs({ path })}`),
+  linkMention: (path: string, line: number, target: string) => req<{ ok: true }>("POST", "/api/link-mention", { path, line, target }),
+  daily: (date?: string) => req<{ path: string }>("POST", "/api/daily", { date }),
+  templates: () => req<{ path: string; title: string }[]>("GET", "/api/templates"),
+  upload: async (file: File) => {
+    const res = await fetch(`/api/upload${qs({ name: file.name })}`, { method: "POST", body: file })
+    if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})))
+    return (await res.json()) as { path: string }
+  },
+  append: (path: string, markdown: string) => req<{ hash: string }>("POST", "/api/append", { path, markdown }),
+  tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
   grade: (key: string, rating: number, ms?: number) => req<DueCard>("POST", "/api/grade", { key, rating, ms }),
   undo: () => req<{ card: DueCard | null }>("POST", "/api/undo"),
   stats: (course?: string) => req<Stats>("GET", `/api/stats${qs({ course })}`),

@@ -113,3 +113,6 @@ mark.cloze {
 .heat-4 { fill: var(--color-signal); }
 .bar-fill { background: #cfd5d4; }
 .dark .bar-fill { background: #3b4549; }
+
+.cm-drop-marker { position: fixed; height: 2px; background: var(--color-signal); pointer-events: none; z-index: 60; }
+body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select: none; }

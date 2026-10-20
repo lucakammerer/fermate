@@ -1,11 +1,35 @@
 import type { FileInfo } from "@gyrus/core"
-import { BookOpen, CalendarRange, ChevronRight, FileText, GraduationCap, LayoutGrid, Layers, Menu, Moon, Plus, Search, Sun, X } from "lucide-react"
-import { useMemo, useState, type ReactNode } from "react"
+import { BookOpen, CalendarDays, CalendarRange, ChevronRight, FileText, GraduationCap, Hash, LayoutGrid, Layers, Menu, Moon, Pin, Plus, Search, Sun, X } from "lucide-react"
+import { lazy, Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react"
 import { Link, useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
 import { useTheme } from "../lib/theme"
 import { fileHref, notePath, useVault } from "../lib/vault"
+
+const SideNote = lazy(() => import("../pages/Note").then((m) => ({ default: m.Note })))
+
+function useMove() {
+  const { refresh, side, setSide } = useVault()
+  const [, navigate] = useLocation()
+  const [location] = useLocation()
+  return (e: DragEvent, folder: string) => {
+    const from = e.dataTransfer.getData("text/gyrus-path")
+    if (!from) return
+    e.preventDefault()
+    const name = from.split("/").pop()!
+    const to = folder ? `${folder}/${name}` : name
+    if (to === from) return
+    void api.rename(from, to).then(
+      (r) => {
+        refresh()
+        if (side === from) setSide(r.path)
+        if (decodeURI(location) === decodeURI(notePath(from))) navigate(notePath(r.path), { replace: true })
+      },
+      (err: Error) => alert(err.message),
+    )
+  }
+}
 
 interface Tree {
   name: string
@@ -35,6 +59,8 @@ const label = (f: FileInfo) => (f.kind === "note" ? f.path.split("/").pop()!.rep
 function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNavigate: () => void }) {
   const { t } = useI18n()
   const [location] = useLocation()
+  const move = useMove()
+  const [over, setOver] = useState("")
   const [open, setOpen] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("gyrus.tree") ?? "{}"))
   const toggle = (p: string) =>
     setOpen((o) => {
@@ -51,7 +77,14 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
           const isOpen = open[d.path] ?? true
           return (
             <li key={d.path}>
-              <button onClick={() => toggle(d.path)} style={pad} className="flex w-full items-center gap-1.5 py-[3px] pr-3 text-left text-[14px] text-muted hover:text-fg">
+              <button
+                onClick={() => toggle(d.path)}
+                onDragOver={(e) => (e.preventDefault(), setOver(d.path))}
+                onDragLeave={() => setOver("")}
+                onDrop={(e) => (setOver(""), move(e, d.path))}
+                style={pad}
+                className={`flex w-full items-center gap-1.5 py-[3px] pr-3 text-left text-[14px] hover:text-fg ${over === d.path ? "bg-wash text-signal" : "text-muted"}`}
+              >
                 <ChevronRight size={13} className={`shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
                 <span className="truncate font-[620] [font-stretch:108%]">{d.name}</span>
               </button>
@@ -69,6 +102,8 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
               <Link
                 href={href}
                 onClick={onNavigate}
+                draggable
+                onDragStart={(e: DragEvent) => e.dataTransfer.setData("text/gyrus-path", f.path)}
                 style={pad}
                 className={`flex items-center gap-1.5 border-l-2 py-[3px] pr-3 text-[14px] ${active ? "border-signal text-fg" : "border-transparent text-fg/80 hover:text-fg"}`}
               >
@@ -101,11 +136,24 @@ function NavLink({ href, icon, children, badge, onNavigate }: { href: string; ic
 export function Layout({ children, onSearch }: { children: ReactNode; onSearch: () => void }) {
   const { t, toggle } = useI18n()
   const [theme, toggleTheme] = useTheme()
-  const { files, due, refresh } = useVault()
+  const { files, due, refresh, pins, side } = useVault()
+  const move = useMove()
+  const [tags, setTags] = useState<{ tag: string; count: number }[]>([])
+  const [showTags, setShowTags] = useState(false)
+  useEffect(() => {
+    if (showTags) api.tags().then(setTags, () => {})
+  }, [showTags, files])
   const [, navigate] = useLocation()
   const [menu, setMenu] = useState(false)
   const tree = useMemo(() => buildTree(files), [files])
   const close = () => setMenu(false)
+
+  const today = async () => {
+    const r = await api.daily()
+    refresh()
+    navigate(notePath(r.path))
+    close()
+  }
 
   const newNote = async () => {
     const name = prompt(t("noteName"))?.trim()
@@ -144,14 +192,52 @@ export function Layout({ children, onSearch }: { children: ReactNode; onSearch: 
         <NavLink href="/plan" icon={<CalendarRange size={16} />} onNavigate={close}>
           {t("planner")}
         </NavLink>
+        <button onClick={() => void today()} className="flex w-full items-center gap-2.5 border-l-2 border-transparent px-4 py-1.5 text-left text-[15px] text-muted hover:text-fg">
+          <CalendarDays size={16} />
+          {t("daily")}
+        </button>
       </nav>
-      <div className="mt-6 flex items-center justify-between border-t border-line px-4 pb-1 pt-3">
+      {pins.length > 0 && (
+        <div className="mt-6 border-t border-line pt-3">
+          <span className="label px-4">{t("pinned")}</span>
+          <ul className="mt-1">
+            {pins.map((p) => (
+              <li key={p}>
+                <Link href={notePath(p)} onClick={close} className="flex items-center gap-1.5 px-4 py-[3px] text-[14px] text-fg/80 hover:text-fg">
+                  <Pin size={12} className="shrink-0 text-muted" />
+                  <span className="truncate">{p.split("/").pop()!.replace(/\.md$/i, "")}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="mt-6 flex items-center justify-between border-t border-line px-4 pb-1 pt-3" onDragOver={(e) => e.preventDefault()} onDrop={(e) => move(e, "")}>
         <span className="label">{t("notes")}</span>
         <button onClick={newNote} aria-label={t("newNote")} title={t("newNote")} className="text-muted hover:text-signal">
           <Plus size={16} />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-4">{files.length ? <TreeView tree={tree} depth={0} onNavigate={close} /> : <p className="px-4 text-[14px] text-muted">{t("noFiles")}</p>}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {files.length ? <TreeView tree={tree} depth={0} onNavigate={close} /> : <p className="px-4 text-[14px] text-muted">{t("noFiles")}</p>}
+        <button onClick={() => setShowTags((v) => !v)} className="mt-4 flex w-full items-center gap-1.5 border-t border-line px-4 pb-1 pt-3 text-left">
+          <ChevronRight size={13} className={`text-muted transition-transform ${showTags ? "rotate-90" : ""}`} />
+          <span className="label">{t("tags")}</span>
+        </button>
+        {showTags && (
+          <ul>
+            {tags.map((tg) => (
+              <li key={tg.tag}>
+                <Link href={`/tag/${encodeURIComponent(tg.tag)}`} onClick={close} className="flex items-center gap-1.5 px-4 py-[3px] text-[14px] text-fg/80 hover:text-fg">
+                  <Hash size={12} className="shrink-0 text-muted" />
+                  <span className="flex-1 truncate">{tg.tag}</span>
+                  <span className="text-[12px] tabular-nums text-muted">{tg.count}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <div className="flex items-center gap-4 border-t border-line px-4 py-3 text-[14px] text-muted">
         <button onClick={toggleTheme} className="flex items-center gap-1.5 hover:text-fg" aria-label={t("toggleTheme")}>
           {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
@@ -182,6 +268,13 @@ export function Layout({ children, onSearch }: { children: ReactNode; onSearch: 
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
       </div>
+      {side && (
+        <aside data-pane="side" className="fixed inset-0 z-40 overflow-y-auto bg-bg xl:static xl:z-auto xl:w-[30rem] xl:shrink-0 xl:border-l xl:border-line">
+          <Suspense fallback={null}>
+            <SideNote key={side} path={side} pane="side" />
+          </Suspense>
+        </aside>
+      )}
     </div>
   )
 }
