@@ -86,6 +86,10 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   })
   app.get("/api/due", (c) => c.json(vault.due({ course: c.req.query("course"), path: c.req.query("path"), limit: Number(q(c, "limit")) || undefined })))
   app.delete("/api/file", async (c) => c.json(await vault.trash(path(c))))
+  app.post("/api/append", async (c) => {
+    const { path: p, markdown } = await c.req.json<{ path: string; markdown: string }>()
+    return c.json(await vault.append(p, markdown))
+  })
   app.post("/api/rename", async (c) => {
     const { from, to } = await c.req.json<{ from: string; to: string }>()
     return c.json(await vault.rename(from, to))
