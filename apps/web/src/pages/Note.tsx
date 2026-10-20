@@ -55,6 +55,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [cards, setCards] = useState<DueCard[]>([])
   const [outline, setOutline] = useState<Heading[]>([])
   const [ready, setReady] = useState(false)
+  const [now, setNow] = useState(0)
+  useEffect(() => setNow(Date.now()), [cards])
   const side = pane === "side"
 
   useEffect(() => {
@@ -282,7 +284,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   if (missing) return <p className="p-10 text-muted">{t("notFound")}: {path}</p>
 
   const action = "text-muted underline decoration-transparent decoration-2 underline-offset-4 hover:text-fg hover:decoration-signal"
-  const dueHere = cards.filter((c) => c.state !== 0 && c.due && new Date(c.due).getTime() <= Date.now()).length
+  const dueHere = cards.filter((c) => c.state !== 0 && c.due && new Date(c.due).getTime() <= now).length
 
   const header = (
     <div className="mb-10 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 text-[14px]">
