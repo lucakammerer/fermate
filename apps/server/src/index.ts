@@ -9,6 +9,8 @@ import { aiAvailable, generateCards } from "./ai"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
 import { type Context, Hono } from "hono"
+import { basicAuth } from "hono/basic-auth"
+import { HTTPException } from "hono/http-exception"
 import { streamSSE } from "hono/streaming"
 
 export interface ServerOptions {
@@ -41,7 +43,14 @@ const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r 
 export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   const app = new Hono()
 
+  const password = process.env.GYRUS_PASSWORD
+  if (password) {
+    const auth = basicAuth({ username: "gyrus", password, realm: "Gyrus" })
+    app.use("*", (c, next) => (c.req.path === "/mcp" && process.env.GYRUS_TOKEN ? next() : auth(c, next)))
+  }
+
   app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
     if (err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)

@@ -8,4 +8,5 @@ services:
     environment:
       - ANTHROPIC_API_KEY
       - GYRUS_TOKEN
+      - GYRUS_PASSWORD
     restart: unless-stopped

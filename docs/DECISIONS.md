@@ -82,3 +82,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **The slash menu only opens after a space or at line start**, so URLs and paths never trigger it. Card types insert their delimiter with exactly one space on each side.
 - **Pins are per browser.** Pinned notes live in localStorage instead of the vault, because pinning is a personal view preference and should not show up as a diff in a shared vault.
 - **No AI chat sidebar.** As asked, the AI assistant panel was left out; card suggestions per note stay available.
+
+## Remote access
+
+- **Optional login with HTTP Basic Auth.** When `GYRUS_PASSWORD` is set, every route asks for user `gyrus` and that password. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `GYRUS_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.

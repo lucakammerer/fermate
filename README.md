@@ -40,7 +40,7 @@ node packages/cli/dist/gyrus.js serve --vault .run/demo-vault
 GYRUS_VAULT_DIR=~/Notes docker compose up -d
 ```
 
-The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. Set `ANTHROPIC_API_KEY` to enable card suggestions and `GYRUS_TOKEN` to require a bearer token on `/mcp`.
+The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. Set `ANTHROPIC_API_KEY` to enable card suggestions, `GYRUS_PASSWORD` to protect the whole app with a login (user `gyrus`) and `GYRUS_TOKEN` to use a bearer token on `/mcp` instead.
 
 ## CLI
 
