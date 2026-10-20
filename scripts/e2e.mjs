@@ -123,7 +123,7 @@ await page.waitForURL(/Daily\/\d{4}-\d{2}-\d{2}/)
 check(true, "today opens the daily note")
 
 page.once("dialog", (d) => d.accept("Daily/Renamed day"))
-await page.locator("button[aria-label='Rename or move'], button[aria-label='Umbenennen oder verschieben']").first().click()
+await page.locator("main button[aria-label='Rename or move']").click()
 await page.waitForURL(/Renamed%20day/)
 check(true, "renaming moves the note")
 

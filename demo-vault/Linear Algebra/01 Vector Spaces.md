@@ -4,7 +4,7 @@ lecture: 1
 ---
 # Vector Spaces
 
-A **vector space** over a field $K$ is a set $V$ with an addition and a scalar multiplication that satisfy eight axioms. Linear maps between them are in [[02 Linear Maps]].
+A ==**vector space**== over a field $K$ is a set $V$ with an addition and a scalar multiplication that satisfy eight axioms. Linear maps between them are in [[02 Linear Maps]].
 
 - Vector space :: A set $V$ over a field $K$ that is closed under addition and scalar multiplication and satisfies the eight axioms ^g-g9pfwp
 - Axioms of a vector space >>>

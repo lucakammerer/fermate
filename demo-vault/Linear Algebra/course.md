@@ -3,6 +3,7 @@ title: Linear Algebra
 exam: 2026-11-09
 exam_mode: true
 retention: 0.9
+aliases: [LA, Lineare Algebra]
 ---
 # Linear Algebra
 
