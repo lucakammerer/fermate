@@ -301,27 +301,30 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         </span>
       </span>
       <span className="flex shrink-0 flex-wrap items-baseline gap-x-5">
-        {cards.length > 0 && (
-          <button className={action} onClick={() => navigate(`/review?path=${encodeURIComponent(path)}`)}>
-            {t("practiceN", { n: cards.length })}
-          </button>
-        )}
-        <button className={action} onClick={() => togglePin(path)}>
-          {pinned ? t("unpin") : t("pin")}
-        </button>
-        <button className={action} onClick={() => void rename()} aria-label={t("rename")}>
-          {t("renameShort")}
-        </button>
-        <button className={action} onClick={() => void remove()}>
-          {t("delete")}
-        </button>
-        {side && (
+        {side ? (
           <>
             <button className={action} onClick={() => (setSide(null), navigate(notePath(path)))}>
               {t("openFull")}
             </button>
             <button className={action} onClick={() => setSide(null)} aria-label={t("close")}>
               {t("close")}
+            </button>
+          </>
+        ) : (
+          <>
+            {cards.length > 0 && (
+              <button className={action} onClick={() => navigate(`/review?path=${encodeURIComponent(path)}`)}>
+                {t("practiceN", { n: cards.length })}
+              </button>
+            )}
+            <button className={action} onClick={() => togglePin(path)}>
+              {pinned ? t("unpin") : t("pin")}
+            </button>
+            <button className={action} onClick={() => void rename()} aria-label={t("rename")}>
+              {t("renameShort")}
+            </button>
+            <button className={action} onClick={() => void remove()}>
+              {t("delete")}
             </button>
           </>
         )}

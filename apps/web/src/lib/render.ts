@@ -71,3 +71,18 @@ export function renderInline(md: string): string {
 }
 
 export { math as renderMath }
+
+export function renderSnippet(s: string): string {
+  return renderInline(
+    s
+      .replace(/\[\[\[/g, "\u0002")
+      .replace(/\]\]\]/g, "\u0003")
+      .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
+      .replace(/!?\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+      .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
+      .split("\u0002")
+      .join("<b>")
+      .split("\u0003")
+      .join("</b>"),
+  )
+}

@@ -4,9 +4,10 @@ import { Link, useSearchParams } from "wouter"
 import { Page } from "../components/Section"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
+import { renderSnippet } from "../lib/render"
 import { notePath } from "../lib/vault"
 
-const mark = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!).replace(/\[\[\[/g, '<b class="text-fg">').replace(/\]\]\]/g, "</b>")
+const mark = renderSnippet
 
 export function Search() {
   const { t } = useI18n()
@@ -52,7 +53,7 @@ export function Search() {
             <ul className="mt-2 space-y-1">
               {list.map((h) => (
                 <li key={h.line}>
-                  <Link href={`${notePath(path)}?line=${h.line}`} className="block text-[15px] text-muted hover:text-signal" dangerouslySetInnerHTML={{ __html: mark(h.snippet) }} />
+                  <Link href={`${notePath(path)}?line=${h.line}`} className="block py-0.5 text-fg/80 hover:text-fg [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: mark(h.snippet) }} />
                 </li>
               ))}
             </ul>

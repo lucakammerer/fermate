@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
-import { renderInline } from "../lib/render"
+import { renderSnippet } from "../lib/render"
 import { useTheme } from "../lib/theme"
 import { fileHref, notePath, useVault } from "../lib/vault"
 
@@ -26,14 +26,7 @@ function score(q: string, s: string): number {
   return i === a.length ? 10 : -1
 }
 
-const snippet = (s: string) =>
-  renderInline(
-    s
-      .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
-      .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
-      .replace(/\[\[\[/g, "<b>")
-      .replace(/\]\]\]/g, "</b>"),
-  )
+const snippet = renderSnippet
 
 export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
   const { t, toggle } = useI18n()
