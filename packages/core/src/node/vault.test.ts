@@ -4,6 +4,7 @@ import { join, relative } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
+import { dailyNote, linkMention, preview, tagged, unlinked } from "./notes"
 import { Vault } from "./vault"
 
 const DEMO = join(import.meta.dirname, "../../../../demo-vault")
@@ -135,6 +136,39 @@ describe("vault", () => {
     const at = (d: number) => new Date(2026, 8, d, 12).toISOString()
     for (const d of [10, 1, 5]) v.importReviews([{ id: `x${d}`, key, rating: 3, ts: at(d) }])
     expect(v.state(key)?.history.map((h) => new Date(h.ts).getDate())).toEqual([1, 5, 10])
+  })
+
+  it("renames a note, rewrites links to it and trashes notes", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const r = await v.rename("Linear Algebra/03 Eigenvalues.md", "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")
+    expect(r.updated.sort()).toEqual(["Inbox.md", "Linear Algebra/course.md"])
+    expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toContain("[[Eigenvalues and Eigenvectors#Diagonalization]]")
+    expect(readFileSync(join(dir, "Linear Algebra/course.md"), "utf8")).toContain("- [[Eigenvalues and Eigenvectors]]\n- [[04 Determinants]]")
+    expect(v.cards().some((c) => c.path === "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")).toBe(true)
+    await v.trash("Inbox.md")
+    expect(readFileSync(join(dir, ".trash/Inbox.md"), "utf8")).toContain("Eigenvalues and Eigenvectors")
+    expect(v.files().some((f) => f.path === "Inbox.md")).toBe(false)
+  })
+
+  it("creates block refs, previews, tag lists, mentions and daily notes", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const before = readFileSync(join(dir, "Linear Algebra/02 Linear Maps.md"), "utf8")
+    const id = await v.ensureBlockAt("Linear Algebra/02 Linear Maps.md", 18)
+    const after = readFileSync(join(dir, "Linear Algebra/02 Linear Maps.md"), "utf8")
+    expect(after.replace(` ^${id}`, "")).toBe(before)
+    expect(await v.ensureBlockAt("Linear Algebra/02 Linear Maps.md", 18)).toBe(id)
+    expect(preview(v, `02 Linear Maps#^${id}`).markdown).toBe("- Three ways to compute the rank of a matrix >>1.\n  - Row echelon form and count the nonzero rows\n  - Maximal number of independent columns\n  - Largest nonzero minor")
+    expect(tagged(v, "example").lines.map((l) => l.path)).toEqual(["Linear Algebra/01 Vector Spaces.md"])
+    writeFileSync(join(dir, "Notes.md"), "Remember the Pipelining hazards.\n")
+    v.sync()
+    const m = unlinked(v, "Rechnerarchitektur/04 Pipelining.md")
+    expect(m.map((x) => x.path)).toContain("Notes.md")
+    await linkMention(v, "Notes.md", 0, "Rechnerarchitektur/04 Pipelining.md")
+    expect(readFileSync(join(dir, "Notes.md"), "utf8")).toBe("Remember the [[04 Pipelining|Pipelining]] hazards.\n")
+    expect(await dailyNote(v, new Date(2026, 9, 20))).toBe("Daily/2026-10-20.md")
+    expect(readFileSync(join(dir, "Daily/2026-10-20.md"), "utf8")).toBe("# 2026-10-20\n\n- ")
   })
 
   it("exam mode keeps every due date before the exam", async () => {

@@ -5,8 +5,8 @@ import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, examStart, isCourseFile } from "../course"
-import { assignIds, findBlockById, lineEnding, replaceBlockText } from "../edit"
-import { basename, parseNote } from "../markdown"
+import { assignIds, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
+import { basename, parseBlocks, parseNote } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -344,6 +344,15 @@ export class Vault extends EventEmitter {
     })
   }
 
+  writeBinary(rel: string, data: Uint8Array): Promise<void> {
+    return this.mutex.run(rel, () => {
+      if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
+      atomicWrite(this.abs(rel), data)
+      this.reindex(rel)
+      this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
+    })
+  }
+
   create(rel: string, content: string): Promise<{ path: string; hash: string }> {
     const path = /\.[a-z0-9]+$/i.test(rel) ? rel : `${rel}.md`
     return this.write(path, content, null).then((r) => ({ path, hash: r.hash }))
@@ -403,6 +412,64 @@ export class Vault extends EventEmitter {
     return map
   }
 
+  async ensureBlockAt(rel: string, line: number): Promise<string> {
+    let id = ""
+    await this.edit(rel, (src) => {
+      const b = parseBlocks(src).find((x) => (x.kind === "item" || x.kind === "paragraph" || x.kind === "heading") && line >= x.line && line < x.line + x.lineCount)
+      if (!b) throw new NotFoundError(`No block at line ${line + 1} in ${rel}`)
+      if (b.id) {
+        id = b.id
+        return src
+      }
+      id = newBlockId()
+      return insertBlockId(src, b, id)
+    })
+    return id
+  }
+
+  async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
+    const target = /\.[a-z0-9]+$/i.test(to) ? to : `${to}.md`
+    const src = this.abs(from)
+    const dst = this.abs(target)
+    if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+    if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
+    const referrers = [...new Set(this.backlinks(from).map((b) => b.path))]
+    await this.mutex.run(from, () => {
+      atomicWrite(dst, readFileSync(src))
+      unlinkSync(src)
+      this.reindex(from)
+      this.reindex(target)
+      this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
+      this.emit("event", { type: "file", path: target, hash: this.read(target).hash } satisfies VaultEvent)
+    })
+    const oldNames = new Set([normTarget(from), normTarget(basename(from))])
+    const name = basename(target)
+    const unique = this.files().filter((f) => normTarget(basename(f.path)) === normTarget(name)).length === 1
+    const link = unique ? name : target.replace(/\.md$/i, "")
+    for (const ref of referrers) {
+      await this.edit(ref === from ? target : ref, (text) =>
+        text.replace(/(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(\|[^\]\n]*)?\]\]/g, (m, bang: string, t: string, anchor = "", alias = "") =>
+          oldNames.has(normTarget(t)) ? `${bang}[[${link}${anchor}${alias}]]` : m,
+        ),
+      )
+    }
+    return { path: target, updated: referrers }
+  }
+
+  async trash(rel: string): Promise<{ path: string }> {
+    const src = this.abs(rel)
+    if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
+    let dest = join(this.root, ".trash", rel)
+    for (let i = 2; existsSync(dest); i++) dest = join(this.root, ".trash", rel.replace(/(\.[^./]+)?$/, ` ${i}$1`))
+    await this.mutex.run(rel, () => {
+      atomicWrite(dest, readFileSync(src))
+      unlinkSync(src)
+      this.reindex(rel)
+      this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
+    })
+    return { path: relative(this.root, dest).split(sep).join("/") }
+  }
+
   cards(): CardRow[] {
     if (!this.cardCache) {
       const rows = this.db.prepare("SELECT data FROM cards ORDER BY path").all() as { data: string }[]
@@ -441,9 +508,11 @@ export class Vault extends EventEmitter {
     }
   }
 
-  due(opts: { course?: string; limit?: number; now?: Date } = {}): DueCard[] {
+  due(opts: { course?: string; path?: string; limit?: number; now?: Date } = {}): DueCard[] {
     const now = opts.now ?? this.now()
-    return dueQueue(this.cards(), this.states, this.courses, now, opts.course)
+    const p = opts.path
+    const cards = p ? this.cards().filter((c) => c.path === p || c.path.startsWith(`${p.replace(/\/$/, "")}/`)) : this.cards()
+    return dueQueue(cards, this.states, this.courses, now, opts.course)
       .slice(0, opts.limit ?? 500)
       .map((c) => this.toDue(c, now))
   }
@@ -544,6 +613,11 @@ export class Vault extends EventEmitter {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
       })
+  }
+
+  tagsOf(rel: string): string[] {
+    const r = this.db.prepare("SELECT tags FROM files WHERE path = ?").get(rel) as { tags: string | null } | undefined
+    return r?.tags ? (JSON.parse(r.tags) as string[]) : []
   }
 
   tags(): { tag: string; count: number }[] {

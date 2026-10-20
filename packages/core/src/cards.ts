@@ -95,8 +95,11 @@ export function stripCardSyntax(text: string): string {
   return s.replace(CLOZE, (_m, _n, inner: string) => inner)
 }
 
+export const isTemplate = (path: string) => /^templates\//i.test(path)
+
 export function cardsFromNote(path: string, note: ParsedNote, source: string): Card[] {
   const out: Card[] = []
+  if (isTemplate(path)) return out
   const temps = blockTempIds(path, source, note.blocks)
   note.blocks.forEach((b, idx) => {
     if (b.kind !== "item" && b.kind !== "paragraph" && b.kind !== "heading") return

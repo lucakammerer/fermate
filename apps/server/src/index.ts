@@ -3,7 +3,7 @@ import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
-import { ConflictError, NotFoundError, type Vault } from "@gyrus/core/node"
+import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
 import { cardMarkdown, handleHttp } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
 
@@ -84,7 +84,34 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const p = q(c, "path")
     return c.json(vault.cards().filter((x) => !p || x.path === p).map((x) => vault.toDue(x)))
   })
-  app.get("/api/due", (c) => c.json(vault.due({ course: c.req.query("course"), limit: Number(q(c, "limit")) || undefined })))
+  app.get("/api/due", (c) => c.json(vault.due({ course: c.req.query("course"), path: c.req.query("path"), limit: Number(q(c, "limit")) || undefined })))
+  app.delete("/api/file", async (c) => c.json(await vault.trash(path(c))))
+  app.post("/api/rename", async (c) => {
+    const { from, to } = await c.req.json<{ from: string; to: string }>()
+    return c.json(await vault.rename(from, to))
+  })
+  app.post("/api/blockref", async (c) => {
+    const { path: p, line } = await c.req.json<{ path: string; line: number }>()
+    return c.json({ id: await vault.ensureBlockAt(p, line) })
+  })
+  app.get("/api/preview", (c) => c.json(preview(vault, q(c, "target"), c.req.query("from"))))
+  app.get("/api/tag", (c) => c.json(tagged(vault, q(c, "tag"))))
+  app.get("/api/unlinked", (c) => c.json(unlinked(vault, path(c))))
+  app.post("/api/link-mention", async (c) => {
+    const { path: p, line, target } = await c.req.json<{ path: string; line: number; target: string }>()
+    await linkMention(vault, p, line, target)
+    return c.json({ ok: true })
+  })
+  app.post("/api/daily", async (c) => {
+    const { date } = await c.req.json<{ date?: string }>().catch(() => ({ date: undefined }))
+    const [y, m, d] = (date ?? "").split("-").map(Number)
+    return c.json({ path: await dailyNote(vault, date ? new Date(y, m - 1, d) : undefined) })
+  })
+  app.get("/api/templates", (c) => c.json(vault.files().filter((f) => f.kind === "note" && /^templates\//i.test(f.path)).map((f) => ({ path: f.path, title: f.path.split("/").pop()!.replace(/\.md$/i, "") }))))
+  app.post("/api/upload", async (c) => {
+    const name = q(c, "name") || "file"
+    return c.json({ path: await saveAttachment(vault, name, new Uint8Array(await c.req.arrayBuffer())) })
+  })
   app.post("/api/grade", async (c) => {
     const { key, rating, ms } = await c.req.json<{ key: string; rating: number; ms?: number }>()
     if (!isGrade(rating)) return c.json({ error: "rating must be 1-4" }, 400)
