@@ -54,6 +54,9 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   if (password) {
     const auth = basicAuth({ username: "gyrus", password, realm: "Gyrus" })
     app.use("*", (c, next) => (c.req.path === "/mcp" && token ? next() : auth(c, next)))
+  } else {
+    // Without a password the server only listens on loopback; checking Host blocks DNS rebinding from websites.
+    app.use("*", (c, next) => (["localhost", "127.0.0.1", "[::1]"].includes(new URL(c.req.url).hostname) ? next() : Promise.resolve(c.text("Forbidden host", 403))))
   }
 
   app.onError((err, c) => {

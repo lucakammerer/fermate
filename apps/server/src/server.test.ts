@@ -49,3 +49,16 @@ it("locks everything but health behind the password and /mcp behind the token", 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it("rejects foreign Host headers without a password", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-host-"))
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    expect((await app.request("http://127.0.0.1:4747/api/files")).status).toBe(200)
+    expect((await app.request("http://attacker.example:4747/api/files")).status).toBe(403)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
