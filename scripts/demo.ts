@@ -1,0 +1,48 @@
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { type Grade4, type Review, dayKey, examStart, nextCard, retrievability } from "../packages/core/src/index"
+import { Vault } from "../packages/core/src/node/index"
+
+const args = process.argv.slice(2)
+const target = resolve(args.find((a) => !a.startsWith("--")) ?? ".run/demo-vault")
+const source = resolve(import.meta.dirname, "../demo-vault")
+
+if (args.includes("--reset") || !existsSync(target)) {
+  rmSync(target, { recursive: true, force: true })
+  mkdirSync(target, { recursive: true })
+  cpSync(source, target, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+}
+
+let seed = 42
+const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+const now = new Date()
+const vault = await Vault.open(target)
+const offsets = [21, 49]
+for (const [i, c] of vault.courses.entries()) {
+  const exam = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (offsets[i] ?? 60))
+  await vault.updateFrontmatter(c.path, { exam: dayKey(exam) })
+}
+
+const cards = vault.cards().filter((c) => c.blockId && c.course)
+const entries: Review[] = []
+const state = new Map<string, ReturnType<typeof nextCard>>()
+const days = 40
+cards.forEach((c, i) => {
+  const intro = days - Math.floor((i / cards.length) * (days - 3))
+  const course = vault.courses.find((x) => x.id === c.course)
+  const opts = { retention: course?.retention ?? 0.9, exam: course?.exam ? examStart(course.exam) : undefined, examMode: course?.examMode }
+  for (let d = intro; d >= 1; d--) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 9 + Math.floor(rand() * 11), Math.floor(rand() * 60))
+    const prev = state.get(c.key)
+    if ((prev && prev.due.getTime() > at.getTime()) || (!prev && d !== intro) || rand() < 0.12) continue
+    const r = prev ? retrievability(prev, at) : 0.6
+    const x = rand()
+    const rating: Grade4 = x > r ? 1 : x > r * 0.88 ? 2 : x < r * 0.12 ? 4 : 3
+    state.set(c.key, nextCard(prev, rating, at, opts))
+    entries.push({ id: `seed${entries.length.toString(36)}`, key: c.key, rating, ts: at.toISOString(), ms: 2500 + Math.floor(rand() * 9000), src: "seed" })
+  }
+})
+entries.sort((a, b) => a.ts.localeCompare(b.ts))
+await vault.close()
+writeFileSync(join(target, ".gyrus/reviews.jsonl"), entries.map((e) => JSON.stringify(e)).join("\n") + "\n")
+console.log(`Demo vault at ${target}: ${cards.length} reviewed cards, ${entries.length} reviews over ${days} days`)

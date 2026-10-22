@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+.git
+.run
+**/.gyrus
+docs/screenshots
+plugins/obsidian/main.js

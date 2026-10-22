@@ -1,0 +1,199 @@
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, relative } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import { parseBlocks } from "../markdown"
+import { ConflictError } from "./fs"
+import { dailyNote, linkMention, preview, tagged, unlinked } from "./notes"
+import { Vault } from "./vault"
+
+const DEMO = join(import.meta.dirname, "../../../../demo-vault")
+const dirs: string[] = []
+const vaults: Vault[] = []
+
+function copyDemo(): string {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-"))
+  cpSync(DEMO, dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  dirs.push(dir)
+  return dir
+}
+
+function snapshot(dir: string): Map<string, Buffer> {
+  const out = new Map<string, Buffer>()
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.name.startsWith(".")) continue
+      const p = join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else out.set(relative(dir, p), readFileSync(p))
+    }
+  }
+  walk(dir)
+  return out
+}
+
+async function open(dir: string, watch = false) {
+  const v = await Vault.open(dir, { watch })
+  vaults.push(v)
+  return v
+}
+
+afterEach(async () => {
+  for (const v of vaults.splice(0)) await v.close()
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+describe("vault", () => {
+  it("segments every demo file losslessly and indexing never touches files", async () => {
+    const dir = copyDemo()
+    const before = snapshot(dir)
+    for (const [path, buf] of before) {
+      if (!path.endsWith(".md")) continue
+      const text = buf.toString("utf8")
+      expect(parseBlocks(text).map((b) => text.slice(b.start, b.end)).join(""), path).toBe(text)
+    }
+    const v = await open(dir)
+    expect(v.cards().length).toBeGreaterThan(70)
+    v.due()
+    v.stats()
+    expect(snapshot(dir)).toEqual(before)
+  })
+
+  it("grading a new card only inserts its block id", async () => {
+    const dir = copyDemo()
+    const before = snapshot(dir)
+    const v = await open(dir)
+    const card = v.cards().find((c) => !c.blockId && c.path.endsWith("03 Eigenvalues.md"))!
+    const graded = await v.grade(card.key, 3)
+    expect(graded.blockId).toMatch(/^g-[a-z0-9]{6}$/)
+    const after = snapshot(dir)
+    for (const [p, buf] of before) if (p !== card.path) expect(after.get(p), p).toEqual(buf)
+    const old = before.get(card.path)!.toString()
+    const now = after.get(card.path)!.toString()
+    expect(now.replace(` ^${graded.blockId}`, "")).toBe(old)
+    expect(now).toContain(` ^${graded.blockId}\r\n`)
+    expect(v.state(graded.key)?.history).toHaveLength(1)
+  })
+
+  it("applies concurrent block updates to one file without losing any", async () => {
+    const dir = copyDemo()
+    const path = "Inbox.md"
+    writeFileSync(join(dir, path), Array.from({ length: 20 }, (_, i) => `- item ${i} ^b-${i}`).join("\n") + "\n")
+    const v = await open(dir)
+    await Promise.all(Array.from({ length: 20 }, (_, i) => v.updateBlock(`b-${i}`, `changed ${i}`)))
+    const text = readFileSync(join(dir, path), "utf8")
+    for (let i = 0; i < 20; i++) expect(text).toContain(`- changed ${i} ^b-${i}\n`)
+  })
+
+  it("rejects writes based on a stale hash", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const { hash } = v.read("Inbox.md")
+    await v.write("Inbox.md", "first\n", hash)
+    await expect(v.write("Inbox.md", "second\n", hash)).rejects.toBeInstanceOf(ConflictError)
+    expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toBe("first\n")
+  })
+
+  it("serializes parallel grades into a valid review log", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const fresh = v.cards().filter((c) => !c.blockId).slice(0, 12)
+    await Promise.all(fresh.map((c) => v.grade(c.key, 3)))
+    const lines = readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")
+    expect(lines.map((l) => JSON.parse(l).key).every((k: string) => k.startsWith("g-"))).toBe(true)
+    expect(new Set(lines.map((l) => JSON.parse(l).key)).size).toBe(fresh.length)
+  })
+
+  it("picks up external edits and review appends from other processes", async () => {
+    const dir = copyDemo()
+    const v = await open(dir, true)
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.type === "file" ? e.path : e.type))
+    writeFileSync(join(dir, "Inbox.md"), "- Fresh card >> from outside ^g-ext001\n")
+    await waitFor(() => !!v.cardByKey("g-ext001:f"))
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), `${JSON.stringify({ id: "rx", key: "g-ext001:f", rating: 3, ts: new Date().toISOString() })}\n`)
+    await waitFor(() => !!v.state("g-ext001:f"))
+    expect(events).toContain("Inbox.md")
+    expect(events).toContain("reviews")
+  })
+
+  it("undo removes the last review from the schedule", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const c = await v.grade(v.cards()[0].key, 4)
+    await v.grade(c.key, 1)
+    expect(v.state(c.key)?.history).toHaveLength(2)
+    expect(v.undo()?.key).toBe(c.key)
+    expect(v.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
+    const reopened = await open(dir)
+    expect(reopened.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
+  })
+
+  it("replays reviews imported out of order", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const key = v.cards().find((c) => c.blockId)!.key
+    const at = (d: number) => new Date(2026, 8, d, 12).toISOString()
+    for (const d of [10, 1, 5]) v.importReviews([{ id: `x${d}`, key, rating: 3, ts: at(d) }])
+    expect(v.state(key)?.history.map((h) => new Date(h.ts).getDate())).toEqual([1, 5, 10])
+  })
+
+  it("renames a note, rewrites links to it and trashes notes", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const r = await v.rename("Linear Algebra/03 Eigenvalues.md", "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")
+    expect(r.updated.sort()).toEqual(["Inbox.md", "Linear Algebra/course.md"])
+    expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toContain("[[Eigenvalues and Eigenvectors#Diagonalization]]")
+    expect(readFileSync(join(dir, "Linear Algebra/course.md"), "utf8")).toContain("- [[Eigenvalues and Eigenvectors]]\n- [[04 Determinants]]")
+    expect(v.cards().some((c) => c.path === "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")).toBe(true)
+    writeFileSync(join(dir, "Notes.md"), "See [[Lineare Algebra]].\n")
+    v.sync()
+    expect(v.resolve("LA")).toBe("Linear Algebra/course.md")
+    expect(v.backlinks("Linear Algebra/course.md").map((b) => b.path)).toContain("Notes.md")
+    const moved = await v.renameFolder("Linear Algebra/Eigen", "Archive/Eigen")
+    expect(moved.moved).toEqual(["Archive/Eigen/Eigenvalues and Eigenvectors.md"])
+    expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toContain("[[Eigenvalues and Eigenvectors#Diagonalization]]")
+    await v.trash("Inbox.md")
+    expect(readFileSync(join(dir, ".trash/Inbox.md"), "utf8")).toContain("Eigenvalues and Eigenvectors")
+    expect(v.files().some((f) => f.path === "Inbox.md")).toBe(false)
+  })
+
+  it("creates block refs, previews, tag lists, mentions and daily notes", async () => {
+    const dir = copyDemo()
+    const v = await open(dir)
+    const before = readFileSync(join(dir, "Linear Algebra/02 Linear Maps.md"), "utf8")
+    const id = await v.ensureBlockAt("Linear Algebra/02 Linear Maps.md", 18)
+    const after = readFileSync(join(dir, "Linear Algebra/02 Linear Maps.md"), "utf8")
+    expect(after.replace(` ^${id}`, "")).toBe(before)
+    expect(await v.ensureBlockAt("Linear Algebra/02 Linear Maps.md", 18)).toBe(id)
+    expect(preview(v, `02 Linear Maps#^${id}`).markdown).toBe("- Three ways to compute the rank of a matrix >>1.\n  - Row echelon form and count the nonzero rows\n  - Maximal number of independent columns\n  - Largest nonzero minor")
+    expect(tagged(v, "example").lines.map((l) => l.path)).toEqual(["Linear Algebra/01 Vector Spaces.md"])
+    writeFileSync(join(dir, "Notes.md"), "Remember the Pipelining hazards.\n")
+    v.sync()
+    const m = unlinked(v, "Rechnerarchitektur/04 Pipelining.md")
+    expect(m.map((x) => x.path)).toContain("Notes.md")
+    await linkMention(v, "Notes.md", 0, "Rechnerarchitektur/04 Pipelining.md")
+    expect(readFileSync(join(dir, "Notes.md"), "utf8")).toBe("Remember the [[04 Pipelining|Pipelining]] hazards.\n")
+    expect(await dailyNote(v, new Date(2026, 9, 20))).toBe("Daily/2026-10-20.md")
+    expect(readFileSync(join(dir, "Daily/2026-10-20.md"), "utf8")).toBe("# 2026-10-20\n\n## Plan\n- \n\n## Notes\n- \n")
+  })
+
+  it("exam mode keeps every due date before the exam", async () => {
+    const dir = copyDemo()
+    const now = new Date(2026, 9, 19, 10)
+    const v = await open(dir)
+    const la = v.cards().filter((c) => c.course === "Linear Algebra").slice(0, 5)
+    for (const c of la) {
+      const g = await v.grade(c.key, 4, { now })
+      expect(new Date(g.due!).getTime()).toBeLessThanOrEqual(new Date(2026, 10, 8).getTime())
+    }
+  })
+})
+
+async function waitFor(fn: () => boolean, ms = 4000) {
+  const start = Date.now()
+  while (!fn()) {
+    if (Date.now() - start > ms) throw new Error("timeout")
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}

@@ -1,0 +1,36 @@
+# AGENTS.md
+
+Guidance for coding agents working on this repository.
+
+## What this is
+
+Gyrus is a local-first RemNote replacement: a Markdown vault is the source of truth, cards use RemNote syntax, scheduling is FSRS, and there is a web app, a CLI, an MCP server, Anki sync, importers and an Obsidian plugin. Read `docs/architecture.md` first and `docs/DECISIONS.md` before changing behavior.
+
+## Commands
+
+```sh
+pnpm install
+pnpm typecheck && pnpm lint && pnpm test && pnpm build   # all four must pass before a commit
+pnpm demo                                                # fresh demo vault in .run/demo-vault
+node packages/cli/dist/gyrus.js serve --vault .run/demo-vault --port 4747
+pnpm e2e .run/demo-vault                                 # browser checks against a running server
+pnpm screenshots                                         # docs/screenshots, light and dark, desktop and mobile
+```
+
+## Layout
+
+- `packages/core`: parser, cards, scheduling, stats. The main entry must stay free of Node APIs because the web app and the Obsidian plugin import it. Node code lives in `src/node`.
+- `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
+- `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
+
+## Rules
+
+- Never rewrite a whole note. Edit through `Vault.edit`, `Vault.updateBlock` or the splice helpers in `core/src/edit.ts` so untouched bytes stay identical. The round-trip test enforces this.
+- Opening or indexing a vault must not change any note. Card ids are written only on review, sync or agent creation.
+- `reviews.jsonl` is append-only. Corrections are new entries (undo tombstones), never edits.
+- Importers return an `ImportPlan`; applying it never overwrites.
+- Keep code lean: no speculative options, no comments that narrate code, reuse existing helpers and packages (lucide-react for icons).
+- Tests must catch a realistic bug that no other test catches. Do not test declarative code or one-liners.
+- Design: tokens alu `#e4e7e5`, ink `#1d2326`, steel `#5b676c`, rule `#c4caca`, signal `#f25c05` as the only accent. Archivo Variable, headings 750 to 820 weight at 112% width with tight tracking. No rounded corners, shadows or gradients; 1px rules, label column grids, tabular numbers, links underlined and turning signal on hover, signal focus outline. Dark mode inverts to ink.
+- Copy: English and German strings live in `apps/web/src/lib/i18n.tsx`; add both. No em dashes anywhere.
+- Commits: small conventional commits. No co-author or generated-by lines.
