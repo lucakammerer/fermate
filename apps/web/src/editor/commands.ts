@@ -53,12 +53,14 @@ function pickImage(view: EditorView, from: number, to: number) {
   input.click()
 }
 
-export async function uploadFiles(view: EditorView, files: File[], at: number): Promise<boolean> {
-  if (!files.length) return false
+async function uploadFiles(view: EditorView, files: File[], at: number) {
   const links: string[] = []
-  for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
-  insert(view, at, at, links.join("\n"))
-  return true
+  try {
+    for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
+  } catch (e) {
+    alert((e as Error).message)
+  }
+  if (links.length) insert(view, at, at, links.join("\n"))
 }
 
 let templateCache: { at: number; list: Promise<{ path: string; title: string }[]> } | undefined

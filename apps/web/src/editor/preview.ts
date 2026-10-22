@@ -41,7 +41,7 @@ class EmbedWidget extends WidgetType {
   }
 }
 
-export interface CardBadge {
+interface CardBadge {
   line: number
   text: string
   due: boolean
@@ -200,7 +200,6 @@ const hide = Decoration.replace({})
 const delimMark = Decoration.mark({ class: "cm-delim" })
 const clozeMark = Decoration.mark({ class: "cm-cloze" })
 const idMark = Decoration.mark({ class: "cm-blockid" })
-const cardLine = Decoration.line({ class: "cm-card-line" })
 const fmLine = Decoration.line({ class: "cm-frontmatter" })
 const codeLine = Decoration.line({ class: "cm-codeblock" })
 const fenceLine = Decoration.line({ class: "cm-codeblock cm-fence" })
@@ -208,7 +207,7 @@ const fenceLine = Decoration.line({ class: "cm-codeblock cm-fence" })
 const ITEM = /^(\s*)([-*+])(\s+)/
 const ORDERED = /^(\s*)(\d+[.)])(\s+)/
 
-function activeLines(state: EditorState, focused = true): Set<number> {
+function activeLines(state: EditorState, focused: boolean): Set<number> {
   const s = new Set<number>()
   if (!focused) return s
   for (const r of state.selection.ranges) {
@@ -343,7 +342,6 @@ function build(view: EditorView): DecorationSet {
       }
 
       const d = findDelimiter(content)
-      if (d || hasCloze(content)) out.push(cardLine.range(line.from))
       if (d) out.push(delimMark.range(line.from + body + d.index, line.from + body + d.index + d.delim.length))
 
       for (const m of masked.matchAll(/(^|\s)(#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu)) {

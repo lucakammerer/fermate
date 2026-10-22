@@ -16,7 +16,7 @@ const indentOf = (text: string) => {
 
 const isItem = (text: string) => /^\s*([-*+]|\d+[.)])(\s|$)/.test(text)
 
-export function subtreeEnd(state: EditorState, lineNo: number): number {
+function subtreeEnd(state: EditorState, lineNo: number): number {
   const base = state.doc.line(lineNo)
   const ind = indentOf(base.text)
   let end = lineNo
@@ -58,18 +58,8 @@ export const frontmatter: MarkdownConfig = {
 const itemFold = foldService.of((state, from) => {
   const line = state.doc.lineAt(from)
   if (!isItem(line.text) && !/^#{1,6}\s/.test(line.text)) return null
-  if (/^#{1,6}\s/.test(line.text)) {
-    const level = /^#+/.exec(line.text)![0].length
-    let end = line.number
-    for (let n = line.number + 1; n <= state.doc.lines; n++) {
-      const m = /^(#{1,6})\s/.exec(state.doc.line(n).text)
-      if (m && m[1].length <= level) break
-      end = n
-    }
-    while (end > line.number && !state.doc.line(end).text.trim()) end--
-    return end > line.number ? { from: line.to, to: state.doc.line(end).to } : null
-  }
-  const end = subtreeEnd(state, line.number)
+  let end = sectionEnd(state, line.number)
+  while (end > line.number && !state.doc.line(end).text.trim()) end--
   return end > line.number ? { from: line.to, to: state.doc.line(end).to } : null
 })
 
@@ -225,7 +215,7 @@ const zoomField = StateField.define<{ zoom: Zoom | null; decos: DecorationSet }>
   provide: (f) => Prec.highest(EditorView.decorations.from(f, (v) => v.decos)),
 })
 
-export function zoomAt(view: EditorView, n: number): boolean {
+function zoomAt(view: EditorView, n: number): boolean {
   const end = sectionEnd(view.state, n)
   const line = view.state.doc.line(n)
   view.dispatch({ effects: setZoom.of({ from: line.from, to: view.state.doc.line(end).to }), selection: EditorSelection.cursor(line.to), scrollIntoView: true })

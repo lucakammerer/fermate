@@ -23,15 +23,3 @@ export function Page({ title, aside, children }: { title: string; aside?: ReactN
     </div>
   )
 }
-
-export function Meter({ value, label }: { value: number | null; label?: string }) {
-  const pct = value === null ? 0 : Math.round(value * 100)
-  return (
-    <div className="flex items-center gap-3" title={label}>
-      <div className="relative h-[3px] flex-1 bg-bar">
-        <div className="absolute inset-y-0 left-0 bg-fg" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="w-10 text-right text-[14px] tabular-nums">{value === null ? "–" : `${pct}%`}</span>
-    </div>
-  )
-}

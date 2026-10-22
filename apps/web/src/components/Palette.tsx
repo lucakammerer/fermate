@@ -26,8 +26,6 @@ function score(q: string, s: string): number {
   return i === a.length ? 10 : -1
 }
 
-const snippet = renderSnippet
-
 export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
   const { t, toggle } = useI18n()
   const [, toggleTheme] = useTheme()
@@ -43,8 +41,12 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
       setHits([])
       return
     }
-    const id = setTimeout(() => api.search(q, 12).then(setHits, () => setHits([])), 90)
-    return () => clearTimeout(id)
+    let live = true
+    const id = setTimeout(() => api.search(q, 12).then((h) => live && setHits(h), () => live && setHits([])), 90)
+    return () => {
+      live = false
+      clearTimeout(id)
+    }
   }, [q])
 
   const items = useMemo(() => {
@@ -79,7 +81,7 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
       group: t("results"),
       title: h.title,
       hint: h.path,
-      html: snippet(h.snippet),
+      html: renderSnippet(h.snippet),
       lead: true,
       run: go(`${notePath(h.path)}?line=${h.line}`),
     }))

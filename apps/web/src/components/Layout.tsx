@@ -70,7 +70,8 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
   const newIn = async (dir: string) => {
     const name = prompt(t("noteName"))?.trim()
     if (!name) return
-    const r = await api.create(`${dir}/${name.replace(/\.md$/i, "")}`, `# ${name}\n\n`)
+    const r = await api.create(`${dir}/${name.replace(/\.md$/i, "")}`, `# ${name}\n\n`).catch((e: Error) => (alert(e.message), null))
+    if (!r) return
     refresh()
     navigate(notePath(r.path))
     onNavigate()
@@ -177,7 +178,8 @@ export function Layout({ children, onSearch }: { children: ReactNode; onSearch: 
   const newNote = async () => {
     const name = prompt(t("noteName"))?.trim()
     if (!name) return
-    const r = await api.create(name.replace(/\.md$/i, ""), `# ${name.split("/").pop()}\n\n`)
+    const r = await api.create(name.replace(/\.md$/i, ""), `# ${name.split("/").pop()}\n\n`).catch((e: Error) => (alert(e.message), null))
+    if (!r) return
     refresh()
     navigate(notePath(r.path))
     close()

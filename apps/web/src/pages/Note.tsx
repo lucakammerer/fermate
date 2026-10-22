@@ -224,11 +224,14 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       return
     }
     if (!e.hash || e.hash === hash.current) return
-    api.file(path).then(({ content, hash: h }) => {
-      if (dirty.current) setConflict({ current: content, hash: h })
-      else replaceDoc(content, h)
-      loadMeta()
-    })
+    api.file(path).then(
+      ({ content, hash: h }) => {
+        if (dirty.current) setConflict({ current: content, hash: h })
+        else replaceDoc(content, h)
+        loadMeta()
+      },
+      () => {},
+    )
   })
 
   useEffect(() => {

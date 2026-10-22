@@ -89,7 +89,8 @@ export function Courses() {
   const create = async () => {
     const name = prompt(t("newCourse"))?.trim()
     if (!name) return
-    const r = await api.create(`${name}/course.md`, `---\ntitle: ${name}\nexam_mode: true\n---\n# ${name}\n\n`)
+    const r = await api.create(`${name}/course.md`, `---\ntitle: ${name}\nexam_mode: true\n---\n# ${name}\n\n`).catch((e: Error) => (alert(e.message), null))
+    if (!r) return
     refresh()
     navigate(notePath(r.path))
   }

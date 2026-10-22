@@ -63,7 +63,7 @@ export default function Pdf({ path }: { path: string }) {
     let cancelled = false
     el.innerHTML = ""
     const task = pdfjs.getDocument({ url: api.raw(path) })
-    void task.promise.then(async (doc) => {
+    task.promise.then(async (doc) => {
       if (cancelled) return
       setPages(doc.numPages)
       const width = Math.min(el.clientWidth || 800, 900)
@@ -95,7 +95,7 @@ export default function Pdf({ path }: { path: string }) {
       }
       const target = Number(params.get("page"))
       if (target) el.querySelector(`[data-page="${target}"]`)?.scrollIntoView({ block: "start" })
-    })
+    }).catch(() => {})
     return () => {
       cancelled = true
       void task.destroy()

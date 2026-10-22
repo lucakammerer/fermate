@@ -31,5 +31,3 @@
 .textLayer .markedContent { display: contents; }
 .textLayer ::selection { background: color-mix(in srgb, #f25c05 35%, transparent); color: transparent; }
 .textLayer br::selection { background: transparent; }
-.textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
-.textLayer.selecting .endOfContent { top: 0; }

@@ -7,8 +7,6 @@ import { useI18n } from "../lib/i18n"
 import { renderSnippet } from "../lib/render"
 import { notePath } from "../lib/vault"
 
-const mark = renderSnippet
-
 export function Search() {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
@@ -16,8 +14,13 @@ export function Search() {
   const [input, setInput] = useState(q)
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   useEffect(() => {
+    setInput(q)
     if (q.trim().length < 2) return setHits(null)
-    api.search(q, 100).then(setHits, () => setHits([]))
+    let live = true
+    api.search(q, 100).then((h) => live && setHits(h), () => live && setHits([]))
+    return () => {
+      live = false
+    }
   }, [q])
   const groups = new Map<string, SearchHit[]>()
   for (const h of hits ?? []) groups.set(h.path, [...(groups.get(h.path) ?? []), h])
@@ -53,7 +56,7 @@ export function Search() {
             <ul className="mt-2 space-y-1">
               {list.map((h) => (
                 <li key={h.line}>
-                  <Link href={`${notePath(path)}?line=${h.line}`} className="block py-0.5 text-fg/80 hover:text-fg [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: mark(h.snippet) }} />
+                  <Link href={`${notePath(path)}?line=${h.line}`} className="block py-0.5 text-fg/80 hover:text-fg [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: renderSnippet(h.snippet) }} />
                 </li>
               ))}
             </ul>

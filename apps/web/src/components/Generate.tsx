@@ -17,6 +17,11 @@ export function Generate({ path }: { path: string }) {
   }, [])
   if (!available) return null
 
+  const fail = (e: Error) => {
+    setError(e.message)
+    setState("error")
+  }
+
   const run = async () => {
     setState("busy")
     try {
@@ -25,15 +30,13 @@ export function Generate({ path }: { path: string }) {
       setPicked(new Set(r.map((_, i) => i)))
       setState("idle")
     } catch (e) {
-      setError((e as Error).message)
-      setState("error")
+      fail(e as Error)
     }
   }
 
   const add = async () => {
     if (!cards) return
-    await api.addCards(path, cards.filter((_, i) => picked.has(i)))
-    setCards(null)
+    await api.addCards(path, cards.filter((_, i) => picked.has(i))).then(() => setCards(null), fail)
   }
 
   return (

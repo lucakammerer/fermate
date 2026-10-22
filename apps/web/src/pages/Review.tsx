@@ -6,7 +6,7 @@ import { useI18n } from "../lib/i18n"
 import { renderMarkdown } from "../lib/render"
 import { notePath, useVault } from "../lib/vault"
 
-export function formatInterval(iso: string, from = Date.now()): string {
+function formatInterval(iso: string, from = Date.now()): string {
   const m = Math.max(1, Math.round((new Date(iso).getTime() - from) / 60_000))
   if (m < 60) return `${m}m`
   const h = Math.round(m / 60)
@@ -36,15 +36,18 @@ export function Review() {
   const shown = useRef(0)
   const card = queue?.[0]
 
-  const load = useCallback(() => api.due(course, notePathFilter).then(setQueue), [course, notePathFilter])
   useEffect(() => {
     setQueue(null)
     setRatings([])
-    void load()
-  }, [load])
+    setRevealed(false)
+    let live = true
+    api.due(course, notePathFilter).then((q) => live && setQueue(q), () => {})
+    return () => {
+      live = false
+    }
+  }, [course, notePathFilter])
   useEffect(() => {
     shown.current = Date.now()
-    setRevealed(false)
   }, [card?.key])
 
   const chain = useRef(Promise.resolve())
@@ -56,7 +59,7 @@ export function Review() {
       } finally {
         setBusy(false)
       }
-    })
+    }).catch(() => {})
   }, [])
   const current = useRef(card)
   useEffect(() => {
@@ -77,6 +80,7 @@ export function Review() {
         const next = await api.due(course, notePathFilter)
         current.current = next[0]
         setQueue(next)
+        setRevealed(false)
       }),
     [run, course, notePathFilter],
   )

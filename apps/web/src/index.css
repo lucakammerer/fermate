@@ -110,11 +110,6 @@ mark.cloze {
 .card-body .katex-display { margin: 0.4em 0; }
 
 .bar { fill: var(--g-bar); }
-.heat-0 { fill: var(--g-wash); }
-.heat-1 { fill: color-mix(in srgb, var(--color-signal) 30%, var(--g-wash)); }
-.heat-2 { fill: color-mix(in srgb, var(--color-signal) 55%, var(--g-wash)); }
-.heat-3 { fill: color-mix(in srgb, var(--color-signal) 78%, var(--g-wash)); }
-.heat-4 { fill: var(--color-signal); }
 .bar-fill { background: var(--g-bar); }
 
 .cm-drop-marker { position: fixed; height: 2px; background: var(--color-signal); pointer-events: none; z-index: 60; }

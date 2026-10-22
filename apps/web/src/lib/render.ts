@@ -53,24 +53,23 @@ const marked = new Marked({
         const m = /^!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(src)
         if (m) return { type: "wikilink", raw: m[0], target: m[1], label: m[2] ?? m[1].replace(/#\^?/, " › ") }
       },
-      renderer: (t) => `<a class="link" data-wikilink="${escapeAttr(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
+      renderer: (t) => `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
     },
   ],
 })
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!)
-const escapeAttr = escapeHtml
+
+const sanitize = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
 
 export function renderMarkdown(md: string): string {
   const clean = md.replace(/\s\^[A-Za-z0-9-]+$/gm, "")
-  return marked.parse(clean, { async: false }).replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
+  return sanitize(marked.parse(clean, { async: false }))
 }
 
 export function renderInline(md: string): string {
-  return marked.parseInline(md, { async: false }).replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
+  return sanitize(marked.parseInline(md, { async: false }))
 }
-
-export { math as renderMath }
 
 export function renderSnippet(s: string): string {
   return renderInline(
