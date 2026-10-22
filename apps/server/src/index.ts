@@ -10,7 +10,9 @@ import { aiAvailable, generateCards } from "./ai"
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
 import { type Context, Hono } from "hono"
 import { basicAuth } from "hono/basic-auth"
+import { bearerAuth } from "hono/bearer-auth"
 import { HTTPException } from "hono/http-exception"
+import { secureHeaders } from "hono/secure-headers"
 import { streamSSE } from "hono/streaming"
 
 export interface ServerOptions {
@@ -43,10 +45,15 @@ const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r 
 export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   const app = new Hono()
 
+  app.use("*", secureHeaders())
+  app.get("/api/health", (c) => c.json({ ok: true }))
+
   const password = process.env.GYRUS_PASSWORD
+  const token = process.env.GYRUS_TOKEN
+  if (token) app.use("/mcp", bearerAuth({ token }))
   if (password) {
     const auth = basicAuth({ username: "gyrus", password, realm: "Gyrus" })
-    app.use("*", (c, next) => (c.req.path === "/mcp" && process.env.GYRUS_TOKEN ? next() : auth(c, next)))
+    app.use("*", (c, next) => (c.req.path === "/mcp" && token ? next() : auth(c, next)))
   }
 
   app.onError((err, c) => {
@@ -65,7 +72,6 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     return p
   }
 
-  app.get("/api/health", (c) => c.json({ ok: true, root: vault.root }))
   app.get("/api/files", (c) => c.json(vault.files()))
   app.get("/api/file", (c) => c.json(vault.read(path(c))))
   app.put("/api/file", async (c) => {
@@ -76,14 +82,13 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const body = await c.req.json<{ path: string; content?: string }>()
     return c.json(await vault.create(body.path, body.content ?? ""))
   })
-  app.get("/api/raw", (c) => {
-    const p = path(c)
-    return c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" })
-  })
+  // Vault files are user content: sandboxed so an SVG or HTML file cannot run script against the API.
+  const raw = (c: Context, p: string) =>
+    c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream", "Content-Security-Policy": "sandbox", "Cache-Control": "no-cache" })
+  app.get("/api/raw", (c) => raw(c, path(c)))
   app.get("/api/embed", (c) => {
     const p = vault.resolve(q(c, "target"))
-    if (!p) return c.json({ error: "not found" }, 404)
-    return c.body(new Uint8Array(vault.readRaw(p)), 200, { "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" })
+    return p ? raw(c, p) : c.json({ error: "not found" }, 404)
   })
   app.get("/api/search", (c) => c.json(vault.search(q(c, "q"), Number(q(c, "limit")) || 30)))
   app.get("/api/backlinks", (c) => c.json(vault.backlinks(path(c))))
@@ -188,11 +193,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     return c.json({ ok: true })
   })
 
-  app.all("/mcp", (c) => {
-    const token = process.env.GYRUS_TOKEN
-    if (token && c.req.header("authorization") !== `Bearer ${token}`) return c.json({ error: "unauthorized" }, 401)
-    return handleHttp(vault, c.req.raw)
-  })
+  app.all("/mcp", (c) => handleHttp(vault, c.req.raw))
 
   extend?.(app)
 
@@ -202,9 +203,11 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
       const rel = normalize(decodeURIComponent(new URL(c.req.url).pathname)).replace(/^(\.\.[/\\])+/, "")
       let file = join(webDir, rel)
       if (!file.startsWith(webDir) || !existsSync(file) || !statSync(file).isFile()) file = index
-      const headers: Record<string, string> = { "Content-Type": MIME[extname(file)] ?? "application/octet-stream" }
-      if (file.includes(`${join(webDir, "assets")}`)) headers["Cache-Control"] = "public, max-age=31536000, immutable"
-      return c.body(new Uint8Array(readFileSync(file)), 200, headers)
+      const immutable = file.startsWith(join(webDir, "assets"))
+      return c.body(new Uint8Array(readFileSync(file)), 200, {
+        "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
+        "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
+      })
     })
   }
   return app

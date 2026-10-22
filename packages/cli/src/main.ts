@@ -58,9 +58,17 @@ vaultOpt(program.command("serve"))
   .option("-p, --port <port>", "port", "4747")
   .option("-H, --host <host>", "host", "127.0.0.1")
   .action(async (o: { vault?: string; port: string; host: string }) => {
+    if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !process.env.GYRUS_PASSWORD) throw new Error(`Set GYRUS_PASSWORD before serving on ${o.host}`)
     const vault = await openVault(o.vault, true)
     const webDir = process.env.GYRUS_WEB_DIR ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
-    await startServer({ vault, webDir, port: Number(o.port), hostname: o.host })
+    const server = await startServer({ vault, webDir, port: Number(o.port), hostname: o.host })
+    const stop = async () => {
+      server.close()
+      server.closeAllConnections()
+      await vault.close()
+      process.exit(0)
+    }
+    process.once("SIGTERM", stop).once("SIGINT", stop)
     console.log(`Gyrus on http://${o.host}:${o.port} (vault ${vault.root})`)
   })
 
