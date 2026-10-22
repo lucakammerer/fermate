@@ -61,7 +61,6 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 
 - **The CLI bundle is the whole server.** esbuild bundles the CLI, server, MCP, Anki and importer code with all npm dependencies into one `gyrus.js` (about 3 MB) and copies the web build next to it. The runtime image is `node:24-slim` plus that folder, with no `node_modules` and no native modules.
 - **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY`, `GYRUS_TOKEN` and the required `GYRUS_PASSWORD` through. The image has a health check and the server closes the vault cleanly on SIGTERM.
-- **The image was not built here.** Building would pull base images into Docker storage outside the repository on a disk that is 85% full. The bundle was verified to run from a folder without `node_modules`, which is exactly what the runtime stage does.
 - **The demo runs on a copy.** `pnpm demo` copies `demo-vault/` to the git-ignored `.run/demo-vault`, moves the exam dates to 3 and 7 weeks from today and simulates 40 days of review history, so the running demo never dirties tracked files and always has an exam three weeks out.
 
 ## Milestone 7: Obsidian plugin
