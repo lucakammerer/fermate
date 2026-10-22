@@ -4,7 +4,7 @@ import { type Source, isNote, join2, text } from "./source"
 
 const ID = /\s+[0-9a-f]{32}(?=$|\.[^./]+$)/i
 
-export const notionPath = (path: string) =>
+const notionPath = (path: string) =>
   path
     .split("/")
     .map((seg) => seg.replace(ID, "").replace(/[:*?"<>|]/g, "-").trim())
@@ -24,7 +24,7 @@ function resolve(from: string, href: string): string {
 
 const base = (p: string) => p.split("/").pop()!.replace(/\.md$/i, "")
 
-export function convertNotionPage(path: string, md: string): string {
+function convertNotionPage(path: string, md: string): string {
   let body = md.replace(/\r\n/g, "\n")
   body = body.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (m, bang: string, label: string, href: string) => {
     if (/^[a-z]+:/i.test(href) || href.startsWith("#")) return m
@@ -87,7 +87,7 @@ function csvRows(csv: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()))
 }
 
-export function csvToMarkdown(title: string, csv: string): string {
+function csvToMarkdown(title: string, csv: string): string {
   const [head, ...rows] = csvRows(csv.replace(/^\uFEFF/, ""))
   if (!head) return `# ${title}\n`
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ")

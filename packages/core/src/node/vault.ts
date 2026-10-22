@@ -102,10 +102,15 @@ export class Vault extends EventEmitter {
   abs(rel: string): string {
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "")
     const full = join(this.root, clean)
-    if (relative(this.root, full).startsWith("..") || clean.split("/").some((p) => p.startsWith(".") && p !== ".")) {
+    const inside = relative(this.root, full)
+    if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p.startsWith(".") && p !== ".")) {
       throw new Error(`Invalid path: ${rel}`)
     }
     return full
+  }
+
+  private canonical(rel: string): string {
+    return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
 
   private walk(dir = this.root, out: string[] = []): string[] {
@@ -123,8 +128,7 @@ export class Vault extends EventEmitter {
     const known = new Map(
       (this.db.prepare("SELECT path, mtime, size FROM files").all() as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]),
     )
-    this.db.exec("BEGIN")
-    try {
+    this.tx(() => {
       for (const rel of this.walk()) {
         seen.add(rel)
         const st = statSync(join(this.root, rel))
@@ -133,12 +137,19 @@ export class Vault extends EventEmitter {
         this.indexFile(rel, st.mtimeMs, st.size)
       }
       for (const rel of known.keys()) if (!seen.has(rel)) this.removeFile(rel)
+    })
+    this.loadCourses()
+  }
+
+  private tx(fn: () => void): void {
+    this.db.exec("BEGIN")
+    try {
+      fn()
       this.db.exec("COMMIT")
     } catch (e) {
       this.db.exec("ROLLBACK")
       throw e
     }
-    this.loadCourses()
   }
 
   private removeFile(rel: string): void {
@@ -203,14 +214,7 @@ export class Vault extends EventEmitter {
         this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
         return { hash, changed: false }
       }
-      this.db.exec("BEGIN")
-      try {
-        this.indexFile(rel, st.mtimeMs, st.size, text)
-        this.db.exec("COMMIT")
-      } catch (e) {
-        this.db.exec("ROLLBACK")
-        throw e
-      }
+      this.tx(() => this.indexFile(rel, st.mtimeMs, st.size, text))
       if (isCourseFile(rel)) this.loadCourses()
       return { hash, changed: true }
     }
@@ -236,12 +240,14 @@ export class Vault extends EventEmitter {
         if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
         return
       }
-      void this.mutex.run(rel, () => {
-        const r = this.reindex(rel)
-        if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
-      })
+      this.mutex
+        .run(rel, () => {
+          const r = this.reindex(rel)
+          if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
+        })
+        .catch((e) => console.error(e))
     }
-    this.watcher.on("add", onFile).on("change", onFile).on("unlink", onFile)
+    this.watcher.on("add", onFile).on("change", onFile).on("unlink", onFile).on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
   }
 
@@ -288,12 +294,12 @@ export class Vault extends EventEmitter {
     this.entries.push(...added)
     const ins = this.db.prepare("INSERT OR IGNORE INTO reviews (id, key, rating, ts, ms, src) VALUES (?, ?, ?, ?, ?, ?)")
     const und = this.db.prepare("UPDATE reviews SET undone = 1 WHERE id = ?")
-    this.db.exec("BEGIN")
-    for (const e of added) {
-      if (isUndo(e)) und.run(e.undo)
-      else ins.run(e.id, e.key, e.rating, e.ts, e.ms ?? null, e.src ?? null)
-    }
-    this.db.exec("COMMIT")
+    this.tx(() => {
+      for (const e of added) {
+        if (isUndo(e)) und.run(e.undo)
+        else ins.run(e.id, e.key, e.rating, e.ts, e.ms ?? null, e.src ?? null)
+      }
+    })
     const sorted = added.every((e, i) => !isUndo(e) && e.ts >= (i ? added[i - 1].ts : this.lastTs))
     if (sorted && this.entries.length > added.length) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
     else this.states = replay(this.entries, (k) => this.optsFor(k))
@@ -331,7 +337,8 @@ export class Vault extends EventEmitter {
     return r.hash ?? sha1(content)
   }
 
-  write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
+  async write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
+    rel = this.canonical(rel)
     return this.mutex.run(rel, () => {
       const full = this.abs(rel)
       const exists = existsSync(full)
@@ -344,7 +351,8 @@ export class Vault extends EventEmitter {
     })
   }
 
-  writeBinary(rel: string, data: Uint8Array): Promise<void> {
+  async writeBinary(rel: string, data: Uint8Array): Promise<void> {
+    rel = this.canonical(rel)
     return this.mutex.run(rel, () => {
       if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
       atomicWrite(this.abs(rel), data)
@@ -353,12 +361,13 @@ export class Vault extends EventEmitter {
     })
   }
 
-  create(rel: string, content: string): Promise<{ path: string; hash: string }> {
-    const path = /\.[a-z0-9]+$/i.test(rel) ? rel : `${rel}.md`
+  async create(rel: string, content: string): Promise<{ path: string; hash: string }> {
+    const path = this.canonical(/\.[a-z0-9]+$/i.test(rel) ? rel : `${rel}.md`)
     return this.write(path, content, null).then((r) => ({ path, hash: r.hash }))
   }
 
-  edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
+  async edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
+    rel = this.canonical(rel)
     return this.mutex.run(rel, () => {
       const full = this.abs(rel)
       const source = existsSync(full) ? readFileSync(full, "utf8") : ""
@@ -428,7 +437,8 @@ export class Vault extends EventEmitter {
   }
 
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
-    const target = /\.[a-z0-9]+$/i.test(to) ? to : `${to}.md`
+    from = this.canonical(from)
+    const target = this.canonical(/\.[a-z0-9]+$/i.test(to) ? to : `${to}.md`)
     const src = this.abs(from)
     const dst = this.abs(target)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
@@ -457,6 +467,7 @@ export class Vault extends EventEmitter {
   }
 
   async trash(rel: string): Promise<{ path: string }> {
+    rel = this.canonical(rel)
     const src = this.abs(rel)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
     let dest = join(this.root, ".trash", rel)

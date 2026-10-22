@@ -5,7 +5,7 @@ import { importNotion } from "./notion"
 import { importRemnote } from "./remnote"
 import { type Source, readSource } from "./source"
 
-export { importLogseq, importMarkdown, importNotion, importRemnote, readSource }
+export { readSource }
 
 export const IMPORTERS: Record<string, (src: Source, into?: string) => ImportPlan> = {
   remnote: importRemnote,

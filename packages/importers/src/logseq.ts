@@ -5,7 +5,7 @@ const PROP = /^(\s*)([A-Za-z][\w-]*):: ?(.*)$/
 const DROP = /^(collapsed|card-[\w-]+|heading|background-color|logseq\.[\w.-]+)$/
 const blockId = (uuid: string) => `lq-${uuid.replace(/-/g, "").slice(-12)}`
 
-export function logseqPath(path: string): string | undefined {
+function logseqPath(path: string): string | undefined {
   const m = /^(pages|journals)\/(.+)\.(md|markdown)$/i.exec(path)
   if (!m) return undefined
   let name = m[2].replace(/%2F/gi, "/").replace(/___/g, "/")
@@ -27,7 +27,7 @@ function frontmatterValue(v: string): string {
   return JSON.stringify((links[0] ?? v).trim())
 }
 
-export function convertLogseq(source: string, refs: Map<string, string>): string {
+function convertLogseq(source: string, refs: Map<string, string>): string {
   const lines = source.replace(/\r\n/g, "\n").split("\n")
   const fm: string[] = []
   let i = 0

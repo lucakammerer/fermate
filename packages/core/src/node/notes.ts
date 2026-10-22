@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { maskInline, parseBlocks, splitLines, subtreeEnd } from "../markdown"
+import { basename, maskInline, parseBlocks, splitLines, subtreeEnd } from "../markdown"
 import { dayKey } from "../stats"
 import { NotFoundError, type Vault } from "./vault"
 
@@ -11,6 +11,7 @@ export interface Preview {
 }
 
 const stripFrontmatter = (s: string) => s.replace(/^---\r?\n[\s\S]*?\r?\n(---|\.\.\.)\r?\n/, "")
+const wordRe = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
 
 export function preview(vault: Vault, target: string, from?: string, maxLines = 40): Preview {
   const [name, anchor = ""] = target.split("#")
@@ -72,12 +73,12 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
 export function unlinked(vault: Vault, path: string): TaggedLine[] {
   const info = vault.files().find((f) => f.path === path)
   if (!info) return []
-  const names = [...new Set([info.title, path.split("/").pop()!.replace(/\.md$/i, "")])].filter((n) => n.length >= 3)
+  const names = [...new Set([info.title, basename(path)])].filter((n) => n.length >= 3)
   const linked = new Set(vault.backlinks(path).map((b) => b.path))
   const out: TaggedLine[] = []
   const seen = new Set<string>()
   for (const name of names) {
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
+    const re = wordRe(name)
     for (const hit of vault.search(name, 60)) {
       if (hit.path === path || linked.has(hit.path)) continue
       const lines = vault.read(hit.path).content.split(/\r?\n/)
@@ -96,15 +97,15 @@ export function unlinked(vault: Vault, path: string): TaggedLine[] {
 export async function linkMention(vault: Vault, path: string, line: number, target: string): Promise<void> {
   const info = vault.files().find((f) => f.path === target)
   if (!info) throw new NotFoundError(`Not found: ${target}`)
-  const names = [info.title, target.split("/").pop()!.replace(/\.md$/i, "")]
-  const link = target.split("/").pop()!.replace(/\.md$/i, "")
+  const link = basename(target)
+  const names = [info.title, link]
   await vault.edit(path, (src) => {
     const lines = splitLines(src)
     const l = lines[line]
     if (l === undefined) return src
     const masked = maskInline(l)
     for (const name of names) {
-      const m = new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").exec(masked)
+      const m = wordRe(name).exec(masked)
       if (!m) continue
       const found = l.slice(m.index, m.index + m[0].length)
       lines[line] = `${l.slice(0, m.index)}[[${link}${found === link ? "" : `|${found}`}]]${l.slice(m.index + m[0].length)}`

@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type CardRow, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
-import { type Vault, atomicWrite } from "@gyrus/core/node"
+import { type Vault, atomicWrite, sha1 } from "@gyrus/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
-export const MODEL = "Gyrus"
+const MODEL = "Gyrus"
 const MUTATING = new Set(["addNote", "addNotes", "updateNoteFields", "changeDeck", "deleteNotes", "createDeck", "createModel", "setDueDate"])
 
 export class AnkiConnect {
@@ -60,7 +59,6 @@ export interface SyncReport {
   skipped: string[]
 }
 
-const sha = (s: string) => createHash("sha1").update(s).digest("hex")
 const DAY = 86_400_000
 
 function fields(n: NoteInfo): string[] {
@@ -91,7 +89,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     const front = toAnkiHtml(c.front)
     const back = toAnkiHtml(c.back)
     const deck = deckFor(c)
-    return { front, back, deck, hash: sha(`${front}\x1f${back}\x1f${deck}`) }
+    return { front, back, deck, hash: sha1(`${front}\x1f${back}\x1f${deck}`) }
   }
 
   const decks = await anki.call<string[]>("deckNames")
@@ -200,7 +198,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     for (const info of firstCards) {
       const [f, b] = fields(info)
       if (!f || (info.modelName === MODEL && info.fields.Key?.value)) continue
-      const id = `g-${sha(String(info.noteId)).slice(0, 6)}`
+      const id = `g-${sha1(String(info.noteId)).slice(0, 6)}`
       const front = fromAnkiHtml(f).replace(/\n/g, " ")
       const back = fromAnkiHtml(b ?? "").replace(/\n/g, " ")
       const plain = (t: string) => (findDelimiter(t) || hasCloze(t) ? `\`${t.replace(/`/g, "'")}\`` : t)
@@ -215,7 +213,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
         const [f, b] = fields(p.info)
         const card = vault.cardByKey(p.key)
         if (p.info.modelName === MODEL) await anki.call("updateNoteFields", { note: { id: p.info.noteId, fields: { Key: p.key } } })
-        state.notes[p.key] = { noteId: p.info.noteId, hash: card ? sha(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${p.deck}`) : "", front: f, back: b ?? "", deck: p.deck, model: p.info.modelName, pulled: true }
+        state.notes[p.key] = { noteId: p.info.noteId, hash: card ? sha1(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${p.deck}`) : "", front: f, back: b ?? "", deck: p.deck, model: p.info.modelName, pulled: true }
         if (!card) report.skipped.push(`${p.key}: the Anki note does not form a card in Markdown, check ${inbox}`)
         report.pulledNotes++
       }

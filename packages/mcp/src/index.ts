@@ -80,13 +80,7 @@ export function createMcpServer(vault: Vault): McpServer {
       description: "Create a new Markdown note. Fails if the file exists. Paths are vault-relative; .md is added when missing.",
       inputSchema: { path: z.string().min(1), content: z.string() },
     },
-    async ({ path, content }) => {
-      try {
-        return json(await vault.create(path, content))
-      } catch (e) {
-        return fail((e as Error).message)
-      }
-    },
+    async ({ path, content }) => json(await vault.create(path, content)),
   )
 
   server.registerTool(
@@ -95,13 +89,7 @@ export function createMcpServer(vault: Vault): McpServer {
       description: "Replace the text of one block (list item, paragraph or heading) by its block id. Indentation, list marker, children and the id are kept.",
       inputSchema: { blockId: z.string().min(1), text: z.string() },
     },
-    async ({ blockId, text }) => {
-      try {
-        return json(await vault.updateBlock(blockId.replace(/^\^/, ""), text))
-      } catch (e) {
-        return fail((e as Error).message)
-      }
-    },
+    async ({ blockId, text }) => json(await vault.updateBlock(blockId.replace(/^\^/, ""), text)),
   )
 
   server.registerTool(
@@ -166,12 +154,8 @@ export function createMcpServer(vault: Vault): McpServer {
     },
     async ({ key, rating }) => {
       const r = typeof rating === "number" ? (rating as Grade4) : RATINGS[rating]
-      try {
-        const card = await vault.grade(key, r, { src: "mcp" })
-        return json({ key: card.key, due: card.due, state: brief(card).state })
-      } catch (e) {
-        return fail((e as Error).message)
-      }
+      const card = await vault.grade(key, r, { src: "mcp" })
+      return json({ key: card.key, due: card.due, state: brief(card).state })
     },
   )
 

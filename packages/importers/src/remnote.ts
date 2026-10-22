@@ -3,7 +3,7 @@ import { type Source, isNote, join2, text } from "./source"
 
 const ITEM = /^\s*([-*+]|\d+[.)])\s/
 
-export function remnoteText(input: string): string {
+function remnoteText(input: string): string {
   return input
     .replace(/\r\n/g, "\n")
     .split("\n")
@@ -17,7 +17,7 @@ export function remnoteText(input: string): string {
     .replace(/\n{3,}/g, "\n\n")
 }
 
-export function remnoteMarkdown(input: string): string {
+function remnoteMarkdown(input: string): string {
   return input
     .replace(/\r\n/g, "\n")
     .replace(/#\[\[([^\]]+)\]\]/g, (_m, t: string) => (/\s/.test(t) ? `[[${t}]]` : `#${t}`))

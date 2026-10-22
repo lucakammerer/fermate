@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { readFileSync } from "node:fs"
 import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
 import { IMPORTERS, readSource } from "@gyrus/importers"
 import { cardMarkdown, serveStdio } from "@gyrus/mcp"
@@ -87,6 +86,7 @@ vaultOpt(program.command("mcp"))
   .action(async (o: { vault?: string }) => {
     const vault = await openVault(o.vault, true)
     await serveStdio(vault)
+    process.stdin.once("end", () => vault.close())
   })
 
 vaultOpt(program.command("review"))

@@ -38,8 +38,7 @@ function freePath(root: string, path: string, taken: Set<string>): string {
 export function resolvePlan(vault: Vault, plan: ImportPlan): { path: string; target: string; action: "write" | "rename" | "skip" }[] {
   const taken = new Set<string>()
   return plan.files.map((f) => {
-    vault.abs(f.path)
-    const full = join(vault.root, f.path)
+    const full = vault.abs(f.path)
     if (!existsSync(full) && !taken.has(f.path)) {
       taken.add(f.path)
       return { path: f.path, target: f.path, action: "write" as const }
@@ -55,7 +54,7 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
   resolvePlan(vault, plan).forEach((r, i) => {
     if (r.action === "skip") return result.skipped.push(r.path)
-    atomicWrite(join(vault.root, r.target), plan.files[i].content)
+    atomicWrite(vault.abs(r.target), plan.files[i].content)
     if (r.action === "rename") result.renamed.push({ from: r.path, to: r.target })
     else result.written.push(r.path)
   })

@@ -1,15 +1,13 @@
-import { createHash } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type Grade4, type Review, State, startOfDay } from "@gyrus/core"
-import { type ImportPlan, type Vault, emptyPlan } from "@gyrus/core/node"
+import { type ImportPlan, type Vault, emptyPlan, sha1 } from "@gyrus/core/node"
 import { strToU8, unzipSync, zipSync } from "fflate"
 import { clozeToGyrus, fromAnkiHtml, toAnkiHtml } from "./html"
 
-const sha = (s: string) => createHash("sha1").update(s).digest("hex")
-const idOf = (s: string) => parseInt(sha(s).slice(0, 12), 16)
+const idOf = (s: string) => parseInt(sha1(s).slice(0, 12), 16)
 const strip = (html: string) => html.replace(/<[^>]+>/g, "").trim()
 const MODEL_ID = 1_700_000_000_001
 
@@ -116,7 +114,7 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
       const back = toAnkiHtml(c.back)
       nid += 2
       const cid = nid + 1
-      note.run(nid, sha(c.key).slice(0, 10), MODEL_ID, Math.floor(mod / 1000), "gyrus", [front, back, c.key, `${c.path}#^${c.blockId ?? ""}`].join("\x1f"), strip(front), parseInt(sha(strip(front)).slice(0, 8), 16))
+      note.run(nid, sha1(c.key).slice(0, 10), MODEL_ID, Math.floor(mod / 1000), "gyrus", [front, back, c.key, `${c.path}#^${c.blockId ?? ""}`].join("\x1f"), strip(front), parseInt(sha1(strip(front)).slice(0, 8), 16))
       const s = vault.state(c.key)
       const review = s && s.card.state === State.Review
       const days = review ? Math.max(0, Math.round((startOfDay(s.card.due).getTime() / 1000 - crt) / 86400)) : i
@@ -177,7 +175,7 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
       const named = Object.fromEntries((model?.flds ?? []).map((f) => [f.name, values[f.ord] ?? ""]))
       const gyrusKey = model?.name === "Gyrus" ? named.Key : undefined
       const keyId = gyrusKey?.split(":")[0]
-      const id = keyId && !keyId.startsWith("h-") ? keyId : `g-${sha(keyId ?? `${n.id}`).slice(0, 6)}`
+      const id = keyId && !keyId.startsWith("h-") ? keyId : `g-${sha1(keyId ?? `${n.id}`).slice(0, 6)}`
       const list = lines.get(file) ?? [`# ${deck.split("::").pop()}`, ""]
       lines.set(file, list)
       if (gyrusKey) {

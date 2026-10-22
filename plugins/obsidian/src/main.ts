@@ -93,7 +93,7 @@ export default class GyrusPlugin extends Plugin {
 
   render(): void {
     const n = this.queue().length
-    this.status.setText(n ? `${n} due` : "0 due")
+    this.status.setText(`${n} due`)
     this.status.toggleClass("gyrus-has-due", n > 0)
     this.status.setAttr("aria-label", "Gyrus: review due cards")
   }
