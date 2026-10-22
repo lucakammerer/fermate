@@ -8,5 +8,5 @@ services:
     environment:
       - ANTHROPIC_API_KEY
       - GYRUS_TOKEN
-      - GYRUS_PASSWORD
+      - GYRUS_PASSWORD=${GYRUS_PASSWORD:?set GYRUS_PASSWORD}
     restart: unless-stopped

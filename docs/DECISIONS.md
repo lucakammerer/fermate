@@ -60,7 +60,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 ## Milestone 6: Deploy
 
 - **The CLI bundle is the whole server.** esbuild bundles the CLI, server, MCP, Anki and importer code with all npm dependencies into one `gyrus.js` (about 3 MB) and copies the web build next to it. The runtime image is `node:24-slim` plus that folder, with no `node_modules` and no native modules.
-- **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY` and `GYRUS_TOKEN` through.
+- **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY`, `GYRUS_TOKEN` and the required `GYRUS_PASSWORD` through. The image has a health check and the server closes the vault cleanly on SIGTERM.
 - **The image was not built here.** Building would pull base images into Docker storage outside the repository on a disk that is 85% full. The bundle was verified to run from a folder without `node_modules`, which is exactly what the runtime stage does.
 - **The demo runs on a copy.** `pnpm demo` copies `demo-vault/` to the git-ignored `.run/demo-vault`, moves the exam dates to 3 and 7 weeks from today and simulates 40 days of review history, so the running demo never dirties tracked files and always has an exam three weeks out.
 
@@ -85,7 +85,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 
 ## Remote access
 
-- **Optional login with HTTP Basic Auth.** When `GYRUS_PASSWORD` is set, every route asks for user `gyrus` and that password. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `GYRUS_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.
+- **Login with HTTP Basic Auth, required off localhost.** When `GYRUS_PASSWORD` is set, every route except `/api/health` asks for user `gyrus` and that password, and `gyrus serve` refuses to bind anything but a loopback address without it, so a misconfigured deploy fails instead of exposing the vault. Health stays open for container health checks and returns nothing but `ok`. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `GYRUS_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.
 
 ## Redesign (2026-10-20)
 
