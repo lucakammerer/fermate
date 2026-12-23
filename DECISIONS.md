@@ -1,1 +1,5 @@
 # Decisions of the Rust port
+
+- **Crates live in `crates/`, modules keep their TypeScript names.** `packages/*` is a pnpm glob, and `crates/core/src/markdown.rs` next to `packages/core/src/markdown.ts` makes the reference easy to find.
+- **Exact toolchain pin.** `rust-toolchain.toml` names a patch release, so formatting and lints cannot change under a commit. Updating it is its own commit.
+- **The workspace starts with `indent_width`.** An empty crate would make the Rust gate pass without checking anything. The function is needed by the block parser and its expected values come from the TypeScript core.
