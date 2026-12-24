@@ -4,6 +4,8 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use gyrus_core::cards::{Card, cards_from_note};
+use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
 use gyrus_core::markdown::{
     Block, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks, parse_note,
 };
@@ -536,6 +538,215 @@ fn notes_match() {
         });
         ("parseNote", json!([path, text]), rust)
     });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Nested blocks made of the pieces of cards and everything that hides them. Some lines appear
+/// twice, because only their number tells such blocks apart.
+fn generated_cards(seed: u64) -> String {
+    const INDENT: &[&str] = &["", "", "  ", "  ", "    ", "\t", "\t\t", " \t"];
+    const OPENER: &[&str] = &[
+        "- ", "- ", "- ", "-\t", "* ", "1. ", "- [ ] ", "-", "# ", "## ", "#", "$$", "", "> ",
+        "```",
+    ];
+    const PIECES: &[&str] = &[
+        "a",
+        "a",
+        "b c",
+        "ä",
+        "🧠",
+        " ",
+        " ",
+        "\t",
+        "\u{a0}",
+        "\u{feff}",
+        "\u{85}",
+        "\r",
+        " >> ",
+        " << ",
+        " <> ",
+        " :: ",
+        " ;; ",
+        ";;",
+        ">>",
+        " >>>",
+        " <<<",
+        " <><",
+        " :::",
+        " ;;;",
+        " >>1.",
+        ">",
+        "<",
+        ":",
+        ";",
+        "1.",
+        "{{a}}",
+        "{{ä b}}",
+        "{{c1::a}}",
+        "{{c2::🧠}}",
+        "{{c01::a}}",
+        "{{c::a}}",
+        "{{case::a}}",
+        "{{}}",
+        "{{c1::}}",
+        "{{",
+        "{{c3::",
+        "}}",
+        "}",
+        "{{$\\frac{a}{b}}$}}",
+        "$x^{{ab}}$",
+        "`{{a}}`",
+        "`a >> b`",
+        "[[a::b]]",
+        "https://a.b/c::d",
+        "<b>",
+        "$",
+        "`",
+        "%%",
+    ];
+    const TAIL: &[&str] = &[
+        "", "", "", "", " ", " >>>", " >>1.", " ::", " ;;", " ^g-1a", "\t^b ",
+    ];
+    const EOL: &[&str] = &["\n", "\n", "\n", "\r\n", "\r\n", "\n\n"];
+
+    let mut rng = fastrand::Rng::with_seed(seed);
+    let mut lines: Vec<String> = Vec::new();
+    for _ in 0..rng.usize(1..8) {
+        if !lines.is_empty() && rng.u8(..6) == 0 {
+            lines.push(rng.choice(&lines).unwrap().clone());
+            continue;
+        }
+        let mut line = [INDENT, OPENER].map(|of| *rng.choice(of).unwrap()).concat();
+        for _ in 0..rng.usize(..6) {
+            line += rng.choice(PIECES).unwrap();
+        }
+        line += rng.choice(TAIL).unwrap();
+        line += rng.choice(EOL).unwrap();
+        lines.push(line);
+    }
+    let mut note = lines.concat();
+    if rng.bool() {
+        note.pop();
+    }
+    note
+}
+
+fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
+    const PATHS: &[&str] = &[
+        "a/Über 🧠.md",
+        "a/Templates/b.md",
+        "b.md",
+        "b.md",
+        "TEMPLATES/a.md",
+    ];
+    let notes = demo_notes().into_iter();
+    let notes = notes.chain((0..100_000).map(generated_cards));
+    PATHS.iter().copied().cycle().zip(notes)
+}
+
+fn cards(path: &str, note: &str) -> Vec<Card> {
+    cards_from_note(path, &parse_note(path, note), note)
+}
+
+fn reference_card(card: &Card) -> Value {
+    let mut json = json!({
+        "key": card.key,
+        "tempId": card.temp_id,
+        "variant": card.variant,
+        "path": card.path,
+        "line": card.line,
+        "kind": format!("{:?}", card.kind).to_lowercase(),
+        "front": card.front,
+        "back": card.back,
+        "context": card.context,
+    });
+    if let Some(id) = &card.block_id {
+        json["blockId"] = json!(id);
+    }
+    json
+}
+
+#[test]
+fn cards_match() {
+    let calls = card_notes().map(|(path, note)| {
+        let rust = cards(path, &note).iter().map(reference_card).collect();
+        ("parseCards", json!([path, note]), rust)
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+#[test]
+fn assigned_ids_match_and_keep_every_card_and_byte() {
+    let calls = card_notes().enumerate().map(|(n, (path, note))| {
+        let before = cards(path, &note);
+        let mut temp_ids: Vec<String> = before.iter().map(|card| card.temp_id.clone()).collect();
+        if n % 2 == 0 {
+            temp_ids.truncate(1);
+        }
+        let (assigned, ids) = assign_ids(path, &note, &temp_ids);
+
+        let mut undone = assigned.clone();
+        let mut with_temp_ids = assigned.clone();
+        for (temp_id, id) in &ids {
+            undone = undone.replacen(&format!(" ^{id}"), "", 1);
+            with_temp_ids = with_temp_ids.replacen(&format!("^{id}"), &format!("^{temp_id}"), 1);
+        }
+        assert_eq!(undone, note);
+
+        let after = cards(path, &assigned);
+        assert_eq!(after.len(), before.len(), "{note:?}");
+        for (before, after) in before.iter().zip(&after) {
+            let id = ids.get(&before.temp_id).or(before.block_id.as_ref());
+            assert_eq!(after.block_id.as_ref(), id, "{note:?}");
+            assert_eq!(
+                (&after.front, &after.back),
+                (&before.front, &before.back),
+                "{note:?}"
+            );
+        }
+        (
+            "assignIds",
+            json!([path, note, temp_ids]),
+            json!(with_temp_ids),
+        )
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+#[test]
+fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
+    const TEXTS: &[&str] = &[
+        "new",
+        "new >> ä 🧠",
+        "",
+        "a\nb\r\nc",
+        "a\n",
+        "a\r\n",
+        "a\n\n",
+        "a\r\r\nb\r",
+    ];
+    let calls = card_notes()
+        .zip(TEXTS.iter().cycle())
+        .flat_map(|((_, note), text)| {
+            let blocks = parse_blocks(&note);
+            let calls = blocks.iter().map(|block| {
+                let replaced = replace_block_text(&note, block, text);
+                assert!(replaced.starts_with(&note[..block.start]));
+                assert!(replaced.ends_with(&note[block.end..]));
+                if let Some(id) = &block.id
+                    && *text == "new"
+                    && find_block_by_id(&note, id).unwrap().start == block.start
+                {
+                    let found = find_block_by_id(&replaced, id).unwrap();
+                    let kept = (found.kind, found.indent, found.level, &*found.text);
+                    let expected = (block.kind, block.indent, block.level, "new");
+                    assert_eq!(kept, expected, "{note:?}");
+                }
+                let args = json!([note, reference_block(&note, block), text]);
+                ("replaceBlockText", args, json!(replaced))
+            });
+            calls.collect::<Vec<_>>()
+        });
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 

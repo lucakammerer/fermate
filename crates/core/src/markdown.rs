@@ -69,7 +69,7 @@ pub struct ParsedNote {
     pub title: String,
 }
 
-const INDENT: [char; 2] = [' ', '\t'];
+pub(crate) const INDENT: [char; 2] = [' ', '\t'];
 /// What `.` does not match in JavaScript.
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 
@@ -94,7 +94,7 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let title = match frontmatter.get("title") {
         Some(Value::String(title)) => title,
         _ => match blocks.iter().find(h1) {
-            Some(heading) => trim_start(trim_end(&heading.text)),
+            Some(heading) => trim(&heading.text),
             None => basename(path),
         },
     };
@@ -216,7 +216,7 @@ fn first_block(lines: &[&str]) -> Block {
         block.text = text.to_owned();
         for line in &lines[1..count] {
             block.text.push('\n');
-            block.text.push_str(trim_start(trim_end(line)));
+            block.text.push_str(trim(line));
         }
         return block;
     }
@@ -297,7 +297,15 @@ fn link_parents(blocks: &mut [Block]) {
     }
 }
 
-fn strip_eol(line: &str) -> &str {
+pub(crate) fn children(blocks: &[Block], i: usize) -> impl Iterator<Item = &Block> {
+    let below = blocks[i + 1..].iter();
+    below
+        .filter(|block| block.kind != BlockKind::Blank)
+        .take_while(move |block| block.kind == BlockKind::Item && block.indent > blocks[i].indent)
+        .filter(move |block| block.parent == Some(i))
+}
+
+pub(crate) fn strip_eol(line: &str) -> &str {
     match line.strip_suffix('\n') {
         Some(line) => line.strip_suffix('\r').unwrap_or(line),
         None => line,
@@ -315,6 +323,10 @@ pub(crate) fn trim_start(s: &str) -> &str {
 
 fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
+}
+
+pub(crate) fn trim(s: &str) -> &str {
+    trim_start(trim_end(s))
 }
 
 fn is_blank(line: &str) -> bool {
@@ -353,7 +365,7 @@ fn opens_math(line: &str) -> bool {
 }
 
 fn is_one_line_math(line: &str) -> bool {
-    trim_start(trim_end(line))
+    trim(line)
         .strip_prefix("$$")
         .and_then(|rest| rest.strip_suffix("$$"))
         .is_some_and(|math| !math.is_empty() && !math.contains(LINE_TERMINATORS))
@@ -364,8 +376,8 @@ fn heading(line: &str) -> Option<(usize, &str)> {
     let rest = unindent(line)?;
     let after = rest.trim_start_matches('#');
     let level = rest.len() - after.len();
-    let text = after.trim_start_matches(INDENT);
-    ((1..=6).contains(&level) && text.len() < after.len()).then_some((level, text))
+    let text = after_gap(after)?;
+    (1..=6).contains(&level).then_some((level, text))
 }
 
 /// What follows the bullet or number and the task box of a list item.
@@ -441,7 +453,7 @@ pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
         let start = found.start + usize::from(is_embed(&found)) + 2;
         let inside = &code[start..found.end - 2];
         let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
-        let target = trim_start(trim_end(&text[start..end]));
+        let target = trim(&text[start..end]);
         if !target.is_empty() {
             links.push(link(&found, target.to_owned()));
         }
@@ -479,7 +491,7 @@ fn is_tag_char(c: char) -> bool {
 }
 
 /// The matches of `matcher`, which returns the length of the match a string starts with.
-fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> Vec<Range<usize>> {
+pub(crate) fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
@@ -490,7 +502,7 @@ fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> Vec<Range<us
     found
 }
 
-fn mask(text: &str, matcher: fn(&str) -> Option<usize>) -> String {
+pub(crate) fn mask(text: &str, matcher: fn(&str) -> Option<usize>) -> String {
     let mut masked = text.to_owned();
     for found in find_all(text, matcher) {
         masked.replace_range(found.clone(), &"\u{1}".repeat(found.len()));
@@ -498,7 +510,7 @@ fn mask(text: &str, matcher: fn(&str) -> Option<usize>) -> String {
     masked
 }
 
-fn delimited(s: &str, open: &str, close: &str) -> Option<usize> {
+pub(crate) fn delimited(s: &str, open: &str, close: &str) -> Option<usize> {
     let inside = s.strip_prefix(open)?.find(close)?;
     Some(open.len() + inside + close.len())
 }

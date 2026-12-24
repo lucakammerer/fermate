@@ -1,7 +1,13 @@
 import { isDeepStrictEqual } from "node:util"
 import * as core from "../../../packages/core/src/index"
 
-const functions = core as unknown as Record<string, (...args: unknown[]) => unknown>
+/** The random ids are compared as the temporary ids they stand for. */
+function assignIds(path: string, source: string, tempIds: string[]): string {
+  const assigned = core.assignIds(path, source, tempIds)
+  return [...assigned.ids].reduce((s, [tempId, id]) => s.replace(`^${id}`, `^${tempId}`), assigned.source)
+}
+
+const functions = { ...core, assignIds } as unknown as Record<string, (...args: unknown[]) => unknown>
 const differences: unknown[] = []
 
 function compare(line: string) {
