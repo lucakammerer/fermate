@@ -221,10 +221,10 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
         "::" => vec![forward(Concept), backward(Concept)],
         _ => {
             let parent = match block.parent {
-                Some(parent) => &strip_card_syntax(&note.blocks[parent].text),
-                None => &note.title,
+                Some(parent) => trim(&strip_card_syntax(&note.blocks[parent].text)).to_owned(),
+                None => note.title.clone(),
             };
-            let front = format!("{} › {front}", trim(parent));
+            let front = format!("{parent} › {front}");
             vec![side("f", Descriptor, &front, &back)]
         }
     }

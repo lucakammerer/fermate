@@ -637,7 +637,7 @@ fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
         "a/Über 🧠.md",
         "a/Templates/b.md",
         "b.md",
-        "b.md",
+        "b .md",
         "TEMPLATES/a.md",
     ];
     let notes = demo_notes().into_iter();
