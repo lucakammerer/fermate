@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
 import { dailyNote, linkMention, preview, tagged, unlinked } from "./notes"
@@ -39,6 +39,7 @@ async function open(dir: string, watch = false) {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const v of vaults.splice(0)) await v.close()
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -266,11 +267,18 @@ describe("vault", () => {
     }
   })
 
-  it("keeps the queue when a device with a clock ahead has just reviewed", async () => {
+  it.each([
+    { zone: "Europe/Berlin", dueToday: true },
+    { zone: "UTC", dueToday: false },
+  ])("keeps the queue in $zone when a device with a clock ahead has just reviewed", async ({ zone, dueToday }) => {
+    vi.stubEnv("TZ", zone)
     const v = await open(copyDemo())
-    const now = new Date("2026-10-19T23:59:55Z")
     const { key } = await v.grade(v.cards()[0].key, 1, { now: new Date("2026-10-20T00:00:05Z") })
-    expect(v.due({ now }).map((c) => c.key)).toContain(key)
+    const queue = (at: string) => v.due({ now: new Date(at) }).map((c) => c.key)
+    const before = queue("2026-10-19T23:59:55Z")
+    expect(before.length).toBeGreaterThan(1)
+    expect(before.includes(key)).toBe(dueToday)
+    expect(queue("2026-10-20T00:00:00Z")).toContain(key)
   })
 
   it("ignores an exam on a day that does not exist", async () => {
