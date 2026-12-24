@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Vault } from "@gyrus/core/node"
@@ -66,4 +66,23 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
   await syncAnki(vault, { client: last })
   expect(last.mutations).toEqual([])
   expect(files(dir)).toEqual(again)
+})
+
+it("leaves notes that are not valid UTF-8 alone and syncs the rest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
+  const latin1 = Buffer.from("- Länge >> Meter\n- Größe >> Maß ^g-latin1\n", "latin1")
+  writeFileSync(join(dir, "Alt.md"), latin1)
+  writeFileSync(join(dir, "Neu.md"), "- Fläche >> Quadratmeter\n")
+  const vault = await Vault.open(dir)
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
+
+  const error = expect.stringContaining("Alt.md is not valid UTF-8")
+  expect(await syncAnki(vault, { client: new AnkiConnect(url) })).toMatchObject({ added: 2, skipped: [error] })
+  const note = [...mock.notes.values()].find((n) => n.fields.Key === "g-latin1:f")!
+  note.fields.Back = "changed in Anki"
+  for (let i = 0; i < 2; i++) expect(await syncAnki(vault, { client: new AnkiConnect(url) })).toMatchObject({ pulledEdits: 0, conflicts: [], skipped: [error, error] })
+  expect(note.fields.Back).toBe("changed in Anki")
+  expect(readFileSync(join(dir, "Alt.md"))).toEqual(latin1)
 })

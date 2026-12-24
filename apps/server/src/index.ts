@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
-import { type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
+import { EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
 import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
 import { cardMarkdown, handleHttp } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
@@ -63,6 +63,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
+    if (err instanceof EncodingError) return c.json({ error: err.message }, 422)
     if (err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
     console.error(err)
     return c.json({ error: err.message }, 500)

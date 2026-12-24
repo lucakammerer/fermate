@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, examStart, isCourseFile } from "../course"
-import { assignIds, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
+import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
 import { basename, parseBlocks, parseNote } from "../markdown"
 import {
   type CardState,
@@ -330,6 +330,11 @@ export class Vault extends EventEmitter {
     return readFileSync(full)
   }
 
+  private source(rel: string): string | undefined {
+    const full = this.abs(rel)
+    return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
+  }
+
   private commit(rel: string, content: string): string {
     atomicWrite(this.abs(rel), content)
     const r = this.reindex(rel)
@@ -340,13 +345,9 @@ export class Vault extends EventEmitter {
   async write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
     rel = this.canonical(rel)
     return this.mutex.run(rel, () => {
-      const full = this.abs(rel)
-      const exists = existsSync(full)
-      if (baseHash !== undefined) {
-        const current = exists ? readFileSync(full, "utf8") : ""
-        const hash = exists ? sha1(current) : null
-        if (hash !== baseHash) throw new ConflictError(rel, current, hash ?? "")
-      }
+      const current = this.source(rel)
+      const hash = current === undefined ? null : sha1(current)
+      if (baseHash !== undefined && hash !== baseHash) throw new ConflictError(rel, current ?? "", hash ?? "")
       return { hash: this.commit(rel, content) }
     })
   }
@@ -369,8 +370,7 @@ export class Vault extends EventEmitter {
   async edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
     rel = this.canonical(rel)
     return this.mutex.run(rel, () => {
-      const full = this.abs(rel)
-      const source = existsSync(full) ? readFileSync(full, "utf8") : ""
+      const source = this.source(rel) ?? ""
       const content = fn(source)
       if (content === source) return { hash: sha1(source), content }
       return { hash: this.commit(rel, content), content }
@@ -444,6 +444,7 @@ export class Vault extends EventEmitter {
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
     if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
     const referrers = [...new Set(this.backlinks(from).map((b) => b.path))]
+    for (const ref of referrers) this.source(ref)
     await this.mutex.run(from, () => {
       atomicWrite(dst, readFileSync(src))
       unlinkSync(src)

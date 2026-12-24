@@ -1,6 +1,21 @@
 import { blockTempIds } from "./cards"
 import { type Block, isCodeItem, parseBlocks, splitLines, stripEol } from "./markdown"
 
+export class EncodingError extends Error {
+  constructor(path: string) {
+    super(`${path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first.`)
+  }
+}
+
+/** Decodes a note that is about to be edited. Invalid bytes would come back as U+FFFD, so they are an error. */
+export function decodeNote(path: string, bytes: ArrayBuffer | Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new EncodingError(path)
+  }
+}
+
 export function newBlockId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6))
   return `g-${[...bytes].map((b) => (b % 36).toString(36)).join("")}`

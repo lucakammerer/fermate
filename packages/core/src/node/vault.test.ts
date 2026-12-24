@@ -94,6 +94,29 @@ describe("vault", () => {
     expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toBe("first\n")
   })
 
+  it("never writes a note that is not valid UTF-8", async () => {
+    const dir = copyDemo()
+    const latin1 = Buffer.from("# Größen\n\n- Länge >> Meter\n- Größe >> Maß ^g-latin1\n\nSiehe [[Ziel]] und [[Ziel|Übersicht]].\n", "latin1")
+    writeFileSync(join(dir, "Alt.md"), latin1)
+    writeFileSync(join(dir, "Ziel.md"), "\uFEFF- Fläche >> Quadratmeter\n")
+    const v = await open(dir)
+    const before = snapshot(dir)
+    const card = v.cards().find((c) => c.path === "Alt.md" && !c.blockId)!
+    const error = /Alt\.md is not valid UTF-8/
+    await expect(v.grade(card.key, 3)).rejects.toThrow(error)
+    await expect(v.updateBlock("g-latin1", "neu >> alt")).rejects.toThrow(error)
+    await expect(v.append("Alt.md", "- neu")).rejects.toThrow(error)
+    const { content, hash } = v.read("Alt.md")
+    await expect(v.write("Alt.md", `${content}neu\n`, hash)).rejects.toThrow(error)
+    await expect(v.write("Alt.md", "neu\n")).rejects.toThrow(error)
+    await expect(v.rename("Ziel.md", "Neues Ziel.md")).rejects.toThrow(error)
+    expect(snapshot(dir)).toEqual(before)
+    expect(v.reviewEntries()).toHaveLength(0)
+
+    const { blockId } = await v.grade(v.cards().find((c) => c.path === "Ziel.md")!.key, 3)
+    expect(readFileSync(join(dir, "Ziel.md"), "utf8")).toBe(`\uFEFF- Fläche >> Quadratmeter ^${blockId}\n`)
+  })
+
   it("serializes parallel grades into a valid review log", async () => {
     const dir = copyDemo()
     const v = await open(dir)

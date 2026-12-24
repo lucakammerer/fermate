@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type CardRow, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
+import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
 import { type Vault, atomicWrite, sha1 } from "@gyrus/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
@@ -78,7 +78,11 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
 
   const missing = new Map<string, string[]>()
   for (const c of vault.cards()) if (!c.blockId) missing.set(c.path, [...(missing.get(c.path) ?? []), c.tempId])
-  for (const [path, temps] of missing) await vault.ensureIds(path, temps)
+  const skip = (e: unknown) => {
+    if (!(e instanceof EncodingError)) throw e
+    report.skipped.push(e.message)
+  }
+  for (const [path, temps] of missing) await vault.ensureIds(path, temps).catch(skip)
 
   const titleOf = (c: CardRow) => vault.courses.find((x) => x.id === c.course)?.title
   const deckFor = (c: CardRow) => {
@@ -125,7 +129,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       Object.assign(ns, { front, back })
       continue
     }
-    await vault.updateBlock(card.blockId!, `${fromAnkiHtml(front).replace(/\n/g, " ")} ${delim.delim} ${fromAnkiHtml(back).replace(/\n/g, " ")}`)
+    const edited = await vault.updateBlock(card.blockId!, `${fromAnkiHtml(front).replace(/\n/g, " ")} ${delim.delim} ${fromAnkiHtml(back).replace(/\n/g, " ")}`).catch(skip)
+    if (!edited) continue
     const fresh = vault.cardByKey(key)
     if (fresh) Object.assign(ns, { front, back, hash: render(fresh).hash })
     report.pulledEdits++

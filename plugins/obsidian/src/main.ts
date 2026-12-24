@@ -9,6 +9,7 @@ import {
   assignIds,
   courseFromNote,
   courseOf,
+  decodeNote,
   dueQueue,
   examStart,
   isCourseFile,
@@ -115,6 +116,7 @@ export default class GyrusPlugin extends Plugin {
     if (!card.blockId) {
       const file = this.app.vault.getAbstractFileByPath(card.path)
       if (!(file instanceof TFile)) throw new Error(`Missing file ${card.path}`)
+      decodeNote(card.path, await this.app.vault.readBinary(file))
       let id: string | undefined
       await this.app.vault.process(file, (src) => {
         const r = assignIds(card.path, src, [card.tempId])
