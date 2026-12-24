@@ -8,7 +8,8 @@ pub fn find_block_by_id(source: &str, id: &str) -> Option<Block> {
     blocks.find(|block| block.id.as_deref() == Some(id))
 }
 
-/// Keeps the marker, the id and the line ending of the block.
+/// Keeps the marker, the id and the line ending of the block. The id goes to the first new block
+/// that can have one, or to a line of its own below code, math, tables and quotes.
 pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
     let mut marker = block.marker.clone();
     if marker.ends_with(|c| !INDENT.contains(&c)) {
@@ -24,13 +25,24 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
     let eol = line_ending(source);
     let text = strip_eol(text).replace("\r\n", "\n");
     let text = text.replace('\n', &format!("{eol}{pad}"));
-    let id = block.id.as_ref().map(|id| format!(" ^{id}"));
-    let id = id.unwrap_or_default();
     let mut replaced = source.to_owned();
     replaced.replace_range(
         block.start..text_end(source, block),
-        &format!("{marker}{text}{id}"),
+        &format!("{marker}{text}"),
     );
+    let Some(id) = &block.id else {
+        return replaced;
+    };
+    let end = block.start + marker.len() + text.len();
+    let holds_id = |new: &Block| {
+        use BlockKind::{Heading, Item, Paragraph};
+        (block.start..end).contains(&new.start) && matches!(new.kind, Heading | Item | Paragraph)
+    };
+    match parse_blocks(&replaced).iter().find(|new| holds_id(new)) {
+        Some(holder) => replaced.insert_str(text_end(&replaced, holder), &format!(" ^{id}")),
+        None if text.is_empty() => replaced.insert_str(end, &format!(" ^{id}")),
+        None => replaced.insert_str(end, &format!("{eol} ^{id}")),
+    }
     replaced
 }
 

@@ -7,7 +7,8 @@ use std::process::{Command, Stdio};
 use gyrus_core::cards::{Card, cards_from_note};
 use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
 use gyrus_core::markdown::{
-    Block, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks, parse_note,
+    Block, BlockKind, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
+    parse_note,
 };
 use serde_json::{Value, json};
 
@@ -724,6 +725,9 @@ fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
         "a\r\n",
         "a\n\n",
         "a\r\r\nb\r",
+        "a >>>\n- b\n- c",
+        "a\n\nb",
+        "```\na\n```",
     ];
     let calls = card_notes()
         .zip(TEXTS.iter().cycle())
@@ -734,13 +738,23 @@ fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
                 assert!(replaced.starts_with(&note[..block.start]));
                 assert!(replaced.ends_with(&note[block.end..]));
                 if let Some(id) = &block.id
-                    && *text == "new"
+                    && let Some(first_line) = text.lines().next()
                     && find_block_by_id(&note, id).unwrap().start == block.start
                 {
-                    let found = find_block_by_id(&replaced, id).unwrap();
-                    let kept = (found.kind, found.indent, found.level, &*found.text);
-                    let expected = (block.kind, block.indent, block.level, "new");
-                    assert_eq!(kept, expected, "{note:?}");
+                    let found = find_block_by_id(&replaced, id);
+                    let found = found.unwrap_or_else(|| panic!("{note:?} {text:?}"));
+                    if block.kind != BlockKind::Paragraph || !text.starts_with("```") {
+                        let kept = (found.start, found.kind, found.indent, found.level);
+                        let expected = (block.start, block.kind, block.indent, block.level);
+                        assert_eq!(kept, expected, "{note:?} {text:?}");
+                        // Before a line feed, a lone carriage return becomes part of the line ending.
+                        let first = found.text.split('\n').next().unwrap();
+                        assert_eq!(
+                            first.trim_end_matches('\r'),
+                            first_line.trim_end_matches('\r')
+                        );
+                        assert!(found.line_count <= text.lines().count());
+                    }
                 }
                 let args = json!([note, reference_block(&note, block), text]);
                 ("replaceBlockText", args, json!(replaced))
