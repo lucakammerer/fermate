@@ -30,6 +30,7 @@ export function Review() {
   const [revealed, setRevealed] = useState(false)
   const [ratings, setRatings] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
   const [canUndo, setCanUndo] = useState(false)
   const [started, setStarted] = useState(0)
   const [last, setLast] = useState(0)
@@ -54,12 +55,13 @@ export function Review() {
   const run = useCallback((fn: () => Promise<void>) => {
     chain.current = chain.current.then(async () => {
       setBusy(true)
+      setError("")
       try {
         await fn()
       } finally {
         setBusy(false)
       }
-    }).catch(() => {})
+    }).catch((e: Error) => setError(e.message))
   }, [])
   const current = useRef(card)
   useEffect(() => {
@@ -212,6 +214,7 @@ export function Review() {
                 })}
               </div>
             )}
+            {error && <p className="mt-5 text-[15px] text-signal" role="alert">{error}</p>}
             <p className="mt-5 flex flex-wrap justify-between gap-x-4 gap-y-1 text-[13px] text-muted max-sm:hidden">
               <span>{t("keysHint")}</span>
               <button onClick={edit} className="hover:text-fg">

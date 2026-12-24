@@ -48,6 +48,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [status, setStatus] = useState<Status>("saved")
+  const [error, setError] = useState("")
   const [missing, setMissing] = useState(false)
   const [conflict, setConflict] = useState<{ current: string; hash: string } | null>(null)
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
@@ -79,6 +80,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     try {
       const r = await api.save(path, content, hash.current)
       hash.current = r.hash
+      setError("")
       if (v.state.doc.toString() === content) {
         dirty.current = false
         setStatus("saved")
@@ -89,7 +91,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       if (e instanceof ApiError && e.status === 409) {
         setConflict({ current: String(e.body.current ?? ""), hash: String(e.body.hash ?? "") })
         setStatus("conflict")
-      } else setStatus("unsaved")
+      } else {
+        setError((e as Error).message)
+        setStatus("unsaved")
+      }
     }
   }, [path, loadMeta])
 
@@ -102,6 +107,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     dirty.current = false
     setOutline(outlineOf(content))
     setStatus("saved")
+    setError("")
   }
 
   const jump = (line: number, focus = true) => {
@@ -347,11 +353,18 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     </div>
   )
 
+  const errorBar = error && (
+    <p className="mb-8 border-l-2 border-signal py-1 pl-4 text-[16px]" role="alert">
+      {error}
+    </p>
+  )
+
   if (side)
     return (
       <div className="px-8 pb-16 pt-6">
         {header}
         {conflictBar}
+        {errorBar}
         <div ref={host} />
       </div>
     )
@@ -362,6 +375,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       <div className="2xl:grid 2xl:grid-cols-[minmax(0,48rem)_1fr] 2xl:gap-x-16">
         <div className="min-w-0 max-w-[48rem]">
           {conflictBar}
+          {errorBar}
           <div ref={host} />
         </div>
         {outline.length > 2 && (
@@ -408,7 +422,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
                     <Link href={`${notePath(m.path)}?line=${m.line}`} className="heading text-[19px] underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
                       {m.title}
                     </Link>
-                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta)} className="text-[13px] text-muted hover:text-signal">
+                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta).catch((e: Error) => alert(e.message))} className="text-[13px] text-muted hover:text-signal">
                       {t("linkIt")}
                     </button>
                   </span>

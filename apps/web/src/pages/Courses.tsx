@@ -14,7 +14,7 @@ function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
   const { t, locale } = useI18n()
   const [retention, setRetention] = useState(String(Math.round(course.retention * 100)))
   useEffect(() => setRetention(String(Math.round(course.retention * 100))), [course.retention])
-  const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch)
+  const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch).catch((e: Error) => alert(e.message))
   const date = course.exam ? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(new Date(`${course.exam}T12:00:00`)) : "–"
   const ready = stats?.readiness ?? null
 
