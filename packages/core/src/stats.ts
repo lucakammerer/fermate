@@ -72,8 +72,18 @@ export function daysUntil(exam: string, now: Date): number {
   return Math.round((examStart(exam).getTime() - startOfDay(now).getTime()) / DAY)
 }
 
-export function isDue(s: CardState | undefined, now: Date): boolean {
-  return !!s && s.card.state !== State.New && s.card.due.getTime() < endOfDay(now).getTime()
+const dayAfter = (now: Date, days: number) => dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days))
+
+/** Overdue cards count for today. */
+function dueByDay(cards: CardRef[], states: Map<string, CardState>, now: Date): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const c of cards) {
+    const s = states.get(c.key)
+    if (!s) continue
+    const day = dayKey(Math.max(s.card.due.getTime(), now.getTime()))
+    counts.set(day, (counts.get(day) ?? 0) + 1)
+  }
+  return counts
 }
 
 export function newIntroducedToday(cards: CardRef[], states: Map<string, CardState>, now: Date, course?: string): number {
@@ -88,7 +98,7 @@ export function newIntroducedToday(cards: CardRef[], states: Map<string, CardSta
 }
 
 export function newPerDay(course: Course | undefined, newRemaining: number, now: Date): number {
-  const base = course?.newPerDay ?? DEFAULT_NEW_PER_DAY
+  const base = Math.max(0, Math.floor(course?.newPerDay ?? DEFAULT_NEW_PER_DAY))
   if (course?.exam && course.examMode) {
     const left = daysUntil(course.exam, now)
     if (left > 0) return Math.max(base, Math.ceil(newRemaining / Math.max(1, left - 2)))
@@ -121,28 +131,13 @@ export function computeStats(cards: CardRef[], states: Map<string, CardState>, c
       }
     }
   }
-  const heatmap: DayCount[] = []
-  for (let i = 364; i >= 0; i--) {
-    const day = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))
-    heatmap.push({ day, count: counts.get(day) ?? 0 })
-  }
+  const heatmap: DayCount[] = Array.from({ length: 365 }, (_, i) => dayAfter(now, i - 364)).map((day) => ({ day, count: counts.get(day) ?? 0 }))
+  const lastDay = counts.has(today) ? 0 : 1
   let streak = 0
-  for (let i = heatmap.length - 1; i >= 0; i--) {
-    if (heatmap[i].count > 0) streak++
-    else if (i !== heatmap.length - 1) break
-  }
+  while (counts.has(dayAfter(now, -lastDay - streak))) streak++
 
-  const forecast: DayCount[] = Array.from({ length: 30 }, (_, i) => ({
-    day: dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i)),
-    count: 0,
-  }))
-  const base = startOfDay(now).getTime()
-  for (const c of cards) {
-    const s = states.get(c.key)
-    if (!s || s.card.state === State.New) continue
-    const idx = Math.max(0, Math.floor((s.card.due.getTime() - base) / DAY))
-    if (idx < forecast.length) forecast[idx].count++
-  }
+  const due = dueByDay(cards, states, now)
+  const forecast: DayCount[] = Array.from({ length: 30 }, (_, i) => dayAfter(now, i)).map((day) => ({ day, count: due.get(day) ?? 0 }))
 
   const courseStats = courses.map((course) => {
     const mine = cards.filter((c) => c.course === course.id)
@@ -155,7 +150,7 @@ export function computeStats(cards: CardRef[], states: Map<string, CardState>, c
       daysLeft: course.exam ? daysUntil(course.exam, now) : undefined,
       total: mine.length,
       new: fresh,
-      due: mine.filter((c) => isDue(states.get(c.key), now)).length,
+      due: dueByDay(mine, states, now).get(today) ?? 0,
       readiness: readiness(mine, states, course.exam, now),
     }
   })
@@ -163,7 +158,7 @@ export function computeStats(cards: CardRef[], states: Map<string, CardState>, c
   return {
     total: cards.length,
     new: cards.filter((c) => !states.has(c.key)).length,
-    due: cards.filter((c) => isDue(states.get(c.key), now)).length,
+    due: due.get(today) ?? 0,
     reviewsToday: counts.get(today) ?? 0,
     streak,
     retention: graded ? passed / graded : null,
@@ -174,41 +169,33 @@ export function computeStats(cards: CardRef[], states: Map<string, CardState>, c
 }
 
 export function studyPlan(cards: CardRef[], states: Map<string, CardState>, courses: Course[], now: Date, horizon = 14) {
-  const planCourses: PlanCourse[] = courses.map((c) => {
-    const remaining = cards.filter((x) => x.course === c.id && !states.has(x.key)).length
-    return {
+  const planned = courses.map((c) => {
+    const mine = cards.filter((x) => x.course === c.id)
+    const newRemaining = mine.filter((x) => !states.has(x.key)).length
+    const perDay = newPerDay(c, newRemaining, now)
+    const course: PlanCourse = {
       id: c.id,
       title: c.title,
       exam: c.exam,
       daysLeft: c.exam ? daysUntil(c.exam, now) : undefined,
-      newRemaining: remaining,
-      newPerDay: Math.min(remaining, newPerDay(c, remaining, now)),
+      newRemaining,
+      newPerDay: Math.min(newRemaining, perDay),
     }
+    return { course, due: dueByDay(mine, states, now), left: newRemaining, perDay, introduced: newIntroducedToday(cards, states, now, c.id) }
   })
-  const base = startOfDay(now).getTime()
-  const days: PlanDay[] = []
-  const left = new Map(planCourses.map((c) => [c.id, c.newRemaining]))
-  for (let i = 0; i < horizon; i++) {
-    const day = dayKey(base + i * DAY + DAY / 2)
-    const items = planCourses
-      .filter((c) => c.daysLeft === undefined || c.daysLeft > i)
-      .map((c) => {
-        let reviews = 0
-        for (const x of cards) {
-          if (x.course !== c.id) continue
-          const s = states.get(x.key)
-          if (!s || s.card.state === State.New) continue
-          const idx = Math.max(0, Math.floor((s.card.due.getTime() - base) / DAY))
-          if (idx === i) reviews++
-        }
-        const fresh = Math.min(left.get(c.id) ?? 0, c.newPerDay - (i === 0 ? newIntroducedToday(cards, states, now, c.id) : 0))
-        left.set(c.id, (left.get(c.id) ?? 0) - Math.max(0, fresh))
-        return { course: c.id, title: c.title, reviews, new: Math.max(0, fresh) }
+  const days: PlanDay[] = Array.from({ length: horizon }, (_, i) => {
+    const day = dayAfter(now, i)
+    const items = planned
+      .filter(({ course }) => course.daysLeft === undefined || course.daysLeft > i)
+      .map((p) => {
+        const fresh = Math.min(p.left, Math.max(0, p.perDay - (i === 0 ? p.introduced : 0)))
+        p.left -= fresh
+        return { course: p.course.id, title: p.course.title, reviews: p.due.get(day) ?? 0, new: fresh }
       })
       .filter((x) => x.reviews || x.new)
-    days.push({ day, items })
-  }
-  return { courses: planCourses, days }
+    return { day, items }
+  })
+  return { courses: planned.map((p) => p.course), days }
 }
 
 export function inCourse(c: CardRef, course?: string): boolean {
