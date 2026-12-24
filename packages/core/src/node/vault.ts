@@ -29,7 +29,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 3
+const SCHEMA = 4
 const IGNORE = new Set(["node_modules"])
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 

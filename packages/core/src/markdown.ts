@@ -255,13 +255,25 @@ export function extractTags(text: string): string[] {
 }
 
 export function parseFrontmatter(raw: string): Record<string, unknown> {
-  const body = splitLines(raw).slice(1, -1).join("")
+  const lines = splitLines(raw.replace(/[\r\0\uFEFF]/g, "")).slice(1, -1)
+  if (lines.some((l) => /^\t\s*[^\s#]/.test(l))) return {}
+  const body = lines.map((l) => (/^[\t#]/.test(l) ? "\n" : l)).join("")
   try {
-    const v = parseYaml(body)
+    const v = toJson(parseYaml(body, { schema: "core", merge: false, resolveKnownTags: false, mapAsMap: true, logLevel: "error" }))
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
   } catch {
     return {}
   }
+}
+
+function toJson(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(toJson)
+  if (typeof v === "number" && !Number.isFinite(v)) return null
+  if (typeof v === "string" && /\p{Surrogate}/u.test(v)) throw new Error("Half a character")
+  if (!(v instanceof Map)) return v
+  const entries = [...v].map(([key, value]) => [toJson(key), toJson(value)])
+  if (entries.some(([key]) => key === null)) throw new Error("A key is missing")
+  return Object.fromEntries(entries.filter(([key]) => typeof key !== "object"))
 }
 
 export function basename(path: string): string {
@@ -276,8 +288,8 @@ export function parseNote(path: string, text: string): ParsedNote {
   const links: Link[] = []
   const tags = new Set<string>()
   const fmTags = frontmatter.tags
-  for (const t of Array.isArray(fmTags) ? fmTags : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : []) {
-    if (t) tags.add(String(t).replace(/^#/, ""))
+  for (const t of Array.isArray(fmTags) ? fmTags.flat(Infinity) : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : []) {
+    if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
   }
   for (const b of blocks) {
     if (b.kind === "code" || b.kind === "frontmatter" || b.kind === "blank" || b.kind === "math") continue
