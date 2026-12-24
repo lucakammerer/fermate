@@ -227,7 +227,8 @@ export function extractLinks(text: string, line: number): Link[] {
     if (target) out.push({ target, embed: m[1] === "!", line: line + countNl(text, m.index!) })
   }
   for (const m of code.matchAll(MDLINK)) {
-    out.push({ target: safeDecode(m[2]), embed: m[1] === "!", line: line + countNl(text, m.index!) })
+    const start = m.index! + m[0].indexOf("](") + 2
+    out.push({ target: safeDecode(text.slice(start, start + m[2].length)), embed: m[1] === "!", line: line + countNl(text, m.index!) })
   }
   return out
 }
