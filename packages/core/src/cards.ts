@@ -18,7 +18,6 @@ export interface Card {
 const DELIMS = [">>1.", "<><", ">>>", "<<<", ":::", ";;;", "<>", ">>", "<<", "::", ";;"] as const
 type Delim = (typeof DELIMS)[number]
 
-const CLOZE = /\{\{(?:c(\d+)::)?([\s\S]*?)\}\}/g
 export const CLOZE_BLANK = "<mark class=\"cloze\">[…]</mark>"
 
 export function hashString(s: string): string {
@@ -92,7 +91,7 @@ function contextOf(note: ParsedNote, b: Block): string {
 export function stripCardSyntax(text: string): string {
   const d = findDelimiter(text)
   const s = d ? text.slice(0, d.index).trim() : text
-  return s.replace(CLOZE, (_m, _n, inner: string) => inner)
+  return clozes(s).reduceRight((out, c) => out.slice(0, c.start) + c.inner + out.slice(c.end), s)
 }
 
 export const isTemplate = (path: string) => /^templates\//i.test(path)

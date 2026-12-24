@@ -31,7 +31,7 @@ export interface ParsedNote {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const HEADING = /^ {0,3}(#{1,6})[ \t]+/
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)/
 const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+\[.\])?(?:[ \t]+|$)/
 const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s*\S/.test(line)
 const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/

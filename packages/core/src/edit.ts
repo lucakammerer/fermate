@@ -6,15 +6,8 @@ export function newBlockId(): string {
   return `g-${[...bytes].map((b) => (b % 36).toString(36)).join("")}`
 }
 
-function lastLineEnd(source: string, b: Block): number {
-  let end = b.end
-  if (source[end - 1] === "\n") end--
-  if (source[end - 1] === "\r") end--
-  return end
-}
-
 export function insertBlockId(source: string, b: Block, id: string): string {
-  const at = lastLineEnd(source, b)
+  const at = b.start + stripEol(source.slice(b.start, b.end)).length
   return `${source.slice(0, at)} ^${id}${source.slice(at)}`
 }
 
@@ -25,16 +18,15 @@ export function findBlockById(source: string, id: string): Block | undefined {
 export function replaceBlockText(source: string, b: Block, text: string): string {
   const lines = splitLines(source.slice(b.start, b.end))
   const eol = lines[lines.length - 1].endsWith("\r\n") ? "\r\n" : lines[lines.length - 1].endsWith("\n") ? "\n" : ""
-  const first = stripEol(lines[0])
-  const prefix = b.kind === "item" || b.kind === "heading" ? first.slice(0, b.marker.length) : ""
-  const pad = b.kind === "item" ? b.marker.replace(/[^\t]/g, " ") : ""
+  const marker = b.marker.replace(/\S$/, "$& ")
+  const pad = b.kind === "item" ? marker.replace(/[^\t]/g, " ") : ""
   const body = text
     .replace(/\r?\n$/, "")
     .split(/\r?\n/)
     .map((l, i) => (i === 0 ? l : `${pad}${l}`))
     .join(lineEnding(source))
   const id = b.id ? ` ^${b.id}` : ""
-  return `${source.slice(0, b.start)}${prefix}${body}${id}${eol}${source.slice(b.end)}`
+  return `${source.slice(0, b.start)}${marker}${body}${id}${eol}${source.slice(b.end)}`
 }
 
 export function lineEnding(source: string): string {
