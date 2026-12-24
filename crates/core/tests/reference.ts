@@ -9,17 +9,17 @@ function assignIds(path: string, source: string, tempIds: string[]): string {
 
 interface Study {
   zone: string
-  log: string
+  logs: string[]
   courses: [path: string, frontmatter: Record<string, unknown>, title: string][]
   cards: core.CardRef[]
   now: number
   course?: string
 }
 
-/** Everything a vault does with its log. Dates are milliseconds. */
-function study({ zone, log, courses: notes, cards, now, course }: Study) {
+/** Everything a vault does with its logs. Dates are milliseconds. */
+function study({ zone, logs, courses: notes, cards, now, course }: Study) {
   if (process.env.TZ !== zone) process.env.TZ = zone
-  const entries = core.parseLog(log)
+  const entries = core.parseLog(...logs)
   const courses = notes.map((note) => core.courseFromNote(...note))
   const optsFor = (key: string) => core.scheduleOpts(courses.find((c) => c.id === cards.find((card) => card.key === key)?.course))
   const states = core.replay(entries, optsFor)

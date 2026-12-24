@@ -43,10 +43,17 @@ pub struct CardState {
     pub history: Vec<ReviewRecord>,
 }
 
+/// Every review once, as conflict copies share most of their lines with the log.
 /// Skips every line that is not an entry, for example half a line after a crash.
-pub fn parse_log(text: &str) -> Vec<LogEntry> {
-    let lines = text.split('\n');
-    lines.filter_map(parse_entry).collect()
+pub fn parse_log(logs: &[&str]) -> Vec<LogEntry> {
+    let mut seen = HashSet::new();
+    let lines = logs.iter().flat_map(|log| log.split('\n'));
+    let entries = lines.filter_map(parse_entry);
+    let is_new = |entry: &LogEntry| match entry {
+        LogEntry::Review(review) => seen.insert(review.id.clone()),
+        LogEntry::Undo(_) => true,
+    };
+    entries.filter(is_new).collect()
 }
 
 fn parse_entry(line: &str) -> Option<LogEntry> {

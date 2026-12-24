@@ -5,13 +5,16 @@ import {
   type Course,
   type Grade4,
   type LogEntry,
+  REVIEW_LOG,
   type ScheduleOpts,
   assignIds,
+  conflictCopies,
   courseFromNote,
   courseOf,
   decodeNote,
   dueQueue,
   isCourseFile,
+  isReviewLog,
   lastReview,
   newId,
   parseCards,
@@ -23,8 +26,6 @@ import {
 } from "@gyrus/core"
 import { type App, Component, type Events, MarkdownRenderer, Modal, Notice, Plugin, TFile, debounce } from "obsidian"
 import { cardHighlighter, highlightRendered } from "./highlight"
-
-const LOG = ".gyrus/reviews.jsonl"
 
 export default class GyrusPlugin extends Plugin {
   cards: CardRow[] = []
@@ -57,7 +58,7 @@ export default class GyrusPlugin extends Plugin {
       this.registerEvent(this.app.vault.on("create", refresh))
       this.registerEvent(this.app.vault.on("delete", refresh))
       this.registerEvent(this.app.vault.on("rename", refresh))
-      this.registerEvent((this.app.vault as Events).on("raw", (p: unknown) => p === LOG && refresh()))
+      this.registerEvent((this.app.vault as Events).on("raw", (p: unknown) => typeof p === "string" && isReviewLog(p) && refresh()))
     })
     this.registerInterval(window.setInterval(() => this.render(), 60_000))
   }
@@ -78,7 +79,9 @@ export default class GyrusPlugin extends Plugin {
     this.courses = courses
     this.cards = cards.map((c) => ({ ...c, course: courseOf(c.path, courses)?.id }))
     const adapter = this.app.vault.adapter
-    this.entries = (await adapter.exists(LOG)) ? parseLog(await adapter.read(LOG)) : []
+    const logs = (await adapter.exists(".gyrus")) ? conflictCopies((await adapter.list(".gyrus")).files) : []
+    if (await adapter.exists(REVIEW_LOG)) logs.push(REVIEW_LOG)
+    this.entries = parseLog(...(await Promise.all(logs.map((path) => adapter.read(path)))))
     this.states = replay(this.entries, (k) => this.optsFor(k))
     this.render()
   }
@@ -107,10 +110,10 @@ export default class GyrusPlugin extends Plugin {
     const adapter = this.app.vault.adapter
     if (!(await adapter.exists(".gyrus"))) await adapter.mkdir(".gyrus")
     const line = `${JSON.stringify(entry)}\n`
-    if (!(await adapter.exists(LOG))) return adapter.write(LOG, line)
+    if (!(await adapter.exists(REVIEW_LOG))) return adapter.write(REVIEW_LOG, line)
     // A crash can leave half a line, which would take this one with it.
-    const log = await adapter.read(LOG)
-    await adapter.append(LOG, log && !log.endsWith("\n") ? `\n${line}` : line)
+    const log = await adapter.read(REVIEW_LOG)
+    await adapter.append(REVIEW_LOG, log && !log.endsWith("\n") ? `\n${line}` : line)
   }
 
   async grade(card: CardRow, rating: Grade4, ms: number): Promise<void> {

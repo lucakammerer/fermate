@@ -209,6 +209,52 @@ describe("vault", () => {
     }
   })
 
+  it("counts the reviews in conflict copies once on both devices", async () => {
+    const roots = [copyDemo(), copyDemo()]
+    const [a, b] = [await open(roots[0], true), await open(roots[1], true)]
+    const { key } = a.cards().find((c) => c.blockId)!
+    const read = (root: string, name = "reviews.jsonl") => readFileSync(join(root, ".gyrus", name), "utf8")
+    const history = (v: Vault) => v.state(key)?.history.map((h) => h.ts)
+
+    let day = 1
+    const counted: number[] = []
+    const grade = async (v: Vault, rating: 1 | 3) => {
+      const now = new Date(Date.UTC(2026, 9, day++))
+      await v.grade(key, rating, { now })
+      counted.push(now.getTime())
+    }
+    const undo = (v: Vault) => {
+      v.undo()
+      counted.pop()
+    }
+    await grade(a, 3)
+    await grade(a, 3)
+    writeFileSync(join(roots[1], ".gyrus/reviews.jsonl"), read(roots[0]))
+    await expect.poll(() => history(b), { timeout: 4000 }).toEqual(counted)
+
+    undo(b)
+    const copies = ["reviews.sync-conflict-20261001-120000-ABCDEFG.jsonl", "reviews (conflicted copy).jsonl"]
+    for (const [i, name] of copies.entries()) {
+      for (const v of [a, b]) {
+        await grade(v, 3)
+        await grade(v, 1)
+        undo(v)
+      }
+      const [kept, copy] = [read(roots[i]), read(roots[1 - i])]
+      for (const [root, v] of [[roots[0], a], [roots[1], b]] as const) {
+        writeFileSync(join(root, ".gyrus", name), copy)
+        if (read(root) !== kept) writeFileSync(join(root, ".gyrus/reviews.jsonl"), kept)
+        await expect.poll(() => history(v), { timeout: 4000 }).toEqual(counted)
+        expect(v.state(key)).toEqual((await open(root)).state(key))
+      }
+      await grade(a, 1)
+      undo(a)
+      expect(history(a)).toEqual(counted)
+      expect(read(roots[0]).startsWith(kept)).toBe(true)
+      expect(read(roots[0], name)).toBe(copy)
+    }
+  })
+
   it("keeps the queue when a device with a clock ahead has just reviewed", async () => {
     const v = await open(copyDemo())
     const now = new Date("2026-10-19T23:59:55Z")

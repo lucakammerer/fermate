@@ -67,9 +67,21 @@ function isEntry(e: unknown): e is LogEntry {
   return isDay(ts.slice(0, 10)) && TIME.test(ts.slice(10)) && !Number.isNaN(Date.parse(ts))
 }
 
-/** Skips every line that is not an entry, for example half a line after a crash. */
-export function parseLog(text: string): LogEntry[] {
-  return text.split("\n").flatMap((line) => {
+export const REVIEW_LOG = ".gyrus/reviews.jsonl"
+
+/** The log or a copy that a folder sync left next to it. Each tool has other names for them. */
+export const isReviewLog = (path: string) => /^\.gyrus\/reviews[^/]*\.jsonl$/.test(path)
+
+/** To be read before the log, so that undo takes back the last review of the log. */
+export const conflictCopies = (paths: string[]) => paths.filter((p) => isReviewLog(p) && p !== REVIEW_LOG).sort()
+
+/**
+ * Every review once, as conflict copies share most of their lines with the log.
+ * Skips every line that is not an entry, for example half a line after a crash.
+ */
+export function parseLog(...logs: string[]): LogEntry[] {
+  const lines = logs.flatMap((log) => log.split("\n"))
+  const entries = lines.flatMap((line) => {
     try {
       const e: unknown = JSON.parse(line)
       return isEntry(e) ? [e] : []
@@ -77,6 +89,8 @@ export function parseLog(text: string): LogEntry[] {
       return []
     }
   })
+  const seen = new Set<string>()
+  return entries.filter((e) => isUndo(e) || (!seen.has(e.id) && seen.add(e.id)))
 }
 
 export function examClamp(due: Date, now: Date, opts: ScheduleOpts): Date {

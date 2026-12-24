@@ -11,10 +11,13 @@ import {
   type CardState,
   type Grade4,
   type LogEntry,
+  REVIEW_LOG,
   type Review,
   type ScheduleOpts,
   State,
   applyReview,
+  conflictCopies,
+  isReviewLog,
   isUndo,
   lastReview,
   newId,
@@ -48,6 +51,7 @@ export class Vault extends EventEmitter {
   private reviewOffset = 0
   private reviewTail = Buffer.alloc(0)
   private lastReviewAt = 0
+  private copiesRead = "[]"
   private cardCache?: CardRow[]
   private cardMap?: Map<string, CardRow>
   private assigned = new Map<string, string>()
@@ -230,16 +234,15 @@ export class Vault extends EventEmitter {
     this.watcher = watch(this.root, {
       ignoreInitial: true,
       ignored: (p: string) => {
-        const rel = relative(this.root, p)
-        if (rel === "") return false
-        if (rel === join(".gyrus", "reviews.jsonl") || rel === ".gyrus") return false
-        return rel.split(sep).some((s) => s.startsWith(".") || IGNORE.has(s))
+        const rel = relative(this.root, p).split(sep).join("/")
+        if (rel === "" || rel === ".gyrus" || isReviewLog(rel)) return false
+        return rel.split("/").some((s) => s.startsWith(".") || IGNORE.has(s))
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
     })
     const onFile = (p: string) => {
       const rel = relative(this.root, p).split(sep).join("/")
-      if (rel === ".gyrus/reviews.jsonl") {
+      if (isReviewLog(rel)) {
         if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
         return
       }
@@ -260,13 +263,16 @@ export class Vault extends EventEmitter {
   }
 
   private get reviewsFile(): string {
-    return join(this.dir, "reviews.jsonl")
+    return join(this.root, REVIEW_LOG)
   }
 
   loadReviews(): boolean {
-    if (!existsSync(this.reviewsFile)) return false
-    const fd = openSync(this.reviewsFile, "r")
+    const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
+    const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).map((path) => ({ path, stat: statSync(join(this.root, path)) }))
+    const copiesNow = JSON.stringify(copies.map(({ path, stat }) => [path, stat.mtimeMs, stat.size]))
+    const fd = existsSync(this.reviewsFile) ? openSync(this.reviewsFile, "r") : undefined
     const read = (from: number, to: number) => {
+      if (fd === undefined) return Buffer.alloc(0)
       const buf = Buffer.alloc(Math.max(0, to - from))
       return buf.subarray(0, readSync(fd, buf, 0, buf.length, from))
     }
@@ -274,26 +280,27 @@ export class Vault extends EventEmitter {
     let chunk: Buffer
     try {
       // A folder sync replaces the log, and the new one may differ in what was already read.
-      replaced = !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
+      replaced = copiesNow !== this.copiesRead || !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
       if (replaced) {
         this.reviewOffset = 0
         this.reviewTail = Buffer.alloc(0)
         this.lastReviewAt = 0
-        this.entries = []
-        this.states = new Map()
+        this.entries = parseLog(...copies.map(({ path }) => readFileSync(join(this.root, path), "utf8")))
+        this.copiesRead = copiesNow
       }
-      chunk = read(this.reviewOffset, fstatSync(fd).size)
+      chunk = read(this.reviewOffset, fd === undefined ? 0 : fstatSync(fd).size)
     } finally {
-      closeSync(fd)
+      if (fd !== undefined) closeSync(fd)
     }
     chunk = chunk.subarray(0, chunk.lastIndexOf("\n") + 1)
     this.reviewOffset += chunk.length
     this.reviewTail = Buffer.from(Buffer.concat([this.reviewTail, chunk]).subarray(-256))
-    const added = parseLog(chunk.toString("utf8"))
-    if (!added.length) return replaced
+    const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
+    const added = parseLog(chunk.toString("utf8")).filter((e) => isUndo(e) || !known.has(e.id))
+    if (!added.length && !replaced) return false
     this.entries.push(...added)
     const undone = undoneIds(this.entries)
-    let inOrder = true
+    let inOrder = !replaced
     for (const e of added) {
       if (isUndo(e) || undone.has(e.id) || Date.parse(e.ts) < this.lastReviewAt) inOrder = false
       if (!isUndo(e)) this.lastReviewAt = Math.max(this.lastReviewAt, Date.parse(e.ts))

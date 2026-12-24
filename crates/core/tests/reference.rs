@@ -973,6 +973,17 @@ fn generated_log(rng: &mut fastrand::Rng, keys: &[String], at: &mut i64) -> Stri
     log
 }
 
+/// Two devices went on with the same log, and the sync kept both.
+fn generated_conflict(rng: &mut fastrand::Rng, log: &str) -> [String; 2] {
+    let lines: Vec<&str> = log.split('\n').collect();
+    let (shared, later) = lines.split_at(rng.usize(..=lines.len()));
+    let mut logs = [shared.to_vec(), shared.to_vec()];
+    for line in later {
+        logs[rng.usize(..2)].push(line);
+    }
+    logs.map(|lines| lines.join("\n"))
+}
+
 fn generated_course(rng: &mut fastrand::Rng, now: i64) -> Value {
     const NO_EXAM: &[&str] = &[
         "2026-11-31",
@@ -1046,6 +1057,10 @@ fn schedules_and_queues_match() {
         }
         let keys: Vec<String> = (0..rng.usize(1..8)).map(|n| format!("k{n}")).collect();
         let log = generated_log(&mut rng, &keys, &mut at);
+        let logs = match rng.bool() {
+            true => generated_conflict(&mut rng, &log).to_vec(),
+            false => vec![log],
+        };
         // The clock of the last device may have been ahead.
         let now = match rng.u8(..8) {
             0 => at - generated_pause(&mut rng),
@@ -1072,7 +1087,7 @@ fn schedules_and_queues_match() {
             .collect();
         let course = rng.choice([None, None, None, Some(""), Some("Bio"), Some("Bio/Über")]).unwrap();
 
-        let entries = parse_log(&log);
+        let entries = parse_log(&logs.iter().map(String::as_str).collect::<Vec<_>>());
         let opts_for = |key: &str| {
             let card = cards.iter().find(|card| card.key == key);
             let id = card.and_then(|card| card.course);
@@ -1118,7 +1133,7 @@ fn schedules_and_queues_match() {
         };
         let mut study = json!({
             "zone": zone,
-            "log": log,
+            "logs": logs,
             "courses": notes,
             "cards": cards.iter().map(card).collect::<Value>(),
             "now": now,

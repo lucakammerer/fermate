@@ -38,6 +38,7 @@ function fakeApp(files: Record<string, string | Buffer>) {
       write: async (p: string, d: string) => void hidden.set(p, d),
       append: async (p: string, d: string) => void hidden.set(p, (hidden.get(p) ?? "") + d),
       mkdir: async () => {},
+      list: async () => ({ files: [...hidden.keys()], folders: [] }),
     },
   }
   return { app: { vault, workspace: { onLayoutReady: () => {} } }, files, hidden }
@@ -84,4 +85,20 @@ it("keeps the next review when a crash left half a line", async () => {
   await plugin.refresh()
   await plugin.grade(plugin.queue()[0], 4, 1200)
   expect(plugin.states.get("g-aaaaaa:f")?.history).toHaveLength(1)
+})
+
+it("counts the reviews in a conflict copy once and undoes its own", async () => {
+  const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
+  const review = (id: string, day: number) => `${JSON.stringify({ id, key: "g-aaaaaa:f", rating: 3, ts: `2026-10-0${day}T08:00:00Z` })}\n`
+  const copy = review("shared", 1) + review("phone", 3)
+  hidden.set(".gyrus/reviews.jsonl", review("shared", 1) + review("laptop", 2))
+  hidden.set(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl", copy)
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  const history = () => plugin.states.get("g-aaaaaa:f")?.history.map((h) => h.id)
+  expect(history()).toEqual(["shared", "laptop", "phone"])
+  await plugin.undo()
+  expect(history()).toEqual(["shared", "phone"])
+  expect(hidden.get(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl")).toBe(copy)
 })
