@@ -1,6 +1,10 @@
+use std::collections::HashSet;
 use std::ops::Range;
 
+use serde_json::{Map, Value};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
+use crate::frontmatter::{parse_frontmatter, to_js_string};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
@@ -56,9 +60,85 @@ pub struct Link {
     pub line: usize,
 }
 
+#[derive(Clone, Debug)]
+pub struct ParsedNote {
+    pub frontmatter: Map<String, Value>,
+    pub blocks: Vec<Block>,
+    pub links: Vec<Link>,
+    pub tags: Vec<String>,
+    pub title: String,
+}
+
 const INDENT: [char; 2] = [' ', '\t'];
 /// What `.` does not match in JavaScript.
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+pub fn parse_note(path: &str, note: &str) -> ParsedNote {
+    let blocks = parse_blocks(note);
+    let first = blocks.first();
+    let raw = first.filter(|block| block.kind == BlockKind::Frontmatter);
+    let frontmatter = raw.map_or_else(Map::new, |block| parse_frontmatter(&note[..block.end]));
+    let mut links = Vec::new();
+    let mut tags = frontmatter_tags(&frontmatter);
+    for block in &blocks {
+        use BlockKind::{Blank, Code, Frontmatter, Math};
+        if !matches!(block.kind, Code | Frontmatter | Blank | Math) {
+            links.extend(extract_links(&note[block.start..block.end], block.line));
+            tags.extend(extract_tags(&block.text));
+        }
+    }
+    let mut seen = HashSet::new();
+    tags.retain(|tag| seen.insert(tag.clone()));
+
+    let h1 = |block: &&Block| block.kind == BlockKind::Heading && block.level == 1;
+    let title = match frontmatter.get("title") {
+        Some(Value::String(title)) => title,
+        _ => match blocks.iter().find(h1) {
+            Some(heading) => trim_start(trim_end(&heading.text)),
+            None => basename(path),
+        },
+    };
+    ParsedNote {
+        title: title.to_owned(),
+        frontmatter,
+        blocks,
+        links,
+        tags,
+    }
+}
+
+fn frontmatter_tags(frontmatter: &Map<String, Value>) -> Vec<String> {
+    fn collect(value: &Value, tags: &mut Vec<String>) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| collect(item, tags)),
+            Value::Bool(false) => {}
+            _ => tags.extend(to_js_string(value).filter(|tag| !tag.is_empty() && *value != 0)),
+        }
+    }
+    let mut tags = Vec::new();
+    match frontmatter.get("tags") {
+        Some(Value::String(list)) => {
+            let names = list.split(|c| c == ',' || is_space(c));
+            tags.extend(names.filter(|name| !name.is_empty()).map(str::to_owned));
+        }
+        Some(list @ Value::Array(_)) => collect(list, &mut tags),
+        _ => {}
+    }
+    for tag in &mut tags {
+        if tag.starts_with('#') {
+            tag.remove(0);
+        }
+    }
+    tags
+}
+
+pub fn basename(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if extension.eq_ignore_ascii_case("md") => stem,
+        _ => name,
+    }
+}
 
 pub fn parse_blocks(note: &str) -> Vec<Block> {
     let mut offsets = vec![0];
@@ -229,7 +309,7 @@ fn is_space(c: char) -> bool {
     c == '\u{feff}' || c.is_whitespace() && c != '\u{85}'
 }
 
-fn trim_start(s: &str) -> &str {
+pub(crate) fn trim_start(s: &str) -> &str {
     s.trim_start_matches(is_space)
 }
 

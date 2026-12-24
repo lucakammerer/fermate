@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use gyrus_core::markdown::{
-    Block, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
+    Block, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks, parse_note,
 };
 use serde_json::{Value, json};
 
@@ -110,7 +110,7 @@ fn generated_note(seed: u64) -> String {
     ];
     const INLINE: &[&str] = &[
         "a", "ä b", "🧠", " ", "\t", "$", "$$", "`", "```", "|", ">", "#", "- ", "[x]", " ^",
-        "^id", "\r", "\u{85}", "\u{a0}", "\u{feff}", "\u{2028}",
+        "^id", "\r", "\u{85}", "\u{a0}", "\u{feff}", "\u{2028}", "[[ä]]", " #b",
     ];
     const TAIL: &[&str] = &[
         "",
@@ -292,6 +292,12 @@ fn generated_text(seed: u64) -> String {
         .collect()
 }
 
+fn reference_links(links: &[Link]) -> Value {
+    let json =
+        |link: &Link| json!({ "target": link.target, "embed": link.embed, "line": link.line });
+    links.iter().map(json).collect()
+}
+
 /// The mask as TypeScript has it: one U+0001 per UTF-16 unit instead of one per byte.
 fn reference_mask(text: &str) -> String {
     let mask = mask_inline(text);
@@ -310,12 +316,7 @@ fn links_tags_and_masks_match() {
         .into_iter()
         .chain((0..100_000).map(generated_text))
         .flat_map(|text| {
-            let links: Value = extract_links(&text, 3)
-                .iter()
-                .map(
-                    |link| json!({ "target": link.target, "embed": link.embed, "line": link.line }),
-                )
-                .collect();
+            let links = reference_links(&extract_links(&text, 3));
             let tags = json!(extract_tags(&text));
             let mask = json!(reference_mask(&text));
             [
@@ -335,4 +336,260 @@ fn every_character_counts_the_same_in_and_before_a_tag() {
         ("extractTags", json!([text]), json!(extract_tags(&text)))
     });
     assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Properties of every kind, one line in ten of them broken or out of place.
+fn generated_frontmatter(seed: u64) -> String {
+    const KEY: &[&str] = &[
+        "title: ",
+        "title: ",
+        "tags: ",
+        "tags: ",
+        "a: ",
+        "über b: ",
+        "\"c\": ",
+        "'it''s' : ",
+        "1: ",
+        "1.0: ",
+        "1e21: ",
+        "1.5e-7: ",
+        "0x1F: ",
+        "true: ",
+        "d:\t",
+        "&x e: ",
+        "f: &x ",
+        "g: *x #",
+        "h: !!str ",
+        "i: !!int ",
+        "j: !!float ",
+        "k: !u ",
+        "tags:\n  - ",
+        "tags:\n- ",
+        "l:\n    m: ",
+        "n:\n  - ",
+        "o:\n  - p: ",
+        "# ",
+    ];
+    const VALUE: &[&str] = &[
+        "a",
+        "a b",
+        "ä 🧠",
+        "#a",
+        "a, #b c/d",
+        "'##a'",
+        "a:b #c",
+        "2026-10-19",
+        "42",
+        "-0",
+        "0",
+        "+7",
+        "0.88",
+        ".5",
+        "1.",
+        "-1.5E+3",
+        "1e-9",
+        "1e999",
+        "123456789012345678901",
+        "0o17",
+        "0o8",
+        "0xfF",
+        "1_000",
+        "-.inf",
+        ".NaN",
+        "infinity",
+        "true",
+        "False",
+        "no",
+        "~",
+        "null",
+        "",
+        "",
+        "[a, b]",
+        "[1, 'b', \"c\", ~, 0, false]",
+        "[a: b, [c, [\"#d\"]]]",
+        "[]",
+        "{a: 1, \"b\":2, c}",
+        "{{title}}",
+        "[[Note]]",
+        "[[Note|x]]",
+        "[a,\n  b]",
+        "[\n  a, # c\n  \tb,\n]",
+        "{\n    a: b\n  }",
+        "'it''s'",
+        "\"\\u00e4\\x41\\n\\/\\_\"",
+        "\"\\ud83e\\udde0\\\\ud83e\\udde0\"",
+        "\"\\ud83e\\udde0\\\\ud83e\\\\udde0\"",
+        "\\ud83e",
+        "\"a\\\n      b\n\n      c\"",
+        "'a\n\n      b'",
+        "a\n      b\n\n      c",
+        "--",
+        "|\n      a\n       b\n      c",
+        "|-\n      a\n",
+        ">+\n      a\n      b\n\n        c\n\n",
+        "|2\n        a",
+        ">\n      \ta\n      # b",
+        "http://a.b/c?d#e",
+        "a\u{a0}",
+        "\u{feff}a",
+        "\u{85}",
+        "a\u{2028}b",
+        "a\rb",
+        "a\tb",
+    ];
+    const BROKEN: &[&str] = &[
+        "  - a",
+        "- a",
+        "  r: ",
+        "  a",
+        "a",
+        "\t",
+        "\ta: b",
+        "\t# a",
+        "~: a",
+        "a: b: c",
+        "a: - b",
+        "a: -",
+        "a: [a",
+        "a: [a, , b]",
+        "a: [|b]",
+        "a: {b: >c}",
+        "a: {b: 1, b: 2}",
+        "a: [[b]], [[c]]",
+        "a: 'b' c",
+        "a: 'b'#c",
+        "a: \"b",
+        "a: \"\\q\"",
+        "a: \"\\ud83e\"",
+        "a: *y",
+        "a: &x [*x]",
+        "a: &x {b: *x}",
+        "a: [*x, *x]",
+        "a: |",
+        "a: @b",
+        "a: `b`",
+        "a: %b",
+        "a: ? b",
+        "a:b",
+        "--- ",
+        "---a",
+        "a: [b],",
+        "a: 'b':",
+        "a: [b]:",
+    ];
+    const TAIL: &[&str] = &["", "", "", "", "", "", " ", "\t", " # c", " #"];
+    const EOL: &[&str] = &[
+        "\n", "\n", "\n", "\n", "\n", "\r\n", "\n\n", "\n  \n", "\n\t\n", "\n# c\n",
+    ];
+
+    let mut rng = fastrand::Rng::with_seed(seed);
+    // Only first: the reference fails on such a key below an empty line.
+    let first = ["{{date}}: a\n", "", "", "", ""];
+    let mut yaml = rng.choice(first).unwrap().to_owned();
+    for _ in 0..rng.usize(1..5) {
+        let line: &[&[&str]] = match rng.u8(..10) {
+            0 => &[BROKEN, EOL],
+            _ => &[KEY, VALUE, TAIL, EOL],
+        };
+        for piece in line {
+            yaml += rng.choice(*piece).unwrap();
+        }
+    }
+    yaml
+}
+
+#[test]
+fn notes_match() {
+    const PATHS: &[&str] = &[
+        "Note",
+        "a/Über.md",
+        "a.md/b.MD",
+        "a/.md",
+        "md",
+        "🧠d",
+        "a.md.txt",
+    ];
+    let generated = (0..100_000).map(|seed| match seed % 10 {
+        0 => generated_note(seed),
+        _ => {
+            let close = if seed % 10 == 1 { "..." } else { "---" };
+            let yaml = generated_frontmatter(seed);
+            format!("---\n{yaml}{close}\n{}", generated_note(seed))
+        }
+    });
+    let calls = demo_notes()
+        .into_iter()
+        .chain(generated)
+        .zip(PATHS.iter().cycle());
+    let calls = calls.map(|(text, path)| {
+        let note = parse_note(path, &text);
+        let blocks = note
+            .blocks
+            .iter()
+            .map(|block| reference_block(&text, block));
+        let rust = json!({
+            "frontmatter": note.frontmatter,
+            "blocks": blocks.collect::<Value>(),
+            "links": reference_links(&note.links),
+            "tags": note.tags,
+            "title": note.title,
+        });
+        ("parseNote", json!([path, text]), rust)
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+fn frontmatter_call(yaml: &str) -> (&'static str, Value, Value) {
+    let raw = format!("---\n{yaml}\n---\n");
+    let rust = json!(parse_note("Note", &raw).frontmatter);
+    ("parseFrontmatter", json!([raw]), rust)
+}
+
+#[test]
+fn frontmatter_that_exhausts_memory_or_stack_is_ignored() {
+    let uses = |n| format!("a: &x b\nc: [{}]", "*x, ".repeat(n));
+    let bomb = (1..30).fold(String::from("a0: &x0 [b, b]\n"), |yaml, n| {
+        let alias = format!("*x{}", n - 1);
+        format!("{yaml}a{n}: &x{n} [{alias}, {alias}]\n")
+    });
+    let nested = [
+        format!("a: {}", "[".repeat(5000)),
+        format!("a:\n  {}b", "- ".repeat(5000)),
+    ];
+    let calls = [uses(99), uses(100), bomb].into_iter().chain(nested);
+    let calls: Vec<_> = calls.map(|yaml| frontmatter_call(&yaml)).collect();
+    let is_ignored = |(_, _, rust): &(_, _, Value)| rust == &json!({});
+    assert_eq!(
+        calls.iter().map(is_ignored).collect::<Vec<_>>(),
+        [false, true, true, true, true]
+    );
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Where the YAML parsers themselves differ, see DECISIONS.md. Fails when an update of either
+/// closes a gap.
+#[test]
+fn known_frontmatter_differences() {
+    let known = [
+        // Invalid, and only the reference notices.
+        ("a:\n- \"b\nc\"", json!({}), json!({ "a": ["b c"] })),
+        ("a:\n  -\tb: c", json!({}), json!({ "a": [{ "b": "c" }] })),
+        // Invalid, and only Rust notices.
+        ("a: b\nc\n  : d", json!({ "a": "b", "c": "d" }), json!({})),
+        ("? a\n- b", json!({ "a": null }), json!({})),
+        // Valid, and only Rust reads it.
+        ("a: b\n\n{{c}}: d", json!({}), json!({ "a": "b" })),
+        // Valid, and only the reference reads it.
+        ("a: |2\n # b", json!({ "a": "" }), json!({})),
+    ];
+    let calls = known.iter().map(|(yaml, ..)| frontmatter_call(yaml));
+    let found: Vec<_> = differences(calls)
+        .into_iter()
+        .map(|d| (d["reference"].clone(), d["rust"].clone()))
+        .collect();
+    let expected: Vec<_> = known
+        .iter()
+        .map(|(_, reference, rust)| (reference.clone(), rust.clone()))
+        .collect();
+    assert_eq!(found, expected);
 }
