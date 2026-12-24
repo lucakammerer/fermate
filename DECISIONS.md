@@ -66,3 +66,11 @@
 - **Copies are read before the log.** Undo takes back the last review in reading order. New reviews go to the log, so the one just graded is always the last.
 - **A change to a copy reads all logs again.** Only appends to `reviews.jsonl` are added on top. Copies hardly ever change, so remembering a position in each would be code without use.
 - **Reference bug: a log with about 130,000 reviews stopped the vault from opening.** `push(...added)` passes every review as an argument, and arguments have to fit on the call stack. The reviews are now added one by one. This also covers imports and synced logs, which take the same path. Rust has no such limit.
+- **Reference bug: forecast and plan counted days of 24 hours.** After the clocks change, a card due shortly after or before midnight was shown on the wrong day, and the forecast for today could differ from the number of due cards. Both now count local days, as the queue does.
+- **Reference bug: the plan for today had fewer new cards than the queue.** The daily limit was first cut to the cards that are left and then reduced by those already learned today. With 6 cards left, a limit of 7 and 4 learned, the plan said 2 and the queue gave 3.
+- **`new_per_day` is a whole number.** The plan showed 2.5 or -1 cards a day. Fractions are now cut off and negative limits are zero, which is what the queue already did with them.
+- **Reference bug: a streak ended after a year.** It was counted in the heatmap, which has 365 days. It now counts the reviews themselves.
+- **Readiness counts periods of 24 hours, scheduling counts UTC days.** `ts-fsrs` does this differently in its two functions, and Rust follows both. One rule for both would change either the readiness or the due dates.
+- **The last day of 9999 starts 24 hours after the day before.** An exam on that day is valid, but `jiff` has no timestamp for it, and the end of time gave another readiness than the reference.
+- **Statistics are compared in the same test as the queue.** They need the same log, courses, clock and zone. Of the heatmap and the forecast the test compares the first day, the length and the days with cards. Breaking 18 single rules of the port made it fail each time.
+- **A course leaves the plan on the day of its exam.** The queue still has its cards after that. Left as it was, because the plan leads up to the exam.
