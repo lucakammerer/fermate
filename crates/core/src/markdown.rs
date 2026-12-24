@@ -1,3 +1,7 @@
+use std::ops::Range;
+
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Frontmatter,
@@ -43,6 +47,13 @@ impl Block {
             parent: None,
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub target: String,
+    pub embed: bool,
+    pub line: usize,
 }
 
 const INDENT: [char; 2] = [' ', '\t'];
@@ -317,6 +328,211 @@ pub fn indent_width(line: &str) -> usize {
         }
     }
     width
+}
+
+/// Overwrites comments, code, math, link targets, URLs and HTML tags with U+0001, one per byte
+/// so that offsets stay valid.
+pub fn mask_inline(text: &str) -> String {
+    let matchers = [
+        comment,
+        code_span,
+        math,
+        wikilink,
+        link_target,
+        url,
+        html_tag,
+    ];
+    matchers
+        .into_iter()
+        .fold(text.to_owned(), |text, matcher| mask(&text, matcher))
+}
+
+/// `line` is the line of the note that `text` starts on.
+pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
+    let code = mask(&mask(text, code_span), html_comment);
+    let is_embed = |found: &Range<usize>| code[found.start..].starts_with('!');
+    let link = |found: &Range<usize>, target: String| Link {
+        target,
+        embed: is_embed(found),
+        line: line + text[..found.start].matches('\n').count(),
+    };
+    let mut links = Vec::new();
+    for found in find_all(&code, wikilink) {
+        let start = found.start + usize::from(is_embed(&found)) + 2;
+        let inside = &code[start..found.end - 2];
+        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
+        let target = trim_start(trim_end(&text[start..end]));
+        if !target.is_empty() {
+            links.push(link(&found, target.to_owned()));
+        }
+    }
+    for found in find_all(&code, |s| markdown_link(s).map(|(_, len)| len)) {
+        if let Some((target, _)) = markdown_link(&code[found.clone()]) {
+            let target = &text[found.start + target.start..found.start + target.end];
+            links.push(link(&found, decode_uri(target)));
+        }
+    }
+    links
+}
+
+pub fn extract_tags(text: &str) -> Vec<String> {
+    let masked = mask_inline(text);
+    let mut tags = Vec::new();
+    for (at, _) in masked.match_indices('#') {
+        let before = masked[..at].chars().next_back();
+        if before.is_some_and(|c| c != '(' && !is_space(c)) {
+            continue;
+        }
+        let rest = &masked[at + 1..];
+        let tag = &rest[..rest.find(|c| !is_tag_char(c)).unwrap_or(rest.len())];
+        if !tag.starts_with(['/', '-']) && !tag.chars().all(|c| c.is_ascii_digit()) {
+            tags.push(tag.to_owned());
+        }
+    }
+    tags
+}
+
+/// `is_alphanumeric` would also take vowel signs and circled letters.
+fn is_tag_char(c: char) -> bool {
+    use GeneralCategoryGroup::{Letter, Number};
+    matches!(c, '_' | '/' | '-') || matches!(c.general_category_group(), Letter | Number)
+}
+
+/// The matches of `matcher`, which returns the length of the match a string starts with.
+fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let len = matcher(&text[at..]);
+        found.extend(len.map(|len| at..at + len));
+        at += len.unwrap_or(c.len_utf8());
+    }
+    found
+}
+
+fn mask(text: &str, matcher: fn(&str) -> Option<usize>) -> String {
+    let mut masked = text.to_owned();
+    for found in find_all(text, matcher) {
+        masked.replace_range(found.clone(), &"\u{1}".repeat(found.len()));
+    }
+    masked
+}
+
+fn delimited(s: &str, open: &str, close: &str) -> Option<usize> {
+    let inside = s.strip_prefix(open)?.find(close)?;
+    Some(open.len() + inside + close.len())
+}
+
+/// The length of `s` through `close`, if that is what the first `stop` in its end `rest` is.
+fn closed(s: &str, rest: &str, stop: impl Fn(char) -> bool, close: &str) -> Option<usize> {
+    let end = rest.find(stop)?;
+    let is_closed = rest[end..].starts_with(close);
+    is_closed.then(|| s.len() - rest.len() + end + close.len())
+}
+
+fn html_comment(s: &str) -> Option<usize> {
+    delimited(s, "<!--", "-->")
+}
+
+fn comment(s: &str) -> Option<usize> {
+    html_comment(s).or_else(|| delimited(s, "%%", "%%"))
+}
+
+/// Closes at as many backticks as it opens with, or at fewer if there are none.
+fn code_span(s: &str) -> Option<usize> {
+    let ticks = s.len() - s.trim_start_matches('`').len();
+    (1..=ticks)
+        .rev()
+        .find_map(|n| delimited(s, &s[..n], &s[..n]))
+}
+
+fn math(s: &str) -> Option<usize> {
+    delimited(s, "$$", "$$").or_else(|| inline_math(s))
+}
+
+fn inline_math(s: &str) -> Option<usize> {
+    let math = s.strip_prefix('$')?;
+    if math.starts_with(is_space) {
+        return None;
+    }
+    for (at, c) in math.char_indices() {
+        let end = at + c.len_utf8();
+        if !is_space(c) && math[end..].starts_with('$') {
+            return Some(end + 2);
+        }
+        if matches!(c, '$' | '\n') {
+            return None;
+        }
+    }
+    None
+}
+
+fn wikilink(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix('!').unwrap_or(s).strip_prefix("[[")?;
+    closed(s, rest, |c| matches!(c, ']' | '\n'), "]]")
+}
+
+fn link_target(s: &str) -> Option<usize> {
+    closed(s, s.strip_prefix("](")?, |c| c == ')' || is_space(c), ")")
+}
+
+/// The target and the length of a link to a note.
+fn markdown_link(s: &str) -> Option<(Range<usize>, usize)> {
+    let label = s.strip_prefix('!').unwrap_or(s).strip_prefix('[')?;
+    let start = closed(s, label, |c| matches!(c, ']' | '\n'), "](")?;
+    let len = start - 2 + link_target(&s[start - 2..])?;
+    let target = &s[start..len - 1];
+    let end = if target.ends_with(".md") {
+        target.len()
+    } else {
+        target.rfind(".md#")? + 3
+    };
+    (end > 3).then_some((start..start + end, len))
+}
+
+fn url(s: &str) -> Option<usize> {
+    if let Some(link) = s.strip_prefix('<') {
+        return closed(s, after_scheme(link)?, |c| c == '>' || is_space(c), ">");
+    }
+    let rest = after_scheme(s)?.strip_prefix("//")?;
+    let end = rest.find(|c| matches!(c, ')' | '>' | ']') || is_space(c));
+    let len = end.unwrap_or(rest.len());
+    (len > 0).then(|| s.len() - rest.len() + len)
+}
+
+fn after_scheme(s: &str) -> Option<&str> {
+    s.strip_prefix("https:").or_else(|| s.strip_prefix("http:"))
+}
+
+fn html_tag(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix('<')?;
+    let name = rest.strip_prefix('/').unwrap_or(rest);
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    closed(s, name, |c| matches!(c, '<' | '>' | '\n'), ">")
+}
+
+/// `decodeURI` in JavaScript: escaped URI syntax stays escaped. Broken escapes leave all as it is.
+fn decode_uri(uri: &str) -> String {
+    let decode = || {
+        let mut parts = uri.split('%');
+        let mut decoded = parts.next()?.as_bytes().to_vec();
+        for part in parts {
+            let (hex, rest) = part.split_at_checked(2)?;
+            let digit = |at: usize| char::from(hex.as_bytes()[at]).to_digit(16);
+            let byte = (digit(0)? * 16 + digit(1)?) as u8;
+            if b";/?:@&=+$,#".contains(&byte) {
+                decoded.push(b'%');
+                decoded.extend_from_slice(hex.as_bytes());
+            } else {
+                decoded.push(byte);
+            }
+            decoded.extend_from_slice(rest.as_bytes());
+        }
+        String::from_utf8(decoded).ok()
+    };
+    decode().unwrap_or_else(|| uri.to_owned())
 }
 
 #[cfg(test)]

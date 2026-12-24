@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[dependencies]
+unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
+
 [dev-dependencies]
 fastrand = "2.5.0"
 serde_json = "1.0.157"

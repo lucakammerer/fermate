@@ -4,7 +4,9 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use gyrus_core::markdown::{Block, indent_width, parse_blocks};
+use gyrus_core::markdown::{
+    Block, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
+};
 use serde_json::{Value, json};
 
 /// Takes `(exported TypeScript function, arguments, Rust answer)` and returns the first ten
@@ -144,11 +146,17 @@ fn generated_note(seed: u64) -> String {
     note
 }
 
-fn demo_notes(dir: &Path) -> Vec<String> {
+fn demo_notes() -> Vec<String> {
+    let notes = notes_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo-vault"));
+    assert!(!notes.is_empty());
+    notes
+}
+
+fn notes_in(dir: &Path) -> Vec<String> {
     let entries = std::fs::read_dir(dir).unwrap();
     let paths: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
     let notes = paths.iter().flat_map(|path| match path.extension() {
-        _ if path.is_dir() => demo_notes(path),
+        _ if path.is_dir() => notes_in(path),
         Some(extension) if extension == "md" => vec![std::fs::read_to_string(path).unwrap()],
         _ => vec![],
     });
@@ -178,9 +186,7 @@ fn reference_block(note: &str, block: &Block) -> Value {
 
 #[test]
 fn blocks_match_and_cover_every_byte() {
-    let demo = demo_notes(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo-vault"));
-    assert!(!demo.is_empty());
-    let calls = demo
+    let calls = demo_notes()
         .into_iter()
         .chain((0..100_000).map(generated_note))
         .map(|note| {
@@ -193,5 +199,140 @@ fn blocks_match_and_cover_every_byte() {
                 .collect();
             ("parseBlocks", json!([note]), rust)
         });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Text made of the pieces of links, tags and everything that hides them.
+fn generated_text(seed: u64) -> String {
+    const PIECES: &[&str] = &[
+        "a",
+        "a",
+        "ä",
+        "🧠",
+        "é_1/b-c",
+        "42",
+        " ",
+        " ",
+        " ",
+        "\t",
+        "\n",
+        "\r\n",
+        "\u{85}",
+        "\u{a0}",
+        "\u{feff}",
+        "\u{2028}",
+        "`",
+        "`",
+        "``",
+        "```",
+        "$",
+        "$",
+        "$$",
+        "\\",
+        "\\$",
+        "%",
+        "%%",
+        "%%",
+        "<!--",
+        "<!--",
+        "-->",
+        "-->",
+        "<!-",
+        ">",
+        "<",
+        "</",
+        "<b a=1>",
+        "<https:",
+        "<http:",
+        "http://",
+        "https://",
+        "https:/",
+        "[",
+        "[",
+        "[[",
+        "[[",
+        "![[",
+        "]]",
+        "]]",
+        "]",
+        "|",
+        "#",
+        "#",
+        " #",
+        "(#",
+        "!",
+        "!",
+        "[a](",
+        "[a](",
+        "![ä](",
+        "](",
+        "(",
+        ")",
+        ")",
+        ".md",
+        ".md)",
+        ".md)",
+        ".md#",
+        ".md#a)",
+        ".MD)",
+        "%20",
+        "%C3%A4",
+        "%F0%9F%A7%A0",
+        "%C3",
+        "%ED%A0%80",
+        "%2f",
+        "%23",
+        "%41",
+        "%+1",
+        "%4",
+    ];
+    let mut rng = fastrand::Rng::with_seed(seed);
+    (0..rng.usize(1..16))
+        .map(|_| *rng.choice(PIECES).unwrap())
+        .collect()
+}
+
+/// The mask as TypeScript has it: one U+0001 per UTF-16 unit instead of one per byte.
+fn reference_mask(text: &str) -> String {
+    let mask = mask_inline(text);
+    assert_eq!(mask.len(), text.len());
+    text.char_indices()
+        .map(|(at, c)| match mask.as_bytes()[at] {
+            1 => "\u{1}".repeat(c.len_utf16()),
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn links_tags_and_masks_match() {
+    let calls = demo_notes()
+        .into_iter()
+        .chain((0..100_000).map(generated_text))
+        .flat_map(|text| {
+            let links: Value = extract_links(&text, 3)
+                .iter()
+                .map(
+                    |link| json!({ "target": link.target, "embed": link.embed, "line": link.line }),
+                )
+                .collect();
+            let tags = json!(extract_tags(&text));
+            let mask = json!(reference_mask(&text));
+            [
+                ("extractLinks", json!([text, 3]), links),
+                ("extractTags", json!([text]), tags),
+                ("maskInline", json!([text]), mask),
+            ]
+        });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+#[test]
+fn every_character_counts_the_same_in_and_before_a_tag() {
+    let chars: Vec<char> = ('\0'..=char::MAX).collect();
+    let calls = chars.chunks(256).map(|chars| {
+        let text: String = chars.iter().map(|c| format!(" #{c} {c}#a")).collect();
+        ("extractTags", json!([text]), json!(extract_tags(&text)))
+    });
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
