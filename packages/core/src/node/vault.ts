@@ -298,7 +298,7 @@ export class Vault extends EventEmitter {
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
     const added = parseLog(chunk.toString("utf8")).filter((e) => isUndo(e) || !known.has(e.id))
     if (!added.length && !replaced) return false
-    this.entries.push(...added)
+    for (const e of added) this.entries.push(e)
     const undone = undoneIds(this.entries)
     let inOrder = !replaced
     for (const e of added) {

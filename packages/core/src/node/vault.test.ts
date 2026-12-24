@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -172,6 +172,17 @@ describe("vault", () => {
     expect(v.state(key)?.history.map((h) => h.id)).toEqual(["ok"])
     expect(v.due().map((c) => c.key)).toContain(key)
   })
+
+  it("opens with a log of 300,000 reviews", async () => {
+    const dir = copyDemo()
+    mkdirSync(join(dir, ".gyrus"))
+    const start = Date.UTC(2020, 0, 1)
+    const review = (_: unknown, i: number) => `${JSON.stringify({ id: `r${i}`, key: `g-${i % 10_000}:f`, rating: 3, ts: new Date(start + i * 600_000).toISOString() })}\n`
+    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), Array.from({ length: 300_000 }, review).join(""))
+    const v = await open(dir)
+    expect(v.reviewEntries()).toHaveLength(300_000)
+    expect(v.state("g-9999:f")?.history).toHaveLength(30)
+  }, 60_000)
 
   it("keeps the next review when a crash left half a line", async () => {
     const dir = copyDemo()
