@@ -21,6 +21,7 @@ import {
   parseLog,
   preview,
   replay,
+  undoneIds,
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
@@ -31,7 +32,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 6
+const SCHEMA = 7
 const IGNORE = new Set(["node_modules"])
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 
@@ -45,7 +46,8 @@ export class Vault extends EventEmitter {
   private entries: LogEntry[] = []
   private states = new Map<string, CardState>()
   private reviewOffset = 0
-  private lastTs = ""
+  private reviewTail = Buffer.alloc(0)
+  private lastReviewAt = 0
   private cardCache?: CardRow[]
   private cardMap?: Map<string, CardRow>
   private assigned = new Map<string, string>()
@@ -93,7 +95,6 @@ export class Vault extends EventEmitter {
         CREATE INDEX links_path ON links(path);
         CREATE TABLE cards (key TEXT PRIMARY KEY, path TEXT, data TEXT);
         CREATE INDEX cards_path ON cards(path);
-        CREATE TABLE reviews (id TEXT PRIMARY KEY, key TEXT, rating INTEGER, ts TEXT, ms INTEGER, src TEXT, undone INTEGER DEFAULT 0);
         CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
         PRAGMA user_version = ${SCHEMA};
       `)
@@ -265,39 +266,40 @@ export class Vault extends EventEmitter {
   loadReviews(): boolean {
     if (!existsSync(this.reviewsFile)) return false
     const fd = openSync(this.reviewsFile, "r")
-    let chunk: string
+    const read = (from: number, to: number) => {
+      const buf = Buffer.alloc(Math.max(0, to - from))
+      return buf.subarray(0, readSync(fd, buf, 0, buf.length, from))
+    }
+    let replaced: boolean
+    let chunk: Buffer
     try {
-      const size = fstatSync(fd).size
-      if (size < this.reviewOffset) {
+      // A folder sync replaces the log, and the new one may differ in what was already read.
+      replaced = !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
+      if (replaced) {
         this.reviewOffset = 0
+        this.reviewTail = Buffer.alloc(0)
+        this.lastReviewAt = 0
         this.entries = []
+        this.states = new Map()
       }
-      if (size === this.reviewOffset) return false
-      const buf = Buffer.alloc(size - this.reviewOffset)
-      readSync(fd, buf, 0, buf.length, this.reviewOffset)
-      chunk = buf.toString("utf8")
-      const lastNl = chunk.lastIndexOf("\n")
-      if (lastNl < 0) return false
-      chunk = chunk.slice(0, lastNl + 1)
-      this.reviewOffset += Buffer.byteLength(chunk)
+      chunk = read(this.reviewOffset, fstatSync(fd).size)
     } finally {
       closeSync(fd)
     }
-    const added = parseLog(chunk)
-    if (!added.length) return false
+    chunk = chunk.subarray(0, chunk.lastIndexOf("\n") + 1)
+    this.reviewOffset += chunk.length
+    this.reviewTail = Buffer.from(Buffer.concat([this.reviewTail, chunk]).subarray(-256))
+    const added = parseLog(chunk.toString("utf8"))
+    if (!added.length) return replaced
     this.entries.push(...added)
-    const ins = this.db.prepare("INSERT OR IGNORE INTO reviews (id, key, rating, ts, ms, src) VALUES (?, ?, ?, ?, ?, ?)")
-    const und = this.db.prepare("UPDATE reviews SET undone = 1 WHERE id = ?")
-    this.tx(() => {
-      for (const e of added) {
-        if (isUndo(e)) und.run(e.undo)
-        else ins.run(e.id, e.key, e.rating, e.ts, e.ms ?? null, e.src ?? null)
-      }
-    })
-    const sorted = added.every((e, i) => !isUndo(e) && e.ts >= (i ? added[i - 1].ts : this.lastTs))
-    if (sorted && this.entries.length > added.length) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
+    const undone = undoneIds(this.entries)
+    let inOrder = true
+    for (const e of added) {
+      if (isUndo(e) || undone.has(e.id) || Date.parse(e.ts) < this.lastReviewAt) inOrder = false
+      if (!isUndo(e)) this.lastReviewAt = Math.max(this.lastReviewAt, Date.parse(e.ts))
+    }
+    if (inOrder) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
     else this.states = replay(this.entries, (k) => this.optsFor(k))
-    for (const e of added) if (e.ts > this.lastTs) this.lastTs = e.ts
     return true
   }
 
@@ -378,8 +380,12 @@ export class Vault extends EventEmitter {
     })
   }
 
-  private appendEntry(entry: LogEntry): void {
-    appendFileSync(this.reviewsFile, `${JSON.stringify(entry)}\n`)
+  private appendEntries(entries: LogEntry[]): void {
+    this.loadReviews()
+    const size = statSync(this.reviewsFile, { throwIfNoEntry: false })?.size ?? 0
+    // A crash can leave half a line, which would take the first entry with it.
+    const start = size > this.reviewOffset ? "\n" : ""
+    appendFileSync(this.reviewsFile, start + entries.map((e) => `${JSON.stringify(e)}\n`).join(""))
     this.loadReviews()
   }
 
@@ -536,7 +542,7 @@ export class Vault extends EventEmitter {
     }
     const now = opts.now ?? this.now()
     const review: Review = { id: newId(), key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
-    this.appendEntry(review)
+    this.appendEntries([review])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return this.toDue(card, now)
   }
@@ -545,8 +551,7 @@ export class Vault extends EventEmitter {
     const known = new Set(this.entries.map((e) => e.id))
     const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
     if (!fresh.length) return 0
-    appendFileSync(this.reviewsFile, fresh.map((r) => `${JSON.stringify(r)}\n`).join(""))
-    this.loadReviews()
+    this.appendEntries(fresh)
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return fresh.length
   }
@@ -554,7 +559,7 @@ export class Vault extends EventEmitter {
   undo(): { key: string } | undefined {
     const last = lastReview(this.entries)
     if (!last) return undefined
-    this.appendEntry({ id: newId("u"), undo: last.id, ts: this.now().toISOString() })
+    this.appendEntries([{ id: newId("u"), undo: last.id, ts: this.now().toISOString() }])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return { key: last.key }
   }

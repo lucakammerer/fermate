@@ -166,10 +166,47 @@ describe("vault", () => {
     const { key } = (await open(dir)).cards().find((c) => c.blockId)!
     const review = { id: "ok", key, rating: 3, ts: "2026-10-19T08:12:44.120Z" }
     const broken = [null, 5, { ...review, rating: 0 }, { ...review, rating: "3" }, { ...review, ts: undefined }, { ...review, ts: "2026-02-30T08:00:00Z" }, { ...review, id: undefined }]
+    Object.assign(review, { ms: {}, src: [] })
     writeFileSync(join(dir, ".gyrus/reviews.jsonl"), [...broken, review].map((e) => `${JSON.stringify(e)}\n`).join(""))
     const v = await open(dir)
     expect(v.state(key)?.history.map((h) => h.id)).toEqual(["ok"])
     expect(v.due().map((c) => c.key)).toContain(key)
+  })
+
+  it("keeps the next review when a crash left half a line", async () => {
+    const dir = copyDemo()
+    const log = join(dir, ".gyrus/reviews.jsonl")
+    const v = await open(dir)
+    const { key } = v.cards().find((c) => c.blockId)!
+    const first = JSON.stringify({ id: "first", key, rating: 3, ts: "2026-10-19T08:00:00Z" })
+    const torn = `{"id":"torn","key":"g-ä`
+    for (const [before, reviews] of [[Buffer.from(torn).subarray(0, -1), 1], [first, 2]] as const) {
+      writeFileSync(log, before)
+      await v.grade(key, 3)
+      expect(v.state(key)?.history).toHaveLength(reviews)
+      expect(readFileSync(log).subarray(0, before.length)).toEqual(Buffer.from(before))
+    }
+  })
+
+  it("schedules the same after an append as after opening", async () => {
+    const dir = copyDemo()
+    const log = join(dir, ".gyrus/reviews.jsonl")
+    const { key } = (await open(dir)).cards().find((c) => c.blockId)!
+    const review = (id: string, ts: string) => `${JSON.stringify({ id, key, rating: 3, ts })}\n`
+    const first = review("first", "2026-10-19T09:00:00Z")
+    const undo = `${JSON.stringify({ id: "u", undo: "later", ts: "2026-10-21T09:00:00Z" })}\n`
+    const cases = {
+      "earlier in another zone": [first, first + review("zone", "2026-10-19T10:00:00+05:00")],
+      "undone before it arrives": [first + undo, first + undo + review("later", "2026-10-20T09:00:00Z")],
+      "replaced by a folder sync": [first, review("other", "2026-10-18T09:00:00Z") + first],
+    }
+    for (const [name, [before, after]] of Object.entries(cases)) {
+      writeFileSync(log, before)
+      const v = await open(dir)
+      writeFileSync(log, after)
+      v.loadReviews()
+      expect(v.state(key), name).toEqual((await open(dir)).state(key))
+    }
   })
 
   it("keeps the queue when a device with a clock ahead has just reviewed", async () => {
