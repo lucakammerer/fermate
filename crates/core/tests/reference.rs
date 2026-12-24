@@ -5,11 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use gyrus_core::cards::{Card, cards_from_note};
+use gyrus_core::course::{Course, course_from_note, schedule_opts};
 use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
 use gyrus_core::markdown::{
     Block, BlockKind, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
     parse_note,
 };
+use gyrus_core::schedule::{last_review, parse_log, preview, replay};
+use gyrus_core::stats::{CardRef, due_queue};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
 /// Takes `(exported TypeScript function, arguments, Rust answer)` and returns the first ten
@@ -871,4 +875,276 @@ fn known_frontmatter_differences() {
         .map(|(_, reference, rust)| (reference.clone(), rust.clone()))
         .collect();
     assert_eq!(found, expected);
+}
+
+const MINUTE: i64 = 60_000;
+const DAY: i64 = 1440 * MINUTE;
+
+/// Time as people study: minutes within a session, then days, then months. The longest pauses
+/// take a card to the limits of its interval.
+fn generated_pause(rng: &mut fastrand::Rng) -> i64 {
+    const MINUTES: &[i64] = &[
+        0, 1, 15, 15, 600, 3000, 3000, 20_000, 20_000, 200_000, 9_000_000,
+    ];
+    let longest = *rng.choice(MINUTES).unwrap();
+    match rng.u8(..4) {
+        0 => rng.i64(0..=longest) * MINUTE,
+        _ => rng.i64(0..=longest * MINUTE),
+    }
+}
+
+/// One line in seven is an undo, broken, or something only another program would write.
+fn generated_log(rng: &mut fastrand::Rng, keys: &[String], at: &mut i64) -> String {
+    const BROKEN: &[&str] = &[
+        "",
+        " ",
+        "null",
+        "5",
+        "[]",
+        "{",
+        "{\"id\":\"a\",\"key\":\"k0\",\"rat",
+        "\0\0\0",
+        "{\"undo\":null}",
+        "{\"undo\":5}",
+    ];
+    const RATING: &[&str] = &["0", "5", "2.5", "3.0", "\"3\"", "null", "-1"];
+    const TIME: &[&str] = &[
+        "2026-02-30T08:00:00Z",
+        "2026-13-01T08:00:00Z",
+        "2026-01-01T24:00:00Z",
+        "2026-01-01T23:59:60Z",
+        "2026-01-01T08:60:00Z",
+        "2026-01-01T08:00:00",
+        "2026-01-01T08:00Z",
+        "2026-01-01 08:00:00Z",
+        "2026-01-01t08:00:00z",
+        "2026-01-01T08:00:00.Z",
+        "2026-01-01T08:00:00.1239Z",
+        "2026-01-01T08:00:00.123999999Z",
+        "2026-01-01T08:00:00+0200",
+        "2026-01-01T08:00:00+02",
+        "2026-01-01T08:00:00-23:59",
+        "2026-01-01T08:00:00+24:00",
+        "2026-01-01T08:00:00+02:00[Europe/Berlin]",
+        "2026-01-01",
+        "20260101T080000Z",
+        "2026-01-01T08:00:00ä",
+        "",
+    ];
+    let mut lines = Vec::new();
+    for n in 0..rng.usize(..40) {
+        *at += generated_pause(rng);
+        let ts = Timestamp::from_millisecond(*at).unwrap();
+        let mut time = match rng.u8(..8) {
+            0 => ts
+                .display_with_offset(jiff::tz::offset(rng.i8(-11..=14)))
+                .to_string(),
+            _ => format!("{ts:.3}"),
+        };
+        let mut rating = rng.choice(["1", "2", "3", "3", "3", "3", "4"]).unwrap();
+        let key = rng.choice(keys).unwrap();
+        let known = rng.usize(..=n);
+        let line = match rng.u8(..40) {
+            0 => rng.choice(BROKEN).unwrap().to_string(),
+            1 | 2 => format!(r#"{{"id":"u{n}","undo":"r{known}","ts":"{time}"}}"#),
+            other => {
+                match other {
+                    3 => rating = rng.choice(RATING).unwrap(),
+                    4 => time = rng.choice(TIME).unwrap().to_string(),
+                    _ => {}
+                }
+                let id = if other == 5 { known } else { n };
+                format!(
+                    r#"{{"id":"r{id}","key":"{key}","rating":{rating},"ts":"{time}","ms":5200}}"#
+                )
+            }
+        };
+        // Devices and imports append what happened earlier.
+        let place = match rng.u8(..10) {
+            0 => rng.usize(..=lines.len()),
+            _ => lines.len(),
+        };
+        lines.insert(place, line);
+    }
+    let mut log = lines.join(rng.choice(["\n", "\n", "\r\n"]).unwrap());
+    if rng.bool() {
+        log.push('\n');
+    }
+    log
+}
+
+fn generated_course(rng: &mut fastrand::Rng, now: i64) -> Value {
+    const NO_EXAM: &[&str] = &[
+        "2026-11-31",
+        "2027-02-29",
+        "2026-1-1",
+        "20261019",
+        "2026-10-19T10:00",
+        "soon",
+        "",
+        "9999-12-31",
+    ];
+    let mut course = json!({});
+    if rng.u8(..4) > 0 {
+        let exam = Timestamp::from_millisecond(now + rng.i64(-10..60) * DAY);
+        let exam = exam.unwrap().strftime("%Y-%m-%d").to_string();
+        course["exam"] = match rng.u8(..10) {
+            0 => json!(rng.choice(NO_EXAM).unwrap()),
+            1 => json!(format!(" {exam}\u{feff}")),
+            2 => json!(20261019),
+            _ => json!(exam),
+        };
+    }
+    let mut add = |name: &str, values: &[Value]| {
+        if rng.bool() {
+            course[name] = rng.choice(values).unwrap().clone();
+        }
+    };
+    add("exam_mode", &[json!(true), json!(false), json!("no")]);
+    let retention = [0.7, 0.71, 0.8, 0.85, 0.9, 0.95, 0.97, 0.989, 0.99, 1.0];
+    add("retention", &retention.map(|r| json!(r)));
+    let per_day = [
+        json!(0),
+        json!(1),
+        json!(2.5),
+        json!(3),
+        json!(-1),
+        json!("5"),
+        Value::Null,
+    ];
+    add("new_per_day", &per_day);
+    course
+}
+
+#[test]
+fn schedules_and_queues_match() {
+    // In Santiago and Cairo the clocks change at midnight, so some days start at one.
+    const ZONES: &[&str] = &[
+        "Europe/Berlin",
+        "America/Santiago",
+        "Africa/Cairo",
+        "Asia/Kolkata",
+        "Pacific/Auckland",
+        "UTC",
+    ];
+    const PATHS: &[&str] = &[
+        "course.md",
+        "Bio/course.md",
+        "Bio/Über/course.md",
+        "Bio 2/course.md",
+    ];
+    let calls = (0..100_000).map(|seed| {
+        let mut rng = fastrand::Rng::with_seed(seed);
+        let zone = ZONES[seed as usize * ZONES.len() / 100_000];
+        let tz = TimeZone::get(zone).unwrap();
+
+        let mut at = rng.i64(1_600_000_000_000..1_800_000_000_000);
+        if rng.bool()
+            && let Some(clock_change) = tz.following(Timestamp::from_millisecond(at).unwrap()).next()
+        {
+            at = clock_change.timestamp().as_millisecond() - rng.i64(0..4 * DAY);
+        }
+        let keys: Vec<String> = (0..rng.usize(1..8)).map(|n| format!("k{n}")).collect();
+        let log = generated_log(&mut rng, &keys, &mut at);
+        // The clock of the last device may have been ahead.
+        let now = match rng.u8(..8) {
+            0 => at - generated_pause(&mut rng),
+            _ => at + generated_pause(&mut rng),
+        };
+
+        let mut notes = Vec::new();
+        for path in PATHS {
+            if rng.bool() {
+                let title = rng.choice(["course", "Biology"]).unwrap();
+                notes.push((path, generated_course(&mut rng, now), title));
+            }
+        }
+        let courses: Vec<_> = notes
+            .iter()
+            .map(|(path, note, title)| course_from_note(path, note.as_object().unwrap(), title))
+            .collect();
+        let ids: Vec<Option<&str>> = courses.iter().map(|c| Some(c.id.as_str())).chain([None]).collect();
+        // Some cards of the log are gone, others are new.
+        let card_keys: Vec<String> = (1..rng.usize(2..50)).map(|n| format!("k{n}")).collect();
+        let cards: Vec<CardRef> = card_keys
+            .iter()
+            .map(|key| CardRef { key, course: *rng.choice(&ids).unwrap() })
+            .collect();
+        let course = rng.choice([None, None, None, Some(""), Some("Bio"), Some("Bio/Über")]).unwrap();
+
+        let entries = parse_log(&log);
+        let opts_for = |key: &str| {
+            let card = cards.iter().find(|card| card.key == key);
+            let id = card.and_then(|card| card.course);
+            schedule_opts(courses.iter().find(|c| Some(c.id.as_str()) == id), &tz)
+        };
+        let states = replay(&entries, opts_for);
+        let queue = due_queue(&cards, &states, &courses, now, &tz, course);
+
+        let scheduled = states.iter().map(|(key, state)| {
+            let history = state.history.iter().map(|review| {
+                json!({ "id": review.id, "ts": review.at, "rating": review.rating as u8, "before": review.before as u8 })
+            });
+            let card = &state.card;
+            let json = json!({
+                "card": {
+                    "due": card.due,
+                    "stability": card.stability,
+                    "difficulty": card.difficulty,
+                    "scheduled_days": card.scheduled_days,
+                    "learning_steps": card.learning_steps,
+                    "reps": card.reps,
+                    "lapses": card.lapses,
+                    "state": card.state as u8,
+                    "last_review": card.last_review,
+                },
+                "history": history.collect::<Value>(),
+                "next": preview(Some(card), now, &opts_for(key)),
+            });
+            (key.clone(), json)
+        });
+        let mut rust = json!({
+            "courses": courses.iter().map(reference_course).collect::<Value>(),
+            "states": scheduled.collect::<serde_json::Map<_, _>>(),
+            "queue": queue.iter().map(|card| card.key).collect::<Value>(),
+        });
+        if let Some(review) = last_review(&entries) {
+            rust["undo"] = json!(review.id);
+        }
+
+        let card = |card: &CardRef| match card.course {
+            Some(course) => json!({ "key": card.key, "course": course }),
+            None => json!({ "key": card.key }),
+        };
+        let mut study = json!({
+            "zone": zone,
+            "log": log,
+            "courses": notes,
+            "cards": cards.iter().map(card).collect::<Value>(),
+            "now": now,
+        });
+        if let Some(course) = course {
+            study["course"] = json!(course);
+        }
+        ("study", json!([study]), rust)
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// The course as TypeScript has it, which leaves out what is not set.
+fn reference_course(course: &Course) -> Value {
+    let mut json = json!({
+        "id": course.id,
+        "path": course.path,
+        "title": course.title,
+        "examMode": course.exam_mode,
+        "retention": course.retention,
+    });
+    if let Some(exam) = course.exam {
+        json["exam"] = json!(exam.to_string());
+    }
+    if let Some(new_per_day) = course.new_per_day {
+        json["newPerDay"] = json!(new_per_day);
+    }
+    json
 }

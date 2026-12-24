@@ -7,7 +7,36 @@ function assignIds(path: string, source: string, tempIds: string[]): string {
   return [...assigned.ids].reduce((s, [tempId, id]) => s.replace(`^${id}`, `^${tempId}`), assigned.source)
 }
 
-const functions = { ...core, assignIds } as unknown as Record<string, (...args: unknown[]) => unknown>
+interface Study {
+  zone: string
+  log: string
+  courses: [path: string, frontmatter: Record<string, unknown>, title: string][]
+  cards: core.CardRef[]
+  now: number
+  course?: string
+}
+
+/** Everything a vault does with its log. Dates are milliseconds. */
+function study({ zone, log, courses: notes, cards, now, course }: Study) {
+  if (process.env.TZ !== zone) process.env.TZ = zone
+  const entries = core.parseLog(log)
+  const courses = notes.map((note) => core.courseFromNote(...note))
+  const optsFor = (key: string) => core.scheduleOpts(courses.find((c) => c.id === cards.find((card) => card.key === key)?.course))
+  const states = core.replay(entries, optsFor)
+  const scheduled = [...states].map(([key, { card, history }]) => {
+    const { elapsed_days: _, ...rest } = card
+    const next = Object.values(core.preview(card, new Date(now), optsFor(key)))
+    return [key, { card: { ...rest, due: +card.due, last_review: +card.last_review! }, history, next: next.map(Number) }]
+  })
+  return {
+    courses,
+    states: Object.fromEntries(scheduled),
+    undo: core.lastReview(entries)?.id,
+    queue: core.dueQueue(cards as core.CardRow[], states, courses, new Date(now), course).map((card) => card.key),
+  }
+}
+
+const functions = { ...core, assignIds, study } as unknown as Record<string, (...args: unknown[]) => unknown>
 const differences: unknown[] = []
 
 function compare(line: string) {
