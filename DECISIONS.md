@@ -64,3 +64,4 @@
 - **A review counts once by its id.** `parseLog` takes all logs and keeps the first review with an id, in both cores. This also holds within one log, for example after two devices imported the same reviews from Anki. Undo entries may repeat, the second one changes nothing.
 - **Copies are read before the log.** Undo takes back the last review in reading order. New reviews go to the log, so the one just graded is always the last.
 - **A change to a copy reads all logs again.** Only appends to `reviews.jsonl` are added on top. Copies hardly ever change, so remembering a position in each would be code without use.
+- **Reference bug: a log with about 130,000 reviews stopped the vault from opening.** `push(...added)` passes every review as an argument, and arguments have to fit on the call stack. The reviews are now added one by one. This also covers imports and synced logs, which take the same path. Rust has no such limit.
