@@ -12,7 +12,9 @@ use gyrus_core::markdown::{
     parse_note,
 };
 use gyrus_core::schedule::{last_review, parse_log, preview, replay};
-use gyrus_core::stats::{CardRef, due_queue};
+use gyrus_core::stats::{
+    CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
+};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -1028,7 +1030,7 @@ fn generated_course(rng: &mut fastrand::Rng, now: i64) -> Value {
 }
 
 #[test]
-fn schedules_and_queues_match() {
+fn schedules_queues_and_statistics_match() {
     // In Santiago and Cairo the clocks change at midnight, so some days start at one.
     const ZONES: &[&str] = &[
         "Europe/Berlin",
@@ -1086,6 +1088,7 @@ fn schedules_and_queues_match() {
             .map(|key| CardRef { key, course: *rng.choice(&ids).unwrap() })
             .collect();
         let course = rng.choice([None, None, None, Some(""), Some("Bio"), Some("Bio/Über")]).unwrap();
+        let horizon = rng.usize(1..=60);
 
         let entries = parse_log(&logs.iter().map(String::as_str).collect::<Vec<_>>());
         let opts_for = |key: &str| {
@@ -1122,6 +1125,8 @@ fn schedules_and_queues_match() {
             "courses": courses.iter().map(reference_course).collect::<Value>(),
             "states": scheduled.collect::<serde_json::Map<_, _>>(),
             "queue": queue.iter().map(|card| card.key).collect::<Value>(),
+            "stats": reference_stats(&compute_stats(&cards, &states, &courses, now, &tz)),
+            "plan": reference_plan(&study_plan(&cards, &states, &courses, now, &tz, horizon)),
         });
         if let Some(review) = last_review(&entries) {
             rust["undo"] = json!(review.id);
@@ -1137,6 +1142,7 @@ fn schedules_and_queues_match() {
             "courses": notes,
             "cards": cards.iter().map(card).collect::<Value>(),
             "now": now,
+            "horizon": horizon,
         });
         if let Some(course) = course {
             study["course"] = json!(course);
@@ -1162,4 +1168,76 @@ fn reference_course(course: &Course) -> Value {
         json["newPerDay"] = json!(new_per_day);
     }
     json
+}
+
+/// Like `daysWithReviews` in `reference.ts`.
+fn days_with_reviews(days: &[DayCount]) -> Value {
+    let counted = days.iter().filter(|day| day.count > 0);
+    let counted = counted.map(|d| json!({ "day": d.day.to_string(), "count": d.count }));
+    json!([
+        days[0].day.to_string(),
+        days.len(),
+        counted.collect::<Value>()
+    ])
+}
+
+fn reference_stats(stats: &Stats) -> Value {
+    let courses = stats.courses.iter().map(|stats| {
+        let mut json = json!({
+            "id": stats.course.id,
+            "title": stats.course.title,
+            "examMode": stats.course.exam_mode,
+            "total": stats.total,
+            "new": stats.new,
+            "due": stats.due,
+            "readiness": stats.readiness,
+        });
+        add_exam(&mut json, stats.course, stats.days_left);
+        json
+    });
+    json!({
+        "total": stats.total,
+        "new": stats.new,
+        "due": stats.due,
+        "reviewsToday": stats.reviews_today,
+        "streak": stats.streak,
+        "retention": stats.retention,
+        "heatmap": days_with_reviews(&stats.heatmap),
+        "forecast": days_with_reviews(&stats.forecast),
+        "courses": courses.collect::<Value>(),
+    })
+}
+
+fn reference_plan(plan: &StudyPlan) -> Value {
+    let courses = plan.courses.iter().map(|plan| {
+        let mut json = json!({
+            "id": plan.course.id,
+            "title": plan.course.title,
+            "newRemaining": plan.new_remaining,
+            "newPerDay": plan.new_per_day,
+        });
+        add_exam(&mut json, plan.course, plan.days_left);
+        json
+    });
+    let days = plan.days.iter().map(|day| {
+        let items = day.items.iter().map(|item| {
+            json!({
+                "course": item.course.id,
+                "title": item.course.title,
+                "reviews": item.reviews,
+                "new": item.new,
+            })
+        });
+        json!({ "day": day.day.to_string(), "items": items.collect::<Value>() })
+    });
+    json!({ "courses": courses.collect::<Value>(), "days": days.collect::<Value>() })
+}
+
+fn add_exam(json: &mut Value, course: &Course, days_left: Option<i32>) {
+    if let Some(exam) = course.exam {
+        json["exam"] = json!(exam.to_string());
+    }
+    if let Some(days_left) = days_left {
+        json["daysLeft"] = json!(days_left);
+    }
 }

@@ -1,6 +1,7 @@
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
 
+use crate::fsrs::DAY;
 use crate::markdown::trim;
 use crate::schedule::ScheduleOpts;
 
@@ -47,16 +48,18 @@ pub fn schedule_opts(course: Option<&Course>, tz: &TimeZone) -> ScheduleOpts {
     }
 }
 
-pub(crate) fn exam_in_exam_mode(course: &Course, tz: &TimeZone) -> Option<i64> {
+fn exam_in_exam_mode(course: &Course, tz: &TimeZone) -> Option<i64> {
     let exam = course.exam.filter(|_| course.exam_mode)?;
     Some(day_start(exam, tz))
 }
 
 /// The first moment of the day in milliseconds. That is one o'clock where the clocks change at
-/// midnight. The last day of the year 9999 has none, so it starts when time ends.
+/// midnight. The last day of the year 9999 is too late for a timestamp, the one before is not.
 pub(crate) fn day_start(day: Date, tz: &TimeZone) -> i64 {
-    let start = tz.to_timestamp(day.at(0, 0, 0, 0));
-    start.unwrap_or(Timestamp::MAX).as_millisecond()
+    match tz.to_timestamp(day.at(0, 0, 0, 0)) {
+        Ok(start) => start.as_millisecond(),
+        Err(_) => day_start(day.saturating_sub(1.day()), tz) + DAY,
+    }
 }
 
 fn parse_day(text: &str) -> Option<Date> {

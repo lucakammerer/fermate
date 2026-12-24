@@ -14,10 +14,14 @@ interface Study {
   cards: core.CardRef[]
   now: number
   course?: string
+  horizon: number
 }
 
+/** The first day, the number of days and those with reviews. Most of a year has none. */
+const daysWithReviews = (days: core.DayCount[]) => [days[0].day, days.length, days.filter((d) => d.count)]
+
 /** Everything a vault does with its logs. Dates are milliseconds. */
-function study({ zone, logs, courses: notes, cards, now, course }: Study) {
+function study({ zone, logs, courses: notes, cards, now, course, horizon }: Study) {
   if (process.env.TZ !== zone) process.env.TZ = zone
   const entries = core.parseLog(...logs)
   const courses = notes.map((note) => core.courseFromNote(...note))
@@ -28,11 +32,14 @@ function study({ zone, logs, courses: notes, cards, now, course }: Study) {
     const next = Object.values(core.preview(card, new Date(now), optsFor(key)))
     return [key, { card: { ...rest, due: +card.due, last_review: +card.last_review! }, history, next: next.map(Number) }]
   })
+  const stats = core.computeStats(cards, states, courses, new Date(now))
   return {
     courses,
     states: Object.fromEntries(scheduled),
     undo: core.lastReview(entries)?.id,
     queue: core.dueQueue(cards as core.CardRow[], states, courses, new Date(now), course).map((card) => card.key),
+    stats: { ...stats, heatmap: daysWithReviews(stats.heatmap), forecast: daysWithReviews(stats.forecast) },
+    plan: core.studyPlan(cards, states, courses, new Date(now), horizon),
   }
 }
 

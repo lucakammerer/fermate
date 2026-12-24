@@ -111,6 +111,16 @@ impl FsrsCard {
             last_review: at,
         }
     }
+
+    /// How likely the card is remembered at a time, from 0 to 1.
+    pub fn retrievability(&self, at: i64) -> f64 {
+        let days = (at - self.last_review).div_euclid(DAY).max(0);
+        recall(self.stability, days as f64)
+    }
+}
+
+fn recall(stability: f64, elapsed: f64) -> f64 {
+    round8((1.0 + FACTOR * elapsed / stability).powf(DECAY))
 }
 
 fn next_stability(card: &FsrsCard, rating: Rating, elapsed: f64) -> f64 {
@@ -123,7 +133,7 @@ fn next_stability(card: &FsrsCard, rating: Rating, elapsed: f64) -> f64 {
         };
         return round8((s * change).clamp(MIN_STABILITY, MAX_STABILITY));
     }
-    let recall = round8((1.0 + FACTOR * elapsed / s).powf(DECAY));
+    let recall = recall(s, elapsed);
     if rating == Rating::Again {
         let forgotten = W[11]
             * d.powf(-W[12])
