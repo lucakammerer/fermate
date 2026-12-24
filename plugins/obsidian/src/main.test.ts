@@ -75,3 +75,13 @@ it("does not grade a card whose id would garble a note in another encoding", asy
   expect(files["Alt.md"]).toBe(latin1)
   expect(hidden.size).toBe(0)
 })
+
+it("keeps the next review when a crash left half a line", async () => {
+  const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
+  hidden.set(".gyrus/reviews.jsonl", '{"id":"torn","key":"g-aa')
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  await plugin.grade(plugin.queue()[0], 4, 1200)
+  expect(plugin.states.get("g-aaaaaa:f")?.history).toHaveLength(1)
+})

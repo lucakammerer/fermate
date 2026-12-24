@@ -107,8 +107,10 @@ export default class GyrusPlugin extends Plugin {
     const adapter = this.app.vault.adapter
     if (!(await adapter.exists(".gyrus"))) await adapter.mkdir(".gyrus")
     const line = `${JSON.stringify(entry)}\n`
-    if (await adapter.exists(LOG)) await adapter.append(LOG, line)
-    else await adapter.write(LOG, line)
+    if (!(await adapter.exists(LOG))) return adapter.write(LOG, line)
+    // A crash can leave half a line, which would take this one with it.
+    const log = await adapter.read(LOG)
+    await adapter.append(LOG, log && !log.endsWith("\n") ? `\n${line}` : line)
   }
 
   async grade(card: CardRow, rating: Grade4, ms: number): Promise<void> {
