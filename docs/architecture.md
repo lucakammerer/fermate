@@ -40,13 +40,13 @@
 
 **Writing.** All note writes go through `Vault.edit` or `Vault.write`: a per-file mutex, a re-read of the current file, a splice or a hash check, then `atomicWrite` (temp file in the same folder, fsync, rename). Every write reindexes the file and emits an event. Nothing re-serializes a whole file, so bytes outside the edited block never change.
 
-**Watching.** chokidar watches the vault. External edits (Obsidian, an editor, git) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way.
+**Watching.** chokidar watches the vault. External edits (Obsidian, an editor, git) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
 **Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review. Undo appends a tombstone.
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` are the only state that matters. `index.db` and `anki.json` can be deleted; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` and `anki.json` can be deleted; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.

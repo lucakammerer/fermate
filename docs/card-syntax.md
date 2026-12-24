@@ -95,3 +95,5 @@ Reviews are appended to `.gyrus/reviews.jsonl`, one JSON object per line:
 ```
 
 The key is the block id plus a variant: `f` forward, `b` backward, `c1`, `c2`, ... for cloze groups. Ratings are 1 again, 2 hard, 3 good, 4 easy. Undo appends `{"id":"...","undo":"<review id>"}`. The schedule is rebuilt from this log with FSRS, so the file is all you need to back up your progress.
+
+When two devices review offline, a folder sync may keep a second log next to it, such as `reviews.sync-conflict-*.jsonl` or `reviews (conflicted copy).jsonl`. Gyrus reads every `.gyrus/reviews*.jsonl` and counts each review once. Keep these copies: they can hold reviews that are nowhere else.
