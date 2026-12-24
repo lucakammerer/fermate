@@ -4,7 +4,7 @@ import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
-import { type Course, courseFromNote, courseOf, examStart, isCourseFile } from "../course"
+import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
 import { basename, parseBlocks, parseNote } from "../markdown"
 import {
@@ -16,7 +16,9 @@ import {
   State,
   applyReview,
   isUndo,
+  lastReview,
   newId,
+  parseLog,
   preview,
   replay,
 } from "../schedule"
@@ -281,15 +283,7 @@ export class Vault extends EventEmitter {
     } finally {
       closeSync(fd)
     }
-    const added: LogEntry[] = []
-    for (const line of chunk.split("\n")) {
-      if (!line.trim()) continue
-      try {
-        added.push(JSON.parse(line) as LogEntry)
-      } catch {
-        // skip corrupt line
-      }
-    }
+    const added = parseLog(chunk)
     if (!added.length) return false
     this.entries.push(...added)
     const ins = this.db.prepare("INSERT OR IGNORE INTO reviews (id, key, rating, ts, ms, src) VALUES (?, ?, ?, ?, ?, ?)")
@@ -309,8 +303,7 @@ export class Vault extends EventEmitter {
 
   private optsFor(key: string): ScheduleOpts {
     const card = this.cardByKey(key)
-    const course = card?.course ? this.courses.find((c) => c.id === card.course) : undefined
-    return { retention: course?.retention ?? 0.9, exam: course?.exam ? examStart(course.exam) : undefined, examMode: course?.examMode }
+    return scheduleOpts(this.courses.find((c) => c.id === card?.course))
   }
 
   files(): FileInfo[] {
@@ -559,15 +552,11 @@ export class Vault extends EventEmitter {
   }
 
   undo(): { key: string } | undefined {
-    const undone = new Set(this.entries.filter(isUndo).map((e) => e.undo))
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const e = this.entries[i]
-      if (isUndo(e) || undone.has(e.id)) continue
-      this.appendEntry({ id: newId("u"), undo: e.id, ts: this.now().toISOString() })
-      this.emit("event", { type: "reviews" } satisfies VaultEvent)
-      return { key: e.key }
-    }
-    return undefined
+    const last = lastReview(this.entries)
+    if (!last) return undefined
+    this.appendEntry({ id: newId("u"), undo: last.id, ts: this.now().toISOString() })
+    this.emit("event", { type: "reviews" } satisfies VaultEvent)
+    return { key: last.key }
   }
 
   reviewEntries(): readonly LogEntry[] {

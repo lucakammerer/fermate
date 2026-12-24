@@ -11,14 +11,15 @@ import {
   courseOf,
   decodeNote,
   dueQueue,
-  examStart,
   isCourseFile,
-  isUndo,
+  lastReview,
   newId,
   parseCards,
   parseFrontmatter,
+  parseLog,
   preview,
   replay,
+  scheduleOpts,
 } from "@gyrus/core"
 import { type App, Component, type Events, MarkdownRenderer, Modal, Notice, Plugin, TFile, debounce } from "obsidian"
 import { cardHighlighter, highlightRendered } from "./highlight"
@@ -84,8 +85,7 @@ export default class GyrusPlugin extends Plugin {
 
   optsFor(key: string): ScheduleOpts {
     const card = this.cards.find((c) => c.key === key)
-    const course = this.courses.find((c) => c.id === card?.course)
-    return { retention: course?.retention ?? 0.9, exam: course?.exam ? examStart(course.exam) : undefined, examMode: course?.examMode }
+    return scheduleOpts(this.courses.find((c) => c.id === card?.course))
   }
 
   queue(course?: string): CardRow[] {
@@ -131,26 +131,12 @@ export default class GyrusPlugin extends Plugin {
   }
 
   async undo(): Promise<string | undefined> {
-    const undone = new Set(this.entries.filter(isUndo).map((e) => e.undo))
-    const last = [...this.entries].reverse().find((e) => !isUndo(e) && !undone.has(e.id))
-    if (!last || isUndo(last)) return undefined
+    const last = lastReview(this.entries)
+    if (!last) return undefined
     await this.log({ id: newId("u"), undo: last.id, ts: new Date().toISOString() })
     await this.refresh()
     return last.key
   }
-}
-
-function parseLog(text: string): LogEntry[] {
-  const out: LogEntry[] = []
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue
-    try {
-      out.push(JSON.parse(line) as LogEntry)
-    } catch {
-      // ignore a partially written line
-    }
-  }
-  return out
 }
 
 function interval(due: Date): string {

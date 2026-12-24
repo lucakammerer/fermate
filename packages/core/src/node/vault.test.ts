@@ -161,6 +161,31 @@ describe("vault", () => {
     expect(v.state(key)?.history.map((h) => new Date(h.ts).getDate())).toEqual([1, 5, 10])
   })
 
+  it("opens and schedules with log lines that are JSON but no reviews", async () => {
+    const dir = copyDemo()
+    const { key } = (await open(dir)).cards().find((c) => c.blockId)!
+    const review = { id: "ok", key, rating: 3, ts: "2026-10-19T08:12:44.120Z" }
+    const broken = [null, 5, { ...review, rating: 0 }, { ...review, rating: "3" }, { ...review, ts: undefined }, { ...review, ts: "2026-02-30T08:00:00Z" }, { ...review, id: undefined }]
+    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), [...broken, review].map((e) => `${JSON.stringify(e)}\n`).join(""))
+    const v = await open(dir)
+    expect(v.state(key)?.history.map((h) => h.id)).toEqual(["ok"])
+    expect(v.due().map((c) => c.key)).toContain(key)
+  })
+
+  it("keeps the queue when a device with a clock ahead has just reviewed", async () => {
+    const v = await open(copyDemo())
+    const now = new Date("2026-10-19T23:59:55Z")
+    const { key } = await v.grade(v.cards()[0].key, 1, { now: new Date("2026-10-20T00:00:05Z") })
+    expect(v.due({ now }).map((c) => c.key)).toContain(key)
+  })
+
+  it("ignores an exam on a day that does not exist", async () => {
+    const dir = copyDemo()
+    writeFileSync(join(dir, "Linear Algebra/course.md"), "---\nexam: 2026-11-31\n---\n")
+    const v = await open(dir)
+    expect(v.courses.find((c) => c.id === "Linear Algebra")).toMatchObject({ exam: undefined, examMode: false })
+  })
+
   it("renames a note, rewrites links to it and trashes notes", async () => {
     const dir = copyDemo()
     const v = await open(dir)

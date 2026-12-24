@@ -1,4 +1,5 @@
 import { type Card as FsrsCard, type FSRS, type Grade, Rating, State, createEmptyCard, fsrs } from "ts-fsrs"
+import { isDay } from "./course"
 
 export { Rating, State }
 export type { FsrsCard }
@@ -56,6 +57,28 @@ export function isUndo(e: LogEntry): e is Undo {
   return "undo" in e
 }
 
+const TIME = /^T(?!24)\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/
+
+function isEntry(e: unknown): e is LogEntry {
+  if (typeof e !== "object" || !e) return false
+  const { id, undo, key, rating, ts } = e as Record<string, unknown>
+  if (undo !== undefined) return typeof undo === "string"
+  if (typeof id !== "string" || typeof key !== "string" || ![1, 2, 3, 4].includes(rating as number) || typeof ts !== "string") return false
+  return isDay(ts.slice(0, 10)) && TIME.test(ts.slice(10)) && !Number.isNaN(Date.parse(ts))
+}
+
+/** Skips every line that is not an entry, for example half a line after a crash. */
+export function parseLog(text: string): LogEntry[] {
+  return text.split("\n").flatMap((line) => {
+    try {
+      const e: unknown = JSON.parse(line)
+      return isEntry(e) ? [e] : []
+    } catch {
+      return []
+    }
+  })
+}
+
 export function examClamp(due: Date, now: Date, opts: ScheduleOpts): Date {
   if (!opts.examMode || !opts.exam) return due
   const exam = opts.exam.getTime()
@@ -64,7 +87,9 @@ export function examClamp(due: Date, now: Date, opts: ScheduleOpts): Date {
   return due.getTime() > last ? new Date(last) : due
 }
 
-export function nextCard(prev: FsrsCard | undefined, rating: Grade4, at: Date, opts: ScheduleOpts): FsrsCard {
+/** Never before the previous review, which may come from a device whose clock is ahead. */
+export function nextCard(prev: FsrsCard | undefined, rating: Grade4, now: Date, opts: ScheduleOpts): FsrsCard {
+  const at = prev?.last_review && prev.last_review > now ? prev.last_review : now
   const f = scheduler(opts.retention)
   const card = f.next(prev ?? createEmptyCard(at), at, rating as Grade).card
   return { ...card, due: examClamp(card.due, at, opts) }
@@ -80,6 +105,12 @@ export function undoneIds(entries: LogEntry[]): Set<string> {
   const s = new Set<string>()
   for (const e of entries) if (isUndo(e)) s.add(e.undo)
   return s
+}
+
+/** The review that undo takes back. */
+export function lastReview(entries: LogEntry[]): Review | undefined {
+  const undone = undoneIds(entries)
+  return entries.findLast((e): e is Review => !isUndo(e) && !undone.has(e.id))
 }
 
 export function replay(entries: LogEntry[], optsFor: (key: string) => ScheduleOpts): Map<string, CardState> {

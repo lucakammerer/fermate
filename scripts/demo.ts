@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { type Grade4, type Review, dayKey, examStart, nextCard, retrievability } from "../packages/core/src/index"
+import { type Grade4, type Review, dayKey, nextCard, retrievability, scheduleOpts } from "../packages/core/src/index"
 import { Vault } from "../packages/core/src/node/index"
 
 const args = process.argv.slice(2)
@@ -29,8 +29,7 @@ const state = new Map<string, ReturnType<typeof nextCard>>()
 const days = 40
 cards.forEach((c, i) => {
   const intro = days - Math.floor((i / cards.length) * (days - 3))
-  const course = vault.courses.find((x) => x.id === c.course)
-  const opts = { retention: course?.retention ?? 0.9, exam: course?.exam ? examStart(course.exam) : undefined, examMode: course?.examMode }
+  const opts = scheduleOpts(vault.courses.find((x) => x.id === c.course))
   for (let d = intro; d >= 1; d--) {
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 9 + Math.floor(rand() * 11), Math.floor(rand() * 60))
     const prev = state.get(c.key)
