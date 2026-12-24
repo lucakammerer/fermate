@@ -44,4 +44,14 @@ describe("card syntax", () => {
     const keys = parseCards("n.md", "- Mito\n  - Function ;;\n    - energy\n- Ribo\n  - Function ;;\n    - protein").map((c) => c.key)
     expect(new Set(keys).size).toBe(2)
   })
+
+  it("reads a fence on the line of a list item as code", () => {
+    const code = "- Q >>>\n  - ```js\n    if (a) {\n      a >> 2\n    }\n    ```\n  - b\n"
+    expect(cards(`${code}- c >> d`)).toEqual([
+      ["f", "basic", "Q", "- ```js\n  if (a) {\n    a >> 2\n  }\n  ```\n- b"],
+      ["f", "basic", "c", "d"],
+    ])
+    expect(cards("- ~~~\n  a >> 2\n\n  [[b]] :: c\n- c >> d")).toEqual([["f", "basic", "c", "d"]])
+    expect(cards("- ```a``` >> b\n- c >> d")).toHaveLength(2)
+  })
 })

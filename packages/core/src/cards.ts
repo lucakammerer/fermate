@@ -1,4 +1,4 @@
-import { type Block, type ParsedNote, children, maskInline, parseNote } from "./markdown"
+import { type Block, type ParsedNote, children, isCodeItem, maskInline, parseNote } from "./markdown"
 
 export type CardKind = "basic" | "concept" | "descriptor" | "cloze" | "list"
 
@@ -72,7 +72,10 @@ export function hasCloze(text: string): boolean {
 
 function childAnswer(note: ParsedNote, idx: number, ordered: boolean): string {
   return children(note.blocks, idx)
-    .map((c, n) => `${ordered ? `${n + 1}.` : "-"} ${note.blocks[c].text.trim()}`)
+    .map((c, n) => {
+      const bullet = ordered ? `${n + 1}. ` : "- "
+      return bullet + note.blocks[c].text.trim().replace(/\n/g, `\n${" ".repeat(bullet.length)}`)
+    })
     .join("\n")
 }
 
@@ -80,7 +83,7 @@ function contextOf(note: ParsedNote, b: Block): string {
   const parts: string[] = []
   let p = b.parent
   while (p >= 0) {
-    const t = stripCardSyntax(note.blocks[p].text).trim()
+    const t = frontOf(note.blocks[p])
     if (t) parts.unshift(t)
     p = note.blocks[p].parent
   }
@@ -88,10 +91,11 @@ function contextOf(note: ParsedNote, b: Block): string {
   return parts.join(" › ")
 }
 
-export function stripCardSyntax(text: string): string {
-  const d = findDelimiter(text)
-  const s = d ? text.slice(0, d.index).trim() : text
-  return clozes(s).reduceRight((out, c) => out.slice(0, c.start) + c.inner + out.slice(c.end), s)
+function frontOf(b: Block): string {
+  if (isCodeItem(b)) return ""
+  const d = findDelimiter(b.text)
+  const s = d ? b.text.slice(0, d.index).trim() : b.text
+  return clozes(s).reduceRight((out, c) => out.slice(0, c.start) + c.inner + out.slice(c.end), s).trim()
 }
 
 export const isTemplate = (path: string) => /^templates\//i.test(path)
@@ -101,7 +105,7 @@ export function cardsFromNote(path: string, note: ParsedNote, source: string): C
   if (isTemplate(path)) return out
   const temps = blockTempIds(path, source, note.blocks)
   note.blocks.forEach((b, idx) => {
-    if (b.kind !== "item" && b.kind !== "paragraph" && b.kind !== "heading") return
+    if ((b.kind !== "item" && b.kind !== "paragraph" && b.kind !== "heading") || isCodeItem(b)) return
     const text = b.text
     const tempId = temps[idx]
     const base = { blockId: b.id, tempId, path, line: b.line, context: contextOf(note, b) }
@@ -150,7 +154,7 @@ export function cardsFromNote(path: string, note: ParsedNote, source: string): C
       add("f", "concept", front, back)
       add("b", "concept", back, front)
     } else if (head === ";;") {
-      const parent = b.parent >= 0 ? stripCardSyntax(note.blocks[b.parent].text).trim() : note.title
+      const parent = b.parent >= 0 ? frontOf(note.blocks[b.parent]) : note.title
       add("f", "descriptor", `${parent} › ${front}`, back)
     }
   })

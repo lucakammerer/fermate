@@ -56,7 +56,7 @@ pub fn cards_from_note(path: &str, note: &ParsedNote, source: &str) -> Vec<Card>
     }
     let temp_ids = block_temp_ids(path, source, &note.blocks);
     for (i, (block, temp_id)) in note.blocks.iter().zip(temp_ids).enumerate() {
-        if !matches!(block.kind, Heading | Item | Paragraph) {
+        if !matches!(block.kind, Heading | Item | Paragraph) || block.is_code_item() {
             continue;
         }
         let mut sides = cloze_sides(&block.text);
@@ -221,7 +221,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
         "::" => vec![forward(Concept), backward(Concept)],
         _ => {
             let parent = match block.parent {
-                Some(parent) => trim(&strip_card_syntax(&note.blocks[parent].text)).to_owned(),
+                Some(parent) => front_of(&note.blocks[parent]),
                 None => note.title.clone(),
             };
             let front = format!("{parent} › {front}");
@@ -242,11 +242,12 @@ fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
 fn child_answer(note: &ParsedNote, i: usize, is_list: bool) -> String {
     let line = |(n, child): (usize, &Block)| {
         let bullet = if is_list {
-            format!("{}.", n + 1)
+            format!("{}. ", n + 1)
         } else {
-            "-".to_owned()
+            "- ".to_owned()
         };
-        format!("{bullet} {}", trim(&child.text))
+        let below = format!("\n{}", " ".repeat(bullet.len()));
+        bullet + &trim(&child.text).replace('\n', &below)
     };
     let lines: Vec<String> = children(&note.blocks, i).enumerate().map(line).collect();
     lines.join("\n")
@@ -257,8 +258,7 @@ fn context(note: &ParsedNote, block: &Block) -> String {
     let mut parts = Vec::new();
     let mut parent = block.parent;
     while let Some(i) = parent {
-        let text = strip_card_syntax(&note.blocks[i].text);
-        parts.extend(Some(trim(&text).to_owned()).filter(|part| !part.is_empty()));
+        parts.extend(Some(front_of(&note.blocks[i])).filter(|part| !part.is_empty()));
         parent = note.blocks[i].parent;
     }
     if parts.last() != Some(&note.title) {
@@ -268,8 +268,13 @@ fn context(note: &ParsedNote, block: &Block) -> String {
     parts.join(" › ")
 }
 
-/// The front, with the answers of clozes in place.
-fn strip_card_syntax(text: &str) -> String {
-    let front = find_delimiter(text).map_or(text, |(at, _)| trim(&text[..at]));
-    replace_clozes(front, &clozes(front), |_, cloze| cloze.answer.to_owned())
+/// The front, with the answers of clozes in place. Code has none.
+fn front_of(block: &Block) -> String {
+    if block.is_code_item() {
+        return String::new();
+    }
+    let text = &block.text;
+    let front = find_delimiter(text).map_or(text.as_str(), |(at, _)| trim(&text[..at]));
+    let front = replace_clozes(front, &clozes(front), |_, cloze| cloze.answer.to_owned());
+    trim(&front).to_owned()
 }

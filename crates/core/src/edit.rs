@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::cards::block_temp_ids;
-use crate::markdown::{Block, BlockKind, INDENT, parse_blocks, strip_eol};
+use crate::markdown::{Block, BlockKind, INDENT, blank, parse_blocks, strip_eol};
 
 pub fn find_block_by_id(source: &str, id: &str) -> Option<Block> {
     let mut blocks = parse_blocks(source).into_iter();
@@ -16,10 +16,7 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
         marker.push(' ');
     }
     let pad: String = match block.kind {
-        BlockKind::Item => {
-            let blank = |c| if c == '\t' { '\t' } else { ' ' };
-            marker.chars().map(blank).collect()
-        }
+        BlockKind::Item => blank(&marker),
         _ => String::new(),
     };
     let eol = line_ending(source);
@@ -38,8 +35,16 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
         use BlockKind::{Heading, Item, Paragraph};
         (block.start..end).contains(&new.start) && matches!(new.kind, Heading | Item | Paragraph)
     };
-    match parse_blocks(&replaced).iter().find(|new| holds_id(new)) {
-        Some(holder) => replaced.insert_str(text_end(&replaced, holder), &format!(" ^{id}")),
+    let find_holder = |replaced: &str| parse_blocks(replaced).into_iter().find(holds_id);
+    let mut holder = find_holder(&replaced);
+    let below = replaced.len() - (source.len() - block.end);
+    if holder.as_ref().is_some_and(|holder| holder.end > below) {
+        // The next line continues the new block, an empty line keeps it apart.
+        replaced.insert_str(end, eol);
+        holder = find_holder(&replaced);
+    }
+    match &holder {
+        Some(holder) => replaced.insert_str(id_place(&replaced, holder), &format!(" ^{id}")),
         None if text.is_empty() => replaced.insert_str(end, &format!(" ^{id}")),
         None => replaced.insert_str(end, &format!("{eol} ^{id}")),
     }
@@ -60,7 +65,7 @@ pub fn assign_ids(
     for (block, temp_id) in blocks.iter().zip(block_temp_ids).rev() {
         if block.id.is_none() && temp_ids.contains(&temp_id) {
             let id = new_block_id();
-            assigned.insert_str(text_end(source, block), &format!(" ^{id}"));
+            assigned.insert_str(id_place(source, block), &format!(" ^{id}"));
             ids.insert(temp_id, id);
         }
     }
@@ -75,6 +80,14 @@ fn new_block_id() -> String {
 /// The end of the block without its last line ending.
 fn text_end(source: &str, block: &Block) -> usize {
     block.start + strip_eol(&source[block.start..block.end]).len()
+}
+
+/// The end of the block, or of the line with the fence if it is code in a list item.
+fn id_place(source: &str, block: &Block) -> usize {
+    match source[block.start..block.end].split_inclusive('\n').next() {
+        Some(fence) if block.is_code_item() => block.start + strip_eol(fence).len(),
+        _ => text_end(source, block),
+    }
 }
 
 fn line_ending(source: &str) -> &'static str {

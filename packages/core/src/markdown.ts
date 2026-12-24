@@ -30,7 +30,7 @@ export interface ParsedNote {
   title: string
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const FENCE = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)/
 const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+\[.\])?(?:[ \t]+|$)/
 const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s*\S/.test(line)
@@ -63,6 +63,26 @@ function frontmatterLines(lines: string[]): number {
   return 0
 }
 
+/** The line after the code of a fence, which ends at the latest with the list item it is in. */
+function fenceEnd(lines: string[], from: number, fence: string, marker = ""): number {
+  const close = new RegExp(`^[ \\t]*${fence[0]}{${fence.length},}[ \\t]*$`)
+  const indent = marker ? indentWidth(marker) : -1
+  const column = indentWidth(marker.replace(/[^\t]/g, " "))
+  for (let i = from + 1; i < lines.length; i++) {
+    const l = stripEol(lines[i])
+    if (l.trim() !== "" && indentWidth(l) <= indent) return i
+    if (indentWidth(l) < column + 4 && close.test(l)) return i + 1
+  }
+  return lines.length
+}
+
+function dedent(lines: string[]): string[] {
+  const margin = lines.reduce((min, l) => (l.trim() === "" ? min : Math.min(min, indentWidth(l))), Infinity)
+  return lines.map((l) => " ".repeat(Math.max(0, indentWidth(l) - margin)) + l.replace(/^[ \t]+/, ""))
+}
+
+export const isCodeItem = (b: Block) => b.kind === "item" && FENCE.test(b.text)
+
 export function parseBlocks(text: string): Block[] {
   const lines = splitLines(text)
   const blocks: Block[] = []
@@ -86,10 +106,7 @@ export function parseBlocks(text: string): Block[] {
     const from = i
     const fence = FENCE.exec(line)
     if (fence) {
-      const close = new RegExp(`^ {0,3}${fence[1][0]}{${fence[1].length},}[ \\t]*$`)
-      i++
-      while (i < lines.length && !close.test(stripEol(lines[i]))) i++
-      i = Math.min(i + 1, lines.length)
+      i = fenceEnd(lines, from, fence[1])
       push("code", from, i)
       continue
     }
@@ -117,15 +134,20 @@ export function parseBlocks(text: string): Block[] {
     const item = ITEM.exec(line)
     if (item) {
       const indent = indentWidth(item[1])
+      const text = line.slice(item[0].length)
+      const code = FENCE.exec(text)
+      if (code) {
+        i = fenceEnd(lines, from, code[1], item[0])
+        push("item", from, i, { indent, marker: item[0], text: [text, ...dedent(lines.slice(from + 1, i).map(stripEol))].join("\n") })
+        continue
+      }
       i++
       while (i < lines.length) {
         const l = stripEol(lines[i])
         if (l.trim() === "" || ITEM.test(l) || FENCE.test(l) || indentWidth(l) <= indent) break
         i++
       }
-      const body = lines.slice(from, i).map(stripEol)
-      body[0] = body[0].slice(item[0].length)
-      push("item", from, i, { indent, marker: item[0], text: body.map((l, k) => (k === 0 ? l : l.trim())).join("\n") })
+      push("item", from, i, { indent, marker: item[0], text: [text, ...lines.slice(from + 1, i).map((l) => l.trim())].join("\n") })
       continue
     }
     if (/^ {0,3}>/.test(line)) {
@@ -151,10 +173,11 @@ export function parseBlocks(text: string): Block[] {
   let heading = -1
   blocks.forEach((b, idx) => {
     if (b.kind === "item" || b.kind === "paragraph" || b.kind === "heading") {
-      const m = BLOCK_ID.exec(b.text)
+      const code = isCodeItem(b) ? b.text.slice(b.text.split("\n", 1)[0].length) : ""
+      const m = BLOCK_ID.exec(b.text.slice(0, b.text.length - code.length))
       if (m) {
         b.id = m[1]
-        b.text = b.text.slice(0, m.index)
+        b.text = b.text.slice(0, m.index) + code
       }
     }
     if (b.kind === "heading") {
@@ -292,7 +315,7 @@ export function parseNote(path: string, text: string): ParsedNote {
     if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
   }
   for (const b of blocks) {
-    if (b.kind === "code" || b.kind === "frontmatter" || b.kind === "blank" || b.kind === "math") continue
+    if (b.kind === "code" || b.kind === "frontmatter" || b.kind === "blank" || b.kind === "math" || isCodeItem(b)) continue
     links.push(...extractLinks(text.slice(b.start, b.end), b.line))
     for (const t of extractTags(b.text)) tags.add(t)
   }

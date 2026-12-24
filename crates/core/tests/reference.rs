@@ -68,6 +68,47 @@ fn indent_width_matches() {
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
+/// Code on the line of a list item. Its lines are indented as they should be, less or more, and
+/// some fences close late or never.
+fn generated_code_item(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String {
+    const MARKER: &[&str] = &["- ", "- ", "* ", "-   ", "+\t", "1. ", "12) ", "- [ ] "];
+    const FENCE: &[&str] = &["```", "```", "````", "~~~"];
+    const INFO: &[&str] = &["", "", "js", " a >> b", " `", " ^id", " ^g-1a "];
+    const OFFSET: &[&str] = &["", "", "", "", " ", "  ", "    ", "\t"];
+    const CODE: &[&str] = &[
+        "a >> 2",
+        "{{a}}",
+        "- a :: b",
+        "# a",
+        "[[ä]] #b",
+        "```",
+        "~~~",
+        "`",
+        "$$",
+        "",
+        " ",
+        "a ^id",
+    ];
+    let marker = *rng.choice(MARKER).unwrap();
+    let fence = *rng.choice(FENCE).unwrap();
+    let blank = |c| if c == '\t' { '\t' } else { ' ' };
+    let mut pad: String = indent.chars().chain(marker.chars()).map(blank).collect();
+    if rng.u8(..8) == 0 {
+        pad.pop();
+    }
+    let info = rng.choice(INFO).unwrap();
+    let mut item = format!("{indent}{marker}{fence}{info}{eol}");
+    for _ in 0..rng.usize(..4) {
+        let (offset, code) = (rng.choice(OFFSET).unwrap(), rng.choice(CODE).unwrap());
+        item += &format!("{pad}{offset}{code}{eol}");
+    }
+    if rng.u8(..8) > 0 {
+        let offset = rng.choice(OFFSET).unwrap();
+        item += &format!("{pad}{offset}{fence}{eol}");
+    }
+    item
+}
+
 /// Notes made of the fragments the parser decides on, valid or slightly broken. The seed is the
 /// number of the note, so a difference stays reproducible.
 fn generated_note(seed: u64) -> String {
@@ -97,6 +138,8 @@ fn generated_note(seed: u64) -> String {
         "```",
         "````",
         "~~~",
+        "- ```",
+        "1. [ ] ~~~",
         "``",
         "$$",
         "$$",
@@ -135,7 +178,13 @@ fn generated_note(seed: u64) -> String {
         note += rng.choice(["---\n", "---\r\n", "--- \n"]).unwrap();
     }
     for _ in 0..rng.usize(..12) {
-        note += rng.choice(INDENT).unwrap();
+        let indent = rng.choice(INDENT).unwrap();
+        if rng.u8(..16) == 0 {
+            let eol = rng.choice(EOL).unwrap();
+            note += &generated_code_item(&mut rng, indent, eol);
+            continue;
+        }
+        note += indent;
         note += rng.choice(OPENER).unwrap();
         for _ in 0..rng.usize(..4) {
             note += rng.choice(INLINE).unwrap();
@@ -548,7 +597,7 @@ fn generated_cards(seed: u64) -> String {
     const INDENT: &[&str] = &["", "", "  ", "  ", "    ", "\t", "\t\t", " \t"];
     const OPENER: &[&str] = &[
         "- ", "- ", "- ", "-\t", "* ", "1. ", "- [ ] ", "-", "# ", "## ", "#", "$$", "", "> ",
-        "```",
+        "```", "- ```",
     ];
     const PIECES: &[&str] = &[
         "a",
@@ -615,6 +664,11 @@ fn generated_cards(seed: u64) -> String {
     for _ in 0..rng.usize(1..8) {
         if !lines.is_empty() && rng.u8(..6) == 0 {
             lines.push(rng.choice(&lines).unwrap().clone());
+            continue;
+        }
+        if rng.u8(..8) == 0 {
+            let (indent, eol) = (rng.choice(INDENT).unwrap(), rng.choice(EOL).unwrap());
+            lines.push(generated_code_item(&mut rng, indent, eol));
             continue;
         }
         let mut line = [INDENT, OPENER].map(|of| *rng.choice(of).unwrap()).concat();

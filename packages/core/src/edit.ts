@@ -1,5 +1,5 @@
 import { blockTempIds } from "./cards"
-import { type Block, parseBlocks, stripEol } from "./markdown"
+import { type Block, isCodeItem, parseBlocks, splitLines, stripEol } from "./markdown"
 
 export function newBlockId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6))
@@ -7,7 +7,8 @@ export function newBlockId(): string {
 }
 
 export function insertBlockId(source: string, b: Block, id: string): string {
-  const at = b.start + stripEol(source.slice(b.start, b.end)).length
+  const text = source.slice(b.start, b.end)
+  const at = b.start + stripEol(isCodeItem(b) ? splitLines(text)[0] : text).length
   return `${source.slice(0, at)} ^${id}${source.slice(at)}`
 }
 
@@ -26,8 +27,15 @@ export function replaceBlockText(source: string, b: Block, text: string): string
   const head = `${source.slice(0, b.start)}${marker}${body}`
   const tail = source.slice(b.start + stripEol(source.slice(b.start, b.end)).length)
   if (!b.id) return head + tail
-  const holder = parseBlocks(head + tail).find((h) => h.start >= b.start && h.start < head.length && (h.kind === "item" || h.kind === "paragraph" || h.kind === "heading"))
-  if (holder) return insertBlockId(head + tail, holder, b.id)
+  const findHolder = (s: string) => parseBlocks(s).find((h) => h.start >= b.start && h.start < head.length && (h.kind === "item" || h.kind === "paragraph" || h.kind === "heading"))
+  let replaced = head + tail
+  let holder = findHolder(replaced)
+  if (holder && holder.end > replaced.length - (source.length - b.end)) {
+    // The next line continues the new block, an empty line keeps it apart.
+    replaced = head + lineEnding(source) + tail
+    holder = findHolder(replaced)
+  }
+  if (holder) return insertBlockId(replaced, holder, b.id)
   return `${head}${body && lineEnding(source)} ^${b.id}${tail}`
 }
 

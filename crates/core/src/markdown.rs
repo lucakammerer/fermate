@@ -51,6 +51,11 @@ impl Block {
             parent: None,
         }
     }
+
+    /// A list item with a code fence on its line.
+    pub(crate) fn is_code_item(&self) -> bool {
+        self.kind == BlockKind::Item && fence(&self.text).is_some()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -82,7 +87,7 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let mut tags = frontmatter_tags(&frontmatter);
     for block in &blocks {
         use BlockKind::{Blank, Code, Frontmatter, Math};
-        if !matches!(block.kind, Code | Frontmatter | Blank | Math) {
+        if !matches!(block.kind, Code | Frontmatter | Blank | Math) && !block.is_code_item() {
             links.extend(extract_links(&note[block.start..block.end], block.line));
             tags.extend(extract_tags(&block.text));
         }
@@ -182,16 +187,15 @@ fn first_block(lines: &[&str]) -> Block {
     let run = |continues: &dyn Fn(&str) -> bool| {
         1 + lines[1..].iter().take_while(|l| continues(l)).count()
     };
-    let through = |closes: &dyn Fn(&str) -> bool| (run(&|l| !closes(l)) + 1).min(lines.len());
 
     if let Some(fence) = fence(first) {
-        return Block::new(BlockKind::Code, through(&|l| closes_fence(l, fence)));
+        return Block::new(BlockKind::Code, fenced_lines(lines, fence, ""));
     }
     if opens_math(first) {
         let count = if is_one_line_math(first) {
             1
         } else {
-            through(&|l| trim_end(l).ends_with("$$"))
+            (run(&|l| !trim_end(l).ends_with("$$")) + 1).min(lines.len())
         };
         return Block::new(BlockKind::Math, count);
     }
@@ -207,16 +211,33 @@ fn first_block(lines: &[&str]) -> Block {
     }
     if let Some(text) = item_text(first) {
         let indent = indent_width(first);
-        let count = run(&|l| {
-            !is_blank(l) && item_text(l).is_none() && fence(l).is_none() && indent_width(l) > indent
-        });
+        let marker = &first[..first.len() - text.len()];
+        let fence_of_item = fence(text);
+        let count = match fence_of_item {
+            Some(fence) => fenced_lines(lines, fence, marker),
+            None => run(&|l| {
+                !is_blank(l)
+                    && item_text(l).is_none()
+                    && fence(l).is_none()
+                    && indent_width(l) > indent
+            }),
+        };
         let mut block = Block::new(BlockKind::Item, count);
         block.indent = indent;
-        block.marker = first[..first.len() - text.len()].to_owned();
+        block.marker = marker.to_owned();
         block.text = text.to_owned();
-        for line in &lines[1..count] {
+        let below = &lines[1..count];
+        let filled = below.iter().filter(|l| !is_blank(l));
+        let margin = filled.map(|l| indent_width(l)).min();
+        for line in below {
             block.text.push('\n');
-            block.text.push_str(trim(line));
+            if fence_of_item.is_none() {
+                block.text.push_str(trim(line));
+            } else {
+                let indent = margin.map_or(0, |margin| indent_width(line).saturating_sub(margin));
+                block.text.push_str(&" ".repeat(indent));
+                block.text.push_str(line.trim_start_matches(INDENT));
+            }
         }
         return block;
     }
@@ -245,21 +266,48 @@ fn first_block(lines: &[&str]) -> Block {
     block
 }
 
-/// Moves a trailing ` ^id` from the text to the id.
+/// The number of lines of the code that a fence opens on the first line, at most to the end of the
+/// list item with this marker.
+fn fenced_lines(lines: &[&str], fence: &str, marker: &str) -> usize {
+    let column = indent_width(&blank(marker)) + 4;
+    let is_outside =
+        |l: &str| !marker.is_empty() && !is_blank(l) && indent_width(l) <= indent_width(marker);
+    let closes = |l: &str| {
+        let more = l.trim_matches(INDENT).strip_prefix(fence);
+        indent_width(l) < column
+            && more.is_some_and(|more| more.chars().all(|c| fence.starts_with(c)))
+    };
+    let end = (1..lines.len()).find(|&i| is_outside(lines[i]) || closes(lines[i]));
+    end.map_or(lines.len(), |i| i + usize::from(!is_outside(lines[i])))
+}
+
+/// The marker with spaces for everything but tabs, to indent the lines below it.
+pub(crate) fn blank(marker: &str) -> String {
+    let blank = |c| if c == '\t' { '\t' } else { ' ' };
+    marker.chars().map(blank).collect()
+}
+
+/// Moves a trailing ` ^id` from the text to the id. With code in a list item it is on the line of
+/// the fence.
 fn split_ids(blocks: &mut [Block]) {
     use BlockKind::{Heading, Item, Paragraph};
     for block in blocks {
         if !matches!(block.kind, Heading | Item | Paragraph) {
             continue;
         }
-        let Some((before, id)) = block.text.trim_end_matches(INDENT).rsplit_once('^') else {
+        let end = match block.text.find('\n') {
+            Some(end) if block.is_code_item() => end,
+            _ => block.text.len(),
+        };
+        let line = block.text[..end].trim_end_matches(INDENT);
+        let Some((before, id)) = line.rsplit_once('^') else {
             continue;
         };
         let text = before.trim_end_matches(INDENT).len();
         let is_id = |c: char| c.is_ascii_alphanumeric() || c == '-';
         if text < before.len() && !id.is_empty() && id.chars().all(is_id) {
             block.id = Some(id.to_owned());
-            block.text.truncate(text);
+            block.text.replace_range(text..end, "");
         }
     }
 }
@@ -343,13 +391,8 @@ fn fence(line: &str) -> Option<&str> {
     let rest = unindent(line)?;
     let bar = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = rest.len() - rest.trim_start_matches(bar).len();
-    (len >= 3).then_some(&rest[..len])
-}
-
-fn closes_fence(line: &str, open: &str) -> bool {
-    unindent(line)
-        .and_then(|rest| rest.trim_end_matches(INDENT).strip_prefix(open))
-        .is_some_and(|more| more.chars().all(|c| open.starts_with(c)))
+    let info = rest[len..].split('\n').next().unwrap_or_default();
+    (len >= 3 && !(bar == '`' && info.contains(bar))).then_some(&rest[..len])
 }
 
 /// A line starting with `$$`, except text that only starts with a formula: `$$x$$ is x`.
