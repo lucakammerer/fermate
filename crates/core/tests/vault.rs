@@ -1032,6 +1032,8 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
     let (dir, vault) = vault_with(&files);
     drop(vault);
     let index = dir.path().join(".gyrus/index.db");
+    let older = std::fs::read(&index).unwrap();
+    open(dir.path()).append("10.md", "- more").unwrap();
     let intact = std::fs::read(&index).unwrap();
     let pages: Vec<&[u8]> = intact.chunks(4096).collect();
     assert!(pages.len() > 15);
@@ -1042,12 +1044,23 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
     };
     let garbled = (0..pages.len()).map(|i| with(i, &[0xaa; 4096]));
     let half = intact[..intact.len() / 2].to_vec();
+    let mut text = intact.clone();
+    let name = b"\"tempId\"";
+    for i in 0..text.len() {
+        if text[i..].starts_with(name) {
+            text[i..][..name.len()].fill(0);
+        }
+    }
+    // A sync that copies the index while it is written gets some pages from before.
+    let stale = older.chunks(4096).enumerate();
+    let stale = stale.filter(|(i, page)| page != &pages[*i]);
+    let stale = stale.map(|(i, page)| (with(i, page), false));
     // Every page is valid here, but one is in the wrong place, which the search may not survive.
     let places = (0..pages.len()).flat_map(|i| (0..pages.len()).map(move |from| (i, from)));
     let mixed = places.filter(|(i, from)| i != from);
     let mixed = mixed.map(|(i, from)| (with(i, pages[from]), false));
-    let unmixed = garbled.chain([half]).map(|damaged| (damaged, true));
-    for (i, (damaged, is_searched)) in unmixed.chain(mixed).enumerate() {
+    let unmixed = garbled.chain([half, text]).map(|damaged| (damaged, true));
+    for (i, (damaged, is_searched)) in unmixed.chain(stale).chain(mixed).enumerate() {
         std::fs::remove_file(&index).unwrap();
         std::fs::write(&index, damaged).unwrap();
         std::fs::write(dir.path().join("log.md"), format!("- changed {i}\n")).unwrap();

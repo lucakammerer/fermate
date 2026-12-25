@@ -14,7 +14,10 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior,
     params, params_from_iter, types::Type,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 
@@ -1229,8 +1232,8 @@ fn is_damage(error: &rusqlite::Error) -> bool {
 
 fn read_index(path: &Path, root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
     // The own check of the text search is left out, as it takes several times as long as all others.
-    const FIND_DAMAGE: &str = "SELECT 1 FROM pragma_table_list t, pragma_quick_check(t.name) c
-        WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.quick_check <> 'ok'";
+    const FIND_DAMAGE: &str = "SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t.name) c
+        WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.integrity_check <> 'ok'";
     let db = Connection::open(path)?;
     db.execute_batch("PRAGMA busy_timeout = 60000")?;
     if db.prepare(FIND_DAMAGE)?.exists([])? {
@@ -1249,9 +1252,27 @@ fn read_index(path: &Path, root: &Path) -> Result<(Connection, HashMap<String, S
         index.execute_batch(TABLES)?;
         index.pragma_update(None, "user_version", SCHEMA)?;
     }
+    expect_readable(&index)?;
     let seen = read_changes(&index, root)?;
     index.commit()?;
     Ok((db, seen))
+}
+
+/// Damage inside of a text breaks no rule of SQLite.
+fn expect_readable(index: &Connection) -> rusqlite::Result<()> {
+    let mut cards = index.prepare("SELECT data FROM cards")?;
+    let mut cards = cards.query([])?;
+    while let Some(row) = cards.next()? {
+        from_json::<Card>(row, 0)?;
+    }
+    let mut notes = index.prepare("SELECT title, fm, tags FROM files WHERE kind = 'note'")?;
+    let mut notes = notes.query([])?;
+    while let Some(row) = notes.next()? {
+        row.get_ref(0)?.as_str()?;
+        from_json::<IgnoredAny>(row, 1)?;
+        from_json::<Vec<String>>(row, 2)?;
+    }
+    Ok(())
 }
 
 fn read_changes(index: &Connection, root: &Path) -> Result<HashMap<String, Seen>> {

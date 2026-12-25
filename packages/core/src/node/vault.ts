@@ -41,8 +41,11 @@ const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
 /** The own check of the text search is left out, as it takes several times as long as all others. */
-const FIND_DAMAGE = `SELECT 1 FROM pragma_table_list t, pragma_quick_check(t.name) c
-  WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.quick_check <> 'ok'`
+const FIND_DAMAGE = `SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t.name) c
+  WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.integrity_check <> 'ok'`
+/** Damage inside of a text breaks no rule of SQLite. */
+const FIND_UNREADABLE = `SELECT 1 FROM cards WHERE (data ->> 'key', data ->> 'path') IS NOT (key, path)
+  UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND (json_valid(fm) AND json_valid(tags)) IS NOT 1`
 const SQLITE_CORRUPT = 11
 /** The others are SQLITE_ERROR, as for a missing table, SQLITE_CONSTRAINT and SQLITE_NOTADB. Only the lowest byte of a code is the kind of the error. */
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
@@ -119,7 +122,7 @@ export class Vault extends EventEmitter {
   private readIndex(path: string): void {
     const db = (this.db = new DatabaseSync(path))
     db.exec("PRAGMA busy_timeout = 60000")
-    if (db.prepare(FIND_DAMAGE).get()) throw Object.assign(new Error("The index is damaged"), { errcode: SQLITE_CORRUPT })
+    this.expectNone(FIND_DAMAGE)
     try {
       db.exec("PRAGMA journal_mode = WAL")
     } catch {
@@ -128,8 +131,13 @@ export class Vault extends EventEmitter {
     db.exec("BEGIN IMMEDIATE")
     this.commit(() => {
       this.createTables()
+      this.expectNone(FIND_UNREADABLE)
       this.readChanges()
     })
+  }
+
+  private expectNone(damage: string): void {
+    if (this.db.prepare(damage).get()) throw Object.assign(new Error("The index is damaged"), { errcode: SQLITE_CORRUPT })
   }
 
   private createTables(): void {

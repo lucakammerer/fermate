@@ -717,19 +717,27 @@ describe("vault", () => {
     const dir = vaultWith({ ...Object.fromEntries(notes), "log.md": "" })
     await (await Vault.open(dir)).close()
     const index = join(dir, ".gyrus/index.db")
+    const pagesOf = (file: Buffer) => Array.from({ length: file.length / 4096 }, (_, i) => file.subarray(i * 4096, (i + 1) * 4096))
+    const older = pagesOf(readFileSync(index))
+    const changed = await Vault.open(dir)
+    await changed.append("10.md", "- more")
+    await changed.close()
     const intact = readFileSync(index)
-    const pages = Array.from({ length: intact.length / 4096 }, (_, i) => intact.subarray(i * 4096, (i + 1) * 4096))
+    const pages = pagesOf(intact)
     expect(pages.length).toBeGreaterThan(15)
     const garbled = pages.map((_, i) => Buffer.concat(pages.with(i, Buffer.alloc(4096, 0xaa))))
     // Every page is valid here, but one is in the wrong place.
     const mixed = pages.flatMap((_, i) => pages.filter((page) => page !== pages[i]).map((page) => Buffer.concat(pages.with(i, page))))
-    for (const [i, damaged] of [...garbled, ...mixed, intact.subarray(0, intact.length / 2)].entries()) {
+    // A sync that copies the index while it is written gets some pages from before.
+    const stale = older.flatMap((page, i) => (page.equals(pages[i]) ? [] : [Buffer.concat(pages.with(i, page))]))
+    const text = Buffer.from(intact.toString("latin1").replaceAll('"tempId"', "\0".repeat(8)), "latin1")
+    for (const [i, damaged] of [...garbled, ...mixed, ...stale, text, intact.subarray(0, intact.length / 2)].entries()) {
       rmSync(index)
       writeFileSync(index, damaged)
       appendFileSync(join(dir, "log.md"), "- changed\n")
       const v = await Vault.open(dir)
       expect(v.cards().map((c) => c.path).sort(), `damage ${i}`).toEqual(notes.map(([path]) => path).sort())
-      if (!mixed.includes(damaged)) expect(v.search("question", 100)).toHaveLength(40)
+      if (![...mixed, ...stale].includes(damaged)) expect(v.search("question", 100)).toHaveLength(40)
       await v.append("log.md", "- read")
       await v.close()
     }
