@@ -223,18 +223,25 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = replay(this.entries, (k) => this.optsFor(k))
   }
 
-  /** The lock on the index keeps other programs from changing a file between the reads and writes of `write`. */
   private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean } {
-    const version = this.tx(() => {
+    return this.reindexAll(() => {
       write()
-      return this.updateIndex(rel)
-    })
-    const changed = this.seen.get(rel) !== version
-    if (version === undefined) this.seen.delete(rel)
-    else this.seen.set(rel, version)
+      return [rel]
+    })[0]
+  }
+
+  /** The lock on the index keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
+  private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean }[] {
+    const versions = this.tx(() => write().map((path) => ({ path, version: this.updateIndex(path) })))
     this.cardCache = undefined
-    if (changed && isCourseFile(rel)) this.loadCourses()
-    return { hash: noteKind(rel) === "note" ? version : undefined, changed }
+    const files = versions.map(({ path, version }) => {
+      const changed = this.seen.get(path) !== version
+      if (version === undefined) this.seen.delete(path)
+      else this.seen.set(path, version)
+      return { path, hash: noteKind(path) === "note" ? version : undefined, changed }
+    })
+    if (files.some((f) => f.changed && isCourseFile(f.path))) this.loadCourses()
+    return files
   }
 
   private updateIndex(rel: string): string | undefined {
@@ -484,35 +491,44 @@ export class Vault extends EventEmitter {
     from = this.canonical(from)
     const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
     const src = this.abs(from)
-    if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-    const links = this.linksTo(from)
-    for (const note of links.keys()) this.source(note)
-    this.expectFree(target)
-    const name = basename(target)
-    const unique = !this.files().some((f) => f.path !== from && normTarget(basename(f.path)) === normTarget(name))
-    const link = unique ? name : target.replace(/\.md$/i, "")
-    const relinked: { note: string; before: string; after: string }[] = []
-    let hash: string | undefined
-    try {
-      for (const [note, targets] of links) {
-        await this.edit(note, (before) => {
+    let notes: string[] = []
+    const files = this.reindexAll(() => {
+      if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+      const links = this.linksTo(from)
+      notes = [...links.keys()]
+      for (const note of notes) this.source(note)
+      this.expectFree(target)
+      const name = basename(target)
+      const unique = !this.files().some((f) => f.path !== from && normTarget(basename(f.path)) === normTarget(name))
+      const link = unique ? name : target.replace(/\.md$/i, "")
+      const relinked: { note: string; before: string; after: string }[] = []
+      try {
+        for (const [note, targets] of links) {
+          const before = this.source(note) ?? ""
           const after = before.replace(/(!?\[\[)([^\]|#\n]*)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g, (m, open: string, t: string, rest: string) => (targets.has(normTarget(t.trim())) ? `${open}${link}${rest}` : m))
+          if (after === before) continue
+          atomicWrite(this.abs(note), after)
           relinked.push({ note, before, after })
-          return after
-        })
-      }
-      hash = this.reindex(target, () => {
+        }
+        // Programs that do not know the lock may have taken the name since.
         this.expectFree(target)
         moveFile(src, this.abs(target))
-      }).hash
-    } catch (e) {
-      if (existsSync(src)) for (const { note, before, after } of relinked) await this.edit(note, (text) => (text === after ? before : text)).catch(() => {})
-      throw e
+      } catch (e) {
+        if (existsSync(src)) for (const { note, before, after } of relinked) this.restore(note, before, after)
+        throw e
+      }
+      return [...notes.filter((note) => note !== from), from, target]
+    })
+    for (const { path, hash, changed } of files) if (changed) this.emit("event", { type: "file", path, hash, deleted: path === from } satisfies VaultEvent)
+    return { path: target, updated: notes.map((note) => (note === from ? target : note)) }
+  }
+
+  private restore(note: string, before: string, after: string): void {
+    try {
+      if (this.source(note) === after) atomicWrite(this.abs(note), before)
+    } catch {
+      // The error that stopped the rename is the one to report.
     }
-    this.reindex(from)
-    this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
-    this.emit("event", { type: "file", path: target, hash } satisfies VaultEvent)
-    return { path: target, updated: [...links.keys()].map((note) => (note === from ? target : note)) }
   }
 
   /** The targets of the links to this file by note. Links to an alias stay valid when it is renamed. */

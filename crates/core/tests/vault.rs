@@ -775,6 +775,59 @@ fn what_several_programs_write_to_the_same_note_at_once_is_kept() {
     assert_eq!(note.lines().count(), 2100);
 }
 
+#[test]
+fn links_are_kept_when_two_programs_rename_a_note_at_once_and_a_third_adds_some() {
+    const NAME: &str =
+        "links_are_kept_when_two_programs_rename_a_note_at_once_and_a_third_adds_some";
+    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
+        let dir = PathBuf::from(std::env::var_os("GYRUS_TEST_VAULT").unwrap());
+        let mut vault = open(&dir);
+        let has = |path| dir.join(path).exists();
+        if program != "link" {
+            while !has("new 9.md") {
+                std::thread::yield_now();
+            }
+            vault.rename("Cell.md", &program).unwrap();
+            return;
+        }
+        for i in 0.. {
+            if !has("Cell.md") {
+                return;
+            }
+            let link = |_: &str| Ok(if has("Cell.md") { "[[Cell]]\n" } else { "" }.to_owned());
+            vault.edit(&format!("new {i}.md"), link).unwrap();
+        }
+    }
+    let paths: Vec<String> = (0..100).map(|i| format!("{i}.md")).collect();
+    let mut notes: Vec<_> = paths.iter().map(|path| (&**path, "[[Cell]]\n")).collect();
+    notes.push(("Cell.md", CARD));
+    let (dir, vault) = vault_with(&notes);
+    drop(vault);
+    let programs = ["X.md", "Y.md", "link"].map(|program| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("GYRUS_TEST_VAULT", dir.path())
+            .env("GYRUS_TEST_PROGRAM", program)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    let [x, y, link] = programs.map(|mut program| program.wait().unwrap().success());
+    assert!(link && x != y);
+
+    let name = if x { "X" } else { "Y" };
+    let mut notes = snapshot(dir.path());
+    let moved = notes.remove(&dir.path().join(format!("{name}.md")));
+    assert_eq!(moved.as_deref(), Some(CARD.as_bytes()));
+    assert!(notes.len() >= 110);
+    let link = format!("[[{name}]]\n");
+    let is_dead = |content: &Vec<u8>| content != link.as_bytes();
+    assert_eq!(notes.values().filter(|note| is_dead(note)).count(), 0);
+    let backlinks = open(dir.path()).backlinks(&format!("{name}.md")).unwrap();
+    assert_eq!(backlinks.len(), notes.len());
+}
+
 /// Runs the test of this name again in a process that may only write files up to 1 MB. More than
 /// that kills it in the middle of a write, or fails like a full disk if it ignores the signal.
 #[cfg(unix)]

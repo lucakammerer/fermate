@@ -289,17 +289,20 @@ impl Vault {
         self.schedule(None)
     }
 
-    /// Reads these files again after `write`. The lock on the index keeps other programs from
-    /// changing them between its reads and writes.
+    fn change_file<T>(&mut self, path: &str, write: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.change_files(|vault| Ok((write(vault)?, vec![path.to_owned()])))
+    }
+
+    /// Reads the files again whose paths `write` returns. The lock on the index keeps other
+    /// programs from changing them between its reads and writes.
     fn change_files<T>(
         &mut self,
-        paths: &[&str],
-        write: impl FnOnce(&Self) -> Result<T>,
+        write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
         let index = begin(&self.db, &self.turn)?;
-        let result = write(self)?;
-        let before = card_places(&index, paths)?;
-        for path in paths {
+        let (result, paths) = write(self)?;
+        let before = card_places(&index, &paths)?;
+        for path in &paths {
             let full = self.root.join(path);
             remove_file(&index, path)?;
             match fs::metadata(&full) {
@@ -312,7 +315,7 @@ impl Vault {
                 Err(error) => return Err(Error::File(full, error)),
             }
         }
-        let after = card_places(&index, paths)?;
+        let after = card_places(&index, &paths)?;
         index.commit()?;
         self.cards.take();
         if paths.iter().any(|path| is_course(path)) && self.load_courses()? {
@@ -604,7 +607,7 @@ impl Vault {
 
     pub fn write(&mut self, path: &str, content: &str, base: Base) -> Result<Written> {
         let path = canonical(path)?;
-        self.change_files(&[&path], |vault| {
+        self.change_file(&path, |vault| {
             let current = vault.source(&path)?;
             let current_hash = current.as_deref().map(hash);
             let is_base = match base {
@@ -627,7 +630,7 @@ impl Vault {
 
     pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
         let path = canonical(path)?;
-        self.change_files(&[&path], |vault| {
+        self.change_file(&path, |vault| {
             vault.expect_free(&path)?;
             atomic_write(&vault.root.join(&path), content)
         })
@@ -659,7 +662,7 @@ impl Vault {
         change: impl FnOnce(&Self, &str) -> Result<String>,
     ) -> Result<Written> {
         let path = canonical(path)?;
-        let hash = self.change_files(&[&path], |vault| {
+        let hash = self.change_file(&path, |vault| {
             let source = vault.source(&path)?.unwrap_or_default();
             let content = change(vault, &source)?;
             if content != source {
@@ -757,49 +760,56 @@ impl Vault {
             FileKind::Note => canonical(&as_note(to))?,
             _ => canonical(to)?,
         };
-        self.bytes(&from)?;
-        let links = self.links_to(&from)?;
-        for note in links.keys() {
-            self.source(note)?;
-        }
-        self.expect_free(&to)?;
+        let updated = self.change_files(|vault| {
+            vault.bytes(&from)?;
+            let links = vault.links_to(&from)?;
+            for note in links.keys() {
+                vault.source(note)?;
+            }
+            vault.expect_free(&to)?;
 
-        let name = link_target(basename(&to));
-        let files = self.files()?;
-        let mut others = files.iter().filter(|file| file.path != from);
-        let link = if others.any(|file| link_target(basename(&file.path)) == name) {
-            strip_extension(&to, "md").unwrap_or(&to)
-        } else {
-            basename(&to)
-        };
-        let mut relinked = Vec::new();
-        let result = links.iter().try_for_each(|(note, targets)| {
-            let is_meant = |target: &str| targets.contains(&link_target(target));
-            let change = |before: &str| {
-                let after = relink(before, link, is_meant);
-                relinked.push((note, before.to_owned(), after.clone()));
-                Ok(after)
+            let name = link_target(basename(&to));
+            let files = vault.files()?;
+            let mut others = files.iter().filter(|file| file.path != from);
+            let link = if others.any(|file| link_target(basename(&file.path)) == name) {
+                strip_extension(&to, "md").unwrap_or(&to)
+            } else {
+                basename(&to)
             };
-            self.edit(note, change).map(drop)
-        });
-        let result = result.and_then(|()| {
-            self.change_files(&[&from, &to], |vault| {
+            let mut relinked = Vec::new();
+            let result = links.iter().try_for_each(|(note, targets)| {
+                let before = vault.source(note)?.unwrap_or_default();
+                let after = relink(&before, link, |target| {
+                    targets.contains(&link_target(target))
+                });
+                if after != before {
+                    atomic_write(&vault.root.join(note), after.as_bytes())?;
+                    relinked.push((note, before, after));
+                }
+                Ok(())
+            });
+            let result = result.and_then(|()| {
+                // Programs that do not know the lock may have taken the name since.
                 vault.expect_free(&to)?;
                 vault.move_file(&from, &to)
-            })
-        });
-        if let Err(error) = result {
-            if self.root.join(&from).exists() {
-                for (note, before, after) in relinked {
-                    let restore =
-                        |text: &str| Ok(if text == after { &before } else { text }.to_owned());
-                    let _ = self.edit(note, restore);
+            });
+            if let Err(error) = result {
+                if vault.root.join(&from).exists() {
+                    for (note, before, after) in relinked {
+                        if vault.source(note).is_ok_and(|text| text == Some(after)) {
+                            let _ = atomic_write(&vault.root.join(note), before.as_bytes());
+                        }
+                    }
                 }
+                return Err(error);
             }
-            return Err(error);
-        }
+            let updated: Vec<String> = links.into_keys().collect();
+            let mut paths = updated.clone();
+            paths.extend([from.clone(), to.clone()]);
+            Ok((updated, paths))
+        })?;
         let new_path = |note| if note == from { to.clone() } else { note };
-        let updated = links.into_keys().map(new_path).collect();
+        let updated = updated.into_iter().map(new_path).collect();
         Ok(Renamed { path: to, updated })
     }
 
@@ -855,7 +865,7 @@ impl Vault {
             Some((stem, end)) if !end.is_empty() && !end.contains('/') => path.split_at(stem.len()),
             _ => (path.as_str(), ""),
         };
-        self.change_files(&[&path], |vault| {
+        self.change_file(&path, |vault| {
             let mut trashed = format!(".trash/{path}");
             let mut n = 2;
             while vault.root.join(&trashed).exists() {
@@ -1001,7 +1011,10 @@ fn card_ref(row: &CardRow) -> CardRef<'_> {
 }
 
 /// The keys of the cards in these notes, each with its note.
-fn card_places(index: &Connection, paths: &[&str]) -> rusqlite::Result<HashSet<(String, String)>> {
+fn card_places(
+    index: &Connection,
+    paths: &[String],
+) -> rusqlite::Result<HashSet<(String, String)>> {
     let mut statement = index.prepare_cached("SELECT key, path FROM cards WHERE path = ?1")?;
     let mut places = HashSet::new();
     for path in paths {

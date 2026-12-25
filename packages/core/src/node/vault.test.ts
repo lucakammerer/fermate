@@ -529,6 +529,35 @@ describe("vault", () => {
     }
   }, 60_000)
 
+  it("keeps every link when two programs rename a note at once and a third one adds links to it", async () => {
+    const dir = vaultWith({ "Cell.md": CARD, ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${i}.md`, "[[Cell]]\n"])) })
+    const run = async (work: string) => {
+      const script = `import { existsSync } from "node:fs"
+        import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+        const v = await Vault.open(process.argv[1])
+        const has = (path) => existsSync(v.abs(path))
+        ${work}
+        await v.close()`
+      const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+      const out = program.stdout.toArray()
+      expect(await once(program, "exit")).toEqual([0, null])
+      return Buffer.concat(await out).toString().trim()
+    }
+    const rename = (name: string) => run(`while (!has("new 9.md")) await new Promise((r) => setTimeout(r, 1))
+      await v.rename("Cell.md", "${name}.md").then(() => console.log("${name}"), (e) => console.log(e.message))`)
+    const link = `for (let i = 0; has("Cell.md"); i++) await v.edit("new " + i + ".md", () => has("Cell.md") ? "[[Cell]]\\n" : "")`
+    const results = await Promise.all([rename("X"), rename("Y"), run(link)])
+    const name = results[0].length === 1 ? results[0] : results[1]
+    expect(results.toSorted()).toEqual(["", "Not found: Cell.md", name])
+
+    const notes = snapshot(dir)
+    expect(notes.get(`${name}.md`)?.toString()).toBe(CARD)
+    notes.delete(`${name}.md`)
+    expect(notes.size).toBeGreaterThanOrEqual(110)
+    expect([...notes].filter(([, content]) => content.toString() !== `[[${name}]]\n`)).toEqual([])
+    expect((await open(dir)).backlinks(`${name}.md`)).toHaveLength(notes.size)
+  }, 60_000)
+
   it("leaves no second copy of a file that cannot be deleted", async () => {
     const dir = vaultWith({ "Locked/Cell.md": CARD, "links.md": "[[Cell]]\n" })
     const v = await open(dir)
