@@ -1,7 +1,9 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
+import { once } from "node:events"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
@@ -444,6 +446,31 @@ describe("vault", () => {
     const results = await Promise.allSettled([v.rename("a.md", "c.md"), v.rename("b.md", "c.md")])
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"])
     expect(["b.md", "c.md"].map((path) => v.read(path).content)).toEqual(["b", "a"])
+  })
+
+  it("waits for another program that writes to the index", async () => {
+    const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })
+    const v = await open(dir)
+    const script = `
+      const index = new (require("node:sqlite").DatabaseSync)(process.argv[1])
+      index.exec("BEGIN IMMEDIATE; UPDATE files SET title = 'Bio'")
+      console.log("locked")
+      setTimeout(() => index.exec("COMMIT"), 300)`
+    const other = spawn(process.execPath, ["-e", script, join(dir, ".gyrus/index.db")], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(other, "exit")
+    await once(other.stdout, "data")
+    const graded = await v.grade(v.cards()[0].key, 3)
+    expect(v.state(graded.key)?.history).toHaveLength(1)
+    expect(await exit).toEqual([0, null])
+  })
+
+  it("updates an old index in place, as another program may have it open", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
+    const other = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 8")
+    await open(dir)
+    expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
+    other.close()
   })
 
   it("keeps the old note when the disk is full in the middle of a write", () => {

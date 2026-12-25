@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
-use rusqlite::{Connection, Params, Row, params, types::Type};
+use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
@@ -257,6 +257,7 @@ impl Vault {
 
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
+        let index = begin(&self.db)?;
         let mut found = Vec::new();
         walk(&self.root, "", &mut found)?;
         let mut known: HashMap<String, (f64, u64)> = self
@@ -265,7 +266,6 @@ impl Vault {
             })?
             .into_iter()
             .collect();
-        let index = self.db.transaction()?;
         for (path, mtime, size) in found {
             let before = known.remove(&path);
             if before == Some((mtime, size)) {
@@ -287,7 +287,7 @@ impl Vault {
 
     /// Reads these files again.
     fn reindex(&mut self, paths: &[&str]) -> Result<()> {
-        let index = self.db.transaction()?;
+        let index = begin(&self.db)?;
         let before = card_places(&index, paths)?;
         for path in paths {
             let full = self.root.join(path);
@@ -1027,29 +1027,26 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
 }
 
 fn open_index(dir: &Path) -> Result<Connection> {
-    let connect = || {
-        let db = Connection::open(dir.join("index.db"))?;
-        db.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")?;
-        Ok::<_, rusqlite::Error>(db)
-    };
-    let db = connect()?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? == SCHEMA {
-        return Ok(db);
-    }
-    drop(db);
-    for name in ["index.db", "index.db-wal", "index.db-shm"] {
-        let file = dir.join(name);
-        match fs::remove_file(&file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                return Err(Error::File(file, error));
-            }
-            _ => {}
+    let db = Connection::open(dir.join("index.db"))?;
+    db.execute_batch("PRAGMA busy_timeout = 5000")?;
+    // Fails without waiting when another program does the same, and then one of the two is enough.
+    let _ = db.execute_batch("PRAGMA journal_mode = WAL");
+    let index = begin(&db)?;
+    // Deleting the file instead would take it from another program that has it open.
+    if index.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? != SCHEMA {
+        for table in ["files", "ids", "links", "cards", "fts", "reviews"] {
+            index.execute_batch(&format!("DROP TABLE IF EXISTS {table}"))?;
         }
+        index.execute_batch(TABLES)?;
+        index.pragma_update(None, "user_version", SCHEMA)?;
     }
-    let db = connect()?;
-    db.execute_batch(TABLES)?;
-    db.pragma_update(None, "user_version", SCHEMA)?;
+    index.commit()?;
     Ok(db)
+}
+
+/// Waits for other programs that write to the index. After a read SQLite would fail instead.
+fn begin(index: &Connection) -> rusqlite::Result<Transaction<'_>> {
+    Transaction::new_unchecked(index, TransactionBehavior::Immediate)
 }
 
 fn is_ignored(name: &str) -> bool {

@@ -80,17 +80,19 @@ export class Vault extends EventEmitter {
   }
 
   private openDb(): DatabaseSync {
-    const file = join(this.dir, "index.db")
-    let db = new DatabaseSync(file)
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
-    const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
-    if (version !== SCHEMA) {
-      db.close()
-      for (const f of ["index.db", "index.db-wal", "index.db-shm"]) if (existsSync(join(this.dir, f))) unlinkSync(join(this.dir, f))
-      db = new DatabaseSync(file)
+    const db = new DatabaseSync(join(this.dir, "index.db"))
+    db.exec("PRAGMA busy_timeout = 5000")
+    try {
+      db.exec("PRAGMA journal_mode = WAL")
+    } catch {
+      // Fails without waiting when another program does the same, and then one of the two is enough.
+    }
+    this.tx(() => {
+      const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+      if (version === SCHEMA) return
+      // Deleting the file instead would take it from another program that has it open.
+      for (const table of ["files", "ids", "links", "cards", "fts", "reviews"]) db.exec(`DROP TABLE IF EXISTS ${table}`)
       db.exec(`
-        PRAGMA busy_timeout = 5000;
-        PRAGMA journal_mode = WAL;
         CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
         CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
         CREATE INDEX ids_bid ON ids(bid);
@@ -103,7 +105,7 @@ export class Vault extends EventEmitter {
         CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
         PRAGMA user_version = ${SCHEMA};
       `)
-    }
+    }, db)
     return db
   }
 
@@ -151,13 +153,14 @@ export class Vault extends EventEmitter {
     this.loadCourses()
   }
 
-  private tx(fn: () => void): void {
-    this.db.exec("BEGIN")
+  private tx(fn: () => void, db = this.db): void {
+    // Waits for other programs that write to the index. After a read SQLite would fail instead.
+    db.exec("BEGIN IMMEDIATE")
     try {
       fn()
-      this.db.exec("COMMIT")
+      db.exec("COMMIT")
     } catch (e) {
-      this.db.exec("ROLLBACK")
+      db.exec("ROLLBACK")
       throw e
     }
   }

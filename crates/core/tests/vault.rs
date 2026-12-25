@@ -8,6 +8,7 @@ use gyrus_core::fsrs::Rating;
 use gyrus_core::schedule::Review;
 use gyrus_core::vault::{Base, Error, Vault};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
+use rusqlite::Connection;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -665,6 +666,56 @@ fn exam_mode_keeps_every_due_date_before_the_exam() {
             .grade(&card.row.card.key, Rating::Easy, now, None, "")
             .unwrap();
         assert_eq!(graded.due, Some(card.intervals[3]));
+    }
+}
+
+/// Another program that keeps the index locked for a moment and then has changed it with this.
+fn use_index(dir: &Path, sql: &str) -> std::thread::JoinHandle<()> {
+    let index = Connection::open(dir.join(".gyrus/index.db")).unwrap();
+    index
+        .execute_batch(&format!("BEGIN IMMEDIATE; {sql}"))
+        .unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        index.execute_batch("COMMIT").unwrap();
+    })
+}
+
+#[test]
+fn a_program_that_uses_the_index_at_the_same_time_is_waited_for() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", "- Nucleus >> DNA\n")]);
+    let key = vault.cards().unwrap()[0].card.key.clone();
+    let other = use_index(dir.path(), "UPDATE files SET title = 'Bio'");
+    let graded = vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    other.join().unwrap();
+    assert_eq!(history(&vault, &graded.row.card.key).len(), 1);
+
+    // Both found the same new note.
+    std::fs::write(dir.path().join("Cell.md"), CARD).unwrap();
+    let sql = "INSERT INTO files (path, mtime, size) VALUES ('Cell.md', 0, 0)";
+    let other = use_index(dir.path(), sql);
+    vault.sync().unwrap();
+    other.join().unwrap();
+    assert_eq!(card_paths(&vault), ["Bio.md", "Cell.md"]);
+}
+
+#[test]
+fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
+    for round in 0..20 {
+        let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+        drop(vault);
+        let index = dir.path().join(".gyrus/index.db");
+        if round % 2 == 0 {
+            std::fs::remove_file(index).unwrap();
+        } else {
+            let index = Connection::open(index).unwrap();
+            index.pragma_update(None, "user_version", 8).unwrap();
+        }
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(card_paths(&open(dir.path())), ["Bio.md"]));
+            }
+        });
     }
 }
 
