@@ -727,6 +727,24 @@ describe("vault", () => {
     await waitFor(() => v.cards().length === 2000, 15_000)
   }, 30_000)
 
+  it("has the card of a note that is added right before its new folder is watched", async () => {
+    const dir = vaultWith({ "Cell.md": CARD })
+    const v = await open(dir, true)
+    const { watch } = fs
+    const spy = vi.spyOn(fs, "watch").mockImplementation(((path: string, ...rest: []) => {
+      if (path.endsWith("/Bio")) writeFileSync(join(path, "late.md"), "- late >> card")
+      return watch(path, ...rest)
+    }) as typeof watch)
+    syncBuiltinESMExports()
+    try {
+      mkdirSync(join(dir, "Bio"))
+      await waitFor(() => v.cards().length === 2)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
   it("has the cards of a folder that could not be listed before", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     const v = await open(dir, true)

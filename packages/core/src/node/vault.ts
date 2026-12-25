@@ -54,8 +54,9 @@ const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
 export class NotFoundError extends Error {}
 
-/** chokidar lists a folder again if it changed during the listing, but forgets those changes after a second. */
+/** Finds files that chokidar misses. Version 6 would not need this, but loses files for good when the system drops events. */
 class Watcher extends FSWatcher {
+  /** A folder that changes while it is listed is listed again, but chokidar forgets that after a second. */
   override _throttle(...[action, path, timeout]: Parameters<FSWatcher["_throttle"]>) {
     const throttler = super._throttle(action, path, timeout)
     if (throttler && action === "readdir") clearTimeout(throttler.timeoutObject)
@@ -65,6 +66,12 @@ class Watcher extends FSWatcher {
   /** A listing that fails has no end either. */
   override _readdirp(...[folder, opts]: Parameters<FSWatcher["_readdirp"]>) {
     return super._readdirp(folder, opts)?.once("error", () => this._throttled.get("readdir")?.delete(folder))
+  }
+
+  /** Comes right after a file or folder is watched. Folders were listed before that, so what was added in between is still unknown. */
+  override _addPathCloser(path: string, closer: () => void) {
+    super._addPathCloser(path, closer)
+    if (this._watched.has(path)) void this._nodeFsHandler._handleRead(path, false, this._getWatchHelpers(path), undefined, path, 0, undefined as never)
   }
 }
 
