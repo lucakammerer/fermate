@@ -1213,7 +1213,7 @@ fn schedules_queues_and_statistics_match() {
             schedule_opts(courses.iter().find(|c| Some(c.id.as_str()) == id), &tz)
         };
         let states = replay(counting_reviews(&entries), opts_for);
-        let queue = due_queue(&cards, &states, &courses, now, &tz, course);
+        let queue = due_queue(&cards, &cards, &states, &courses, now, &tz, course);
 
         let scheduled = states.iter().map(|(key, state)| {
             let history = state.history.iter().map(|review| {

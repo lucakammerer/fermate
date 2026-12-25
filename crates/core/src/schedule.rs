@@ -29,8 +29,8 @@ pub enum LogEntry {
 #[derive(Clone, Copy, Debug)]
 pub struct ScheduleOpts {
     pub retention: f64,
-    /// When the exam day starts, if the course is in exam mode.
-    pub exam: Option<i64>,
+    /// When the day before the exam starts, if the course is in exam mode.
+    pub last_day: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -191,19 +191,23 @@ pub fn preview(card: Option<&FsrsCard>, now: i64, opts: &ScheduleOpts) -> [i64; 
 }
 
 /// Never before the previous review, which may come from a device whose clock is ahead.
+pub(crate) fn review_time(previous: Option<&FsrsCard>, now: i64) -> i64 {
+    previous.map_or(now, |card| now.max(card.last_review))
+}
+
 fn next_card(
     previous: Option<&FsrsCard>,
     rating: Rating,
     now: i64,
     opts: &ScheduleOpts,
 ) -> FsrsCard {
-    let at = previous.map_or(now, |card| now.max(card.last_review));
+    let at = review_time(previous, now);
     let mut card = FsrsCard::next(previous, rating, at, opts.retention);
-    // Right before the exam the last review would come back forever.
-    if let Some(exam) = opts.exam
-        && at < exam - DAY * 3 / 2
+    // Any later, the last review would come back forever.
+    if let Some(last_day) = opts.last_day
+        && at < last_day - DAY / 2
     {
-        card.due = card.due.min(exam - DAY);
+        card.due = card.due.min(last_day);
     }
     card
 }

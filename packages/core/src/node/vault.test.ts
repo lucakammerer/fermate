@@ -350,6 +350,17 @@ describe("vault", () => {
     }
   })
 
+  it("gives a note as many new cards as its course needs before the exam", async () => {
+    const cards = (name: string, count: number) => Array.from({ length: count }, (_, n) => `- ${name}${n} >> b ^g-${name}${n}\n`).join("")
+    const v = await open(vaultWith({ "Bio/course.md": "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n", "Bio/Cards.md": cards("a", 10), "Bio/Other.md": cards("c", 90) }))
+    const now = new Date(2026, 9, 19, 12)
+    const counts = () => [undefined, "Bio/Cards.md"].map((path) => v.due({ now, path }).length)
+    expect(counts()).toEqual([10, 10])
+    // Whoever opens a note asks for its cards, whatever was learned in others.
+    for (const n of [0, 1, 2]) await v.grade(`g-c${n}:f`, 4, { now })
+    expect(counts()).toEqual([7, 10])
+  })
+
   it("schedules the same after an append as after opening", async () => {
     const dir = copyDemo()
     const log = join(dir, ".gyrus/reviews.jsonl")

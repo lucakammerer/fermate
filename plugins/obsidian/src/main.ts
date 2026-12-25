@@ -29,6 +29,7 @@ import { cardHighlighter, highlightRendered } from "./highlight"
 
 export default class GyrusPlugin extends Plugin {
   cards: CardRow[] = []
+  cardByKey = new Map<string, CardRow>()
   courses: Course[] = []
   entries: LogEntry[] = []
   states = new Map<string, CardState>()
@@ -82,12 +83,14 @@ export default class GyrusPlugin extends Plugin {
     const logs = (await adapter.exists(".gyrus")) ? conflictCopies((await adapter.list(".gyrus")).files) : []
     if (await adapter.exists(REVIEW_LOG)) logs.push(REVIEW_LOG)
     this.entries = parseLog(...(await Promise.all(logs.map((path) => adapter.read(path)))))
+    // A copied note has the same ids, the first one counts.
+    this.cardByKey = new Map(this.cards.map((c) => [c.key, c] as const).reverse())
     this.states = replay(this.entries, (k) => this.optsFor(k))
     this.render()
   }
 
   optsFor(key: string): ScheduleOpts {
-    const card = this.cards.find((c) => c.key === key)
+    const card = this.cardByKey.get(key)
     return scheduleOpts(this.courses.find((c) => c.id === card?.course))
   }
 

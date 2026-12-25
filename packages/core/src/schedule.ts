@@ -25,8 +25,8 @@ export type LogEntry = Review | Undo
 
 export interface ScheduleOpts {
   retention: number
-  exam?: Date
-  examMode?: boolean
+  /** When the day before the exam starts, if the course is in exam mode. */
+  lastDay?: Date
 }
 
 export interface ReviewRecord {
@@ -94,16 +94,19 @@ export function parseLog(...logs: string[]): LogEntry[] {
 }
 
 export function examClamp(due: Date, now: Date, opts: ScheduleOpts): Date {
-  if (!opts.examMode || !opts.exam) return due
-  const exam = opts.exam.getTime()
-  if (now.getTime() >= exam - 1.5 * DAY) return due
-  const last = exam - DAY
-  return due.getTime() > last ? new Date(last) : due
+  const last = opts.lastDay
+  // Any later, the last review would come back forever.
+  if (!last || now.getTime() >= last.getTime() - DAY / 2) return due
+  return due > last ? last : due
 }
 
 /** Never before the previous review, which may come from a device whose clock is ahead. */
+export function reviewTime(prev: FsrsCard | undefined, now: Date): Date {
+  return prev?.last_review && prev.last_review > now ? prev.last_review : now
+}
+
 export function nextCard(prev: FsrsCard | undefined, rating: Grade4, now: Date, opts: ScheduleOpts): FsrsCard {
-  const at = prev?.last_review && prev.last_review > now ? prev.last_review : now
+  const at = reviewTime(prev, now)
   const f = scheduler(opts.retention)
   const card = f.next(prev ?? createEmptyCard(at), at, rating as Grade).card
   return { ...card, due: examClamp(card.due, at, opts) }

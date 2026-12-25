@@ -843,11 +843,16 @@ export class Vault extends EventEmitter {
     }
   }
 
-  due(opts: { course?: string; path?: string; limit?: number; now?: Date } = {}): DueCard[] {
-    const now = opts.now ?? this.now()
+  /** Everything to study now, without the next dates that `due` works out for each card. */
+  queue(opts: { course?: string; path?: string; now?: Date } = {}): CardRow[] {
     const p = opts.path
     const cards = p ? this.cards().filter((c) => c.path === p || c.path.startsWith(`${p.replace(/\/$/, "")}/`)) : this.cards()
-    return dueQueue(cards, this.states, this.courses, now, opts.course)
+    return dueQueue(cards, this.states, this.courses, opts.now ?? this.now(), opts.course, this.cards())
+  }
+
+  due(opts: { course?: string; path?: string; limit?: number; now?: Date } = {}): DueCard[] {
+    const now = opts.now ?? this.now()
+    return this.queue({ ...opts, now })
       .slice(0, opts.limit ?? 500)
       .map((c) => this.toDue(c, now))
   }

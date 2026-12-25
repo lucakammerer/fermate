@@ -83,7 +83,7 @@ new_per_day: 20
 | --- | --- | --- |
 | `exam` | none | exam date, `YYYY-MM-DD` |
 | `exam_mode` | on when `exam` is set | keep every review before the exam and introduce all new cards in time |
-| `retention` | 0.9 | FSRS target retention for this course |
+| `retention` | 0.9 | FSRS target retention for this course, from 0.7 to 0.99 |
 | `new_per_day` | 20 | daily new card limit. Exam mode raises it when needed, never lowers it |
 
 ## Reviews

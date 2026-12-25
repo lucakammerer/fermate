@@ -615,13 +615,15 @@ impl Vault {
                 rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         };
+        let all: Vec<CardRef> = self.cards()?.iter().map(card_ref).collect();
         let rows: Vec<&CardRow> = self.cards()?.iter().filter(is_below).collect();
         let cards: Vec<CardRef> = rows.iter().map(|row| card_ref(row)).collect();
         let rows: HashMap<&str, &CardRow> = rows
             .into_iter()
             .map(|row| (row.card.key.as_str(), row))
             .collect();
-        let queue = due_queue(&cards, &self.states, &self.courses, now, &self.tz, course);
+        let (states, courses) = (&self.states, &self.courses);
+        let queue = due_queue(&cards, &all, states, courses, now, &self.tz, course);
         let queue = queue.iter().take(limit);
         Ok(queue.map(|card| self.to_due(rows[card.key], now)).collect())
     }
