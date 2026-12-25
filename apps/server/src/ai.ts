@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod"
+import { cardMarkdown } from "@gyrus/mcp"
 import { z } from "zod"
 
 export const AI_MODEL = "claude-sonnet-5-5"
@@ -34,5 +35,14 @@ export async function generateCards(notes: string, opts: { max?: number; client?
     messages: [{ role: "user", content: `Write at most ${opts.max ?? 12} flashcards for these notes:\n\n${notes}` }],
   })
   if (response.stop_reason === "refusal") throw new Error("The model declined to generate cards for this note.")
-  return response.parsed_output?.cards ?? []
+  return (response.parsed_output?.cards ?? []).filter(isCard)
+}
+
+/** One suggestion without an answer or a gap would keep the others from being added. */
+function isCard(card: GeneratedCard): boolean {
+  try {
+    return cardMarkdown(card) !== ""
+  } catch {
+    return false
+  }
 }
