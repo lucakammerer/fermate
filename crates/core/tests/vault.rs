@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gyrus_core::fsrs::Rating;
 use gyrus_core::schedule::Review;
 use gyrus_core::vault::{Base, Error, Event, Vault};
-use gyrus_core::watch::{Watcher, watch};
+use gyrus_core::watch::{self, Watcher};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
 use serde_json::json;
@@ -43,11 +43,16 @@ struct Watched {
 }
 
 impl Watched {
-    fn new((dir, mut vault): (TempDir, Vault)) -> Self {
-        let events = listen(&mut vault);
-        let vault = Arc::new(Mutex::new(vault));
+    fn new((dir, _): (TempDir, Vault)) -> Self {
+        Self::open(dir)
+    }
+
+    fn open(dir: TempDir) -> Self {
+        let (sender, events) = mpsc::channel();
+        let listener = move |event| drop(sender.send(event));
+        let (vault, watcher) = watch::open(dir.path(), TimeZone::UTC, listener).unwrap();
         Self {
-            _watcher: watch(&vault).unwrap(),
+            _watcher: watcher,
             dir,
             vault,
             events,
@@ -1167,6 +1172,45 @@ fn the_cards_of_whole_folders_that_appear_move_and_disappear_are_noticed() {
 }
 
 #[test]
+fn notes_that_another_program_adds_and_deletes_while_a_vault_opens_are_noticed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    for i in 0..1000 {
+        std::fs::write(root.join(format!("{i}.md")), "- old >> card\n").unwrap();
+    }
+    let (is_running, is_open) = (AtomicBool::new(false), AtomicBool::new(false));
+    let watched = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0.. {
+                if is_open.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::fs::write(root.join(format!("new {i}.md")), "- new >> card\n").unwrap();
+                let _ = std::fs::remove_file(root.join(format!("{i}.md")));
+                is_running.store(true, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        while !is_running.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
+        let watched = Watched::open(dir);
+        is_open.store(true, Ordering::Relaxed);
+        watched
+    });
+    let names = std::fs::read_dir(&root).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let on_disk: HashSet<String> = names.filter(|name| name.ends_with(".md")).collect();
+    watched.wait_until(|vault| {
+        let cards = vault.cards().unwrap().iter();
+        cards
+            .map(|row| row.card.path.clone())
+            .collect::<HashSet<_>>()
+            == on_disk
+    });
+}
+
+#[test]
 fn a_card_is_kept_when_another_program_moves_its_note() {
     for (from, to) in [("a.md", "b.md"), ("b.md", "a.md")] {
         let (dir, vault) = vault_with(&[(from, CARD)]);
@@ -1271,8 +1315,7 @@ fn folders_whose_events_were_dropped_are_watched_too() {
     const NAME: &str = "folders_whose_events_were_dropped_are_watched_too";
     if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
         let dir = PathBuf::from(dir);
-        let vault = Arc::new(Mutex::new(open(&dir)));
-        let _watcher = watch(&vault).unwrap();
+        let (vault, _watcher) = watch::open(&dir, TimeZone::UTC, |_| {}).unwrap();
         std::fs::write(dir.join(".gyrus/ready"), "").unwrap();
         for path in ["New/a.md", "New/b.md"] {
             if path == "New/b.md" {

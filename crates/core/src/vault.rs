@@ -274,6 +274,14 @@ pub struct Vault {
 
 impl Vault {
     pub fn open(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
+        let mut vault = Self::unread(root, tz)?;
+        vault.sync()?;
+        vault.load_reviews()?;
+        Ok(vault)
+    }
+
+    /// Without the files and reviews that `open` reads.
+    pub(crate) fn unread(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
         let root = root.into();
         let dir = root.join(".gyrus");
         // Not `create_dir_all`, which would make a vault of any mistyped path.
@@ -286,7 +294,7 @@ impl Vault {
         let collator = Collator::try_new(Default::default(), CollatorOptions::default());
         let turn = Connection::open(dir.join("turn.db"))?;
         turn.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
-        let mut vault = Self {
+        Ok(Self {
             db: open_index(&dir, &turn)?,
             turn,
             seen: HashMap::new(),
@@ -299,10 +307,7 @@ impl Vault {
             cards: OnceCell::new(),
             log: ReviewLog::new(dir),
             states: HashMap::new(),
-        };
-        vault.sync()?;
-        vault.load_reviews()?;
-        Ok(vault)
+        })
     }
 
     /// Calls this with every change from now on. The vault is in use meanwhile, so the listener has

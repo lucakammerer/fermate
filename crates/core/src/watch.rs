@@ -1,15 +1,16 @@
 //! Tells a vault what other programs change in its folder.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use jiff::tz::TimeZone;
 use notify::event::ModifyKind;
 use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::review_log::is_review_log;
-use crate::vault::{Error, Result, Vault, is_ignored};
+use crate::vault::{Error, Event, Result, Vault, is_ignored};
 
 /// How long nothing may change before the files are read, as programs write them in parts.
 const PAUSE: Duration = Duration::from_millis(80);
@@ -21,9 +22,15 @@ pub struct Watcher {
     _watcher: Arc<Mutex<RecommendedWatcher>>,
 }
 
-/// Changes of other programs from now on reach the vault and its listener.
-pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
-    let root = lock(vault).root().to_owned();
+/// Opens a vault that notices what other programs change, also while it is opened. The listener
+/// is the one of `Vault::on_event`.
+pub fn open(
+    root: impl Into<PathBuf>,
+    tz: TimeZone,
+    listener: impl Fn(Event) + Send + 'static,
+) -> Result<(Arc<Mutex<Vault>>, Watcher)> {
+    let mut vault = Vault::unread(root, tz)?;
+    let root = vault.root().to_owned();
     let (sender, changes) = mpsc::channel();
     let folder = root.clone();
     let on_event = move |event: notify::Result<notify::Event>| match event {
@@ -44,8 +51,13 @@ pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
         .watch(&root, RecursiveMode::Recursive)
         .map_err(Error::Watch)?;
     let watcher = Arc::new(Mutex::new(watcher));
+    // If this came first, changes between the reading and the watching would be missed.
+    vault.sync()?;
+    vault.load_reviews()?;
+    vault.on_event(listener);
+    let vault = Arc::new(Mutex::new(vault));
 
-    let vault = Arc::clone(vault);
+    let watched = Arc::clone(&vault);
     // The thread only ends when nothing else keeps the watcher.
     let system = Arc::downgrade(&watcher);
     std::thread::spawn(move || {
@@ -64,10 +76,10 @@ pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
             {
                 eprintln!("{error}");
             }
-            lock(&vault).refresh(&paths);
+            lock(&watched).refresh(&paths);
         }
     });
-    Ok(Watcher { _watcher: watcher })
+    Ok((vault, Watcher { _watcher: watcher }))
 }
 
 fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
