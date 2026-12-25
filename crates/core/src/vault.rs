@@ -317,7 +317,7 @@ impl Vault {
         self.listener = Box::new(listener);
     }
 
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 

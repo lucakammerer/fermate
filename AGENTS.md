@@ -22,6 +22,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 
 - `packages/core`: parser, cards, scheduling, stats. The main entry must stay free of Node APIs because the web app and the Obsidian plugin import it. Node code lives in `src/node`.
 - `crates/core`: the Rust port of `packages/core`, see `SPEC.md` and `PLAN.md`. The TypeScript core stays the reference; `tests/reference.rs` runs both on the same input and needs `pnpm install`.
+- `crates/cli`: the Rust port of `packages/cli`, so far `init`, `doctor`, `review` and `cards generate`. Its `tests/reference.rs` runs the same commands with both CLIs.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 

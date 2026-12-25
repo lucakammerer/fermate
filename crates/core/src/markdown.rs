@@ -382,7 +382,7 @@ pub(crate) fn is_space(c: char) -> bool {
     c == '\u{feff}' || c.is_whitespace() && c != '\u{85}'
 }
 
-pub(crate) fn trim_start(s: &str) -> &str {
+pub fn trim_start(s: &str) -> &str {
     s.trim_start_matches(is_space)
 }
 
@@ -390,7 +390,8 @@ pub(crate) fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
 }
 
-pub(crate) fn trim(s: &str) -> &str {
+/// Trims what JavaScript trims.
+pub fn trim(s: &str) -> &str {
     trim_start(trim_end(s))
 }
 
