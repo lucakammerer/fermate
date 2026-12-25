@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 
@@ -31,6 +31,128 @@ await page.keyboard.press("u")
 await page.waitForTimeout(400)
 check((await page.locator(".card-body").first().innerText()) === q1, "u brings the card back")
 check(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
+
+const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+/** Opens a review of four cards in a note of its own. Returns the page and what was logged since. */
+const deck = async (name, open = page) => {
+  const path = `Reviews/${name}.md`
+  mkdirSync(join(vault, "Reviews"), { recursive: true })
+  writeFileSync(join(vault, path), Array.from({ length: 4 }, (_, i) => `- question ${i} >> answer ${i} ^g-${name}${i}\n`).join(""))
+  await page.waitForTimeout(600)
+  const start = reviewed().length
+  const url = `${base}/review?path=${encodeURIComponent(path)}`
+  await open.goto(url, { waitUntil: "networkidle" })
+  return { url, logged: () => reviewed().slice(start) }
+}
+const answer = async (tab, key) => {
+  await tab.keyboard.press("Space")
+  await tab.waitForSelector("button:has-text('Again')")
+  await tab.keyboard.press(key)
+}
+const pause = () => page.waitForTimeout(900)
+
+const slow = await deck("slow")
+await page.route("**/api/grade", async (r) => (await page.waitForTimeout(500), await r.continue()))
+await answer(page, "3")
+await page.waitForTimeout(100)
+await page.keyboard.press("3")
+await page.waitForTimeout(1500)
+await page.unroute("**/api/grade")
+check(slow.logged().length === 1, "a second press on a slow network grades nothing")
+
+const lost = await deck("lost")
+await page.route("**/api/grade", async (r) => (await r.fetch(), await r.abort()), { times: 1 })
+await answer(page, "3")
+await pause()
+check(await page.locator("[role=alert]").isVisible(), "a lost answer is reported")
+await page.keyboard.press("3")
+await pause()
+check(lost.logged().length === 1 && (await page.locator(".card-body").first().innerText()) === "question 1", "grading again after a lost answer counts once")
+
+const other = await browser.newPage()
+const twice = await deck("twice")
+await other.goto(twice.url, { waitUntil: "networkidle" })
+await answer(page, "3")
+await pause()
+check((await other.locator(".card-body").first().innerText()) === "question 1", "a card graded in one tab leaves the other")
+
+const stale = await deck("stale")
+await other.route("**/api/events", (r) => r.abort())
+await other.goto(stale.url, { waitUntil: "networkidle" })
+await answer(page, "3")
+await pause()
+await answer(other, "1")
+await pause()
+check(stale.logged().map((r) => r.rating).join() === "3", "a tab that missed it cannot grade the card again")
+check((await other.locator(".card-body").first().innerText()) === "question 1", "and goes on with the next card")
+await other.close()
+
+const old = await deck("old")
+await answer(page, "3")
+await pause()
+await page.goto(old.url, { waitUntil: "networkidle" })
+await page.keyboard.press("u")
+await pause()
+check(old.logged().length === 1, "u leaves the reviews from before the page was opened")
+
+const course = await deck("course")
+await answer(page, "3")
+await pause()
+await page.locator("main button", { hasText: "Linear Algebra" }).click()
+await pause()
+await page.keyboard.press("u")
+await pause()
+check(course.logged().length === 1, "u leaves the reviews of the course before")
+
+const focus = await deck("focus")
+await page.keyboard.press("Space")
+await page.locator("button", { hasText: "Again" }).focus()
+await page.keyboard.press("Enter")
+await pause()
+check(focus.logged().map((r) => r.rating).join() === "1", "enter on a focused grade gives that grade")
+await page.goto(base, { waitUntil: "networkidle" })
+await page.locator("aside nav a", { hasText: "Review" }).click()
+await page.waitForSelector(".card-body")
+await page.keyboard.press("Enter")
+await pause()
+check((await page.locator("button", { hasText: "Again" }).count()) === 1, "enter shows the answer after a click on a link")
+
+const help = await deck("help")
+await page.keyboard.press("?")
+await page.waitForSelector("[role=dialog]")
+await page.keyboard.press("Space")
+await page.keyboard.press("Space")
+await pause()
+check(!help.logged().length, "keys do not grade behind the list of shortcuts")
+await page.keyboard.press("Escape")
+
+const pane = await deck("pane")
+writeFileSync(join(vault, "Reviews/Link.md"), "[[pane]]\n")
+await page.waitForTimeout(600)
+await page.goto(`${base}/note/Reviews/Link.md`, { waitUntil: "networkidle" })
+await page.locator("main .cm-wikilink").first().click({ modifiers: ["Shift"] })
+await page.waitForSelector("[data-pane=side] .cm-content")
+const size = page.viewportSize()
+await page.setViewportSize({ width: 1300, height: 800 })
+await page.locator("aside nav a", { hasText: "Review" }).click()
+await page.setViewportSize({ width: 1200, height: 800 })
+await page.waitForTimeout(600)
+const total = reviews()
+await page.keyboard.press("Space")
+await page.keyboard.press("Space")
+await pause()
+check(!pane.logged().length && reviews() === total, "keys do not grade behind the side pane")
+await page.setViewportSize(size)
+
+const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+const tap = await deck("tap", touch)
+const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
+await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
+await touch.waitForTimeout(80)
+await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
+await pause()
+check(!tap.logged().length && (await touch.locator("button", { hasText: "Again" }).count()) === 1, "a double tap shows the answer and grades nothing")
+await touch.close()
 
 await page.goto(`${base}/note/Inbox.md`, { waitUntil: "networkidle" })
 await page.locator(".cm-task").first().click()
