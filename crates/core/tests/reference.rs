@@ -1,8 +1,10 @@
 //! Compares this crate with the TypeScript core, which is the reference.
 
+use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, UNIX_EPOCH};
 
 use gyrus_core::cards::{Card, cards_from_note};
 use gyrus_core::course::{Course, course_from_note, schedule_opts};
@@ -15,6 +17,7 @@ use gyrus_core::schedule::{last_review, parse_log, preview, replay};
 use gyrus_core::stats::{
     CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
 };
+use gyrus_core::vault::{FileInfo, FileKind, Vault};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -709,28 +712,10 @@ fn cards(path: &str, note: &str) -> Vec<Card> {
     cards_from_note(path, &parse_note(path, note), note)
 }
 
-fn reference_card(card: &Card) -> Value {
-    let mut json = json!({
-        "key": card.key,
-        "tempId": card.temp_id,
-        "variant": card.variant,
-        "path": card.path,
-        "line": card.line,
-        "kind": format!("{:?}", card.kind).to_lowercase(),
-        "front": card.front,
-        "back": card.back,
-        "context": card.context,
-    });
-    if let Some(id) = &card.block_id {
-        json["blockId"] = json!(id);
-    }
-    json
-}
-
 #[test]
 fn cards_match() {
     let calls = card_notes().map(|(path, note)| {
-        let rust = cards(path, &note).iter().map(reference_card).collect();
+        let rust = json!(cards(path, &note));
         ("parseCards", json!([path, note]), rust)
     });
     assert_eq!(differences(calls), [] as [Value; 0]);
@@ -1239,5 +1224,235 @@ fn add_exam(json: &mut Value, course: &Course, days_left: Option<i32>) {
     }
     if let Some(days_left) = days_left {
         json["daysLeft"] = json!(days_left);
+    }
+}
+
+/// Paths that differ in case, folder, accents and extension only, or in how they sort.
+const VAULT_PATHS: &[&str] = &[
+    "Cell.md",
+    "Bio/Cell.md",
+    "Bio/cell copy.md",
+    "Microbio/Cell.md",
+    "Bio/Äpfel/Cell.MD",
+    "Bio/Äpfel/1 a.md",
+    "Bio/Äpfel/10 a.md",
+    "Bio/apfel.md",
+    "ÄÖ/cell copy.md",
+    "Zebra.md",
+    "a_b-c.md",
+    "Straße/Größe.md",
+    "C#.md",
+    "Bio/Cell.pdf",
+    "Bio/cell.png",
+    "Cell",
+    "course.md",
+    "Bio/course.md",
+    "Bio/Äpfel/course.md",
+    "Templates/Daily.md",
+    "node_modules/a.md",
+    ".trash/Cell.md",
+];
+
+const LINKS: &[&str] = &[
+    "Cell",
+    "cell.md",
+    "bio/Cell",
+    "/Bio/cell",
+    "./Cell",
+    "Cell#Membrane",
+    "Cell.pdf",
+    "Bio/Cell.pdf",
+    "cell.png",
+    "CELL COPY",
+    "Äpfel/Cell",
+    "äpfel",
+    "apfel",
+    "DNA",
+    "dna 2",
+    "42",
+    "null",
+    "Größe",
+    "course",
+    "C",
+    "",
+    "Nowhere",
+];
+
+fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
+    const PROPERTIES: &[&str] = &[
+        "title: Cell",
+        "title: äpfel",
+        "title: 42",
+        "aliases: DNA, dna 2",
+        "aliases: [DNA, 42, null, [dna 2], {a: b}]",
+        "aliases:\n  -",
+        "aliases:\nalias: DNA",
+        "alias: 42",
+        "tags: [b, a]",
+        "exam: 2026-10-19",
+        "retention: 0.8",
+        "new_per_day: 7",
+    ];
+    const LINES: &[&str] = &[
+        "# Cell",
+        "- cell >> nucleus ^g-a",
+        "- cell :: DNA ^g-b",
+        "- Äpfel und apfel #a",
+        "cell membrane #b #ä/c",
+        "a_b-c 42 cells",
+        "",
+    ];
+    let mut note = String::new();
+    if rng.u8(..3) == 0 {
+        let properties = rng.choose_multiple(PROPERTIES, 3).into_iter();
+        let mut names = std::collections::HashSet::new();
+        for property in properties.filter(|text| names.insert(text.split(':').next())) {
+            note += property;
+            note.push('\n');
+        }
+        note = format!("---\n{note}---\n");
+    }
+    for _ in 0..rng.usize(..5) {
+        note += &match rng.u8(..4) {
+            0 => format!("see [[{}|x]]", rng.choice(LINKS).unwrap()),
+            1 => format!("![[{}]] cell", rng.choice(LINKS).unwrap()),
+            _ => rng.choice(LINES).unwrap().to_string(),
+        };
+        note += rng.choice(["\n", "\n", "\r\n"]).unwrap();
+    }
+    note += &match rng.u8(..4) {
+        0 => generated_note(rng.u64(..)),
+        1 => generated_cards(rng.u64(..)),
+        2 => generated_text(rng.u64(..)),
+        _ => String::new(),
+    };
+    let mut note = note.into_bytes();
+    if rng.u8(..8) == 0 {
+        note.extend(b"\n- Gr\xf6\xdfe >> Ma\xdf\n");
+    }
+    note
+}
+
+/// Writes, replaces, moves and removes notes like another program does.
+fn change_vault(rng: &mut fastrand::Rng, dir: &Path) {
+    for _ in 0..rng.usize(1..12) {
+        let path = dir.join(rng.choice(VAULT_PATHS).unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match rng.u8(..8) {
+            0 => drop(std::fs::remove_file(path)),
+            1 => drop(std::fs::rename(
+                dir.join(rng.choice(VAULT_PATHS).unwrap()),
+                path,
+            )),
+            _ => {
+                std::fs::write(&path, generated_vault_note(rng)).unwrap();
+                let modified = Duration::from_nanos(rng.u64(..1_800_000_000_000_000_000));
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_modified(UNIX_EPOCH + modified).unwrap();
+            }
+        }
+    }
+}
+
+/// Every file with its bytes, except those of the index.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.ends_with(".gyrus") {
+            continue;
+        } else if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            files.insert(path.clone(), std::fs::read(path).unwrap());
+        }
+    }
+    files
+}
+
+const SEARCHES: &[&str] = &[
+    "cell", "CELL mem", "apfel", "gro", "a_b", "4", "a\"b*", "ä🧠x", "nucleus", " ",
+];
+
+const BLOCK_IDS: &[&str] = &["g-a", "g-b", "g-1a", "id", "none"];
+
+/// Like `answers` in `reference.ts`.
+fn vault_answers(vault: &Vault) -> Value {
+    let files = vault.files().unwrap();
+    let notes = files.iter().filter(|file| file.kind == FileKind::Note);
+    let notes: Vec<&str> = notes.map(|file| file.path.as_str()).collect();
+    let tags_of = |path: &&str| json!(vault.tags_of(path).unwrap());
+    let backlinks = |file: &FileInfo| json!(vault.backlinks(&file.path).unwrap());
+    let search = |text: &&str| json!(vault.search(text, 20).unwrap());
+    let locate = |id: &&str| json!(vault.locate_block(id).unwrap());
+    let resolve_all = |from: Option<&str>| -> Value {
+        let resolve = |link: &&str| json!(vault.resolve(link, from).unwrap());
+        LINKS.iter().map(resolve).collect()
+    };
+    let origins = std::iter::once(None).chain(notes.iter().copied().map(Some));
+    json!({
+        "files": files,
+        "courses": vault.courses.iter().map(reference_course).collect::<Value>(),
+        "cards": vault.cards,
+        "tags": vault.tags().unwrap(),
+        "noteTags": notes.iter().map(tags_of).collect::<Value>(),
+        "backlinks": files.iter().map(backlinks).collect::<Value>(),
+        "links": origins.map(resolve_all).collect::<Value>(),
+        "searches": SEARCHES.iter().map(search).collect::<Value>(),
+        "blocks": BLOCK_IDS.iter().map(locate).collect::<Value>(),
+    })
+}
+
+#[test]
+fn vaults_match_after_changes_and_opening_changes_no_file() {
+    let root = tempfile::tempdir().unwrap();
+    let demo = root.path().join("demo");
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo-vault");
+    copy_dir(&original, &demo);
+    // Both cores leave out names that are not valid UTF-8. macOS refuses them.
+    #[cfg(target_os = "linux")]
+    for name in [&b"Gr\xf6\xdfe.md"[..], b"\xdcbung/a.md"] {
+        use std::os::unix::ffi::OsStrExt;
+        let path = demo.join(std::ffi::OsStr::from_bytes(name));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "a").unwrap();
+    }
+    let demo = (Vault::open(&demo).unwrap(), demo);
+    let generated = (0..1000).map(|seed| {
+        let dir = root.path().join(seed.to_string());
+        let mut rng = fastrand::Rng::with_seed(seed);
+        change_vault(&mut rng, &dir);
+        let mut vault = Vault::open(&dir).unwrap();
+        change_vault(&mut rng, &dir);
+        let before = snapshot(&dir);
+        if rng.bool() {
+            vault = Vault::open(&dir).unwrap();
+        } else {
+            vault.sync().unwrap();
+        }
+        assert_eq!(snapshot(&dir), before);
+        (vault, dir)
+    });
+    let mut answered = Vec::new();
+    let calls = std::iter::once(demo).chain(generated).map(|(vault, dir)| {
+        let answers = vault_answers(&vault);
+        let questions = json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS });
+        let args = json!([dir, questions]);
+        answered.push((dir, answers.clone()));
+        let rust = json!({ "keptIndex": true, "shared": answers, "own": answers });
+        ("vault", args, rust)
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+    for (dir, answers) in answered {
+        // Now with the index of the reference.
+        assert_eq!(vault_answers(&Vault::open(dir).unwrap()), answers);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    for (path, bytes) in snapshot(from) {
+        let copy = to.join(path.strip_prefix(from).unwrap());
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(copy, bytes).unwrap();
     }
 }

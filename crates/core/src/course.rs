@@ -41,6 +41,18 @@ pub fn course_from_note(path: &str, frontmatter: &Map<String, Value>, title: &st
     }
 }
 
+/// The course of the closest folder.
+pub fn course_of<'a>(path: &str, courses: &'a [Course]) -> Option<&'a Course> {
+    let is_below = |course: &&Course| {
+        let below = path.strip_prefix(&course.id);
+        course.id.is_empty() || below.is_some_and(|rest| rest.starts_with('/'))
+    };
+    courses
+        .iter()
+        .filter(is_below)
+        .max_by_key(|course| course.id.len())
+}
+
 pub fn schedule_opts(course: Option<&Course>, tz: &TimeZone) -> ScheduleOpts {
     ScheduleOpts {
         retention: course.map_or(0.9, |course| course.retention),

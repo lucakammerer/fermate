@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::markdown::{
     Block, BlockKind, ParsedNote, children, delimited, find_all, mask, mask_inline, trim,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CardKind {
     Basic,
     Concept,
@@ -15,9 +18,11 @@ pub enum CardKind {
 }
 
 /// `key` is the block id, or the temporary id as long as the block has none, and the variant.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Card {
     pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
     pub temp_id: String,
     pub variant: String,

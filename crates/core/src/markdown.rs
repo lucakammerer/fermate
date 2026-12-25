@@ -139,10 +139,12 @@ fn frontmatter_tags(frontmatter: &Map<String, Value>) -> Vec<String> {
 
 pub fn basename(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
-    match name.rsplit_once('.') {
-        Some((stem, extension)) if extension.eq_ignore_ascii_case("md") => stem,
-        _ => name,
-    }
+    strip_extension(name, "md").unwrap_or(name)
+}
+
+pub(crate) fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
+    let (stem, found) = path.rsplit_once('.')?;
+    found.eq_ignore_ascii_case(extension).then_some(stem)
 }
 
 pub fn parse_blocks(note: &str) -> Vec<Block> {
@@ -527,10 +529,14 @@ pub fn extract_tags(text: &str) -> Vec<String> {
     tags
 }
 
-/// `is_alphanumeric` would also take vowel signs and circled letters.
 fn is_tag_char(c: char) -> bool {
+    matches!(c, '_' | '/' | '-') || is_letter_or_number(c)
+}
+
+/// `is_alphanumeric` would also take vowel signs and circled letters.
+pub(crate) fn is_letter_or_number(c: char) -> bool {
     use GeneralCategoryGroup::{Letter, Number};
-    matches!(c, '_' | '/' | '-') || matches!(c.general_category_group(), Letter | Number)
+    matches!(c.general_category_group(), Letter | Number)
 }
 
 /// The matches of `matcher`, which returns the length of the match a string starts with.

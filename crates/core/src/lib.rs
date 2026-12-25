@@ -6,3 +6,4 @@ pub mod fsrs;
 pub mod markdown;
 pub mod schedule;
 pub mod stats;
+pub mod vault;
