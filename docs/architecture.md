@@ -46,7 +46,7 @@
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db`, `turn.db` and `anki.json` can be deleted; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db`, `turn.db` and `anki.json` can be deleted, and a damaged `index.db` is deleted when the vault opens; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.
