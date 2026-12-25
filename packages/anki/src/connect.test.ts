@@ -86,3 +86,34 @@ it("leaves notes that are not valid UTF-8 alone and syncs the rest", async () =>
   expect(note.fields.Back).toBe("changed in Anki")
   expect(readFileSync(join(dir, "Alt.md"))).toEqual(latin1)
 })
+
+it("loses and doubles nothing when anki.json is gone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
+  writeFileSync(join(dir, "Geo.md"), "- Capital of Italy >> Rom ^g-italy1\n- Capital of France >> Paris ^g-france\n")
+  const vault = await Vault.open(dir)
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
+  mock.addNote("Basic", "Gyrus", { Front: "Made in Anki", Back: "on the phone" })
+  const own = mock.addNote("Gyrus", "Gyrus", { Front: "Made as Gyrus", Back: "on the desktop", Key: "" })
+  const sync = () => syncAnki(vault, { client: new AnkiConnect(url) })
+  await sync()
+  const inbox = readFileSync(join(dir, "Anki Inbox.md"), "utf8")
+
+  rmSync(join(dir, ".gyrus/anki.json"))
+  const italy = [...mock.notes.values()].find((n) => n.fields.Key === "g-italy1:f")!
+  italy.fields.Back = "<b>Rome</b>"
+  // Nobody knows which side is newer, so the text that is replaced has to be in the report.
+  expect(await sync()).toMatchObject({ added: 0, updated: 1, deleted: 0, pulledNotes: 0, skipped: [], conflicts: [{ key: "g-italy1:f", front: "Capital of Italy", back: "**Rome**" }] })
+  expect(italy.fields.Back).toBe("Rom")
+  expect(readFileSync(join(dir, "Anki Inbox.md"), "utf8")).toBe(inbox)
+  expect(mock.notes.size).toBe(4)
+
+  const quiet = new AnkiConnect(url)
+  await syncAnki(vault, { client: quiet })
+  expect(quiet.mutations).toEqual([])
+  // Notes that were made in Anki stay there when their card is deleted.
+  await vault.trash("Anki Inbox.md")
+  expect((await sync()).deleted).toBe(0)
+  expect(mock.notes.has(own)).toBe(true)
+})

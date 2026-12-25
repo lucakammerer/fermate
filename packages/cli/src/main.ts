@@ -156,7 +156,7 @@ vaultOpt(anki.command("sync"))
     console.log(
       `Pushed ${r.added} new and ${r.updated} changed notes, deleted ${r.deleted}. Pulled ${r.pulledEdits} edits, ${r.pulledNotes} new notes and ${r.pulledReviews} reviews. Updated ${r.dueUpdates} due dates.`,
     )
-    for (const c of r.conflicts) console.log(`conflict ${c}: changed on both sides, Gyrus version kept`)
+    for (const c of r.conflicts) console.log(`conflict ${c.key}: the texts differ, the one in Gyrus counts. In Anki it was: ${c.front} | ${c.back}`)
     for (const s of r.skipped) console.log(`skipped  ${s}`)
     await vault.close()
   })

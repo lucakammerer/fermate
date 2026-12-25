@@ -55,7 +55,8 @@ export interface SyncReport {
   pulledNotes: number
   pulledReviews: number
   dueUpdates: number
-  conflicts: string[]
+  /** Texts of Anki that differ from the ones in Gyrus, which count. */
+  conflicts: { key: string; front: string; back: string }[]
   skipped: string[]
 }
 
@@ -66,6 +67,8 @@ function fields(n: NoteInfo): string[] {
     .sort((a, b) => a.order - b.order)
     .map((f) => f.value)
 }
+
+const isPushed = (n: NoteInfo) => n.modelName === MODEL && !!n.fields.Key?.value
 
 export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string; inbox?: string; client?: AnkiConnect } = {}): Promise<SyncReport> {
   const anki = opts.client ?? new AnkiConnect(opts.url)
@@ -82,6 +85,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     if (!(e instanceof EncodingError)) throw e
     report.skipped.push(e.message)
   }
+  const conflict = (key: string, [front, back = ""]: string[]) => report.conflicts.push({ key, front: fromAnkiHtml(front), back: fromAnkiHtml(back) })
   for (const [path, temps] of missing) await vault.ensureIds(path, temps).catch(skip)
 
   const titleOf = (c: CardRow) => vault.courses.find((x) => x.id === c.course)?.title
@@ -118,7 +122,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     const [front, back] = fields(info)
     if (front === ns.front && back === ns.back) continue
     if (render(card).hash !== ns.hash) {
-      report.conflicts.push(key)
+      conflict(key, [front, back])
       continue
     }
     const block = readBlock(vault, card)
@@ -148,6 +152,53 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     report.deleted += stale.length
   }
 
+  // `anki.json` can be gone. A note from Anki is then found by its id in the vault and a card from Gyrus by its key.
+  const inboxId = (noteId: number) => {
+    const hash = sha1(String(noteId))
+    let n = 6
+    while ((state.notes[`g-${hash.slice(0, n)}:f`]?.noteId ?? noteId) !== noteId) n += 2
+    return `g-${hash.slice(0, n)}`
+  }
+  const known = new Set(Object.values(state.notes).map((n) => n.noteId))
+  const unknown = (await anki.call<number[]>("findNotes", { query: `"deck:${root}"` })).filter((id) => !known.has(id))
+  const strangers = unknown.length ? (await anki.call<NoteInfo[]>("notesInfo", { notes: unknown })).filter((n) => n.noteId) : []
+  const pushed = new Map(strangers.filter(isPushed).map((n) => [n.fields.Key.value, n]))
+  const foreign = strangers.filter((n) => fields(n)[0] && !isPushed(n))
+  if (foreign.length) {
+    const cardDecks = new Map<number, string>()
+    for (const c of await anki.call<{ cardId: number; deckName: string }[]>("cardsInfo", { cards: foreign.map((n) => n.cards[0]) })) cardDecks.set(c.cardId, c.deckName)
+    const lines: string[] = []
+    const added = new Set<string>()
+    for (const info of foreign) {
+      const [f, b] = fields(info)
+      const id = inboxId(info.noteId)
+      const key = `${id}:f`
+      state.notes[key] = { noteId: info.noteId, hash: "", front: f, back: b ?? "", deck: cardDecks.get(info.cards[0]) ?? root, model: info.modelName, pulled: true }
+      infos.set(info.noteId, info)
+      if (vault.locateBlock(id)) continue
+      const front = fromAnkiHtml(f).replace(/\n/g, " ")
+      const back = fromAnkiHtml(b ?? "").replace(/\n/g, " ")
+      const plain = (t: string) => (findDelimiter(t) || hasCloze(t) ? `\`${t.replace(/`/g, "'")}\`` : t)
+      const clean = back && !findDelimiter(front) && !hasCloze(front)
+      lines.push(clean ? `- ${front} >> ${back} ^${id}` : `- ${plain(front)} ^${id}${back ? `\n  - ${plain(back)}` : ""}`)
+      added.add(key)
+    }
+    if (lines.length) {
+      const exists = vault.files().some((x) => x.path === inbox)
+      await vault.append(inbox, `${exists ? "" : "# Anki Inbox\n\nCards created in Anki. Move them into your notes whenever you like.\n\n"}${lines.join("\n")}`)
+    }
+    for (const info of foreign) {
+      const key = `${inboxId(info.noteId)}:f`
+      const card = vault.cardByKey(key)
+      const ns = state.notes[key]
+      if (info.modelName === MODEL) await anki.call("updateNoteFields", { note: { id: info.noteId, fields: { Key: key } } })
+      if (card) ns.hash = sha1(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${ns.deck}`)
+      if (!added.has(key)) continue
+      if (!card) report.skipped.push(`${key}: the Anki note does not form a card in Markdown, check ${inbox}`)
+      report.pulledNotes++
+    }
+  }
+
   const toAdd: { card: CardRow; r: ReturnType<typeof render> }[] = []
   for (const card of cards) {
     const r = render(card)
@@ -163,12 +214,23 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       Object.assign(ns, { hash: r.hash, front: r.front, back: r.back, deck: r.deck })
       continue
     }
-    const found = await anki.call<number[]>("findNotes", { query: `"note:${MODEL}" "Key:${card.key}"` })
-    if (found.length) {
-      state.notes[card.key] = { noteId: found[0], hash: "", front: "", back: "", deck: "", model: MODEL }
-      await anki.call("updateNoteFields", { note: { id: found[0], fields: { Front: r.front, Back: r.back } } })
-      Object.assign(state.notes[card.key], { hash: r.hash, front: r.front, back: r.back, deck: r.deck })
-      report.updated++
+    let lost = pushed.get(card.key)
+    if (!lost) {
+      // It can also be in another deck.
+      const found = await anki.call<number[]>("findNotes", { query: `"note:${MODEL}" "Key:${card.key}"` })
+      if (found.length) lost = (await anki.call<NoteInfo[]>("notesInfo", { notes: found.slice(0, 1) }))[0]
+    }
+    if (lost) {
+      const { noteId } = lost
+      infos.set(noteId, lost)
+      const [front, back] = fields(lost)
+      if (front !== r.front || back !== r.back) {
+        // Nobody knows anymore which side changed.
+        conflict(card.key, [front, back])
+        await anki.call("updateNoteFields", { note: { id: noteId, fields: { Front: r.front, Back: r.back } } })
+        report.updated++
+      }
+      state.notes[card.key] = { noteId, hash: r.hash, front: r.front, back: r.back, deck: r.deck, model: MODEL, pulled: card.key === `${inboxId(noteId)}:f` || undefined }
       continue
     }
     toAdd.push({ card, r })
@@ -189,40 +251,6 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       state.notes[card.key] = { noteId: id, hash: r.hash, front: r.front, back: r.back, deck: r.deck, model: MODEL }
       report.added++
     })
-  }
-
-  const known = new Set(Object.values(state.notes).map((n) => n.noteId))
-  const inDeck = await anki.call<number[]>("findNotes", { query: `"deck:${root}"` })
-  const foreign = inDeck.filter((id) => !known.has(id))
-  if (foreign.length) {
-    const lines: string[] = []
-    const pending: { key: string; info: NoteInfo; deck: string }[] = []
-    const cardDecks = new Map<number, string>()
-    const firstCards = (await anki.call<NoteInfo[]>("notesInfo", { notes: foreign })).filter((n) => n.noteId)
-    for (const c of await anki.call<{ cardId: number; deckName: string }[]>("cardsInfo", { cards: firstCards.map((n) => n.cards[0]) })) cardDecks.set(c.cardId, c.deckName)
-    for (const info of firstCards) {
-      const [f, b] = fields(info)
-      if (!f || (info.modelName === MODEL && info.fields.Key?.value)) continue
-      const id = `g-${sha1(String(info.noteId)).slice(0, 6)}`
-      const front = fromAnkiHtml(f).replace(/\n/g, " ")
-      const back = fromAnkiHtml(b ?? "").replace(/\n/g, " ")
-      const plain = (t: string) => (findDelimiter(t) || hasCloze(t) ? `\`${t.replace(/`/g, "'")}\`` : t)
-      const clean = back && !findDelimiter(front) && !hasCloze(front)
-      lines.push(clean ? `- ${front} >> ${back} ^${id}` : `- ${plain(front)} ^${id}${back ? `\n  - ${plain(back)}` : ""}`)
-      pending.push({ key: `${id}:f`, info, deck: cardDecks.get(info.cards[0]) ?? root })
-    }
-    if (lines.length) {
-      const exists = vault.files().some((x) => x.path === inbox)
-      await vault.append(inbox, `${exists ? "" : "# Anki Inbox\n\nCards created in Anki. Move them into your notes whenever you like.\n\n"}${lines.join("\n")}`)
-      for (const p of pending) {
-        const [f, b] = fields(p.info)
-        const card = vault.cardByKey(p.key)
-        if (p.info.modelName === MODEL) await anki.call("updateNoteFields", { note: { id: p.info.noteId, fields: { Key: p.key } } })
-        state.notes[p.key] = { noteId: p.info.noteId, hash: card ? sha1(`${toAnkiHtml(card.front)}\x1f${toAnkiHtml(card.back)}\x1f${p.deck}`) : "", front: f, back: b ?? "", deck: p.deck, model: p.info.modelName, pulled: true }
-        if (!card) report.skipped.push(`${p.key}: the Anki note does not form a card in Markdown, check ${inbox}`)
-        report.pulledNotes++
-      }
-    }
   }
 
   const byNote = new Map(Object.entries(state.notes).map(([k, n]) => [n.noteId, k]))
