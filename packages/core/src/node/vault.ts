@@ -131,7 +131,7 @@ export class Vault extends EventEmitter {
     return full
   }
 
-  private canonical(rel: string): string {
+  canonical(rel: string): string {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
 
@@ -250,6 +250,11 @@ export class Vault extends EventEmitter {
     })
     if (files.some((f) => f.changed && isCourseFile(f.path))) this.loadCourses()
     return files
+  }
+
+  /** Like `reindexAll`, and reports what changed. */
+  changeFiles(write: () => string[]): void {
+    for (const { path, hash, changed, deleted } of this.reindexAll(write)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
   }
 
   private updateIndex(rel: string): string | undefined {
@@ -510,7 +515,7 @@ export class Vault extends EventEmitter {
     const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
     const src = this.abs(from)
     let notes: string[] = []
-    const files = this.reindexAll(() => {
+    this.changeFiles(() => {
       if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
       const links = this.linksTo(from)
       notes = [...links.keys()]
@@ -537,7 +542,6 @@ export class Vault extends EventEmitter {
       }
       return [...notes.filter((note) => note !== from), from, target]
     })
-    for (const { path, hash, changed, deleted } of files) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
     return { path: target, updated: notes.map((note) => (note === from ? target : note)) }
   }
 

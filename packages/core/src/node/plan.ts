@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { lstatSync, readFileSync } from "node:fs"
 import type { Review } from "../schedule"
 import { atomicWrite } from "./fs"
 import type { Vault } from "./vault"
+
+/** Other programs wait while files are written, and give up after a minute. */
+const FILES_PER_LOCK = 100
 
 export interface PlannedFile {
   path: string
@@ -24,41 +26,62 @@ export interface ApplyResult {
 
 export const emptyPlan = (): ImportPlan => ({ files: [], reviews: [], warnings: [] })
 
-const same = (a: string | Uint8Array, b: Buffer) => Buffer.from(typeof a === "string" ? Buffer.from(a, "utf8") : a).equals(b)
+interface Step {
+  path: string
+  target: string
+  action: "write" | "rename" | "skip"
+}
 
-function freePath(root: string, path: string, taken: Set<string>): string {
-  const dot = path.lastIndexOf(".")
-  const [stem, ext] = dot > path.lastIndexOf("/") ? [path.slice(0, dot), path.slice(dot)] : [path, ""]
-  for (let i = 1; ; i++) {
-    const p = `${stem} (imported${i > 1 ? ` ${i}` : ""})${ext}`
-    if (!existsSync(join(root, p)) && !taken.has(p)) return p
+/** Undefined if the place is free, null if what is there is no file that can be read. */
+function onDisk(full: string): Uint8Array | null | undefined {
+  if (!lstatSync(full, { throwIfNoEntry: false })) return undefined
+  try {
+    return readFileSync(full)
+  } catch {
+    return null
   }
 }
 
-export function resolvePlan(vault: Vault, plan: ImportPlan): { path: string; target: string; action: "write" | "rename" | "skip" }[] {
-  const taken = new Set<string>()
-  return plan.files.map((f) => {
-    const full = vault.abs(f.path)
-    if (!existsSync(full) && !taken.has(f.path)) {
-      taken.add(f.path)
-      return { path: f.path, target: f.path, action: "write" as const }
-    }
-    if (existsSync(full) && same(f.content, readFileSync(full))) return { path: f.path, target: f.path, action: "skip" as const }
-    const target = freePath(vault.root, f.path, taken)
-    taken.add(target)
-    return { path: f.path, target, action: "rename" as const }
-  })
+/** The first place for a file that is free or has the same content. `planned` are the files that a dry run would have written before. */
+function place(vault: Vault, file: PlannedFile, planned?: Map<string, Uint8Array>): Step {
+  const path = vault.canonical(file.path)
+  const content = Buffer.from(file.content as string)
+  for (let i = 0; ; i++) {
+    const target = i ? path.replace(/(\.[^./]+)?$/, ` (imported${i > 1 ? ` ${i}` : ""})$1`) : path
+    const there = planned?.get(target) ?? onDisk(vault.abs(target))
+    if (there && content.equals(there)) return { path, target, action: "skip" }
+    if (there !== undefined) continue
+    planned?.set(target, content)
+    return { path, target, action: i ? "rename" : "write" }
+  }
+}
+
+export function resolvePlan(vault: Vault, plan: ImportPlan): Step[] {
+  const planned = new Map<string, Uint8Array>()
+  return plan.files.map((f) => place(vault, f, planned))
 }
 
 export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
+  // An invalid path stops the plan before anything is written.
+  for (const f of plan.files) vault.canonical(f.path)
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
-  resolvePlan(vault, plan).forEach((r, i) => {
-    if (r.action === "skip") return result.skipped.push(r.path)
-    atomicWrite(vault.abs(r.target), plan.files[i].content)
-    if (r.action === "rename") result.renamed.push({ from: r.path, to: r.target })
-    else result.written.push(r.path)
-  })
-  vault.sync()
+  const write = (files: PlannedFile[]) => {
+    const targets: string[] = []
+    for (const f of files) {
+      // Programs that do not know the lock may have taken a place since the plan was shown.
+      const { path, target, action } = place(vault, f)
+      if (action === "skip") {
+        result.skipped.push(path)
+        continue
+      }
+      atomicWrite(vault.abs(target), f.content)
+      if (action === "rename") result.renamed.push({ from: path, to: target })
+      else result.written.push(path)
+      targets.push(target)
+    }
+    return targets
+  }
+  for (let i = 0; i < plan.files.length; i += FILES_PER_LOCK) vault.changeFiles(() => write(plan.files.slice(i, i + FILES_PER_LOCK)))
   result.reviews = vault.importReviews(plan.reviews)
   return result
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
 import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "./notes"
+import { applyPlan, emptyPlan, resolvePlan } from "./plan"
 import { Vault, setFrontmatter } from "./vault"
 
 const DEMO = join(import.meta.dirname, "../../../../demo-vault")
@@ -821,6 +822,55 @@ describe("vault", () => {
       "Attachments/file",
     ])
   })
+
+  it("never overwrites with a plan, not even its own files, and applies it only once", async () => {
+    const dir = vaultWith({ "a.md": "mine", "Bio/b.md": "same", "c/d.md": "folder" })
+    const v = await open(dir)
+    const files = [["a.md", "1"], ["./a.md", "2"], ["a.md", "2"], ["Bio/b.md", "same"], ["new.md", "3"], ["new.md", "4"], ["c", "5"]]
+    const plan = { ...emptyPlan(), files: files.map(([path, content]) => ({ path, content })) }
+    expect(() => applyPlan(v, { ...plan, files: [...plan.files, { path: "../b.md", content: "" }] })).toThrow("Invalid path")
+    const before = snapshot(dir)
+    const steps = resolvePlan(v, plan)
+    expect(snapshot(dir)).toEqual(before)
+    expect(steps.map((s) => [s.action, s.target])).toEqual([
+      ["rename", "a (imported).md"],
+      ["rename", "a (imported 2).md"],
+      ["skip", "a (imported 2).md"],
+      ["skip", "Bio/b.md"],
+      ["write", "new.md"],
+      ["rename", "new (imported).md"],
+      ["rename", "c (imported)"],
+    ])
+    expect(applyPlan(v, plan).renamed.map((r) => r.to)).toEqual(steps.filter((s) => s.action === "rename").map((s) => s.target))
+    const after = snapshot(dir)
+    for (const [path, content] of before) expect(after.get(path), path).toEqual(content)
+    for (const [i, s] of steps.entries()) expect(after.get(s.target)?.toString(), s.target).toBe(files[i][1])
+    expect(v.files().map((f) => f.path)).toEqual([...after.keys()].sort())
+    expect(applyPlan(v, plan)).toMatchObject({ written: [], renamed: [] })
+    expect(snapshot(dir)).toEqual(after)
+  })
+
+  it("keeps the files of both when two programs apply a plan at once", async () => {
+    const dir = vaultWith({})
+    const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+      import { applyPlan } from ${JSON.stringify(join(import.meta.dirname, "plan.ts"))}
+      const [dir, name] = process.argv.slice(1)
+      const v = await Vault.open(dir)
+      const files = Array.from({ length: 300 }, (_, i) => ({ path: i + ".md", content: name }))
+      console.log("ready")
+      process.stdin.once("data", async () => {
+        applyPlan(v, { files, reviews: [], warnings: [] })
+        await v.close()
+        process.exit()
+      })`
+    const programs = ["a", "b"].map((name) => spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir, name], { stdio: ["pipe", "pipe", "inherit"] }))
+    await Promise.all(programs.map((p) => once(p.stdout, "data")))
+    for (const p of programs) p.stdin.write("go")
+    expect(await Promise.all(programs.map((p) => once(p, "exit")))).toEqual([[0, null], [0, null]])
+    const files = snapshot(dir)
+    const contents = Array.from({ length: 300 }, (_, i) => [`${i}.md`, `${i} (imported).md`].map((path) => files.get(path)?.toString()).sort())
+    expect(contents).toEqual(Array.from({ length: 300 }, () => ["a", "b"]))
+  }, 60_000)
 
   it("exam mode keeps every due date before the exam", async () => {
     const dir = copyDemo()
