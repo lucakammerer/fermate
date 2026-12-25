@@ -1,7 +1,12 @@
 use std::collections::HashMap;
 
+use serde_json::Value;
+
 use crate::cards::block_temp_ids;
-use crate::markdown::{Block, BlockKind, INDENT, blank, parse_blocks, strip_eol};
+use crate::frontmatter::to_js_string;
+use crate::markdown::{
+    Block, BlockKind, INDENT, blank, frontmatter_lines, parse_blocks, strip_eol, trim,
+};
 
 pub fn find_block_by_id(source: &str, id: &str) -> Option<Block> {
     let mut blocks = parse_blocks(source).into_iter();
@@ -44,7 +49,7 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
         holder = find_holder(&replaced);
     }
     match &holder {
-        Some(holder) => replaced.insert_str(id_place(&replaced, holder), &format!(" ^{id}")),
+        Some(holder) => return insert_block_id(&replaced, holder, id),
         None if text.is_empty() => replaced.insert_str(end, &format!(" ^{id}")),
         None => replaced.insert_str(end, &format!("{eol} ^{id}")),
     }
@@ -65,14 +70,19 @@ pub fn assign_ids(
     for (block, temp_id) in blocks.iter().zip(block_temp_ids).rev() {
         if block.id.is_none() && temp_ids.contains(&temp_id) {
             let id = new_block_id();
-            assigned.insert_str(id_place(source, block), &format!(" ^{id}"));
+            assigned = insert_block_id(&assigned, block, &id);
             ids.insert(temp_id, id);
         }
     }
     (assigned, ids)
 }
 
-fn new_block_id() -> String {
+pub(crate) fn insert_block_id(source: &str, block: &Block, id: &str) -> String {
+    let (before, after) = source.split_at(id_place(source, block));
+    format!("{before} ^{id}{after}")
+}
+
+pub(crate) fn new_block_id() -> String {
     let digits: String = (0..6).map(|_| fastrand::digit(36)).collect();
     format!("g-{digits}")
 }
@@ -90,10 +100,46 @@ fn id_place(source: &str, block: &Block) -> usize {
     }
 }
 
-fn line_ending(source: &str) -> &'static str {
+pub(crate) fn line_ending(source: &str) -> &'static str {
     if source.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     }
+}
+
+/// Changes only the lines of the given keys. Null removes a property.
+pub fn set_frontmatter(source: &str, patch: &[(&str, Value)]) -> String {
+    let eol = line_ending(source);
+    let mut lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let written = patch.iter().map(|(key, value)| {
+        let value = to_js_string(value).map(|text| match value {
+            Value::String(_) if needs_quotes(&text) => value.to_string(),
+            _ => text,
+        });
+        (
+            format!("{key}:"),
+            value.map(|value| format!("{key}: {value}{eol}")),
+        )
+    });
+    let written: Vec<_> = written.collect();
+    let Some(count) = frontmatter_lines(&source.lines().collect::<Vec<_>>()) else {
+        let properties: String = written.into_iter().filter_map(|(_, line)| line).collect();
+        return format!("---{eol}{properties}---{eol}{source}");
+    };
+    let after = lines.split_off(count - 1);
+    for (key, line) in &written {
+        let place = lines.iter().skip(1).position(|line| line.starts_with(key));
+        match (place, line) {
+            (Some(i), Some(line)) => lines[i + 1] = line,
+            (Some(i), None) => drop(lines.remove(i + 1)),
+            (None, Some(line)) => lines.push(line),
+            (None, None) => {}
+        }
+    }
+    lines.concat() + &after.concat()
+}
+
+fn needs_quotes(text: &str) -> bool {
+    text.contains([':', '#', '\n']) || trim(text) != text
 }

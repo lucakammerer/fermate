@@ -1,10 +1,11 @@
 //! A folder of notes and the index that finds them. The index is a cache in the format of the
 //! TypeScript core, so both can use the one of the other.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
@@ -15,9 +16,14 @@ use sha1::{Digest, Sha1};
 
 use crate::cards::{Card, cards_from_note};
 use crate::course::{Course, course_from_note, course_of};
+use crate::edit::{
+    assign_ids, find_block_by_id, insert_block_id, line_ending, new_block_id, replace_block_text,
+    set_frontmatter,
+};
 use crate::frontmatter::to_js_string;
 use crate::markdown::{
-    BlockKind, basename, is_letter_or_number, parse_note, strip_extension, trim,
+    BlockKind, basename, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension,
+    trim,
 };
 
 /// The same number as in the TypeScript core.
@@ -39,6 +45,16 @@ const TABLES: &str = "
 pub enum Error {
     File(PathBuf, io::Error),
     Index(rusqlite::Error),
+    InvalidPath(String),
+    NotFound(String),
+    /// A note that is not valid UTF-8 cannot be changed without damage.
+    Encoding(String),
+    /// The note is not the one the write is based on. `current` and `hash` are empty without one.
+    Conflict {
+        path: String,
+        current: String,
+        hash: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -46,6 +62,13 @@ impl std::fmt::Display for Error {
         match self {
             Self::File(path, error) => write!(f, "{}: {error}", path.display()),
             Self::Index(error) => write!(f, "The index of the vault failed: {error}"),
+            Self::InvalidPath(path) => write!(f, "Invalid path: {path}"),
+            Self::NotFound(what) => write!(f, "Not found: {what}"),
+            Self::Encoding(path) => write!(
+                f,
+                "{path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first."
+            ),
+            Self::Conflict { path, .. } => write!(f, "Conflict: {path} changed on disk"),
         }
     }
 }
@@ -137,12 +160,43 @@ pub struct TagCount {
     pub count: usize,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct Content {
+    pub content: String,
+    pub hash: String,
+}
+
+/// What has to be on the disk for a write to replace it.
+#[derive(Clone, Copy, Debug)]
+pub enum Base<'a> {
+    Any,
+    /// No file.
+    New,
+    Hash(&'a str),
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Written {
+    pub path: String,
+    pub hash: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Renamed {
+    pub path: String,
+    /// The notes whose links were changed.
+    pub updated: Vec<String>,
+}
+
 pub struct Vault {
     root: PathBuf,
     db: Connection,
     collator: CollatorBorrowed<'static>,
+    /// The ids that temporary ones were replaced with.
+    assigned: HashMap<String, String>,
     pub courses: Vec<Course>,
-    pub cards: Vec<CardRow>,
+    /// Read again when they are asked for after a change.
+    cards: OnceCell<Vec<CardRow>>,
 }
 
 impl Vault {
@@ -161,8 +215,9 @@ impl Vault {
             db: open_index(&dir)?,
             root,
             collator: collator.expect("the crate contains its data"),
+            assigned: HashMap::new(),
             courses: Vec::new(),
-            cards: Vec::new(),
+            cards: OnceCell::new(),
         };
         vault.sync()?;
         Ok(vault)
@@ -193,8 +248,32 @@ impl Vault {
             remove_file(&index, path)?;
         }
         index.commit()?;
-        self.load_courses()?;
-        self.load_cards()
+        self.cards.take();
+        self.load_courses()
+    }
+
+    /// Reads these files again.
+    fn reindex(&mut self, paths: &[&str]) -> Result<()> {
+        let index = self.db.transaction()?;
+        for path in paths {
+            let full = self.root.join(path);
+            remove_file(&index, path)?;
+            match fs::metadata(&full) {
+                Ok(metadata) => {
+                    let modified = metadata.modified().map_err(file_error(&full))?;
+                    let mtime = milliseconds(modified);
+                    index_file(&index, &self.root, path, mtime, metadata.len())?;
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(Error::File(full, error)),
+            }
+        }
+        index.commit()?;
+        self.cards.take();
+        if paths.iter().any(|path| is_course(path)) {
+            self.load_courses()?;
+        }
+        Ok(())
     }
 
     fn load_courses(&mut self) -> Result<()> {
@@ -211,7 +290,11 @@ impl Vault {
         Ok(())
     }
 
-    fn load_cards(&mut self) -> Result<()> {
+    /// The cards of all notes in the order of paths and lines.
+    pub fn cards(&self) -> Result<&[CardRow]> {
+        if let Some(cards) = self.cards.get() {
+            return Ok(cards);
+        }
         let mut cards = self.rows("SELECT data FROM cards ORDER BY path", [], |row| {
             let card: Card = from_json(row, 0)?;
             let course = course_of(&card.path, &self.courses).map(|course| course.id.clone());
@@ -224,8 +307,7 @@ impl Vault {
         // A copied note has the same ids, the first one counts.
         let mut seen = HashSet::new();
         cards.retain(|row| seen.insert(row.card.key.clone()));
-        self.cards = cards;
-        Ok(())
+        Ok(self.cards.get_or_init(|| cards))
     }
 
     fn rows<T>(
@@ -252,6 +334,263 @@ impl Vault {
                 hash: row.get(4)?,
             })
         })
+    }
+
+    /// With U+FFFD in place of bytes that are not valid UTF-8.
+    pub fn read(&self, path: &str) -> Result<Content> {
+        let bytes = self.bytes(&canonical(path)?)?;
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let hash = hash(&content);
+        Ok(Content { content, hash })
+    }
+
+    fn bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let full = self.root.join(path);
+        fs::read(&full).map_err(|error| match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Error::NotFound(path.to_owned()),
+            _ => Error::File(full, error),
+        })
+    }
+
+    /// The text of a note that is about to be changed, if there is one.
+    fn source(&self, path: &str) -> Result<Option<String>> {
+        match self.bytes(path) {
+            Err(Error::NotFound(_)) => Ok(None),
+            bytes => match String::from_utf8(bytes?) {
+                Ok(source) => Ok(Some(source)),
+                Err(_) => Err(Error::Encoding(path.to_owned())),
+            },
+        }
+    }
+
+    pub fn write(&mut self, path: &str, content: &str, base: Base) -> Result<Written> {
+        let path = canonical(path)?;
+        let current = self.source(&path)?;
+        let current_hash = current.as_deref().map(hash);
+        let is_base = match base {
+            Base::Any => true,
+            Base::New => current.is_none(),
+            Base::Hash(hash) => current_hash.as_deref() == Some(hash),
+        };
+        if !is_base {
+            return Err(Error::Conflict {
+                path,
+                current: current.unwrap_or_default(),
+                hash: current_hash.unwrap_or_default(),
+            });
+        }
+        self.replace(path, content)
+    }
+
+    fn replace(&mut self, path: String, content: &str) -> Result<Written> {
+        atomic_write(&self.root.join(&path), content.as_bytes())?;
+        self.reindex(&[&path])?;
+        let hash = hash(content);
+        Ok(Written { path, hash })
+    }
+
+    pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
+        let path = canonical(path)?;
+        self.expect_free(&path)?;
+        atomic_write(&self.root.join(&path), content)?;
+        self.reindex(&[&path])
+    }
+
+    fn expect_free(&self, path: &str) -> Result<()> {
+        if self.root.join(path).exists() {
+            return Err(Error::InvalidPath(format!("{path} already exists")));
+        }
+        Ok(())
+    }
+
+    pub fn create(&mut self, path: &str, content: &str) -> Result<Written> {
+        self.write(&as_note(path), content, Base::New)
+    }
+
+    /// Writes only if `change` returns another text. A note that does not exist yet is empty.
+    pub fn edit(
+        &mut self,
+        path: &str,
+        change: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<Written> {
+        let path = canonical(path)?;
+        let source = self.source(&path)?.unwrap_or_default();
+        let content = change(&source)?;
+        if content == source {
+            let hash = hash(&source);
+            return Ok(Written { path, hash });
+        }
+        self.replace(path, &content)
+    }
+
+    pub fn append(&mut self, path: &str, markdown: &str) -> Result<Written> {
+        self.edit(path, |source| {
+            let eol = line_ending(source);
+            let is_open = !source.is_empty() && !source.ends_with('\n');
+            let markdown = markdown.replace("\r\n", "\n");
+            let markdown = markdown.strip_suffix('\n').unwrap_or(&markdown);
+            let markdown = markdown.replace('\n', eol);
+            let start = if is_open { eol } else { "" };
+            Ok(format!("{source}{start}{markdown}{eol}"))
+        })
+    }
+
+    pub fn update_block(&mut self, id: &str, text: &str) -> Result<Written> {
+        let not_found = || Error::NotFound(format!("^{id}"));
+        let place = self.locate_block(id)?.ok_or_else(not_found)?;
+        self.edit(&place.path, |source| {
+            let block = find_block_by_id(source, id).ok_or_else(not_found)?;
+            Ok(replace_block_text(source, &block, text))
+        })
+    }
+
+    /// Null removes a property.
+    pub fn update_frontmatter(&mut self, path: &str, patch: &[(&str, Value)]) -> Result<Written> {
+        self.edit(path, |source| Ok(set_frontmatter(source, patch)))
+    }
+
+    /// The permanent ids of the blocks with these temporary ones, which get one if they have none.
+    pub fn ensure_ids(
+        &mut self,
+        path: &str,
+        temp_ids: &[String],
+    ) -> Result<HashMap<String, String>> {
+        let path = canonical(path)?;
+        let source = self.source(&path)?.unwrap_or_default();
+        let (content, mut ids) = loop {
+            let (content, ids) = assign_ids(&path, &source, temp_ids);
+            let mut are_free = true;
+            for id in ids.values() {
+                are_free &= self.locate_block(id)?.is_none();
+            }
+            if are_free {
+                break (content, ids);
+            }
+        };
+        if content != source {
+            self.replace(path, &content)?;
+        }
+        self.assigned.extend(ids.clone());
+        for temp_id in temp_ids {
+            if let Some(id) = self.assigned.get(temp_id) {
+                ids.insert(temp_id.clone(), id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
+    /// The id of the item, paragraph or heading on this line, which gets one if it has none.
+    pub fn ensure_block_at(&mut self, path: &str, line: usize) -> Result<String> {
+        use BlockKind::{Heading, Item, Paragraph};
+        let path = canonical(path)?;
+        let source = self.source(&path)?.unwrap_or_default();
+        let block = parse_blocks(&source).into_iter().find(|block| {
+            matches!(block.kind, Item | Paragraph | Heading)
+                && (block.line..block.line + block.line_count).contains(&line)
+        });
+        let not_found = || Error::NotFound(format!("a block at line {} in {path}", line + 1));
+        let block = block.ok_or_else(not_found)?;
+        if let Some(id) = block.id {
+            return Ok(id);
+        }
+        let mut id = new_block_id();
+        while self.locate_block(&id)?.is_some() {
+            id = new_block_id();
+        }
+        self.replace(path, &insert_block_id(&source, &block, &id))?;
+        Ok(id)
+    }
+
+    /// Moves a file and updates the wikilinks to it.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
+        let from = canonical(from)?;
+        let to = match FileKind::of(&from) {
+            FileKind::Note => canonical(&as_note(to))?,
+            _ => canonical(to)?,
+        };
+        let content = self.bytes(&from)?;
+        let links = self.links_to(&from)?;
+        for note in links.keys() {
+            self.source(note)?;
+        }
+        self.expect_free(&to)?;
+        self.move_file(&from, &to, &content)?;
+        self.reindex(&[&from, &to])?;
+
+        let name = link_target(basename(&to));
+        let files = self.files()?;
+        let files = files.iter().map(|file| link_target(basename(&file.path)));
+        let link = if files.filter(|file| *file == name).count() == 1 {
+            basename(&to)
+        } else {
+            strip_extension(&to, "md").unwrap_or(&to)
+        };
+        let mut updated = Vec::new();
+        for (note, targets) in links {
+            let note = if note == from { to.clone() } else { note };
+            let is_meant = |target: &str| targets.contains(&link_target(target));
+            self.edit(&note, |source| Ok(relink(source, link, is_meant)))?;
+            updated.push(note);
+        }
+        Ok(Renamed { path: to, updated })
+    }
+
+    /// At no time is the file in neither place.
+    fn move_file(&self, from: &str, to: &str, content: &[u8]) -> Result<()> {
+        atomic_write(&self.root.join(to), content)?;
+        let full = self.root.join(from);
+        fs::remove_file(&full).map_err(file_error(&full))
+    }
+
+    /// The targets of the links to this file by note. Links to an alias stay valid when it is
+    /// renamed.
+    fn links_to(&self, path: &str) -> Result<BTreeMap<String, HashSet<String>>> {
+        const LINKS: &str = "SELECT DISTINCT path, target FROM links";
+        let targets = self.targets()?;
+        let name = link_target(basename(path));
+        let mut links: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+        for (note, target) in self.rows(LINKS, [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            if target.rsplit('/').next() == Some(&name)
+                && targets.resolve(&target, Some(&note)) == Some(path)
+            {
+                links.entry(note).or_default().insert(target);
+            }
+        }
+        Ok(links)
+    }
+
+    /// Returns the new paths.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
+        let from = format!("{}/", from.trim_end_matches('/'));
+        let to = to.trim_end_matches('/');
+        let mut moved = Vec::new();
+        for file in self.files()? {
+            if let Some(name) = file.path.strip_prefix(&from) {
+                moved.push(self.rename(&file.path, &format!("{to}/{name}"))?.path);
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Returns the path in the trash.
+    pub fn trash(&mut self, path: &str) -> Result<String> {
+        let path = canonical(path)?;
+        let content = self.bytes(&path)?;
+        let (stem, extension) = match path.rsplit_once('.') {
+            Some((stem, end)) if !end.is_empty() && !end.contains('/') => path.split_at(stem.len()),
+            _ => (path.as_str(), ""),
+        };
+        let mut trashed = format!(".trash/{path}");
+        let mut n = 2;
+        while self.root.join(&trashed).exists() {
+            trashed = format!(".trash/{stem} {n}{extension}");
+            n += 1;
+        }
+        self.move_file(&path, &trashed, &content)?;
+        self.reindex(&[&path])?;
+        Ok(trashed)
     }
 
     /// Of several copies of a note the same one counts as in `cards`.
@@ -466,6 +805,54 @@ fn open_index(dir: &Path) -> Result<Connection> {
     Ok(db)
 }
 
+fn is_ignored(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules"
+}
+
+/// The path as in the index. Ignored files and those outside of the vault have none.
+fn canonical(path: &str) -> Result<String> {
+    let slashes = path.replace('\\', "/");
+    let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
+    let names: Vec<&str> = names.collect();
+    let is_visible = |name: &&str| {
+        // On Windows a drive like `C:` would replace the path in front of it.
+        let first = Path::new(name).components().next();
+        !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
+    };
+    if names.is_empty() || !names.iter().all(is_visible) {
+        return Err(Error::InvalidPath(path.to_owned()));
+    }
+    Ok(names.join("/"))
+}
+
+fn as_note(path: &str) -> String {
+    match FileKind::of(path) {
+        FileKind::Note => path.to_owned(),
+        _ => format!("{path}.md"),
+    }
+}
+
+fn is_course(path: &str) -> bool {
+    path == "course.md" || path.ends_with("/course.md")
+}
+
+/// Replaces the file only when all of the content is on the disk.
+fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
+    let dir = path.parent().unwrap_or(path);
+    let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
+    let write = || {
+        fs::create_dir_all(dir)?;
+        let mut file = File::create(&temporary)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
+    };
+    write().map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        Error::File(path.to_owned(), error)
+    })
+}
+
 /// The path, modification time and size of every file. Names that are not valid UTF-8 are left out.
 fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, f64, u64)>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(file_error(dir))? {
@@ -473,7 +860,7 @@ fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, f64, u64)>) -> Result
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if name.starts_with('.') || name == "node_modules" {
+        if is_ignored(&name) {
             continue;
         }
         let (full, path) = (entry.path(), format!("{prefix}{name}"));
@@ -525,7 +912,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         return Ok(());
     }
     let source = read_text(&root.join(path))?;
-    let hash = hex(&Sha1::digest(&source));
+    let hash = hash(&source);
     let note = parse_note(path, &source);
     let frontmatter = json!(note.frontmatter).to_string();
     let tags = json!(note.tags).to_string();
@@ -579,8 +966,9 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
     Ok(())
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+fn hash(text: &str) -> String {
+    let digest = Sha1::digest(text);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// With U+FFFD in place of bytes that are not valid UTF-8.

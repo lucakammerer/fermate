@@ -176,7 +176,7 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
     blocks
 }
 
-fn frontmatter_lines(lines: &[&str]) -> Option<usize> {
+pub(crate) fn frontmatter_lines(lines: &[&str]) -> Option<usize> {
     let (&"---", rest) = lines.split_first()? else {
         return None;
     };
@@ -494,11 +494,8 @@ pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
         line: line + text[..found.start].matches('\n').count(),
     };
     let mut links = Vec::new();
-    for found in find_all(&code, wikilink) {
-        let start = found.start + usize::from(is_embed(&found)) + 2;
-        let inside = &code[start..found.end - 2];
-        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
-        let target = trim(&text[start..end]);
+    for (found, target) in wikilinks(&code) {
+        let target = trim(&text[target]);
         if !target.is_empty() {
             links.push(link(&found, target.to_owned()));
         }
@@ -510,6 +507,17 @@ pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
         }
     }
     links
+}
+
+/// Lets the wikilinks whose target `is_meant` point to `link`. Anchors and aliases stay.
+pub(crate) fn relink(text: &str, link: &str, is_meant: impl Fn(&str) -> bool) -> String {
+    let mut relinked = text.to_owned();
+    for (_, target) in wikilinks(text).into_iter().rev() {
+        if is_meant(trim(&text[target.clone()])) {
+            relinked.replace_range(target, link);
+        }
+    }
+    relinked
 }
 
 pub fn extract_tags(text: &str) -> Vec<String> {
@@ -606,6 +614,22 @@ fn inline_math(s: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// The places of all wikilinks and of their targets.
+fn wikilinks(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let links = find_all(text, wikilink).into_iter().map(|link| {
+        let start = link.start
+            + if text[link.start..].starts_with('!') {
+                3
+            } else {
+                2
+            };
+        let inside = &text[start..link.end - 2];
+        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
+        (link, start..end)
+    });
+    links.collect()
 }
 
 fn wikilink(s: &str) -> Option<usize> {

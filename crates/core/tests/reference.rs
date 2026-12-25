@@ -17,7 +17,7 @@ use gyrus_core::schedule::{last_review, parse_log, preview, replay};
 use gyrus_core::stats::{
     CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
 };
-use gyrus_core::vault::{FileInfo, FileKind, Vault};
+use gyrus_core::vault::{Base, Error, FileInfo, FileKind, Vault, Written};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -759,21 +759,22 @@ fn assigned_ids_match_and_keep_every_card_and_byte() {
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
+const TEXTS: &[&str] = &[
+    "new",
+    "new >> ä 🧠",
+    "",
+    "a\nb\r\nc",
+    "a\n",
+    "a\r\n",
+    "a\n\n",
+    "a\r\r\nb\r",
+    "a >>>\n- b\n- c",
+    "a\n\nb",
+    "```\na\n```",
+];
+
 #[test]
 fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
-    const TEXTS: &[&str] = &[
-        "new",
-        "new >> ä 🧠",
-        "",
-        "a\nb\r\nc",
-        "a\n",
-        "a\r\n",
-        "a\n\n",
-        "a\r\r\nb\r",
-        "a >>>\n- b\n- c",
-        "a\n\nb",
-        "```\na\n```",
-    ];
     let calls = card_notes()
         .zip(TEXTS.iter().cycle())
         .flat_map(|((_, note), text)| {
@@ -1393,7 +1394,7 @@ fn vault_answers(vault: &Vault) -> Value {
     json!({
         "files": files,
         "courses": vault.courses.iter().map(reference_course).collect::<Value>(),
-        "cards": vault.cards,
+        "cards": vault.cards().unwrap(),
         "tags": vault.tags().unwrap(),
         "noteTags": notes.iter().map(tags_of).collect::<Value>(),
         "backlinks": files.iter().map(backlinks).collect::<Value>(),
@@ -1447,6 +1448,210 @@ fn vaults_match_after_changes_and_opening_changes_no_file() {
         // Now with the index of the reference.
         assert_eq!(vault_answers(&Vault::open(dir).unwrap()), answers);
     }
+}
+
+/// The arguments of one write, most of them to a file that exists.
+fn generated_step(rng: &mut fastrand::Rng, vault: &Vault) -> Value {
+    const PATHS: &[&str] = &[
+        "Bio",
+        "/Bio/./Cell.md",
+        "Bio\\cell copy.md",
+        "New 1.2",
+        "Neu/Cell",
+        "Neu/apfel.txt",
+        "Bio/../b.md",
+        ".trash/Cell.md",
+        "",
+    ];
+    const VALUES: &[&str] = &[
+        "null",
+        "true",
+        "42",
+        "0.85",
+        "1e21",
+        "\"2026-10-19\"",
+        "\"DNA\"",
+        "\"a: \\\"ä\\\"\"",
+        "\" x\"",
+        "\"a\\nb\"",
+        "\"\"",
+    ];
+    let files: Vec<String> = vault.files().unwrap().into_iter().map(|f| f.path).collect();
+    let path = match (rng.u8(..8), rng.choice(&files)) {
+        (0, _) | (_, None) => rng.choice(PATHS).unwrap().to_string(),
+        (_, Some(path)) => path.clone(),
+    };
+    let text = *rng.choice(TEXTS).unwrap();
+    match rng.u8(..13) {
+        0 => {
+            let note = generated_vault_note(rng);
+            let base = rng.choice(["any", "new", "current", "other"]).unwrap();
+            json!(["write", path, String::from_utf8_lossy(&note), base])
+        }
+        1 => json!(["create", rng.choice(PATHS).unwrap(), text]),
+        2 => json!(["writeBinary", rng.choice(PATHS).unwrap(), text]),
+        3 => json!(["append", path, text]),
+        4 => json!(["updateBlock", rng.choice(BLOCK_IDS).unwrap(), text]),
+        5 => {
+            let keys = ["title", "aliases", "exam", "exam_mode"];
+            let keys = rng.choose_multiple(keys, 2).into_iter();
+            let value = |rng: &mut fastrand::Rng| -> Value {
+                serde_json::from_str(rng.choice(VALUES).unwrap()).unwrap()
+            };
+            let patch: Vec<_> = keys.map(|key| json!([key, value(rng)])).collect();
+            json!(["updateFrontmatter", path, patch])
+        }
+        6 => json!(["ensureIds", path]),
+        7 => json!(["ensureBlockAt", path, rng.usize(..8)]),
+        8 => {
+            let folder = rng.choice(["Bio", "Bio/Äpfel/", "Neu", "b"]).unwrap();
+            let to = rng.choice(["Neu", "Bio/v1.2", "Bio/", ""]).unwrap();
+            json!(["renameFolder", folder, to])
+        }
+        // Both refuse to rename a folder, for different reasons if the new name is taken.
+        9..12 if path != "Bio" => {
+            let to = rng
+                .choice(&[PATHS, VAULT_PATHS].concat())
+                .unwrap()
+                .to_string();
+            let to = if rng.bool() {
+                to.replace(".md", "")
+            } else {
+                to
+            };
+            json!(["rename", path, to])
+        }
+        _ => json!(["trash", path]),
+    }
+}
+
+/// Like `writes` in `reference.ts`.
+fn run_step(vault: &mut Vault, step: &Value) -> Result<Value, Error> {
+    let text = |i: usize| step[i].as_str().unwrap();
+    let path = text(1);
+    let is_current = |vault: &Vault, written: &Written| {
+        assert!(vault.read(&written.path).unwrap().hash == written.hash);
+        json!({ "isCurrent": true })
+    };
+    let with_path = |vault: &Vault, written: &Written| {
+        let mut answer = is_current(vault, written);
+        answer["path"] = json!(written.path);
+        answer
+    };
+    Ok(match text(0) {
+        "write" => {
+            let current = match text(3) {
+                "current" => vault.read(path)?.hash,
+                _ => String::new(),
+            };
+            let base = match text(3) {
+                "any" => Base::Any,
+                "new" => Base::New,
+                "current" => Base::Hash(&current),
+                other => Base::Hash(other),
+            };
+            let written = vault.write(path, text(2), base)?;
+            is_current(vault, &written)
+        }
+        "create" => {
+            let written = vault.create(path, text(2))?;
+            with_path(vault, &written)
+        }
+        "writeBinary" => json!(vault.write_binary(path, text(2).as_bytes())?),
+        "append" => {
+            let written = vault.append(path, text(2))?;
+            is_current(vault, &written)
+        }
+        "updateBlock" => {
+            let written = vault.update_block(path, text(2))?;
+            with_path(vault, &written)
+        }
+        "updateFrontmatter" => {
+            let patch = step[2].as_array().unwrap().iter();
+            let patch: Vec<_> = patch
+                .map(|change| (change[0].as_str().unwrap(), change[1].clone()))
+                .collect();
+            let written = vault.update_frontmatter(path, &patch)?;
+            is_current(vault, &written)
+        }
+        "ensureIds" => {
+            let cards = vault.cards()?.iter().map(|row| &row.card);
+            let new = cards.filter(|card| card.path == path && card.block_id.is_none());
+            let temp_ids: Vec<String> = new.map(|card| card.temp_id.clone()).collect();
+            let ids = vault.ensure_ids(path, &temp_ids)?;
+            temp_ids.iter().map(|id| json!(ids.get(id))).collect()
+        }
+        "ensureBlockAt" => {
+            let line = step[2].as_u64().unwrap();
+            json!(vault.ensure_block_at(path, line as usize)?)
+        }
+        "trash" => json!({ "path": vault.trash(path)? }),
+        "rename" => json!(vault.rename(path, text(2))?),
+        "renameFolder" => json!({ "moved": vault.rename_folder(path, text(2))? }),
+        name => panic!("{name}"),
+    })
+}
+
+/// Gives the ids that a step returned the same names as `writes` in `reference.ts`.
+fn name_new_ids(answer: &Value) -> Value {
+    let is_new = |id: &&str| {
+        let digits = id.strip_prefix("g-").unwrap_or_default();
+        digits.len() == 6 && digits.chars().all(|c| matches!(c, '0'..='9' | 'a'..='z'))
+    };
+    let mut ids: Vec<&str> = Vec::new();
+    for result in answer["results"].as_array().unwrap() {
+        let results = result
+            .as_array()
+            .map_or(std::slice::from_ref(result), Vec::as_slice);
+        for id in results.iter().filter_map(Value::as_str).filter(is_new) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    let mut text = answer.to_string();
+    for (i, id) in ids.iter().enumerate() {
+        text = text.replace(id, &format!("new-{i}"));
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn writes_match_and_the_index_follows() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = (0..1000).flat_map(|seed| {
+        let dir = root.path().join(seed.to_string());
+        let copy = root.path().join(format!("{seed} copy"));
+        let mut rng = fastrand::Rng::with_seed(seed);
+        change_vault(&mut rng.clone(), &copy);
+        change_vault(&mut rng, &dir);
+        let mut vault = Vault::open(&dir).unwrap();
+        let (mut steps, mut results) = (Vec::new(), Vec::new());
+        for _ in 0..10 {
+            let step = generated_step(&mut rng, &vault);
+            let result = run_step(&mut vault, &step);
+            results.push(result.unwrap_or_else(|error| {
+                let error = format!("{error:?}");
+                json!(error.split(['(', ' ']).next())
+            }));
+            steps.push(step);
+        }
+        let files = snapshot(&dir).into_iter().map(|(path, bytes)| {
+            let path = path.strip_prefix(&dir).unwrap().to_str().unwrap();
+            let latin1 = bytes.into_iter().map(char::from).collect::<String>();
+            (path.to_owned(), json!(latin1))
+        });
+        let files: serde_json::Map<_, _> = files.collect();
+        let written = name_new_ids(&json!({ "results": results, "files": files }));
+        let answers = vault_answers(&vault);
+        let questions = json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS });
+        let same = json!({ "keptIndex": true, "shared": answers, "own": answers });
+        [
+            ("writes", json!([copy, steps]), written),
+            ("vault", json!([dir, questions]), same),
+        ]
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
 fn copy_dir(from: &Path, to: &Path) {

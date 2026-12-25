@@ -1,5 +1,5 @@
-import { rmSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync, readdirSync, rmSync } from "node:fs"
+import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import * as core from "../../../packages/core/src/index"
@@ -88,7 +88,41 @@ async function vault(dir: string, questions: Questions) {
   return { keptIndex, shared, own: await answers(dir, questions) }
 }
 
-const functions = { ...core, assignIds, study, vault } as unknown as Record<string, (...args: unknown[]) => unknown>
+const errorKind = (e: Error) => ("code" in e ? "File" : e.message.startsWith("Invalid path") ? "InvalidPath" : e.constructor.name.replace("Error", ""))
+
+/** Runs the steps one after the other. Returns what each gave and every file at the end, both with the same names for new ids. */
+async function writes(dir: string, steps: [name: string, path: string, ...args: never[]][]) {
+  const vault = await Vault.open(dir)
+  const hashOf = (path: string) => vault.read(path).hash
+  const run: Record<string, (path: string, ...args: never[]) => unknown> = {
+    write: (path, content, base) => vault.write(path, content, { any: undefined, new: null, current: base === "current" ? hashOf(path) : "", other: "other" }[base as string]),
+    updateFrontmatter: (path, patch) => vault.updateFrontmatter(path, Object.fromEntries(patch)),
+    writeBinary: (path, text) => vault.writeBinary(path, Buffer.from(text)),
+    async ensureIds(path) {
+      const tempIds = vault.cards().filter((card) => card.path === path && !card.blockId).map((card) => card.tempId)
+      const ids = await vault.ensureIds(path, tempIds)
+      return tempIds.map((id) => ids.get(id))
+    },
+  }
+  const results: unknown[] = []
+  for (const [name, path, ...args] of steps) {
+    try {
+      const result = await (run[name] ?? (vault as never as typeof run)[name].bind(vault))(path, ...args)
+      const { hash, content: _, ...rest } = Object(result)
+      results.push(hash ? { ...rest, isCurrent: hash === hashOf(rest.path ?? path) } : (result ?? null))
+    } catch (e) {
+      results.push(errorKind(e as Error))
+    }
+  }
+  await vault.close()
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
+  const notes = files.map((file) => [relative(dir, file), file] as const).filter(([path]) => !path.startsWith(".gyrus"))
+  const answer = JSON.stringify({ results, files: Object.fromEntries(notes.map(([path, file]) => [path, readFileSync(file, "latin1")])) })
+  const newIds = [...new Set(results.flat().filter((id) => /^g-[0-9a-z]{6}$/.test(String(id))))]
+  return JSON.parse(newIds.reduce<string>((text, id, i) => text.replaceAll(id as string, `new-${i}`), answer))
+}
+
+const functions = { ...core, assignIds, study, vault, writes } as unknown as Record<string, (...args: unknown[]) => unknown>
 const differences: unknown[] = []
 
 async function compare(line: string) {
