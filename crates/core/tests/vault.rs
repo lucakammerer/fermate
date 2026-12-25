@@ -1264,3 +1264,52 @@ fn files_behind_links_stay_out_of_the_vault_when_they_change() {
     watched.write("Bio.md", "");
     watched.expect_events(&["+Bio.md", "-Moved/b.md"]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn folders_whose_events_were_dropped_are_watched_too() {
+    const NAME: &str = "folders_whose_events_were_dropped_are_watched_too";
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let dir = PathBuf::from(dir);
+        let vault = Arc::new(Mutex::new(open(&dir)));
+        let _watcher = watch(&vault).unwrap();
+        std::fs::write(dir.join(".gyrus/ready"), "").unwrap();
+        for path in ["New/a.md", "New/b.md"] {
+            if path == "New/b.md" {
+                std::fs::write(dir.join(path), "- a >> b\n").unwrap();
+            }
+            let start = Instant::now();
+            while !card_paths(&vault.lock().unwrap()).contains(&path) {
+                assert!(start.elapsed() < Duration::from_secs(20), "{path}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        return;
+    }
+    let (dir, vault) = vault_with(&[("Bio.md", "")]);
+    drop(vault);
+    let mut program = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env("GYRUS_TEST_VAULT", dir.path())
+        .spawn()
+        .unwrap();
+    while !dir.path().join(".gyrus/ready").exists() {
+        assert!(program.try_wait().unwrap().is_none());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let signal = |name: &str| {
+        let mut kill = std::process::Command::new("kill");
+        let id = program.id().to_string();
+        assert!(kill.args([name, id.as_str()]).status().unwrap().success());
+    };
+    // A program that does not run cannot empty its queue of events.
+    signal("-STOP");
+    let limit = std::fs::read_to_string("/proc/sys/fs/inotify/max_queued_events").unwrap();
+    for i in 0..limit.trim().parse().unwrap() {
+        std::fs::write(dir.path().join(["Bio.md", "Cell.md"][i % 2]), "a").unwrap();
+    }
+    std::fs::create_dir(dir.path().join("New")).unwrap();
+    std::fs::write(dir.path().join("New/a.md"), "- a >> b\n").unwrap();
+    signal("-CONT");
+    assert!(program.wait().unwrap().success());
+}

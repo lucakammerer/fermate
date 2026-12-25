@@ -429,20 +429,25 @@ impl Vault {
 
     /// The files at or below this path, also those that are gone by now.
     fn files_at(&self, path: &str) -> Result<Vec<String>> {
+        // The index may have files that this vault has not seen, and the other way round.
+        const BELOW: &str = "SELECT path FROM files WHERE path > ?1 AND path < ?2";
         let full = self.root.join(path);
-        let folder = if path.is_empty() {
-            String::new()
+        // `0` is the character after `/`.
+        let (folder, end) = if path.is_empty() {
+            (String::new(), char::MAX.to_string())
         } else {
-            format!("{path}/")
+            (format!("{path}/"), format!("{path}0"))
         };
         let mut found = vec![(path.to_owned(), 0.0, 0)];
         // Without the folder of the vault this fails, or all of its files would count as deleted.
         if path.is_empty() || fs::symlink_metadata(&full).is_ok_and(|metadata| metadata.is_dir()) {
             walk(&full, &folder, &mut found)?;
         }
-        let known = self.seen.keys().filter(|known| known.starts_with(&folder));
-        let found = found.into_iter().map(|(path, ..)| path);
-        Ok(found.chain(known.cloned()).collect())
+        let mut files = self.rows(BELOW, [&folder, &end], |row| row.get(0))?;
+        files.extend(found.into_iter().map(|(path, ..)| path));
+        let seen = self.seen.keys().filter(|seen| seen.starts_with(&folder));
+        files.extend(seen.cloned());
+        Ok(files)
     }
 
     /// Returns whether they are others than before.

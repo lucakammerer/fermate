@@ -18,7 +18,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
 /// The vault is watched until this is dropped.
 pub struct Watcher {
-    _watcher: RecommendedWatcher,
+    _watcher: Arc<Mutex<RecommendedWatcher>>,
 }
 
 /// Changes of other programs from now on reach the vault and its listener.
@@ -43,8 +43,11 @@ pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
     watcher
         .watch(&root, RecursiveMode::Recursive)
         .map_err(Error::Watch)?;
+    let watcher = Arc::new(Mutex::new(watcher));
 
     let vault = Arc::clone(vault);
+    // The thread only ends when nothing else keeps the watcher.
+    let system = Arc::downgrade(&watcher);
     std::thread::spawn(move || {
         while let Ok(first) = changes.recv() {
             let start = Instant::now();
@@ -54,14 +57,21 @@ pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
             {
                 paths.insert(path);
             }
+            // The system does not watch new folders whose events it dropped.
+            if paths.contains("")
+                && let Some(system) = system.upgrade()
+                && let Err(error) = lock(&system).watch(&root, RecursiveMode::Recursive)
+            {
+                eprintln!("{error}");
+            }
             lock(&vault).refresh(&paths);
         }
     });
     Ok(Watcher { _watcher: watcher })
 }
 
-fn lock(vault: &Mutex<Vault>) -> std::sync::MutexGuard<'_, Vault> {
-    vault.lock().expect("no thread panicked with the vault")
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().expect("no thread panicked with it")
 }
 
 /// As in the index, and the empty path if everything may have changed.
@@ -105,6 +115,11 @@ mod tests {
             cards.map(|row| row.card.path.clone()).collect::<Vec<_>>()
         };
         std::fs::rename(root.join("Bio/old.md"), root.join("new.md")).unwrap();
+        assert_eq!(refresh(), ["new.md"]);
+        // This one is only in the index, which the other program shares.
+        let mut other = Vault::open(&root, jiff::tz::TimeZone::UTC).unwrap();
+        other.create("Bio/short.md", "- short >> life").unwrap();
+        std::fs::remove_file(root.join("Bio/short.md")).unwrap();
         assert_eq!(refresh(), ["new.md"]);
         std::fs::rename(&root, dir.path().join("moved")).unwrap();
         assert_eq!(refresh(), ["new.md"]);
