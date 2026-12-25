@@ -719,6 +719,61 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
     }
 }
 
+#[test]
+fn what_several_programs_write_to_the_same_note_at_once_is_kept() {
+    const NAME: &str = "what_several_programs_write_to_the_same_note_at_once_is_kept";
+    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
+        let mut vault = open(Path::new(&std::env::var_os("GYRUS_TEST_VAULT").unwrap()));
+        if program != "grade" {
+            for i in 0..1000 {
+                vault.append("Bio.md", &format!("- {program} {i}")).unwrap();
+            }
+            return;
+        }
+        let cards = vault.cards().unwrap().iter();
+        let keys: Vec<String> = cards.map(|row| row.card.key.clone()).collect();
+        for key in keys {
+            vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+        }
+        return;
+    }
+    let lines = |name, end, count| (0..count).map(move |i| format!("- {name} {i}{end}"));
+    let cards: Vec<String> = lines("question", " >> answer", 100).collect();
+    let (dir, vault) = vault_with(&[("Bio.md", cards.join("\n") + "\n")]);
+    drop(vault);
+    let programs = ["a", "b", "grade"].map(|program| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("GYRUS_TEST_VAULT", dir.path())
+            .env("GYRUS_TEST_PROGRAM", program)
+            .spawn()
+            .unwrap()
+    });
+    // All of them have to end before the folder is deleted.
+    let ends = programs.map(|mut program| program.wait().unwrap());
+    assert!(ends.iter().all(|end| end.success()));
+
+    let vault = open(dir.path());
+    let note = content(&vault, "Bio.md");
+    let appended = |name| note.lines().filter(move |line| line.starts_with(name));
+    assert!(appended("- a ").eq(lines("a", "", 1000)));
+    assert!(appended("- b ").eq(lines("b", "", 1000)));
+    let questions = note.lines().take(100);
+    assert!(
+        questions.eq(vault
+            .cards()
+            .unwrap()
+            .iter()
+            .zip(&cards)
+            .map(|(row, line)| {
+                let id = row.card.block_id.as_ref().unwrap();
+                assert_eq!(history(&vault, &row.card.key).len(), 1);
+                format!("{line} ^{id}")
+            }))
+    );
+    assert_eq!(note.lines().count(), 2100);
+}
+
 /// Runs the test of this name again in a process that may only write files up to 1 MB. More than
 /// that kills it in the middle of a write, or fails like a full disk if it ignores the signal.
 #[cfg(unix)]

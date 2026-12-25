@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, Mutex, atomicWrite, sha1 } from "./fs"
+import { ConflictError, atomicWrite, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -45,7 +45,8 @@ export class NotFoundError extends Error {}
 export class Vault extends EventEmitter {
   readonly dir: string
   private db: DatabaseSync
-  private mutex = new Mutex()
+  /** Never has any content, only its lock is used. */
+  private turn: DatabaseSync
   private watcher?: FSWatcher
   private entries: LogEntry[] = []
   private states = new Map<string, CardState>()
@@ -67,6 +68,8 @@ export class Vault extends EventEmitter {
     this.now = opts.now ?? (() => new Date())
     this.dir = join(root, ".gyrus")
     mkdirSync(this.dir, { recursive: true })
+    this.turn = new DatabaseSync(join(this.dir, "turn.db"))
+    this.turn.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
     this.db = this.openDb()
   }
 
@@ -153,12 +156,19 @@ export class Vault extends EventEmitter {
     this.loadCourses()
   }
 
-  private tx(fn: () => void, db = this.db): void {
-    // Waits for other programs that write to the index. After a read SQLite would fail instead.
-    db.exec("BEGIN IMMEDIATE")
+  private tx<T>(fn: () => T, db = this.db): T {
+    // Waits for other programs that write. After a read SQLite would fail instead.
+    // Only one at a time waits for the index, or a program that writes without a break would leave no gap for it.
+    this.turn.exec("BEGIN IMMEDIATE")
     try {
-      fn()
+      db.exec("BEGIN IMMEDIATE")
+    } finally {
+      this.turn.exec("ROLLBACK")
+    }
+    try {
+      const result = fn()
       db.exec("COMMIT")
+      return result
     } catch (e) {
       db.exec("ROLLBACK")
       throw e
@@ -214,11 +224,14 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = replay(this.entries, (k) => this.optsFor(k))
   }
 
-  reindex(rel: string): { hash?: string; changed: boolean } {
-    const keys = () => (this.db.prepare("SELECT key FROM cards WHERE path = ?").all(rel) as { key: string }[]).map((c) => c.key)
-    const before = new Set(keys())
-    const result = this.updateIndex(rel)
-    const after = new Set(keys())
+  /** The lock on the index keeps other programs from changing a file between the reads and writes of `write`. */
+  private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean } {
+    const keys = () => new Set((this.db.prepare("SELECT key FROM cards WHERE path = ?").all(rel) as { key: string }[]).map((c) => c.key))
+    const { before, result, after } = this.tx(() => {
+      write()
+      return { before: keys(), result: this.updateIndex(rel), after: keys() }
+    })
+    if (result.changed && isCourseFile(rel)) this.loadCourses()
     // A card that moved to another note may have another course, and with it another schedule.
     const moved = new Set([...before, ...after].filter((k) => before.has(k) !== after.has(k) && this.states.has(k)))
     if (moved.size) {
@@ -233,7 +246,6 @@ export class Vault extends EventEmitter {
     if (!existsSync(full)) {
       const had = this.db.prepare("SELECT 1 FROM files WHERE path = ?").get(rel)
       this.removeFile(rel)
-      if (isCourseFile(rel)) this.loadCourses()
       return { changed: !!had }
     }
     const st = statSync(full)
@@ -245,8 +257,7 @@ export class Vault extends EventEmitter {
         this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
         return { hash, changed: false }
       }
-      this.tx(() => this.indexFile(rel, st.mtimeMs, st.size, text))
-      if (isCourseFile(rel)) this.loadCourses()
+      this.indexFile(rel, st.mtimeMs, st.size, text)
       return { hash, changed: true }
     }
     if (prev && prev.mtime === st.mtimeMs && prev.size === st.size) return { changed: false }
@@ -266,16 +277,16 @@ export class Vault extends EventEmitter {
     })
     const onFile = (p: string) => {
       const rel = relative(this.root, p).split(sep).join("/")
-      this.mutex
-        .run(rel, () => {
-          if (isReviewLog(rel)) {
-            if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
-            return
-          }
-          const r = this.reindex(rel)
-          if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
-        })
-        .catch((e) => console.error(e))
+      try {
+        if (isReviewLog(rel)) {
+          if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
+          return
+        }
+        const r = this.reindex(rel)
+        if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
+      } catch (e) {
+        console.error(e)
+      }
     }
     this.watcher.on("add", onFile).on("change", onFile).on("unlink", onFile).on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
@@ -284,6 +295,7 @@ export class Vault extends EventEmitter {
   async close(): Promise<void> {
     await this.watcher?.close()
     this.db.close()
+    this.turn.close()
   }
 
   private get reviewsFile(): string {
@@ -361,31 +373,26 @@ export class Vault extends EventEmitter {
     return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
   }
 
-  private commit(rel: string, content: string): string {
-    atomicWrite(this.abs(rel), content)
-    const r = this.reindex(rel)
-    this.emit("event", { type: "file", path: rel, hash: r.hash } satisfies VaultEvent)
-    return r.hash ?? sha1(content)
-  }
-
   async write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
     rel = this.canonical(rel)
-    return this.mutex.run(rel, () => {
+    this.reindex(rel, () => {
       const current = this.source(rel)
       const hash = current === undefined ? null : sha1(current)
       if (baseHash !== undefined && hash !== baseHash) throw new ConflictError(rel, current ?? "", hash ?? "")
-      return { hash: this.commit(rel, content) }
+      atomicWrite(this.abs(rel), content)
     })
+    const hash = sha1(content)
+    this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
+    return { hash }
   }
 
   async writeBinary(rel: string, data: Uint8Array): Promise<void> {
     rel = this.canonical(rel)
-    return this.mutex.run(rel, () => {
+    this.reindex(rel, () => {
       if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
       atomicWrite(this.abs(rel), data)
-      this.reindex(rel)
-      this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
     })
+    this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
   }
 
   async create(rel: string, content: string): Promise<{ path: string; hash: string }> {
@@ -395,12 +402,16 @@ export class Vault extends EventEmitter {
 
   async edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
     rel = this.canonical(rel)
-    return this.mutex.run(rel, () => {
-      const source = this.source(rel) ?? ""
-      const content = fn(source)
-      if (content === source) return { hash: sha1(source), content }
-      return { hash: this.commit(rel, content), content }
+    let source = ""
+    let content = ""
+    const { changed } = this.reindex(rel, () => {
+      source = this.source(rel) ?? ""
+      content = fn(source)
+      if (content !== source) atomicWrite(this.abs(rel), content)
     })
+    const hash = sha1(content)
+    if (changed || content !== source) this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
+    return { hash, content }
   }
 
   append(rel: string, markdown: string): Promise<{ hash: string }> {
@@ -479,15 +490,14 @@ export class Vault extends EventEmitter {
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
     const links = this.linksTo(from)
     for (const note of links.keys()) this.source(note)
-    await this.mutex.run(from, () => {
+    const { hash } = this.reindex(target, () => {
       if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
       atomicWrite(dst, readFileSync(src))
       unlinkSync(src)
-      this.reindex(from)
-      this.reindex(target)
-      this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
-      this.emit("event", { type: "file", path: target, hash: this.read(target).hash } satisfies VaultEvent)
     })
+    this.reindex(from)
+    this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
+    this.emit("event", { type: "file", path: target, hash } satisfies VaultEvent)
     const name = basename(target)
     const unique = this.files().filter((f) => normTarget(basename(f.path)) === normTarget(name)).length === 1
     const link = unique ? name : target.replace(/\.md$/i, "")
@@ -517,13 +527,12 @@ export class Vault extends EventEmitter {
     const src = this.abs(rel)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
     let dest = join(this.root, ".trash", rel)
-    for (let i = 2; existsSync(dest); i++) dest = join(this.root, ".trash", rel.replace(/(\.[^./]+)?$/, ` ${i}$1`))
-    await this.mutex.run(rel, () => {
+    this.reindex(rel, () => {
+      for (let i = 2; existsSync(dest); i++) dest = join(this.root, ".trash", rel.replace(/(\.[^./]+)?$/, ` ${i}$1`))
       atomicWrite(dest, readFileSync(src))
       unlinkSync(src)
-      this.reindex(rel)
-      this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
     })
+    this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
     return { path: relative(this.root, dest).split(sep).join("/") }
   }
 

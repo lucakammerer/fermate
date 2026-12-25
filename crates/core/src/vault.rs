@@ -216,6 +216,7 @@ pub struct Vault {
     /// Decides when the day of an exam and today start and end.
     tz: TimeZone,
     db: Connection,
+    turn: Connection,
     collator: CollatorBorrowed<'static>,
     /// The ids that temporary ones were replaced with.
     assigned: HashMap<String, String>,
@@ -239,8 +240,11 @@ impl Vault {
             _ => {}
         }
         let collator = Collator::try_new(Default::default(), CollatorOptions::default());
+        let turn = Connection::open(dir.join("turn.db"))?;
+        turn.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
         let mut vault = Self {
-            db: open_index(&dir)?,
+            db: open_index(&dir, &turn)?,
+            turn,
             root,
             tz,
             collator: collator.expect("the crate contains its data"),
@@ -257,7 +261,7 @@ impl Vault {
 
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
-        let index = begin(&self.db)?;
+        let index = begin(&self.db, &self.turn)?;
         let mut found = Vec::new();
         walk(&self.root, "", &mut found)?;
         let mut known: HashMap<String, (f64, u64)> = self
@@ -285,9 +289,15 @@ impl Vault {
         self.schedule(None)
     }
 
-    /// Reads these files again.
-    fn reindex(&mut self, paths: &[&str]) -> Result<()> {
-        let index = begin(&self.db)?;
+    /// Reads these files again after `write`. The lock on the index keeps other programs from
+    /// changing them between its reads and writes.
+    fn change_files<T>(
+        &mut self,
+        paths: &[&str],
+        write: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let index = begin(&self.db, &self.turn)?;
+        let result = write(self)?;
         let before = card_places(&index, paths)?;
         for path in paths {
             let full = self.root.join(path);
@@ -306,16 +316,17 @@ impl Vault {
         index.commit()?;
         self.cards.take();
         if paths.iter().any(|path| is_course(path)) && self.load_courses()? {
-            return self.schedule(None);
+            self.schedule(None)?;
+            return Ok(result);
         }
         // In another note a card may have another course, and with it another schedule.
         let moved = before.symmetric_difference(&after).map(|(key, _)| key);
         let moved = moved.filter(|key| self.states.contains_key(*key));
         let moved: HashSet<String> = moved.cloned().collect();
-        if moved.is_empty() {
-            return Ok(());
+        if !moved.is_empty() {
+            self.schedule(Some(&moved))?;
         }
-        self.schedule(Some(&moved))
+        Ok(result)
     }
 
     /// Returns whether they are others than before.
@@ -593,35 +604,33 @@ impl Vault {
 
     pub fn write(&mut self, path: &str, content: &str, base: Base) -> Result<Written> {
         let path = canonical(path)?;
-        let current = self.source(&path)?;
-        let current_hash = current.as_deref().map(hash);
-        let is_base = match base {
-            Base::Any => true,
-            Base::New => current.is_none(),
-            Base::Hash(hash) => current_hash.as_deref() == Some(hash),
-        };
-        if !is_base {
-            return Err(Error::Conflict {
-                path,
-                current: current.unwrap_or_default(),
-                hash: current_hash.unwrap_or_default(),
-            });
-        }
-        self.replace(path, content)
-    }
-
-    fn replace(&mut self, path: String, content: &str) -> Result<Written> {
-        atomic_write(&self.root.join(&path), content.as_bytes())?;
-        self.reindex(&[&path])?;
+        self.change_files(&[&path], |vault| {
+            let current = vault.source(&path)?;
+            let current_hash = current.as_deref().map(hash);
+            let is_base = match base {
+                Base::Any => true,
+                Base::New => current.is_none(),
+                Base::Hash(hash) => current_hash.as_deref() == Some(hash),
+            };
+            if !is_base {
+                return Err(Error::Conflict {
+                    path: path.clone(),
+                    current: current.unwrap_or_default(),
+                    hash: current_hash.unwrap_or_default(),
+                });
+            }
+            atomic_write(&vault.root.join(&path), content.as_bytes())
+        })?;
         let hash = hash(content);
         Ok(Written { path, hash })
     }
 
     pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
         let path = canonical(path)?;
-        self.expect_free(&path)?;
-        atomic_write(&self.root.join(&path), content)?;
-        self.reindex(&[&path])
+        self.change_files(&[&path], |vault| {
+            vault.expect_free(&path)?;
+            atomic_write(&vault.root.join(&path), content)
+        })
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -641,14 +650,24 @@ impl Vault {
         path: &str,
         change: impl FnOnce(&str) -> Result<String>,
     ) -> Result<Written> {
+        self.edit_with(path, |_, source| change(source))
+    }
+
+    fn edit_with(
+        &mut self,
+        path: &str,
+        change: impl FnOnce(&Self, &str) -> Result<String>,
+    ) -> Result<Written> {
         let path = canonical(path)?;
-        let source = self.source(&path)?.unwrap_or_default();
-        let content = change(&source)?;
-        if content == source {
-            let hash = hash(&source);
-            return Ok(Written { path, hash });
-        }
-        self.replace(path, &content)
+        let hash = self.change_files(&[&path], |vault| {
+            let source = vault.source(&path)?.unwrap_or_default();
+            let content = change(vault, &source)?;
+            if content != source {
+                atomic_write(&vault.root.join(&path), content.as_bytes())?;
+            }
+            Ok(hash(&content))
+        })?;
+        Ok(Written { path, hash })
     }
 
     pub fn append(&mut self, path: &str, markdown: &str) -> Result<Written> {
@@ -684,20 +703,20 @@ impl Vault {
         temp_ids: &[String],
     ) -> Result<HashMap<String, String>> {
         let path = canonical(path)?;
-        let source = self.source(&path)?.unwrap_or_default();
-        let (content, mut ids) = loop {
-            let (content, ids) = assign_ids(&path, &source, temp_ids);
-            let mut are_free = true;
-            for id in ids.values() {
-                are_free &= self.locate_block(id)?.is_none();
+        let mut ids = HashMap::new();
+        self.edit_with(&path, |vault, source| {
+            loop {
+                let content;
+                (content, ids) = assign_ids(&path, source, temp_ids);
+                let mut are_free = true;
+                for id in ids.values() {
+                    are_free &= vault.locate_block(id)?.is_none();
+                }
+                if are_free {
+                    return Ok(content);
+                }
             }
-            if are_free {
-                break (content, ids);
-            }
-        };
-        if content != source {
-            self.replace(path, &content)?;
-        }
+        })?;
         self.assigned.extend(ids.clone());
         for temp_id in temp_ids {
             if let Some(id) = self.assigned.get(temp_id) {
@@ -710,22 +729,23 @@ impl Vault {
     /// The id of the item, paragraph or heading on this line, which gets one if it has none.
     pub fn ensure_block_at(&mut self, path: &str, line: usize) -> Result<String> {
         use BlockKind::{Heading, Item, Paragraph};
-        let path = canonical(path)?;
-        let source = self.source(&path)?.unwrap_or_default();
-        let block = parse_blocks(&source).into_iter().find(|block| {
-            matches!(block.kind, Item | Paragraph | Heading)
-                && (block.line..block.line + block.line_count).contains(&line)
-        });
-        let not_found = || Error::NotFound(format!("a block at line {} in {path}", line + 1));
-        let block = block.ok_or_else(not_found)?;
-        if let Some(id) = block.id {
-            return Ok(id);
-        }
         let mut id = new_block_id();
-        while self.locate_block(&id)?.is_some() {
-            id = new_block_id();
-        }
-        self.replace(path, &insert_block_id(&source, &block, &id))?;
+        self.edit_with(path, |vault, source| {
+            let block = parse_blocks(source).into_iter().find(|block| {
+                matches!(block.kind, Item | Paragraph | Heading)
+                    && (block.line..block.line + block.line_count).contains(&line)
+            });
+            let not_found = || Error::NotFound(format!("a block at line {} in {path}", line + 1));
+            let block = block.ok_or_else(not_found)?;
+            if let Some(known) = block.id {
+                id = known;
+                return Ok(source.to_owned());
+            }
+            while vault.locate_block(&id)?.is_some() {
+                id = new_block_id();
+            }
+            Ok(insert_block_id(source, &block, &id))
+        })?;
         Ok(id)
     }
 
@@ -736,14 +756,15 @@ impl Vault {
             FileKind::Note => canonical(&as_note(to))?,
             _ => canonical(to)?,
         };
-        let content = self.bytes(&from)?;
+        self.bytes(&from)?;
         let links = self.links_to(&from)?;
         for note in links.keys() {
             self.source(note)?;
         }
-        self.expect_free(&to)?;
-        self.move_file(&from, &to, &content)?;
-        self.reindex(&[&from, &to])?;
+        self.change_files(&[&from, &to], |vault| {
+            vault.expect_free(&to)?;
+            vault.move_file(&from, &to)
+        })?;
 
         let name = link_target(basename(&to));
         let files = self.files()?;
@@ -764,8 +785,8 @@ impl Vault {
     }
 
     /// At no time is the file in neither place.
-    fn move_file(&self, from: &str, to: &str, content: &[u8]) -> Result<()> {
-        atomic_write(&self.root.join(to), content)?;
+    fn move_file(&self, from: &str, to: &str) -> Result<()> {
+        atomic_write(&self.root.join(to), &self.bytes(from)?)?;
         let full = self.root.join(from);
         fs::remove_file(&full).map_err(file_error(&full))
     }
@@ -805,20 +826,20 @@ impl Vault {
     /// Returns the path in the trash.
     pub fn trash(&mut self, path: &str) -> Result<String> {
         let path = canonical(path)?;
-        let content = self.bytes(&path)?;
         let (stem, extension) = match path.rsplit_once('.') {
             Some((stem, end)) if !end.is_empty() && !end.contains('/') => path.split_at(stem.len()),
             _ => (path.as_str(), ""),
         };
-        let mut trashed = format!(".trash/{path}");
-        let mut n = 2;
-        while self.root.join(&trashed).exists() {
-            trashed = format!(".trash/{stem} {n}{extension}");
-            n += 1;
-        }
-        self.move_file(&path, &trashed, &content)?;
-        self.reindex(&[&path])?;
-        Ok(trashed)
+        self.change_files(&[&path], |vault| {
+            let mut trashed = format!(".trash/{path}");
+            let mut n = 2;
+            while vault.root.join(&trashed).exists() {
+                trashed = format!(".trash/{stem} {n}{extension}");
+                n += 1;
+            }
+            vault.move_file(&path, &trashed)?;
+            Ok(trashed)
+        })
     }
 
     /// Of several copies of a note the same one counts as in `cards`.
@@ -1026,12 +1047,12 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
     names.map(link_target).collect()
 }
 
-fn open_index(dir: &Path) -> Result<Connection> {
+fn open_index(dir: &Path, turn: &Connection) -> Result<Connection> {
     let db = Connection::open(dir.join("index.db"))?;
     db.execute_batch("PRAGMA busy_timeout = 5000")?;
     // Fails without waiting when another program does the same, and then one of the two is enough.
     let _ = db.execute_batch("PRAGMA journal_mode = WAL");
-    let index = begin(&db)?;
+    let index = begin(&db, turn)?;
     // Deleting the file instead would take it from another program that has it open.
     if index.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? != SCHEMA {
         for table in ["files", "ids", "links", "cards", "fts", "reviews"] {
@@ -1044,8 +1065,12 @@ fn open_index(dir: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-/// Waits for other programs that write to the index. After a read SQLite would fail instead.
-fn begin(index: &Connection) -> rusqlite::Result<Transaction<'_>> {
+/// Waits for other programs that write. After a read SQLite would fail instead.
+///
+/// Only the one that has the turn waits for the index, or a program that writes without a break
+/// would leave no gap for it. The database of the turn never has any content.
+fn begin<'a>(index: &'a Connection, turn: &Connection) -> rusqlite::Result<Transaction<'a>> {
+    let _turn = Transaction::new_unchecked(turn, TransactionBehavior::Immediate)?;
     Transaction::new_unchecked(index, TransactionBehavior::Immediate)
 }
 

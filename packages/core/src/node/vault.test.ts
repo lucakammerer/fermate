@@ -158,6 +158,17 @@ describe("vault", () => {
     expect(events).toContain("reviews")
   })
 
+  it("reports a change of another program that an edit without one of its own found", async () => {
+    const dir = vaultWith({ "Bio.md": "old\n" })
+    const v = await open(dir)
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.path))
+    writeFileSync(join(dir, "Bio.md"), CARD)
+    await v.edit("Bio.md", (source) => source)
+    expect(v.cards()).toHaveLength(1)
+    expect(events).toEqual(["Bio.md"])
+  })
+
   it("undo removes the last review from the schedule", async () => {
     const dir = copyDemo()
     const v = await open(dir)
@@ -463,6 +474,29 @@ describe("vault", () => {
     expect(v.state(graded.key)?.history).toHaveLength(1)
     expect(await exit).toEqual([0, null])
   })
+
+  it("keeps what several programs write to the same note at once", async () => {
+    const cards = Array.from({ length: 100 }, (_, i) => `- question ${i} >> answer`)
+    const dir = vaultWith({ "Bio.md": `${cards.join("\n")}\n` })
+    const run = async (work: string) => {
+      const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+        const v = await Vault.open(process.argv[1])
+        ${work}
+        await v.close()`
+      const [code] = await once(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: "inherit" }), "exit")
+      return code as number
+    }
+    const append = (name: string) => run(`for (let i = 0; i < 1000; i++) await v.append("Bio.md", "- ${name} " + i)`)
+    const codes = await Promise.all([append("a"), append("b"), run("for (const card of v.cards()) await v.grade(card.key, 3)")])
+    expect(codes).toEqual([0, 0, 0])
+
+    const v = await open(dir)
+    const lines = v.read("Bio.md").content.trimEnd().split("\n")
+    expect(lines.slice(0, 100).map((line) => line.replace(/ \^g-\w{6}$/, ""))).toEqual(cards)
+    for (const name of ["a", "b"]) expect(lines.filter((line) => line.startsWith(`- ${name} `))).toEqual(Array.from({ length: 1000 }, (_, i) => `- ${name} ${i}`))
+    expect(lines).toHaveLength(2100)
+    expect(v.cards().map((card) => v.state(card.key)?.history.length)).toEqual(cards.map(() => 1))
+  }, 300_000)
 
   it("updates an old index in place, as another program may have it open", async () => {
     const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
