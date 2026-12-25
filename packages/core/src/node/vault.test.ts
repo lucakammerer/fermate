@@ -214,18 +214,30 @@ describe("vault", () => {
 
   it("keeps files behind links out of the vault when they change", async () => {
     const outside = vaultWith({ "a.md": "" })
-    const dir = vaultWith({ "Bio.md": CARD })
+    const dir = vaultWith({ "Bio.md": CARD, "Moved/b.md": "- Moved >> Card\n" })
     symlinkSync(outside, join(dir, "Folder"))
     const v = await open(dir, true)
     const events: string[] = []
     v.on("event", (e) => events.push(e.path))
     symlinkSync(join(outside, "a.md"), join(dir, "Note.md"))
     writeFileSync(join(outside, "a.md"), "- Link >> Card\n")
+    renameSync(join(dir, "Moved"), join(outside, "Moved"))
+    symlinkSync(join(outside, "Moved"), join(dir, "Moved"))
     await new Promise((r) => setTimeout(r, 500))
     writeFileSync(join(dir, "Bio.md"), "")
     await waitFor(() => events.includes("Bio.md"))
-    expect(events).toEqual(["Bio.md"])
+    expect(events).toEqual(["Moved/b.md", "Bio.md"])
     expect(v.files().map((f) => f.path)).toEqual(["Bio.md"])
+  })
+
+  it("notices changes in a vault that is opened through a link", async () => {
+    const dir = vaultWith({ "Bio/Cell.md": "" })
+    const link = join(vaultWith({}), "link")
+    symlinkSync(dir, link)
+    const v = await open(link, true)
+    writeFileSync(join(dir, "Bio/Cell.md"), CARD)
+    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("a", "2026-10-01"))
+    await waitFor(() => v.state(KEY)?.history.length === 1 && v.cards().length === 1)
   })
 
   it("undo removes the last review from the schedule", async () => {

@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
@@ -248,7 +248,8 @@ export class Vault extends EventEmitter {
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     const st = lstatSync(full, { throwIfNoEntry: false })
-    if (!st?.isFile()) {
+    const linked = [...rel.matchAll(/\//g)].some((m) => lstatSync(join(this.root, rel.slice(0, m.index)), { throwIfNoEntry: false })?.isSymbolicLink())
+    if (!st?.isFile() || linked) {
       this.removeFile(rel)
       return undefined
     }
@@ -265,25 +266,30 @@ export class Vault extends EventEmitter {
   }
 
   private async startWatching(): Promise<void> {
-    this.watcher = watch(this.root, {
+    // Only the vault itself may be a link.
+    const root = realpathSync(this.root)
+    this.watcher = watch(root, {
       ignoreInitial: true,
       followSymlinks: false,
       ignored: (p: string) => {
-        const rel = relative(this.root, p).split(sep).join("/")
+        const rel = relative(root, p).split(sep).join("/")
         if (rel === "" || rel === ".gyrus" || isReviewLog(rel)) return false
         return rel.split("/").some(isIgnored)
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
     })
     const onFile = (p: string) => {
-      const rel = relative(this.root, p).split(sep).join("/")
+      const rel = relative(root, p).split(sep).join("/")
       try {
         if (isReviewLog(rel)) {
           if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
           return
         }
-        const r = this.reindex(rel)
-        if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: r.deleted } satisfies VaultEvent)
+        // A folder that a link replaces at once is one change, without any for its files.
+        for (const path of [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]) {
+          const { changed, hash, deleted } = this.reindex(path)
+          if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
+        }
       } catch (e) {
         console.error(e)
       }

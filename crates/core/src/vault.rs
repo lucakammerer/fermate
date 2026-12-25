@@ -358,7 +358,9 @@ impl Vault {
         for path in &paths {
             let full = self.root.join(path);
             let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
-            match metadata.filter(fs::Metadata::is_file) {
+            let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+            let is_linked = folders.any(|folder| self.root.join(folder).is_symlink());
+            match metadata.filter(|metadata| metadata.is_file() && !is_linked) {
                 Some(metadata) => {
                     let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
                     index_file(&index, &self.root, path, mtime, metadata.len())?;

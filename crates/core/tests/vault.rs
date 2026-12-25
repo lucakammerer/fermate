@@ -1248,13 +1248,19 @@ fn files_behind_links_stay_out_of_the_vault_when_they_change() {
     let outside = tempfile::tempdir().unwrap();
     let write = |content| std::fs::write(outside.path().join("a.md"), content).unwrap();
     write("");
-    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    let (dir, vault) = vault_with(&[("Bio.md", CARD), ("Moved/b.md", "- Moved >> Card\n")]);
     std::os::unix::fs::symlink(outside.path(), dir.path().join("Folder")).unwrap();
     let watched = Watched::new((dir, vault));
     let link = watched.dir.path().join("Note.md");
     std::os::unix::fs::symlink(outside.path().join("a.md"), link).unwrap();
     write("- Link >> Card\n");
+    let (moved, to) = (
+        watched.dir.path().join("Moved"),
+        outside.path().join("Moved"),
+    );
+    std::fs::rename(&moved, &to).unwrap();
+    std::os::unix::fs::symlink(&to, &moved).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     watched.write("Bio.md", "");
-    watched.expect_events(&["+Bio.md"]);
+    watched.expect_events(&["+Bio.md", "-Moved/b.md"]);
 }
