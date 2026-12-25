@@ -155,6 +155,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gyrus-mcp"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "gyrus-core",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
