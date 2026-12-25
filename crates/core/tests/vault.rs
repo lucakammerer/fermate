@@ -1024,6 +1024,122 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
 }
 
 #[test]
+fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_damaged() {
+    let paths: Vec<String> = (10..50).map(|i| format!("{i}.md")).collect();
+    let card = |path| format!("- question {path} >> answer [[{path}]]\n");
+    let mut files: Vec<_> = paths.iter().map(|path| (&**path, card(path))).collect();
+    files.push(("log.md", String::new()));
+    let (dir, vault) = vault_with(&files);
+    drop(vault);
+    let index = dir.path().join(".gyrus/index.db");
+    let intact = std::fs::read(&index).unwrap();
+    let pages: Vec<&[u8]> = intact.chunks(4096).collect();
+    assert!(pages.len() > 15);
+    let with = |i, page| {
+        let mut pages = pages.clone();
+        pages[i] = page;
+        pages.concat()
+    };
+    let garbled = (0..pages.len()).map(|i| with(i, &[0xaa; 4096]));
+    let half = intact[..intact.len() / 2].to_vec();
+    // Every page is valid here, but one is in the wrong place, which the search may not survive.
+    let places = (0..pages.len()).flat_map(|i| (0..pages.len()).map(move |from| (i, from)));
+    let mixed = places.filter(|(i, from)| i != from);
+    let mixed = mixed.map(|(i, from)| (with(i, pages[from]), false));
+    let unmixed = garbled.chain([half]).map(|damaged| (damaged, true));
+    for (i, (damaged, is_searched)) in unmixed.chain(mixed).enumerate() {
+        std::fs::remove_file(&index).unwrap();
+        std::fs::write(&index, damaged).unwrap();
+        std::fs::write(dir.path().join("log.md"), format!("- changed {i}\n")).unwrap();
+        let mut vault = open(dir.path());
+        assert_eq!(card_paths(&vault), paths, "damage {i}");
+        if is_searched {
+            assert_eq!(vault.search("question", 100).unwrap().len(), 40);
+        }
+        vault.append("log.md", "- read").unwrap();
+    }
+}
+
+#[test]
+fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one() {
+    const NAME: &str =
+        "a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one";
+    let is_in = |dir: &Path, text: &str| {
+        let note = std::fs::read_to_string(dir.join("Bio.md")).unwrap();
+        note.contains(text)
+    };
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let dir = Path::new(&dir);
+        let mut vault = open(dir);
+        vault.append("Bio.md", "- a >> b").unwrap();
+        std::fs::write(dir.join(".gyrus/running"), "").unwrap();
+        while !is_in(dir, "- c >> d") {
+            std::thread::yield_now();
+        }
+        vault.append("Bio.md", "- e >> f").unwrap();
+        return;
+    }
+    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    drop(vault);
+    let mut program = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env("GYRUS_TEST_VAULT", dir.path())
+        .spawn()
+        .unwrap();
+    let place = |name| dir.path().join(".gyrus").join(name);
+    while !place("running").exists() {
+        assert!(program.try_wait().unwrap().is_none(), "ended early");
+        std::thread::yield_now();
+    }
+    std::fs::write(place("synced"), "damaged").unwrap();
+    std::fs::rename(place("synced"), place("index.db")).unwrap();
+    let mut vault = open(dir.path());
+    assert_eq!(card_paths(&vault).len(), 2);
+    vault.append("Bio.md", "- c >> d").unwrap();
+    assert!(program.wait().unwrap().success());
+    assert_eq!(card_paths(&open(dir.path())).len(), 4);
+}
+
+#[test]
+fn a_new_index_that_another_program_puts_in_the_place_of_a_damaged_one_is_kept() {
+    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    drop(vault);
+    let place = |name| dir.path().join(".gyrus").join(name);
+    std::fs::copy(place("index.db"), place("rebuilt")).unwrap();
+    let rebuilt = Connection::open(place("rebuilt")).unwrap();
+    let sql = "UPDATE files SET title = 'Rebuilt'";
+    rebuilt.execute(sql, []).unwrap();
+    drop(rebuilt);
+    std::fs::write(place("index.db"), "damaged").unwrap();
+    let turn = Connection::open(place("turn.db")).unwrap();
+    turn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::scope(|scope| {
+        let vault = scope.spawn(|| open(dir.path()));
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::rename(place("rebuilt"), place("index.db")).unwrap();
+        turn.execute_batch("COMMIT").unwrap();
+        assert_eq!(vault.join().unwrap().files().unwrap()[0].title, "Rebuilt");
+    });
+}
+
+/// Takes the 60 seconds that a vault waits for others.
+#[test]
+fn an_index_that_another_program_keeps_locked_is_not_deleted() {
+    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    drop(vault);
+    let index = dir.path().join(".gyrus/index.db");
+    let other = Connection::open(&index).unwrap();
+    let lock = "PRAGMA journal_mode = DELETE; UPDATE files SET title = 'Kept'; BEGIN EXCLUSIVE";
+    other.execute_batch(lock).unwrap();
+    assert!(matches!(
+        Vault::open(dir.path(), TimeZone::UTC),
+        Err(Error::Index(_))
+    ));
+    drop(other);
+    assert_eq!(open(dir.path()).files().unwrap()[0].title, "Kept");
+}
+
+#[test]
 fn a_vault_opens_with_every_other_card_and_review_while_files_are_deleted() {
     let paths: Vec<String> = (0..50).map(|i| format!("{i}.md")).collect();
     let mut files: Vec<_> = paths

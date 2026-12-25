@@ -29,8 +29,7 @@ pub fn open(
     tz: TimeZone,
     listener: impl Fn(Event) + Send + 'static,
 ) -> Result<(Arc<Mutex<Vault>>, Watcher)> {
-    let mut vault = Vault::unread(root, tz)?;
-    let root = vault.root().to_owned();
+    let root = root.into();
     let (sender, changes) = mpsc::channel();
     let folder = root.clone();
     let on_event = move |event: notify::Result<notify::Event>| match event {
@@ -52,8 +51,7 @@ pub fn open(
         .map_err(Error::Watch)?;
     let watcher = Arc::new(Mutex::new(watcher));
     // If this came first, changes between the reading and the watching would be missed.
-    vault.sync()?;
-    vault.load_reviews()?;
+    let mut vault = Vault::open(&root, tz)?;
     vault.on_event(listener);
     let vault = Arc::new(Mutex::new(vault));
 

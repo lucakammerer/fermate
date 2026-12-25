@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -709,6 +709,94 @@ describe("vault", () => {
     other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 8")
     await open(dir)
     expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
+    other.close()
+  })
+
+  it("opens with all cards and takes edits whatever part of the index is damaged", async () => {
+    const notes = Array.from({ length: 40 }, (_, i) => [`${i}.md`, `- question ${i} >> answer [[${i + 1}]]\n`])
+    const dir = vaultWith({ ...Object.fromEntries(notes), "log.md": "" })
+    await (await Vault.open(dir)).close()
+    const index = join(dir, ".gyrus/index.db")
+    const intact = readFileSync(index)
+    const pages = Array.from({ length: intact.length / 4096 }, (_, i) => intact.subarray(i * 4096, (i + 1) * 4096))
+    expect(pages.length).toBeGreaterThan(15)
+    const garbled = pages.map((_, i) => Buffer.concat(pages.with(i, Buffer.alloc(4096, 0xaa))))
+    // Every page is valid here, but one is in the wrong place.
+    const mixed = pages.flatMap((_, i) => pages.filter((page) => page !== pages[i]).map((page) => Buffer.concat(pages.with(i, page))))
+    for (const [i, damaged] of [...garbled, ...mixed, intact.subarray(0, intact.length / 2)].entries()) {
+      rmSync(index)
+      writeFileSync(index, damaged)
+      appendFileSync(join(dir, "log.md"), "- changed\n")
+      const v = await Vault.open(dir)
+      expect(v.cards().map((c) => c.path).sort(), `damage ${i}`).toEqual(notes.map(([path]) => path).sort())
+      if (!mixed.includes(damaged)) expect(v.search("question", 100)).toHaveLength(40)
+      await v.append("log.md", "- read")
+      await v.close()
+    }
+  }, 60_000)
+
+  it("opens when a sync puts a damaged index in the place of the one that a running program uses", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    await (await Vault.open(dir)).close()
+    const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+      const v = await Vault.open(process.argv[1])
+      await v.append("Bio.md", "- a >> b")
+      console.log("running")
+      while (!v.read("Bio.md").content.includes("- c >> d")) await new Promise((r) => setTimeout(r, 1))
+      await v.append("Bio.md", "- e >> f")
+      await v.close()`
+    const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(program, "exit")
+    await once(program.stdout, "data")
+    writeFileSync(join(dir, ".gyrus/synced"), "damaged")
+    renameSync(join(dir, ".gyrus/synced"), join(dir, ".gyrus/index.db"))
+    const v = await open(dir)
+    expect(v.cards()).toHaveLength(2)
+    await v.append("Bio.md", "- c >> d")
+    expect(await exit).toEqual([0, null])
+    expect((await open(dir)).cards()).toHaveLength(4)
+  })
+
+  it("keeps the damaged index's replacement that another program made meanwhile", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    await (await Vault.open(dir)).close()
+    const [index, rebuilt] = [join(dir, ".gyrus/index.db"), join(dir, ".gyrus/rebuilt")]
+    cpSync(index, rebuilt)
+    const other = new DatabaseSync(rebuilt)
+    other.exec("UPDATE files SET title = 'Rebuilt'")
+    other.close()
+    writeFileSync(index, "damaged")
+    const script = `
+      process.chdir(process.argv[1])
+      const turn = new (require("node:sqlite").DatabaseSync)("turn.db")
+      turn.exec("BEGIN IMMEDIATE")
+      console.log("locked")
+      setTimeout(() => {
+        require("node:fs").renameSync("rebuilt", "index.db")
+        turn.exec("ROLLBACK")
+      }, 500)`
+    const program = spawn(process.execPath, ["-e", script, join(dir, ".gyrus")], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(program, "exit")
+    await once(program.stdout, "data")
+    const v = await open(dir)
+    expect(await exit).toEqual([0, null])
+    expect(v.files().map((f) => f.title)).toEqual(["Rebuilt"])
+  })
+
+  it("does not delete an index that another program keeps locked", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    await (await Vault.open(dir)).close()
+    const index = join(dir, ".gyrus/index.db")
+    const other = new DatabaseSync(index)
+    other.exec("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE")
+    const before = statSync(index).ino
+    const exec = DatabaseSync.prototype.exec
+    const impatient = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
+      exec.call(this, sql.replace("busy_timeout = 60000", "busy_timeout = 100"))
+    })
+    await expect(open(dir)).rejects.toThrow("database is locked")
+    impatient.mockRestore()
+    expect(statSync(index).ino).toBe(before)
     other.close()
   })
 

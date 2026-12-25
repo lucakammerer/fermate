@@ -11,8 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
 use rusqlite::{
-    Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
-    params_from_iter, types::Type,
+    Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior,
+    params, params_from_iter, types::Type,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -274,14 +274,6 @@ pub struct Vault {
 
 impl Vault {
     pub fn open(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
-        let mut vault = Self::unread(root, tz)?;
-        vault.sync()?;
-        vault.load_reviews()?;
-        Ok(vault)
-    }
-
-    /// Without the files and reviews that `open` reads.
-    pub(crate) fn unread(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
         let root = root.into();
         let dir = root.join(".gyrus");
         // Not `create_dir_all`, which would make a vault of any mistyped path.
@@ -294,10 +286,11 @@ impl Vault {
         let collator = Collator::try_new(Default::default(), CollatorOptions::default());
         let turn = Connection::open(dir.join("turn.db"))?;
         turn.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
-        Ok(Self {
-            db: open_index(&dir, &turn)?,
+        let (db, seen) = open_index(&root, &turn)?;
+        let mut vault = Self {
+            db,
             turn,
-            seen: HashMap::new(),
+            seen,
             listener: Box::new(|_| {}),
             root,
             tz,
@@ -307,7 +300,10 @@ impl Vault {
             cards: OnceCell::new(),
             log: ReviewLog::new(dir),
             states: HashMap::new(),
-        })
+        };
+        vault.load_courses()?;
+        vault.load_reviews()?;
+        Ok(vault)
     }
 
     /// Calls this with every change from now on. The vault is in use meanwhile, so the listener has
@@ -327,23 +323,7 @@ impl Vault {
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
         let index = begin(&self.db, &self.turn)?;
-        let mut found = Vec::new();
-        walk(&self.root, "", &mut found)?;
-        let mut known: HashMap<String, (f64, u64)> = self
-            .rows("SELECT path, mtime, size FROM files", [], |row| {
-                Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
-            })?
-            .into_iter()
-            .collect();
-        for (path, mtime, size) in found {
-            if known.remove(&path) != Some((mtime, size)) {
-                index_file(&index, &self.root, &path, mtime, size)?;
-            }
-        }
-        for path in known.keys() {
-            remove_file(&index, path)?;
-        }
-        let seen = indexed(&index, None)?;
+        let seen = read_changes(&index, &self.root)?;
         index.commit()?;
         self.seen = seen;
         self.cards.take();
@@ -1221,12 +1201,46 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
     names.map(link_target).collect()
 }
 
-fn open_index(dir: &Path, turn: &Connection) -> Result<Connection> {
-    let db = Connection::open(dir.join("index.db"))?;
+/// Also reads the files that changed since the last time.
+fn open_index(root: &Path, turn: &Connection) -> Result<(Connection, HashMap<String, Seen>)> {
+    let path = root.join(".gyrus/index.db");
+    // Without the turn, a damaged index could be replaced by another program right before it is
+    // deleted here.
+    let _turn = Transaction::new_unchecked(turn, TransactionBehavior::Immediate)?;
+    match read_index(&path, root) {
+        Err(Error::Index(error)) if is_damage(&error) => {}
+        result => return result,
+    }
+    for end in ["-wal", "-shm", ""] {
+        let file = path.with_file_name(format!("index.db{end}"));
+        if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
+    }
+    read_index(&path, root)
+}
+
+fn is_damage(error: &rusqlite::Error) -> bool {
+    // `Unknown` is SQLITE_ERROR, as for a missing table. Values of a wrong type have no code.
+    use ErrorCode::{ConstraintViolation, DatabaseCorrupt, NotADatabase, Unknown};
+    matches!(
+        error.sqlite_error_code(),
+        None | Some(ConstraintViolation | DatabaseCorrupt | NotADatabase | Unknown)
+    )
+}
+
+fn read_index(path: &Path, root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
+    // The own check of the text search is left out, as it takes several times as long as all others.
+    const FIND_DAMAGE: &str = "SELECT 1 FROM pragma_table_list t, pragma_quick_check(t.name) c
+        WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.quick_check <> 'ok'";
+    let db = Connection::open(path)?;
     db.execute_batch("PRAGMA busy_timeout = 60000")?;
-    // Fails without waiting when another program does the same, and then one of the two is enough.
+    if db.prepare(FIND_DAMAGE)?.exists([])? {
+        let error = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
+        return Err(rusqlite::Error::SqliteFailure(error, None).into());
+    }
+    // Fails without waiting when another program uses the index in the old mode, which works as
+    // well.
     let _ = db.execute_batch("PRAGMA journal_mode = WAL");
-    let index = begin(&db, turn)?;
+    let index = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
     // Deleting the file instead would take it from another program that has it open.
     if index.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? != SCHEMA {
         for table in ["files", "ids", "links", "cards", "fts", "reviews"] {
@@ -1235,8 +1249,27 @@ fn open_index(dir: &Path, turn: &Connection) -> Result<Connection> {
         index.execute_batch(TABLES)?;
         index.pragma_update(None, "user_version", SCHEMA)?;
     }
+    let seen = read_changes(&index, root)?;
     index.commit()?;
-    Ok(db)
+    Ok((db, seen))
+}
+
+fn read_changes(index: &Connection, root: &Path) -> Result<HashMap<String, Seen>> {
+    let mut found = Vec::new();
+    walk(root, "", &mut found)?;
+    let mut known: HashMap<String, (f64, u64)> = index
+        .prepare("SELECT path, mtime, size FROM files")?
+        .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (path, mtime, size) in found {
+        if known.remove(&path) != Some((mtime, size)) {
+            index_file(index, root, &path, mtime, size)?;
+        }
+    }
+    for path in known.keys() {
+        remove_file(index, path)?;
+    }
+    Ok(indexed(index, None)?)
 }
 
 /// Waits for other programs that write. After a read SQLite would fail instead.

@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
@@ -40,11 +40,18 @@ const isIgnored = (name: string) => name.startsWith(".") || name === "node_modul
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
+/** The own check of the text search is left out, as it takes several times as long as all others. */
+const FIND_DAMAGE = `SELECT 1 FROM pragma_table_list t, pragma_quick_check(t.name) c
+  WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.quick_check <> 'ok'`
+const SQLITE_CORRUPT = 11
+/** The others are SQLITE_ERROR, as for a missing table, SQLITE_CONSTRAINT and SQLITE_NOTADB. Only the lowest byte of a code is the kind of the error. */
+const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
+
 export class NotFoundError extends Error {}
 
 export class Vault extends EventEmitter {
   readonly dir: string
-  private db: DatabaseSync
+  private db!: DatabaseSync
   /** Never has any content, only its lock is used. */
   private turn: DatabaseSync
   private watcher?: FSWatcher
@@ -72,7 +79,6 @@ export class Vault extends EventEmitter {
     mkdirSync(this.dir, { recursive: true })
     this.turn = new DatabaseSync(join(this.dir, "turn.db"))
     this.turn.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
-    this.db = this.openDb()
   }
 
   static async open(root: string, opts: VaultOptions = {}): Promise<Vault> {
@@ -81,7 +87,7 @@ export class Vault extends EventEmitter {
     try {
       // If this came last, changes between the reading and the watching would be missed.
       if (opts.watch) await v.startWatching()
-      v.sync()
+      v.openIndex()
       v.loadReviews()
     } catch (e) {
       // A watcher keeps the program running.
@@ -91,34 +97,59 @@ export class Vault extends EventEmitter {
     return v
   }
 
-  private openDb(): DatabaseSync {
-    const db = new DatabaseSync(join(this.dir, "index.db"))
+  private openIndex(): void {
+    const path = join(this.dir, "index.db")
+    // Without the turn, a damaged index could be replaced by another program right before it is deleted here.
+    this.turn.exec("BEGIN IMMEDIATE")
+    try {
+      try {
+        this.readIndex(path)
+      } catch (e) {
+        if (!isDamage(e)) throw e
+        this.db.close()
+        for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+        this.readIndex(path)
+      }
+    } finally {
+      this.turn.exec("ROLLBACK")
+    }
+    this.loadCourses()
+  }
+
+  private readIndex(path: string): void {
+    const db = (this.db = new DatabaseSync(path))
     db.exec("PRAGMA busy_timeout = 60000")
+    if (db.prepare(FIND_DAMAGE).get()) throw Object.assign(new Error("The index is damaged"), { errcode: SQLITE_CORRUPT })
     try {
       db.exec("PRAGMA journal_mode = WAL")
     } catch {
-      // Fails without waiting when another program does the same, and then one of the two is enough.
+      // Fails without waiting when another program uses the index in the old mode, which works as well.
     }
-    this.tx(() => {
-      const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
-      if (version === SCHEMA) return
-      // Deleting the file instead would take it from another program that has it open.
-      for (const table of ["files", "ids", "links", "cards", "fts", "reviews"]) db.exec(`DROP TABLE IF EXISTS ${table}`)
-      db.exec(`
-        CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
-        CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
-        CREATE INDEX ids_bid ON ids(bid);
-        CREATE INDEX ids_path ON ids(path);
-        CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER);
-        CREATE INDEX links_target ON links(target);
-        CREATE INDEX links_path ON links(path);
-        CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
-        CREATE INDEX cards_path ON cards(path);
-        CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
-        PRAGMA user_version = ${SCHEMA};
-      `)
-    }, db)
-    return db
+    db.exec("BEGIN IMMEDIATE")
+    this.commit(() => {
+      this.createTables()
+      this.readChanges()
+    })
+  }
+
+  private createTables(): void {
+    const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+    if (version === SCHEMA) return
+    // Deleting the file instead would take it from another program that has it open.
+    for (const table of ["files", "ids", "links", "cards", "fts", "reviews"]) this.db.exec(`DROP TABLE IF EXISTS ${table}`)
+    this.db.exec(`
+      CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
+      CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
+      CREATE INDEX ids_bid ON ids(bid);
+      CREATE INDEX ids_path ON ids(path);
+      CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER);
+      CREATE INDEX links_target ON links(target);
+      CREATE INDEX links_path ON links(path);
+      CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
+      CREATE INDEX cards_path ON cards(path);
+      CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
+      PRAGMA user_version = ${SCHEMA};
+    `)
   }
 
   abs(rel: string): string {
@@ -146,41 +177,51 @@ export class Vault extends EventEmitter {
   }
 
   sync(): void {
+    this.tx(() => this.readChanges())
+    this.loadCourses()
+  }
+
+  private readChanges(): void {
     const seen = new Set<string>()
     const known = new Map(
       (this.db.prepare("SELECT path, mtime, size FROM files").all() as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]),
     )
-    this.tx(() => {
-      for (const rel of this.walk()) {
-        const st = statSync(join(this.root, rel), { throwIfNoEntry: false })
-        // Node also cannot open files whose names are not valid UTF-8.
-        if (!st) continue
-        seen.add(rel)
-        const k = known.get(rel)
-        if (k && k.mtime === st.mtimeMs && k.size === st.size) continue
-        this.indexFile(rel, st.mtimeMs, st.size)
-      }
-      for (const rel of known.keys()) if (!seen.has(rel)) this.removeFile(rel)
-      this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
-    })
-    this.loadCourses()
+    for (const rel of this.walk()) {
+      const st = statSync(join(this.root, rel), { throwIfNoEntry: false })
+      // Node also cannot open files whose names are not valid UTF-8.
+      if (!st) continue
+      seen.add(rel)
+      const k = known.get(rel)
+      if (k && k.mtime === st.mtimeMs && k.size === st.size) continue
+      this.indexFile(rel, st.mtimeMs, st.size)
+    }
+    for (const rel of known.keys()) if (!seen.has(rel)) this.removeFile(rel)
+    this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
   }
 
-  private tx<T>(fn: () => T, db = this.db): T {
+  private tx<T>(fn: () => T): T {
     // Waits for other programs that write. After a read SQLite would fail instead.
     // Only one at a time waits for the index, or a program that writes without a break would leave no gap for it.
     this.turn.exec("BEGIN IMMEDIATE")
     try {
-      db.exec("BEGIN IMMEDIATE")
+      this.db.exec("BEGIN IMMEDIATE")
     } finally {
       this.turn.exec("ROLLBACK")
     }
+    return this.commit(fn)
+  }
+
+  private commit<T>(fn: () => T): T {
     try {
       const result = fn()
-      db.exec("COMMIT")
+      this.db.exec("COMMIT")
       return result
     } catch (e) {
-      db.exec("ROLLBACK")
+      try {
+        this.db.exec("ROLLBACK")
+      } catch {
+        // SQLite has already done it after some errors.
+      }
       throw e
     }
   }
@@ -306,13 +347,15 @@ export class Vault extends EventEmitter {
         console.error(e)
       }
     }
-    this.watcher.on("add", onFile).on("change", onFile).on("unlink", onFile).on("error", (e) => console.error(e))
+    this.watcher.on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
+    // The index is opened next and has all earlier changes.
+    this.watcher.on("add", onFile).on("change", onFile).on("unlink", onFile)
   }
 
   async close(): Promise<void> {
     await this.watcher?.close()
-    this.db.close()
+    this.db?.close()
     this.turn.close()
   }
 
