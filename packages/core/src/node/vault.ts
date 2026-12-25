@@ -324,17 +324,25 @@ export class Vault extends EventEmitter {
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
   }
 
-  private indexFile(rel: string, mtime: number, size: number, content?: string): void {
+  /** Returns the hash of a note. */
+  private indexFile(rel: string, mtime: number, size: number): string | undefined {
     const kind = noteKind(rel)
-    this.removeFile(rel)
     if (kind !== "note") {
+      this.removeFile(rel)
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
       return
     }
-    const text = content ?? ifShared(() => readFileSync(join(this.root, rel), "utf8"))
-    if (text === undefined) return
+    const text = ifShared(() => readFileSync(join(this.root, rel), "utf8"))
+    if (text === undefined) {
+      this.removeFile(rel)
+      return
+    }
+    const hash = sha1(text)
+    // An index from another device often has other times for the same notes.
+    if (this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ? AND hash = ?").run(mtime, size, rel, hash).changes) return hash
+    this.removeFile(rel)
     const note = parseNote(rel, text)
-    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, text, path, line, bid) VALUES (?1 << 32 | ?5, ?2, ?3, ?4, CAST(?5 AS INTEGER), ?6)")
     for (const b of note.blocks) {
@@ -348,6 +356,7 @@ export class Vault extends EventEmitter {
     for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
     for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
+    return hash
   }
 
   private loadCourses(): void {
@@ -400,18 +409,8 @@ export class Vault extends EventEmitter {
       this.removeFile(rel)
       return undefined
     }
-    const prev = this.db.prepare("SELECT hash, mtime, size FROM files WHERE path = ?").get(rel) as { hash: string; mtime: number; size: number } | undefined
-    if (noteKind(rel) === "note") {
-      const text = ifShared(() => readFileSync(full, "utf8"))
-      if (text === undefined) {
-        this.removeFile(rel)
-        return undefined
-      }
-      const hash = sha1(text)
-      if (prev?.hash === hash) this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
-      else this.indexFile(rel, st.mtimeMs, st.size, text)
-      return hash
-    }
+    if (noteKind(rel) === "note") return this.indexFile(rel, st.mtimeMs, st.size)
+    const prev = this.db.prepare("SELECT mtime, size FROM files WHERE path = ?").get(rel) as { mtime: number; size: number } | undefined
     if (prev?.mtime !== st.mtimeMs || prev.size !== st.size) this.indexFile(rel, st.mtimeMs, st.size)
     return `${st.mtimeMs}:${st.size}`
   }

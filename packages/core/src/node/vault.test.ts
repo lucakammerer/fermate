@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -1034,6 +1034,22 @@ aliases: ['${"`"}', DNA]
       await v.close()
     }
   }, 60_000)
+
+  it("does not parse notes again that only have another time, as in an index from another device", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "" })
+    await (await Vault.open(dir)).close()
+    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    const files = () => index.prepare("SELECT id, path, mtime FROM files ORDER BY path").all()
+    // Some syncs only keep whole seconds.
+    utimesSync(join(dir, "Bio.md"), 1_700_000_000, 1_700_000_000)
+    const v = await open(dir)
+    expect(files()).toMatchObject([{ id: 1, path: "Bio.md", mtime: 1_700_000_000_000 }, { id: 2 }])
+    index.close()
+    writeFileSync(join(dir, "Bio.md"), CARD.replace("DNA", "RNA"))
+    utimesSync(join(dir, "Bio.md"), 1_700_000_001, 1_700_000_001)
+    v.sync()
+    expect(v.cards().map((c) => c.back)).toEqual(["RNA"])
+  })
 
   it("opens when a sync puts a damaged index in the place of the one that a running program uses", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
