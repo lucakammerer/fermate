@@ -721,13 +721,9 @@ fn markdown_link(s: &str) -> Option<(Range<usize>, usize)> {
     let label = s.strip_prefix('!').unwrap_or(s).strip_prefix('[')?;
     let start = closed(s, label, |c| matches!(c, ']' | '\n'), "](")?;
     let len = start - 2 + link_target(&s[start - 2..])?;
-    let target = &s[start..len - 1];
-    let end = if target.ends_with(".md") {
-        target.len()
-    } else {
-        target.rfind(".md#")? + 3
-    };
-    (end > 3).then_some((start..start + end, len))
+    let target = s[start..len - 1].split('#').next()?;
+    let is_note = target.len() > 3 && target.ends_with(".md");
+    is_note.then(|| (start..start + target.len(), len))
 }
 
 fn url(s: &str) -> Option<usize> {

@@ -1226,7 +1226,11 @@ impl LinksAfter<'_> {
             None
         });
         let mut leads = leads.iter().enumerate();
-        if leads.any(|(i, lead)| lead.is_some() && now.get(i) != Some(lead)) {
+        // A quote in the new name can end a text in the properties, and YAML then reads none.
+        let has_properties = |text| !parse_note(note, text).frontmatter.is_empty();
+        if leads.any(|(i, lead)| lead.is_some() && now.get(i) != Some(lead))
+            || has_properties(source) && !has_properties(&relinked)
+        {
             let error = format!("{} would break a link in {note}", self.to);
             return Err(Error::InvalidPath(error));
         }

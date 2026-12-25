@@ -247,7 +247,7 @@ const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\
 export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
 
 const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
-const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s]+\.md)(?:#[^)\s]*)?\)/g
+const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
 
 interface FoundLink {

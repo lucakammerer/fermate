@@ -667,7 +667,9 @@ export class Vault extends EventEmitter {
       })
       const now: (string | undefined)[] = []
       relink(changed, (target) => void now.push(after(normTarget(target), place)))
-      if (leads.some((lead, i) => lead !== undefined && lead !== now[i])) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
+      // A quote in the new name can end a text in the properties, and YAML then reads none.
+      const hasProperties = (text: string) => Object.keys(parseNote(note, text).frontmatter).length > 0
+      if (leads.some((lead, i) => lead !== undefined && lead !== now[i]) || (hasProperties(source) && !hasProperties(changed))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
       return { before: source, after: changed }
     }
     return { notes, relinked }

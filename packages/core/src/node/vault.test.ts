@@ -496,23 +496,26 @@ describe("vault", () => {
       "Bio/course.md": "",
       "Chem/course.md": "",
       "Bio/Cell.md": "[[course]], [a](course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
-      "Bio/Guard.md": '---\nup: "[[Cell]]"\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n',
-      "Chem/Acid.md": "[a](./Bio/Cell.md) ![[Bio/Cell|b]]\n",
+      "Bio/Guard.md": "---\nup: '[[Cell]]'\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
+      "Chem/Acid.md": "[a](./Bio/Cell.md#README.md) ![[Bio/Cell|b]]\n",
       "Gone.md": "[[Cell]]\n",
     })
     const v = await open(dir)
     rmSync(join(dir, "Gone.md"))
     const before = snapshot(dir)
-    await expect(v.rename("Bio/Cell.md", "Chem/a|b")).rejects.toThrow("Invalid path: Chem/a|b.md would break a link in Bio/Guard.md")
-    expect(snapshot(dir)).toEqual(before)
+    // The second one would end the text in the properties, and YAML could read none of them.
+    for (const name of ["Chem/a|b", "Chem/Crohn's cell"]) {
+      await expect(v.rename("Bio/Cell.md", name)).rejects.toThrow(`Invalid path: ${name}.md would break a link in Bio/Guard.md`)
+      expect(snapshot(dir)).toEqual(before)
+    }
 
     const { updated } = await v.rename("Bio/Cell.md", "Chem/100% (new) cell")
     expect(snapshot(dir).has("Gone.md")).toBe(false)
     expect(updated).toEqual(["Chem/100% (new) cell.md", "Bio/Guard.md", "Chem/Acid.md"])
     expect(updated.map((path) => v.read(path).content)).toEqual([
       "[[Bio/course]], [a](Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
-      '---\nup: "[[100% (new) cell]]"\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n',
-      "[a](100%25%20%28new%29%20cell.md) ![[100% (new) cell|b]]\n",
+      "---\nup: '[[100% (new) cell]]'\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+      "[a](100%25%20%28new%29%20cell.md#README.md) ![[100% (new) cell|b]]\n",
     ])
   })
 

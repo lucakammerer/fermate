@@ -367,16 +367,22 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
         ),
         (
             "Bio/Guard.md",
-            "---\nup: \"[[Cell]]\"\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
+            "---\nup: '[[Cell]]'\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
         ),
-        ("Chem/Acid.md", "[a](./Bio/Cell.md) ![[Bio/Cell|b]]\n"),
+        (
+            "Chem/Acid.md",
+            "[a](./Bio/Cell.md#README.md) ![[Bio/Cell|b]]\n",
+        ),
         ("Gone.md", "[[Cell]]\n"),
     ]);
     std::fs::remove_file(dir.path().join("Gone.md")).unwrap();
     let before = snapshot(dir.path());
-    let refused = vault.rename("Bio/Cell.md", "Chem/a|b");
-    assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
-    assert_eq!(snapshot(dir.path()), before);
+    // The second one would end the text in the properties, and YAML could read none of them.
+    for name in ["Chem/a|b", "Chem/Crohn's cell"] {
+        let refused = vault.rename("Bio/Cell.md", name);
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+        assert_eq!(snapshot(dir.path()), before);
+    }
 
     let renamed = vault.rename("Bio/Cell.md", "Chem/100% (new) cell").unwrap();
     assert!(!dir.path().join("Gone.md").exists());
@@ -387,11 +393,11 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
         ),
         (
             "Bio/Guard.md",
-            "---\nup: \"[[100% (new) cell]]\"\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+            "---\nup: '[[100% (new) cell]]'\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
         ),
         (
             "Chem/Acid.md",
-            "[a](100%25%20%28new%29%20cell.md) ![[100% (new) cell|b]]\n",
+            "[a](100%25%20%28new%29%20cell.md#README.md) ![[100% (new) cell|b]]\n",
         ),
     ];
     assert_eq!(renamed.updated, expected.map(|(path, _)| path));
