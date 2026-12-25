@@ -88,8 +88,16 @@ describe("mcp tools", () => {
   it("reports plan and stats", async () => {
     const plan = await call("get_study_plan")
     expect(plan.courses.map((c: { title: string }) => c.title)).toEqual(["Linear Algebra", "Rechnerarchitektur"])
+    // The quiz has graded a card outside this course.
+    expect((await call("stats")).reviewsToday).toBe(1)
     const stats = await call("stats", { course: "Linear Algebra" })
-    expect(stats.reviewsToday).toBe(1)
+    expect(stats.reviewsToday).toBe(0)
     expect(stats.heatmap).toHaveLength(30)
+  })
+
+  it("counts all cards that are left in a quiz", async () => {
+    await call("create", { path: "Bio/course", content: "---\nnew_per_day: 600\n---\n" })
+    await call("create", { path: "Bio/Cards", content: Array.from({ length: 600 }, (_, n) => `- a${n} >> b\n`).join("") })
+    expect((await call("quiz", { course: "Bio" })).remaining).toBe(600)
   })
 })

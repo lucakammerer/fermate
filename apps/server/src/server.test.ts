@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -57,6 +57,20 @@ it("rejects foreign Host headers without a password", async () => {
     const app = createApp({ vault })
     expect((await app.request("http://127.0.0.1:4747/api/files")).status).toBe(200)
     expect((await app.request("http://attacker.example:4747/api/files")).status).toBe(403)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("counts all due cards after a long break", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-due-"))
+  writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
+  const vault = await Vault.open(dir)
+  try {
+    vault.importReviews(Array.from({ length: 600 }, (_, n) => ({ id: `r${n}`, key: `g-${n}:f`, rating: 3, ts: "2026-01-01T08:00:00Z" })))
+    const stats = await createApp({ vault }).request("/api/stats")
+    expect(await stats.json()).toMatchObject({ queue: 605, newToday: 5 })
   } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })

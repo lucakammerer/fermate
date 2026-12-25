@@ -151,8 +151,8 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   })
   app.get("/api/stats", (c) => {
     const course = c.req.query("course")
-    const queue = vault.due({ course })
-    return c.json({ ...vault.stats(course), queue: queue.length, newToday: queue.filter((x) => x.state === 0).length })
+    const queue = vault.queue({ course })
+    return c.json({ ...vault.stats(course), queue: queue.length, newToday: queue.filter((x) => !vault.state(x.key)).length })
   })
   app.get("/api/courses", (c) => c.json(vault.courses))
   app.patch("/api/courses", async (c) => {

@@ -689,7 +689,7 @@ impl Vault {
         Ok(Some(last.key))
     }
 
-    /// Of all of the vault, or only of the cards and the exam of one course.
+    /// Of all of the vault, or only of the cards, their reviews and the exam of one course.
     pub fn stats(&self, course: Option<&str>, now: i64) -> Result<Stats<'_>> {
         let cards = self.cards()?.iter().map(card_ref);
         let cards: Vec<CardRef> = cards.filter(|card| is_in_course(card, course)).collect();
@@ -700,7 +700,15 @@ impl Vault {
                 course.map(std::slice::from_ref).unwrap_or_default()
             }
         };
-        Ok(compute_stats(&cards, &self.states, courses, now, &self.tz))
+        if course.is_none() {
+            return Ok(compute_stats(&cards, &self.states, courses, now, &self.tz));
+        }
+        // Reviews of deleted cards have no course.
+        let states = cards.iter();
+        let states = states.filter_map(|card| self.states.get_key_value(card.key));
+        let states = states.map(|(key, state)| (key.clone(), state.clone()));
+        let states = states.collect();
+        Ok(compute_stats(&cards, &states, courses, now, &self.tz))
     }
 
     /// Up to the last exam, but at least two weeks and at most 60 days.

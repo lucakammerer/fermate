@@ -434,6 +434,16 @@ describe("vault", () => {
     expect(counts()).toEqual([7, 10])
   })
 
+  it("counts only the reviews of a course in its statistics", async () => {
+    const review = (id: string, key: string, rating: number, day: string) => `${JSON.stringify({ id, key, rating, ts: `${day}T08:00:00Z` })}\n`
+    const other = "g-bbbbbb:f"
+    const log = [review("a", KEY, 4, "2026-10-01"), review("b", other, 4, "2026-10-01"), review("c", KEY, 1, "2026-10-15"), review("d", other, 3, "2026-10-15")]
+    const v = await open(vaultWith({ "Bio/course.md": "", "Bio/Cell.md": CARD, "Physics.md": "- Proton >> positive ^g-bbbbbb\n", ".gyrus/reviews.jsonl": log.join("") }))
+    const now = new Date("2026-10-15T09:00:00Z")
+    expect(v.stats(undefined, now)).toMatchObject({ reviewsToday: 2, retention: 0.5 })
+    expect(v.stats("Bio", now)).toMatchObject({ reviewsToday: 1, retention: 0 })
+  })
+
   it("schedules the same after an append as after opening", async () => {
     const dir = copyDemo()
     const log = join(dir, ".gyrus/reviews.jsonl")

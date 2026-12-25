@@ -918,7 +918,9 @@ export class Vault extends EventEmitter {
   stats(course?: string, now = this.now()): Stats {
     const cards = this.cards().filter((c) => inCourse(c, course))
     const courses = course === undefined ? this.courses : this.courses.filter((c) => c.id === course)
-    return computeStats(cards, this.states, courses, now)
+    const reviewed = cards.flatMap(({ key }) => (this.states.has(key) ? [[key, this.states.get(key)!] as const] : []))
+    // Reviews of deleted cards have no course.
+    return computeStats(cards, course === undefined ? this.states : new Map(reviewed), courses, now)
   }
 
   plan(now = this.now()) {

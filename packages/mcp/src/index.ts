@@ -140,9 +140,9 @@ export function createMcpServer(vault: Vault): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ course, reveal }) => {
-      const queue = vault.due({ course })
-      if (!queue.length) return json({ done: true, message: "Nothing due right now." })
-      return json({ remaining: queue.length, card: brief(queue[0], !!reveal) })
+      const [card] = vault.due({ course, limit: 1 })
+      if (!card) return json({ done: true, message: "Nothing due right now." })
+      return json({ remaining: vault.queue({ course }).length, card: brief(card, !!reveal) })
     },
   )
 

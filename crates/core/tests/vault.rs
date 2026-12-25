@@ -1218,6 +1218,30 @@ fn a_note_has_as_many_new_cards_as_its_course_needs_before_the_exam() {
 }
 
 #[test]
+fn the_statistics_of_a_course_count_only_its_reviews() {
+    let other = |id, ts| review_line(id, ts).replace("aaaaaa", "bbbbbb");
+    let (first, today) = ("2026-10-01T08:00:00Z", "2026-10-15T08:00:00Z");
+    let log = [
+        review_line("a", first).replace(":3", ":4"),
+        other("b", first).replace(":3", ":4"),
+        review_line("c", today).replace(":3", ":1"),
+        other("d", today),
+    ];
+    let (_dir, vault) = vault_with(&[
+        ("Bio/course.md", ""),
+        ("Bio/Cell.md", CARD),
+        ("Physics.md", "- Proton >> positive ^g-bbbbbb\n"),
+        (LOG, &log.concat()),
+    ]);
+    let stats = |course| {
+        let stats = vault.stats(course, time("2026-10-15T09:00:00Z")).unwrap();
+        (stats.reviews_today, stats.retention)
+    };
+    assert_eq!(stats(None), (2, Some(0.5)));
+    assert_eq!(stats(Some("Bio")), (1, Some(0.0)));
+}
+
+#[test]
 fn the_highest_and_the_lowest_retention_are_kept() {
     for retention in [0.7, 0.99] {
         let course = format!("---\nretention: {retention}\n---\n");
