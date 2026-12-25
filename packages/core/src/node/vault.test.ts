@@ -340,6 +340,45 @@ describe("vault", () => {
     expect(v.cards().map((c) => c.path)).toEqual(["b.md"])
   })
 
+  it("answers the same after an edit as after opening", async () => {
+    const dir = vaultWith({
+      "B copy.md": `---\naliases: DNA\n---\n#b\n\n${CARD}`,
+      "a.md": `---\naliases: DNA\n---\n#a\n\n${CARD}`,
+    })
+    const v = await open(dir)
+    const { content } = v.read("a.md")
+    await v.write("a.md", "")
+    await v.write("a.md", content)
+    const answers = (v: Vault) => [v.cards()[0].path, v.locateBlock("g-aaaaaa")?.path, v.resolve("DNA"), v.tags(), v.search("nucleus").map((h) => h.path)]
+    expect(answers(v).slice(0, 2)).toEqual(["a.md", "a.md"])
+    expect(answers(v)).toEqual(answers(await open(dir)))
+  })
+
+  it("links to a folder, not to one whose name only ends the same", async () => {
+    const v = await open(vaultWith({ "Microbio/Cell.md": "", "Biology/bio/Cell.md": "" }))
+    expect(v.resolve("bio/Cell")).toBe("Biology/bio/Cell.md")
+  })
+
+  it("opens next to a file whose name is not valid UTF-8", async ({ skip }) => {
+    const dir = vaultWith({ "a.md": "a" })
+    const name = (end: string) => Buffer.concat([Buffer.from(`${dir}/`), Buffer.from(`Größe${end}`, "latin1")])
+    try {
+      writeFileSync(name(".md"), "b")
+      mkdirSync(name(""))
+    } catch {
+      skip("macOS refuses such names")
+    }
+    expect((await open(dir)).files().map((f) => f.path)).toEqual(["a.md"])
+  })
+
+  it("indexes 5,000 notes in seconds", async () => {
+    const body = "- a\n".repeat(20)
+    const dir = vaultWith(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`${i}.md`, body])))
+    const start = Date.now()
+    await open(dir)
+    expect(Date.now() - start).toBeLessThan(15_000)
+  }, 120_000)
+
   it("schedules a card for the course its note was moved to", async () => {
     const dir = vaultWith({
       "Bio/course.md": "---\nexam: 2026-10-12\n---\n",

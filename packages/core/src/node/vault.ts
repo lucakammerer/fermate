@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 8
+const SCHEMA = 9
 const IGNORE = new Set(["node_modules"])
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 
@@ -90,7 +90,7 @@ export class Vault extends EventEmitter {
       db.exec(`
         PRAGMA busy_timeout = 5000;
         PRAGMA journal_mode = WAL;
-        CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
+        CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
         CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
         CREATE INDEX ids_bid ON ids(bid);
         CREATE INDEX ids_path ON ids(path);
@@ -124,6 +124,8 @@ export class Vault extends EventEmitter {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith(".") || IGNORE.has(e.name)) continue
       const full = join(dir, e.name)
+      // Node cannot open files whose names are not valid UTF-8.
+      if (!existsSync(full)) continue
       if (e.isDirectory()) this.walk(full, out)
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
     }
@@ -160,7 +162,11 @@ export class Vault extends EventEmitter {
   }
 
   private removeFile(rel: string): void {
-    for (const t of ["files", "ids", "links", "cards", "fts"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
+    const file = this.db.prepare("SELECT id FROM files WHERE path = ?").get(rel) as { id: number } | undefined
+    if (!file) return
+    // Finding the rows by path would read the text of every note.
+    this.db.prepare("DELETE FROM fts WHERE rowid BETWEEN ?1 << 32 AND (?1 + 1 << 32) - 1").run(file.id)
+    for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
     this.cardCache = undefined
   }
 
@@ -168,22 +174,22 @@ export class Vault extends EventEmitter {
     const kind = noteKind(rel)
     this.removeFile(rel)
     if (kind !== "note") {
-      this.db.prepare("INSERT INTO files VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
+      this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
       return undefined
     }
     const text = content ?? readFileSync(join(this.root, rel), "utf8")
     const hash = sha1(text)
     const note = parseNote(rel, text)
-    this.db.prepare("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
-    const fts = this.db.prepare("INSERT INTO fts VALUES (?, ?, ?, ?, ?)")
+    const fts = this.db.prepare("INSERT INTO fts(rowid, title, text, path, line, bid) VALUES (?1 << 32 | ?5, ?2, ?3, ?4, CAST(?5 AS INTEGER), ?6)")
     for (const b of note.blocks) {
       if (b.id) ids.run(b.id, rel, b.line)
       if (b.kind === "blank" || b.kind === "frontmatter") continue
       const body = b.text || text.slice(b.start, b.end)
-      if (body.trim()) fts.run(note.title, body, rel, b.line, b.id ?? null)
+      if (body.trim()) fts.run(file.lastInsertRowid, note.title, body, rel, b.line, b.id ?? null)
     }
-    if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(note.title, "", rel, 0, null)
+    if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(file.lastInsertRowid, note.title, "", rel, 0, null)
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
@@ -193,7 +199,7 @@ export class Vault extends EventEmitter {
   }
 
   private loadCourses(): void {
-    const rows = this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md'").all() as {
+    const rows = this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md' ORDER BY path").all() as {
       path: string
       title: string
       fm: string
@@ -411,7 +417,9 @@ export class Vault extends EventEmitter {
   }
 
   locateBlock(blockId: string): { path: string; line: number } | undefined {
-    return this.db.prepare("SELECT path, line FROM ids WHERE bid = ?").get(blockId) as { path: string; line: number } | undefined
+    const found = this.db.prepare("SELECT path, line FROM ids WHERE bid = ?").all(blockId) as { path: string; line: number }[]
+    // The same note of several copies as in `cards`.
+    return found.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)[0]
   }
 
   async updateBlock(blockId: string, text: string): Promise<{ path: string; hash: string }> {
@@ -612,7 +620,7 @@ export class Vault extends EventEmitter {
     const rows = this.db
       .prepare(
         `SELECT path, title, line, bid, snippet(fts, 1, '[[[', ']]]', '…', 14) AS snippet, bm25(fts, 4.0, 1.0) AS rank
-         FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?`,
+         FROM fts WHERE fts MATCH ? ORDER BY rank, path, line LIMIT ?`,
       )
       .all(terms.join(" "), limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
     return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: r.snippet }))
@@ -621,22 +629,23 @@ export class Vault extends EventEmitter {
   resolve(target: string, from?: string): string | undefined {
     const t = normTarget(target)
     if (!t) return from
-    const files = (this.db.prepare("SELECT path FROM files").all() as { path: string }[]).map((f) => f.path)
+    const files = (this.db.prepare("SELECT path FROM files ORDER BY path").all() as { path: string }[]).map((f) => f.path)
     const direct = files.find((p) => normTarget(p) === t)
     if (direct) return direct
     const name = t.split("/").pop()!
     const dir = from?.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : ""
-    const hits = files.filter((p) => normTarget(basename(p)) === name && (!t.includes("/") || normTarget(p).endsWith(t)))
+    const hits = files.filter((p) => normTarget(basename(p)) === name && (!t.includes("/") || normTarget(p).endsWith(`/${t}`)))
     hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
     return hits[0] ?? this.aliases().get(t)
   }
 
+  /** An alias of several notes belongs to the first. */
   aliases(): Map<string, string> {
     const out = new Map<string, string>()
-    for (const r of this.db.prepare("SELECT path, fm FROM files WHERE fm LIKE '%alias%'").all() as { path: string; fm: string }[]) {
+    for (const r of this.db.prepare("SELECT path, fm FROM files WHERE fm LIKE '%alias%' ORDER BY path DESC").all() as { path: string; fm: string }[]) {
       const fm = JSON.parse(r.fm) as Record<string, unknown>
       const raw = fm.aliases ?? fm.alias
-      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (String(a).trim()) out.set(normTarget(String(a).trim()), r.path)
+      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(normTarget(String(a).trim()), r.path)
     }
     return out
   }
@@ -674,7 +683,7 @@ export class Vault extends EventEmitter {
 
   tags(): { tag: string; count: number }[] {
     const counts = new Map<string, number>()
-    for (const r of this.db.prepare("SELECT tags FROM files WHERE tags IS NOT NULL").all() as { tags: string }[]) {
+    for (const r of this.db.prepare("SELECT tags FROM files WHERE tags IS NOT NULL ORDER BY path").all() as { tags: string }[]) {
       for (const t of JSON.parse(r.tags) as string[]) counts.set(t, (counts.get(t) ?? 0) + 1)
     }
     return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count)
