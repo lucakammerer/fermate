@@ -945,7 +945,7 @@ impl Vault {
     /// At no time is the file in neither place.
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
-        atomic_write(&copy, &self.bytes(from)?)?;
+        write_in_place_of(&full, &copy, &self.bytes(from)?)?;
         fs::remove_file(&full).map_err(|error| {
             // If the file is gone all the same, the copy is the only one.
             if full.exists() {
@@ -1441,11 +1441,17 @@ fn is_course(path: &str) -> bool {
 
 /// Replaces the file only when all of the content is on the disk.
 pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
+    write_in_place_of(path, path, content)
+}
+
+/// Who may read and write the file stays the same as for the replaced one.
+fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()> {
+    let old = if_present(fs::metadata(replaced).map_err(file_error(replaced)))?;
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
         fs::create_dir_all(dir)?;
-        let mut file = File::create(&temporary)?;
+        let mut file = create_like(&temporary, old.as_ref())?;
         file.write_all(content)?;
         file.sync_all()?;
         fs::rename(&temporary, path)
@@ -1454,6 +1460,30 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         let _ = fs::remove_file(&temporary);
         Error::File(path.to_owned(), error)
     })
+}
+
+#[cfg(unix)]
+fn create_like(path: &Path, old: Option<&fs::Metadata>) -> io::Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, fchown};
+    let Some(old) = old else {
+        return File::create(path);
+    };
+    let mut options = File::options();
+    let file = options
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    // Some file systems have no permissions, and only root can give a file to another user.
+    let _ = fchown(&file, None, Some(old.gid()));
+    let _ = fchown(&file, Some(old.uid()), None);
+    let _ = file.set_permissions(old.permissions());
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn create_like(path: &Path, _: Option<&fs::Metadata>) -> io::Result<File> {
+    File::create(path)
 }
 
 /// The path, modification time and size of every file. Names that are not valid UTF-8 are left out.

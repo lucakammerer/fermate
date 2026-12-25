@@ -1512,6 +1512,73 @@ fn a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note() {
 
 #[cfg(unix)]
 #[test]
+fn a_note_keeps_who_may_read_and_write_it_when_it_is_changed_and_moved() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let (dir, mut vault) = vault_with(&[("Cell.md", CARD), ("links.md", "[[Cell]]\n")]);
+    let path = |path| dir.path().join(path);
+    let set_mode = |note, mode| {
+        std::fs::set_permissions(path(note), PermissionsExt::from_mode(mode)).unwrap();
+    };
+    let mode = |note| std::fs::metadata(path(note)).unwrap().mode() & 0o777;
+    // Not all users are in a second group.
+    let groups = std::process::Command::new("id").arg("-G").output().unwrap();
+    let groups = String::from_utf8(groups.stdout).unwrap();
+    let group = groups.split_whitespace().last().unwrap().parse().unwrap();
+    let mode_of_new = mode("links.md");
+    set_mode("Cell.md", 0o600);
+    chown(path("links.md"), None, Some(group)).unwrap();
+    set_mode("links.md", 0o664);
+    vault.create("other.md", "").unwrap();
+    assert_eq!(mode("other.md"), mode_of_new);
+
+    vault
+        .edit("Cell.md", |note| Ok(format!("{note}more\n")))
+        .unwrap();
+    assert_eq!(mode("Cell.md"), 0o600);
+    let renamed = vault.rename("Cell.md", "Bio/Zelle.md").unwrap();
+    assert_eq!(renamed.updated, ["links.md"]);
+    assert_eq!((mode("Bio/Zelle.md"), mode("links.md")), (0o600, 0o664));
+    assert_eq!(std::fs::metadata(path("links.md")).unwrap().gid(), group);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_system_that_refuses_to_change_permissions_can_be_written_to() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    const NAME: &str = "a_file_system_that_refuses_to_change_permissions_can_be_written_to";
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let mut vault = open(Path::new(&dir));
+        let cell = std::fs::File::open(Path::new(&dir).join("Cell.md")).unwrap();
+        cell.set_permissions(PermissionsExt::from_mode(0o600))
+            .unwrap_err();
+        vault.edit("Cell.md", |_| Ok(CARD.to_owned())).unwrap();
+        vault.rename("Cell.md", "Zelle.md").unwrap();
+        return;
+    }
+    let (dir, vault) = vault_with(&[("Cell.md", "old")]);
+    drop(vault);
+    std::fs::set_permissions(dir.path().join("Cell.md"), PermissionsExt::from_mode(0o600)).unwrap();
+    // Such a file system cannot be mounted without root, so the two calls are replaced.
+    let (source, library) = (dir.path().join(".refuse.c"), dir.path().join(".refuse.so"));
+    let refuse = "#include <errno.h>
+        int fchmod(int file, unsigned mode) { errno = EPERM; return -1; }
+        int fchown(int file, unsigned user, unsigned group) { errno = EPERM; return -1; }";
+    std::fs::write(&source, refuse).unwrap();
+    let mut compiler = std::process::Command::new("cc");
+    compiler
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(source);
+    assert!(compiler.status().unwrap().success());
+    let setup = format!("export LD_PRELOAD='{}';", library.display());
+    assert!(run_with_file_limit(NAME, dir.path(), &setup).success());
+    let zelle = dir.path().join("Zelle.md");
+    assert_eq!(std::fs::read(&zelle).unwrap(), CARD.as_bytes());
+    assert_eq!(std::fs::metadata(zelle).unwrap().mode() & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() {
     use std::os::unix::process::ExitStatusExt;
     const NAME: &str = "a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing";

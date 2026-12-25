@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -897,6 +898,42 @@ describe("vault", () => {
     expect(out.toString().trim()).toBe("EFBIG")
     expect(readdirSync(dir)).toEqual(["a.md"])
     expect(readFileSync(join(dir, "a.md"), "utf8")).toBe("old")
+  })
+
+  it("keeps who may read and write a note when it is changed and moved", async () => {
+    const dir = vaultWith({ "Cell.md": CARD, "links.md": "[[Cell]]\n", "new.md": "" })
+    // Not all users are in a second group.
+    const group = Number(execFileSync("id", ["-G"]).toString().trim().split(" ").at(-1))
+    const modes = (...paths: string[]) => paths.map((path) => (statSync(join(dir, path)).mode & 0o777).toString(8))
+    chmodSync(join(dir, "Cell.md"), 0o600)
+    chownSync(join(dir, "links.md"), -1, group)
+    chmodSync(join(dir, "links.md"), 0o664)
+    const v = await open(dir)
+    await v.create("other.md", "")
+    expect(modes("other.md")).toEqual(modes("new.md"))
+
+    await v.edit("Cell.md", (source) => `${source}more\n`)
+    expect(modes("Cell.md")).toEqual(["600"])
+    expect((await v.rename("Cell.md", "Bio/Zelle.md")).updated).toEqual(["links.md"])
+    expect(modes("Bio/Zelle.md", "links.md")).toEqual(["600", "664"])
+    expect(statSync(join(dir, "links.md")).gid).toBe(group)
+
+    // Some file systems have no permissions and refuse to change them.
+    const refuse = () => {
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+    }
+    const spies = [vi.spyOn(fs, "fchmodSync").mockImplementation(refuse), vi.spyOn(fs, "fchownSync").mockImplementation(refuse)]
+    syncBuiltinESMExports()
+    try {
+      await v.edit("Bio/Zelle.md", () => CARD)
+      await v.trash("Bio/Zelle.md")
+      expect(spies.map((spy) => spy.mock.calls.length > 0)).toEqual([true, true])
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(readFileSync(join(dir, ".trash/Bio/Zelle.md"), "utf8")).toBe(CARD)
+    expect(modes(".trash/Bio/Zelle.md")).toEqual(["600"])
   })
 
   it("changes only the lines of the given keys in the frontmatter", () => {

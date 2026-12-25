@@ -1,15 +1,18 @@
 import { createHash, randomBytes } from "node:crypto"
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { type Stats, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
-export function atomicWrite(abs: string, content: string | Uint8Array): void {
+/** Who may read and write the file stays the same as for the one it replaces. */
+export function atomicWrite(abs: string, content: string | Uint8Array, replaced = abs): void {
   mkdirSync(dirname(abs), { recursive: true })
   const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
   try {
-    const fd = openSync(tmp, "w")
+    const old = ifPresent(() => statSync(replaced))
+    const fd = openSync(tmp, "w", old ? 0o600 : 0o666)
     try {
+      if (old) keepAccess(fd, old)
       // `writeSync` stops without an error where the disk is full.
       writeFileSync(fd, content)
       fsyncSync(fd)
@@ -23,9 +26,20 @@ export function atomicWrite(abs: string, content: string | Uint8Array): void {
   }
 }
 
+/** Some file systems have no permissions, and only root can give a file to another user. */
+function keepAccess(fd: number, { uid, gid, mode }: Stats): void {
+  for (const change of [() => fchownSync(fd, -1, gid), () => fchownSync(fd, uid, -1), () => fchmodSync(fd, mode)]) {
+    try {
+      change()
+    } catch {
+      // The note can still be written.
+    }
+  }
+}
+
 /** At no time is the file in neither place. */
 export function moveFile(from: string, to: string): void {
-  atomicWrite(to, readFileSync(from))
+  atomicWrite(to, readFileSync(from), from)
   try {
     unlinkSync(from)
   } catch (e) {
