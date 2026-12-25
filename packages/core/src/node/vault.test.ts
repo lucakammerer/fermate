@@ -651,6 +651,34 @@ describe("vault", () => {
     }
   }, 60_000)
 
+  it("has the cards that another program adds and lost those that it deletes while a vault opens", async () => {
+    const notes = Array.from({ length: 1000 }, (_, i) => [`${i}.md`, `- question ${i} >> answer\n`])
+    const dir = vaultWith(Object.fromEntries(notes))
+    const script = `
+      const { rmSync, writeFileSync } = require("node:fs")
+      process.chdir(process.argv[1])
+      for (let i = 0; ; i++) {
+        writeFileSync("new " + i + ".md", "- new >> card")
+        rmSync(i + ".md", { force: true })
+        if (i === 0) console.log("running")
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2)
+      }`
+    const other = spawn(process.execPath, ["-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(other, "exit")
+    await once(other.stdout, "data")
+    const v = await open(dir, true)
+    other.kill()
+    await exit
+    const onDisk = readdirSync(dir).filter((name) => name.endsWith(".md")).sort()
+    await waitFor(() => JSON.stringify(v.cards().map((c) => c.path).sort()) === JSON.stringify(onDisk))
+  })
+
+  it("watches nothing after it failed to open, or the program would never end", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl/folder": "" })
+    await expect(open(dir, true)).rejects.toThrow("EISDIR")
+    await waitFor(() => !process.getActiveResourcesInfo().includes("FSEventWrap"))
+  })
+
   it("keeps what several programs write to the same note at once", async () => {
     const cards = Array.from({ length: 100 }, (_, i) => `- question ${i} >> answer`)
     const dir = vaultWith({ "Bio.md": `${cards.join("\n")}\n` })

@@ -78,9 +78,16 @@ export class Vault extends EventEmitter {
   static async open(root: string, opts: VaultOptions = {}): Promise<Vault> {
     if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`Vault not found: ${root}`)
     const v = new Vault(root, opts)
-    v.sync()
-    v.loadReviews()
-    if (opts.watch) await v.startWatching()
+    try {
+      // If this came last, changes between the reading and the watching would be missed.
+      if (opts.watch) await v.startWatching()
+      v.sync()
+      v.loadReviews()
+    } catch (e) {
+      // A watcher keeps the program running.
+      await v.close()
+      throw e
+    }
     return v
   }
 
