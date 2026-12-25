@@ -393,6 +393,46 @@ describe("vault", () => {
     expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
   })
 
+  it("keeps every link to a renamed note and leaves those to others with its name", async () => {
+    const dir = vaultWith({
+      "Biology/bio/Cell.md": "[[#Core]], [[Cell#Core]]\n",
+      "Prison/Cell.md": "",
+      "Prison/Guard.md": "[[Cell]], ![[bio/Cell#Core|that one]], [[ Biology/bio/cell.md ]]\n",
+    })
+    const v = await open(dir)
+    await v.rename("Biology/bio/Cell.md", "Biology/bio/Zelle")
+    expect(v.read("Biology/bio/Zelle.md").content).toBe("[[#Core]], [[Zelle#Core]]\n")
+    expect(v.read("Prison/Guard.md").content).toBe("[[Cell]], ![[Zelle#Core|that one]], [[Zelle]]\n")
+  })
+
+  it("keeps notes with a dot in their name notes, and other files what they are", async () => {
+    const v = await open(vaultWith({ "Code/LICENSE": "MIT", "Code/a.md": CARD }))
+    expect((await v.create("Chapter 1.2", CARD)).path).toBe("Chapter 1.2.md")
+    expect((await v.rename("Chapter 1.2.md", "Chapter 1.3")).path).toBe("Chapter 1.3.md")
+    expect((await v.renameFolder("Code", "Old 0.9")).moved).toEqual(["Old 0.9/a.md", "Old 0.9/LICENSE"].sort())
+  })
+
+  it("never gives a card the id of another note", async () => {
+    const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
+    const random = vi.spyOn(crypto, "getRandomValues")
+    const taken = <T>(bytes: T) => (bytes as Uint8Array).fill(10) as T
+    random.mockImplementationOnce(taken)
+    const card = v.cards().find((c) => c.path === "b.md")!
+    const ids = await v.ensureIds("b.md", [card.tempId])
+    random.mockImplementationOnce(taken)
+    ids.set("line", await v.ensureBlockAt("b.md", 1))
+    random.mockRestore()
+    expect([...ids.values()]).toHaveLength(2)
+    expect([...ids.values()]).not.toContain("g-aaaaaa")
+  })
+
+  it("changes a note with the longest name a file can have", async () => {
+    const path = `${"x".repeat(252)}.md`
+    const v = await open(vaultWith({ [path]: "a\n" }))
+    await v.append(path, "b")
+    expect(v.read(path).content).toBe("a\nb\n")
+  })
+
   it("keeps both notes when they are renamed to the same name at once", async () => {
     const v = await open(vaultWith({ "a.md": "a", "b.md": "b" }))
     const results = await Promise.allSettled([v.rename("a.md", "c.md"), v.rename("b.md", "c.md")])

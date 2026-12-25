@@ -38,6 +38,7 @@ export interface VaultOptions {
 const SCHEMA = 9
 const IGNORE = new Set(["node_modules"])
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
+const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
 export class NotFoundError extends Error {}
 
@@ -385,7 +386,7 @@ export class Vault extends EventEmitter {
   }
 
   async create(rel: string, content: string): Promise<{ path: string; hash: string }> {
-    const path = this.canonical(/\.[a-z0-9]+$/i.test(rel) ? rel : `${rel}.md`)
+    const path = this.canonical(asNote(rel))
     return this.write(path, content, null).then((r) => ({ path, hash: r.hash }))
   }
 
@@ -440,7 +441,9 @@ export class Vault extends EventEmitter {
   async ensureIds(rel: string, tempIds: string[]): Promise<Map<string, string>> {
     let map = new Map<string, string>()
     await this.edit(rel, (src) => {
-      const r = assignIds(rel, src, tempIds)
+      let r: ReturnType<typeof assignIds>
+      do r = assignIds(rel, src, tempIds)
+      while ([...r.ids.values()].some((id) => this.locateBlock(id)))
       map = r.ids
       for (const [t, id] of r.ids) this.assigned.set(t, id)
       return r.source
@@ -458,7 +461,8 @@ export class Vault extends EventEmitter {
         id = b.id
         return src
       }
-      id = newBlockId()
+      do id = newBlockId()
+      while (this.locateBlock(id))
       return insertBlockId(src, b, id)
     })
     return id
@@ -466,12 +470,12 @@ export class Vault extends EventEmitter {
 
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
     from = this.canonical(from)
-    const target = this.canonical(/\.[a-z0-9]+$/i.test(to) ? to : `${to}.md`)
+    const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
     const src = this.abs(from)
     const dst = this.abs(target)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-    const referrers = [...new Set(this.backlinks(from).map((b) => b.path))]
-    for (const ref of referrers) this.source(ref)
+    const links = this.linksTo(from)
+    for (const note of links.keys()) this.source(note)
     await this.mutex.run(from, () => {
       if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
       atomicWrite(dst, readFileSync(src))
@@ -481,18 +485,28 @@ export class Vault extends EventEmitter {
       this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
       this.emit("event", { type: "file", path: target, hash: this.read(target).hash } satisfies VaultEvent)
     })
-    const oldNames = new Set([normTarget(from), normTarget(basename(from))])
     const name = basename(target)
     const unique = this.files().filter((f) => normTarget(basename(f.path)) === normTarget(name)).length === 1
     const link = unique ? name : target.replace(/\.md$/i, "")
-    for (const ref of referrers) {
-      await this.edit(ref === from ? target : ref, (text) =>
-        text.replace(/(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(\|[^\]\n]*)?\]\]/g, (m, bang: string, t: string, anchor = "", alias = "") =>
-          oldNames.has(normTarget(t)) ? `${bang}[[${link}${anchor}${alias}]]` : m,
-        ),
+    const updated: string[] = []
+    for (const [note, targets] of links) {
+      const path = note === from ? target : note
+      await this.edit(path, (text) =>
+        text.replace(/(!?\[\[)([^\]|#\n]*)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g, (m, open: string, t: string, rest: string) => (targets.has(normTarget(t.trim())) ? `${open}${link}${rest}` : m)),
       )
+      updated.push(path)
     }
-    return { path: target, updated: referrers }
+    return { path: target, updated }
+  }
+
+  /** The targets of the links to this file by note. Links to an alias stay valid when it is renamed. */
+  private linksTo(rel: string): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>()
+    const name = normTarget(basename(rel))
+    for (const l of this.db.prepare("SELECT DISTINCT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]) {
+      if (l.target.split("/").pop() === name && this.resolve(l.target, l.path) === rel) out.set(l.path, (out.get(l.path) ?? new Set()).add(l.target))
+    }
+    return out
   }
 
   async trash(rel: string): Promise<{ path: string }> {

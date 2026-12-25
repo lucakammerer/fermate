@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto"
 import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join, basename } from "node:path"
+import { dirname, join } from "node:path"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
 export function atomicWrite(abs: string, content: string | Uint8Array): void {
   mkdirSync(dirname(abs), { recursive: true })
-  const tmp = join(dirname(abs), `.${basename(abs)}.${randomBytes(4).toString("hex")}.tmp`)
+  const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
   try {
     const fd = openSync(tmp, "w")
     try {
