@@ -40,7 +40,7 @@
 
 **Writing.** All note writes go through `Vault.edit` or `Vault.write`: a re-read of the current file, a splice or a hash check, `atomicWrite` (temp file in the same folder, fsync, rename) and the update of the index. All of it happens under the write lock of `index.db`, so the server, the CLI and the MCP server never overwrite each other. `turn.db` is always empty; its lock decides who is next. Every write emits an event. A rename changes the links first and moves the note last, so one that was killed can be repeated. Nothing re-serializes a whole file, so bytes outside the edited block never change.
 
-**Watching.** chokidar watches the vault. External edits (Obsidian, an editor, git) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
+**Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `gyrus mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
 **Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review. Undo appends a tombstone.
 
