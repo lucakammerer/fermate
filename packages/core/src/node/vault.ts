@@ -48,6 +48,8 @@ export class Vault extends EventEmitter {
   /** Never has any content, only its lock is used. */
   private turn: DatabaseSync
   private watcher?: FSWatcher
+  /** The version of each file that this vault knows. The index may be ahead, as other programs update it too. */
+  private seen = new Map<string, string>()
   private entries: LogEntry[] = []
   private states = new Map<string, CardState>()
   private reviewOffset = 0
@@ -152,6 +154,7 @@ export class Vault extends EventEmitter {
         this.indexFile(rel, st.mtimeMs, st.size)
       }
       for (const rel of known.keys()) if (!seen.has(rel)) this.removeFile(rel)
+      this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
     })
     this.loadCourses()
   }
@@ -181,20 +184,18 @@ export class Vault extends EventEmitter {
     // Finding the rows by path would read the text of every note.
     this.db.prepare("DELETE FROM fts WHERE rowid BETWEEN ?1 << 32 AND (?1 + 1 << 32) - 1").run(file.id)
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
-    this.cardCache = undefined
   }
 
-  private indexFile(rel: string, mtime: number, size: number, content?: string): string | undefined {
+  private indexFile(rel: string, mtime: number, size: number, content?: string): void {
     const kind = noteKind(rel)
     this.removeFile(rel)
     if (kind !== "note") {
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
-      return undefined
+      return
     }
     const text = content ?? readFileSync(join(this.root, rel), "utf8")
-    const hash = sha1(text)
     const note = parseNote(rel, text)
-    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, text, path, line, bid) VALUES (?1 << 32 | ?5, ?2, ?3, ?4, CAST(?5 AS INTEGER), ?6)")
     for (const b of note.blocks) {
@@ -208,8 +209,6 @@ export class Vault extends EventEmitter {
     for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
     for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
-    this.cardCache = undefined
-    return hash
   }
 
   private loadCourses(): void {
@@ -226,43 +225,35 @@ export class Vault extends EventEmitter {
 
   /** The lock on the index keeps other programs from changing a file between the reads and writes of `write`. */
   private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean } {
-    const keys = () => new Set((this.db.prepare("SELECT key FROM cards WHERE path = ?").all(rel) as { key: string }[]).map((c) => c.key))
-    const { before, result, after } = this.tx(() => {
+    const version = this.tx(() => {
       write()
-      return { before: keys(), result: this.updateIndex(rel), after: keys() }
+      return this.updateIndex(rel)
     })
-    if (result.changed && isCourseFile(rel)) this.loadCourses()
-    // A card that moved to another note may have another course, and with it another schedule.
-    const moved = new Set([...before, ...after].filter((k) => before.has(k) !== after.has(k) && this.states.has(k)))
-    if (moved.size) {
-      const entries = this.entries.filter((e) => isUndo(e) || moved.has(e.key))
-      for (const [key, state] of replay(entries, (k) => this.optsFor(k))) this.states.set(key, state)
-    }
-    return result
+    const changed = this.seen.get(rel) !== version
+    if (version === undefined) this.seen.delete(rel)
+    else this.seen.set(rel, version)
+    this.cardCache = undefined
+    if (changed && isCourseFile(rel)) this.loadCourses()
+    return { hash: noteKind(rel) === "note" ? version : undefined, changed }
   }
 
-  private updateIndex(rel: string): { hash?: string; changed: boolean } {
+  private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     if (!existsSync(full)) {
-      const had = this.db.prepare("SELECT 1 FROM files WHERE path = ?").get(rel)
       this.removeFile(rel)
-      return { changed: !!had }
+      return undefined
     }
     const st = statSync(full)
     const prev = this.db.prepare("SELECT hash, mtime, size FROM files WHERE path = ?").get(rel) as { hash: string; mtime: number; size: number } | undefined
     if (noteKind(rel) === "note") {
       const text = readFileSync(full, "utf8")
       const hash = sha1(text)
-      if (prev?.hash === hash) {
-        this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
-        return { hash, changed: false }
-      }
-      this.indexFile(rel, st.mtimeMs, st.size, text)
-      return { hash, changed: true }
+      if (prev?.hash === hash) this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
+      else this.indexFile(rel, st.mtimeMs, st.size, text)
+      return hash
     }
-    if (prev && prev.mtime === st.mtimeMs && prev.size === st.size) return { changed: false }
-    this.indexFile(rel, st.mtimeMs, st.size)
-    return { changed: true }
+    if (prev?.mtime !== st.mtimeMs || prev.size !== st.size) this.indexFile(rel, st.mtimeMs, st.size)
+    return `${st.mtimeMs}:${st.size}`
   }
 
   private async startWatching(): Promise<void> {
@@ -334,6 +325,8 @@ export class Vault extends EventEmitter {
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
     const added = parseLog(chunk.toString("utf8")).filter((e) => isUndo(e) || !known.has(e.id))
     if (!added.length && !replaced) return false
+    // Moved cards are scheduled again here. If that saw the new entries, they would count twice.
+    this.cards()
     for (const e of added) this.entries.push(e)
     const undone = undoneIds(this.entries)
     let inOrder = !replaced
@@ -555,10 +548,17 @@ export class Vault extends EventEmitter {
         return { ...c, course: courseOf(c.path, this.courses)?.id }
       })
       cards.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+      const before = this.cardMap
       // A copied note has the same ids, the first one counts.
       this.cardMap = new Map()
       for (const c of cards) if (!this.cardMap.has(c.key)) this.cardMap.set(c.key, c)
       this.cardCache = [...this.cardMap.values()]
+      // A card that moved to another note may have another course, and with it another schedule.
+      const moved = new Set([...this.states.keys()].filter((k) => before?.get(k)?.course !== this.cardMap!.get(k)?.course))
+      if (moved.size) {
+        const entries = this.entries.filter((e) => isUndo(e) || moved.has(e.key))
+        for (const [key, state] of replay(entries, (k) => this.optsFor(k))) this.states.set(key, state)
+      }
     }
     return this.cardCache
   }
@@ -573,6 +573,7 @@ export class Vault extends EventEmitter {
   }
 
   state(key: string): CardState | undefined {
+    this.cards()
     return this.states.get(key)
   }
 

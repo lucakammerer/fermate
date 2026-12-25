@@ -169,6 +169,48 @@ describe("vault", () => {
     expect(events).toEqual(["Bio.md"])
   })
 
+  it("notices what a second vault changes, and its own writes only once", async () => {
+    const dir = vaultWith({
+      "Bio/course.md": "---\nexam: 2026-10-12\n---\n",
+      "Bio/Cell.md": CARD,
+      "Chemistry/course.md": "",
+      "Mine.md": "mine\n",
+      "Old.md": "old\n",
+      "Gone.md": "gone\n",
+      "Theirs.md": "- Theirs >> Card\n",
+      ".gyrus/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
+    })
+    const v = await open(dir, true)
+    const other = await open(dir)
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.type === "file" ? `${e.deleted ? "-" : "+"}${e.path}` : e.type))
+    const expectEvents = async (...expected: string[]) => {
+      await waitFor(() => expected.every((e) => events.includes(e)))
+      expect(events.splice(0).sort()).toEqual(expected.sort())
+      const fresh = await open(dir)
+      expect(v.cards()).toEqual(fresh.cards())
+      for (const c of fresh.cards()) expect(v.state(c.key), c.key).toEqual(fresh.state(c.key))
+    }
+
+    await v.append("Mine.md", "more\n")
+    await v.rename("Old.md", "New.md")
+    await v.trash("Gone.md")
+    await v.writeBinary("cell.png", new Uint8Array([1]))
+    await new Promise((r) => setTimeout(r, 500))
+    await expectEvents("+Mine.md", "-Old.md", "+New.md", "-Gone.md", "+cell.png")
+
+    await other.append("Bio/Cell.md", "- Ribosome >> Protein\n")
+    await expectEvents("+Bio/Cell.md")
+    await other.grade(other.cards()[1].key, 4, { now: new Date("2026-10-06T08:00:00Z") })
+    await expectEvents("+Bio/Cell.md", "reviews")
+    await other.rename("Bio/Cell.md", "Chemistry/Cell.md")
+    await other.grade(KEY, 3, { now: new Date("2026-10-08T08:00:00Z") })
+    await v.append("Mine.md", "- Atom >> Nucleus\n")
+    await expectEvents("+Mine.md", "-Bio/Cell.md", "+Chemistry/Cell.md", "reviews")
+    await other.trash("Theirs.md")
+    await expectEvents("-Theirs.md")
+  })
+
   it("undo removes the last review from the schedule", async () => {
     const dir = copyDemo()
     const v = await open(dir)
