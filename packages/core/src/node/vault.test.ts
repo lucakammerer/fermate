@@ -700,7 +700,8 @@ describe("vault", () => {
     const v = await open(dir, true)
     other.kill()
     await exit
-    const onDisk = readdirSync(dir).filter((name) => name.endsWith(".md")).sort()
+    // The last one is empty if the program was killed before it wrote the text.
+    const onDisk = readdirSync(dir).filter((name) => name.endsWith(".md") && statSync(join(dir, name)).size > 0).sort()
     await waitFor(() => JSON.stringify(v.cards().map((c) => c.path).sort()) === JSON.stringify(onDisk))
   })
 
