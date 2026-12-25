@@ -452,12 +452,40 @@ describe("vault", () => {
     expect(v.read(path).content).toBe("a\nb\n")
   })
 
-  it("keeps both notes when they are renamed to the same name at once", async () => {
-    const v = await open(vaultWith({ "a.md": "a", "b.md": "b" }))
+  it("keeps both notes and the links to them when they are renamed to the same name at once", async () => {
+    const v = await open(vaultWith({ "a.md": "a", "b.md": "b", "links.md": "[[a]], [[b]]\n" }))
     const results = await Promise.allSettled([v.rename("a.md", "c.md"), v.rename("b.md", "c.md")])
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"])
-    expect(["b.md", "c.md"].map((path) => v.read(path).content)).toEqual(["b", "a"])
+    expect(["b.md", "c.md", "links.md"].map((path) => v.read(path).content)).toEqual(["b", "a", "[[c]], [[b]]\n"])
   })
+
+  it("finishes a rename that was killed before any of its writes when it is repeated", async () => {
+    const script = `import fs from "node:fs"
+      import { syncBuiltinESMExports } from "node:module"
+      const { Vault } = await import(${JSON.stringify(join(import.meta.dirname, "vault.ts"))})
+      const v = await Vault.open(process.argv[1])
+      let writes = Number(process.argv[2])
+      const { renameSync } = fs
+      fs.renameSync = (from, to) => {
+        if (writes-- === 0) process.kill(process.pid, "SIGKILL")
+        renameSync(from, to)
+      }
+      syncBuiltinESMExports()
+      await v.rename("Cell.md", "Bio/Zelle.md")`
+    // Three notes with links, one of them the note itself, and then the move.
+    for (const writes of [0, 1, 2, 3]) {
+      const dir = vaultWith({ "Cell.md": `[[Cell#Core]]\n${CARD}`, "a.md": "[[Cell]]\n", "z.md": "![[Cell|that one]]\n" })
+      const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir, String(writes)], { stdio: "inherit" })
+      expect(await once(program, "exit")).toEqual([null, "SIGKILL"])
+      const v = await open(dir)
+      await v.rename("Cell.md", "Bio/Zelle.md")
+      expect(v.files().map((f) => [f.path, v.read(f.path).content])).toEqual([
+        ["Bio/Zelle.md", `[[Zelle#Core]]\n${CARD}`],
+        ["a.md", "[[Zelle]]\n"],
+        ["z.md", "![[Zelle|that one]]\n"],
+      ])
+    }
+  }, 60_000)
 
   it("waits for another program that writes to the index", async () => {
     const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })

@@ -819,3 +819,50 @@ fn a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note() {
     assert_eq!(card_paths(&vault), ["a.md"]);
     assert_eq!(vault.files().unwrap().len(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() {
+    use std::os::unix::process::ExitStatusExt;
+    const NAME: &str = "a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing";
+    const NOTES: [&str; 3] = ["1.md", "Cell.md", "z.md"];
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let result = open(Path::new(&dir)).rename("Cell.md", "Bio/Zelle.md");
+        assert!(matches!(result, Err(Error::File(..))), "{result:?}");
+        return;
+    }
+    // The process ends at the one note that is too large for it to write.
+    for large in NOTES {
+        let notes = NOTES.map(|path| {
+            let start = if path == "Cell.md" {
+                CARD
+            } else {
+                "[[Cell#Core]]\n"
+            };
+            let code = if path == large { 2_100_000 } else { 0 };
+            (path, format!("{start}```\n{}\n```\n", "x".repeat(code)))
+        });
+        let (dir, vault) = vault_with(&notes);
+        drop(vault);
+        let before = snapshot(dir.path());
+        let full = run_with_file_limit(NAME, dir.path(), "trap '' XFSZ;");
+        assert!(full.success());
+        assert!(snapshot(dir.path()) == before, "{large}");
+
+        let killed = run_with_file_limit(NAME, dir.path(), "");
+        assert!(killed.signal().is_some(), "{killed}");
+        let mut vault = open(dir.path());
+        vault.rename("Cell.md", "Bio/Zelle.md").unwrap();
+        let files = vault.files().unwrap().into_iter().map(|file| file.path);
+        assert!(files.eq(["1.md", "Bio/Zelle.md", "z.md"]));
+        for (path, content_before) in &notes {
+            let path = if *path == "Cell.md" {
+                "Bio/Zelle.md"
+            } else {
+                path
+            };
+            let expected = content_before.replace("[[Cell", "[[Zelle");
+            assert!(content(&vault, path) == expected, "{large}: {path}");
+        }
+    }
+}

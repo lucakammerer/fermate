@@ -389,10 +389,14 @@ export class Vault extends EventEmitter {
   async writeBinary(rel: string, data: Uint8Array): Promise<void> {
     rel = this.canonical(rel)
     this.reindex(rel, () => {
-      if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
+      this.expectFree(rel)
       atomicWrite(this.abs(rel), data)
     })
     this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
+  }
+
+  private expectFree(rel: string): void {
+    if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
   }
 
   async create(rel: string, content: string): Promise<{ path: string; hash: string }> {
@@ -482,34 +486,41 @@ export class Vault extends EventEmitter {
     return id
   }
 
+  /** The note moves after its links are changed, so a rename that was killed can be repeated. */
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
     from = this.canonical(from)
     const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
     const src = this.abs(from)
-    const dst = this.abs(target)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
     const links = this.linksTo(from)
     for (const note of links.keys()) this.source(note)
-    const { hash } = this.reindex(target, () => {
-      if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
-      atomicWrite(dst, readFileSync(src))
-      unlinkSync(src)
-    })
+    this.expectFree(target)
+    const name = basename(target)
+    const unique = !this.files().some((f) => f.path !== from && normTarget(basename(f.path)) === normTarget(name))
+    const link = unique ? name : target.replace(/\.md$/i, "")
+    const relinked: { note: string; before: string; after: string }[] = []
+    let hash: string | undefined
+    try {
+      for (const [note, targets] of links) {
+        await this.edit(note, (before) => {
+          const after = before.replace(/(!?\[\[)([^\]|#\n]*)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g, (m, open: string, t: string, rest: string) => (targets.has(normTarget(t.trim())) ? `${open}${link}${rest}` : m))
+          relinked.push({ note, before, after })
+          return after
+        })
+      }
+      hash = this.reindex(target, () => {
+        this.expectFree(target)
+        atomicWrite(this.abs(target), readFileSync(src))
+        unlinkSync(src)
+      }).hash
+    } catch (e) {
+      if (existsSync(src)) for (const { note, before, after } of relinked) await this.edit(note, (text) => (text === after ? before : text)).catch(() => {})
+      throw e
+    }
     this.reindex(from)
     this.emit("event", { type: "file", path: from, deleted: true } satisfies VaultEvent)
     this.emit("event", { type: "file", path: target, hash } satisfies VaultEvent)
-    const name = basename(target)
-    const unique = this.files().filter((f) => normTarget(basename(f.path)) === normTarget(name)).length === 1
-    const link = unique ? name : target.replace(/\.md$/i, "")
-    const updated: string[] = []
-    for (const [note, targets] of links) {
-      const path = note === from ? target : note
-      await this.edit(path, (text) =>
-        text.replace(/(!?\[\[)([^\]|#\n]*)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g, (m, open: string, t: string, rest: string) => (targets.has(normTarget(t.trim())) ? `${open}${link}${rest}` : m)),
-      )
-      updated.push(path)
-    }
-    return { path: target, updated }
+    return { path: target, updated: [...links.keys()].map((note) => (note === from ? target : note)) }
   }
 
   /** The targets of the links to this file by note. Links to an alias stay valid when it is renamed. */

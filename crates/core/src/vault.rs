@@ -749,7 +749,8 @@ impl Vault {
         Ok(id)
     }
 
-    /// Moves a file and updates the wikilinks to it.
+    /// Moves a file and updates the wikilinks to it. It moves after its links are changed, so a
+    /// rename that was killed can be repeated.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
         let from = canonical(from)?;
         let to = match FileKind::of(&from) {
@@ -761,26 +762,44 @@ impl Vault {
         for note in links.keys() {
             self.source(note)?;
         }
-        self.change_files(&[&from, &to], |vault| {
-            vault.expect_free(&to)?;
-            vault.move_file(&from, &to)
-        })?;
+        self.expect_free(&to)?;
 
         let name = link_target(basename(&to));
         let files = self.files()?;
-        let files = files.iter().map(|file| link_target(basename(&file.path)));
-        let link = if files.filter(|file| *file == name).count() == 1 {
-            basename(&to)
-        } else {
+        let mut others = files.iter().filter(|file| file.path != from);
+        let link = if others.any(|file| link_target(basename(&file.path)) == name) {
             strip_extension(&to, "md").unwrap_or(&to)
+        } else {
+            basename(&to)
         };
-        let mut updated = Vec::new();
-        for (note, targets) in links {
-            let note = if note == from { to.clone() } else { note };
+        let mut relinked = Vec::new();
+        let result = links.iter().try_for_each(|(note, targets)| {
             let is_meant = |target: &str| targets.contains(&link_target(target));
-            self.edit(&note, |source| Ok(relink(source, link, is_meant)))?;
-            updated.push(note);
+            let change = |before: &str| {
+                let after = relink(before, link, is_meant);
+                relinked.push((note, before.to_owned(), after.clone()));
+                Ok(after)
+            };
+            self.edit(note, change).map(drop)
+        });
+        let result = result.and_then(|()| {
+            self.change_files(&[&from, &to], |vault| {
+                vault.expect_free(&to)?;
+                vault.move_file(&from, &to)
+            })
+        });
+        if let Err(error) = result {
+            if self.root.join(&from).exists() {
+                for (note, before, after) in relinked {
+                    let restore =
+                        |text: &str| Ok(if text == after { &before } else { text }.to_owned());
+                    let _ = self.edit(note, restore);
+                }
+            }
+            return Err(error);
         }
+        let new_path = |note| if note == from { to.clone() } else { note };
+        let updated = links.into_keys().map(new_path).collect();
         Ok(Renamed { path: to, updated })
     }
 
