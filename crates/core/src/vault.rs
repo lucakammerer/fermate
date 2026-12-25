@@ -38,7 +38,7 @@ use crate::markdown::{
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
     CardState, LogEntry, Review, ScheduleOpts, counting_reviews, format_time, last_review, new_id,
-    preview, replay, review_line, undo_line,
+    preview, replay, review_line, review_time, undo_line,
 };
 use crate::stats::{
     CardRef, Stats, StudyPlan, compute_stats, day_of, days_left, due_queue, is_in_course,
@@ -650,11 +650,14 @@ impl Vault {
             };
             row = with_id.ok_or_else(conflict)?.clone();
         }
+        self.load_reviews()?;
+        let card = self.state(&row.card.key).map(|state| &state.card);
+        let at = review_time(card, now);
         self.log(&review_line(&Review {
             id: new_id('r', now),
             key: row.card.key.clone(),
             rating,
-            at: now,
+            at,
             ms,
             src: Some(src.to_owned()),
         }))?;
@@ -663,6 +666,7 @@ impl Vault {
 
     /// Adds the reviews with new ids to the log. Returns how many there were.
     pub fn import_reviews(&mut self, reviews: &[Review]) -> Result<usize> {
+        self.load_reviews()?;
         let known = review_log::reviews(&self.log.entries).map(|review| review.id.as_str());
         let known: HashSet<&str> = known.collect();
         let new = reviews.iter();
@@ -677,6 +681,7 @@ impl Vault {
 
     /// Takes back the last review and returns the key of its card.
     pub fn undo(&mut self, now: i64) -> Result<Option<String>> {
+        self.load_reviews()?;
         let Some(last) = last_review(&self.log.entries).cloned() else {
             return Ok(None);
         };

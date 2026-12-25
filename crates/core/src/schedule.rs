@@ -61,6 +61,7 @@ pub fn parse_log(logs: &[&str]) -> Vec<LogEntry> {
 }
 
 fn parse_entry(line: &str) -> Option<LogEntry> {
+    let line = line.strip_prefix('\u{feff}').unwrap_or(line);
     let entry: Value = serde_json::from_str(line).ok()?;
     if let Some(undo) = entry.get("undo") {
         return Some(LogEntry::Undo(undo.as_str()?.to_owned()));
@@ -127,6 +128,10 @@ fn parse_time(text: &str) -> Option<i64> {
         _ => false,
     };
     if !valid || &text[17..19] == "60" {
+        return None;
+    }
+    // Programs that know no time write the year 1 or 9999.
+    if !("1970".."9999").contains(&text) {
         return None;
     }
     let time: Timestamp = text.parse().ok()?;

@@ -64,6 +64,8 @@ function isEntry(e: unknown): e is LogEntry {
   const { id, undo, key, rating, ts } = e as Record<string, unknown>
   if (undo !== undefined) return typeof undo === "string"
   if (typeof id !== "string" || typeof key !== "string" || ![1, 2, 3, 4].includes(rating as number) || typeof ts !== "string") return false
+  // Programs that know no time write the year 1 or 9999.
+  if (ts < "1970" || ts >= "9999") return false
   return isDay(ts.slice(0, 10)) && TIME.test(ts.slice(10)) && !Number.isNaN(Date.parse(ts))
 }
 
@@ -83,7 +85,7 @@ export function parseLog(...logs: string[]): LogEntry[] {
   const lines = logs.flatMap((log) => log.split("\n"))
   const entries = lines.flatMap((line) => {
     try {
-      const e: unknown = JSON.parse(line)
+      const e: unknown = JSON.parse(line.replace(/^\uFEFF/, ""))
       return isEntry(e) ? [e] : []
     } catch {
       return []

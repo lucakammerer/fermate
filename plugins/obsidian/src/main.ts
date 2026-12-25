@@ -22,6 +22,7 @@ import {
   parseLog,
   preview,
   replay,
+  reviewTime,
   scheduleOpts,
 } from "@gyrus/core"
 import { type App, Component, type Events, MarkdownRenderer, Modal, Notice, Plugin, TFile, debounce } from "obsidian"
@@ -134,7 +135,8 @@ export default class GyrusPlugin extends Plugin {
       if (!id) throw new Error("The card changed while you were reviewing it")
       key = `${id}:${card.variant}`
     }
-    await this.log({ id: newId(), key, rating, ts: new Date().toISOString(), ms, src: "obsidian" })
+    const ts = reviewTime(this.states.get(key)?.card, new Date()).toISOString()
+    await this.log({ id: newId(), key, rating, ts, ms, src: "obsidian" })
     await this.refresh()
   }
 

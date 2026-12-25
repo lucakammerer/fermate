@@ -925,6 +925,83 @@ fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
 }
 
 #[test]
+fn every_line_counts_with_a_byte_order_mark_and_without_a_last_line_ending() {
+    let line = |id, day| review_line(id, &format!("2026-10-0{day}T08:00:00Z"));
+    let log = format!("\u{feff}{}{}", line("a", 1), line("b", 2).trim_end());
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    assert_eq!(history(&vault, KEY), ["a", "b"]);
+
+    let path = dir.path().join(LOG);
+    let append = |text: &str| {
+        let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut log, text.as_bytes()).unwrap();
+    };
+    append("\n");
+    vault.load_reviews().unwrap();
+    let (half, rest) = (line("c", 3), line("d", 4));
+    append(&half[..40]);
+    assert!(!vault.load_reviews().unwrap());
+    append(half[40..].trim_end());
+    assert!(vault.load_reviews().unwrap());
+    assert_eq!(history(&vault, KEY), ["a", "b", "c"]);
+    append(&format!("\r\n{rest}"));
+    vault.load_reviews().unwrap();
+    append(line("e", 5).trim_end());
+    assert_eq!(vault.undo(0).unwrap().as_deref(), Some(KEY));
+    assert_eq!(history(&vault, KEY), ["a", "b", "c", "d"]);
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trim_end());
+    vault.load_reviews().unwrap();
+    append(&line("g", 7));
+    vault.load_reviews().unwrap();
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
+fn undo_and_import_know_what_another_program_has_just_logged() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let mut other = open(dir.path());
+    for now in [1, 2] {
+        vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    }
+    other.load_reviews().unwrap();
+    vault.undo(3).unwrap();
+    other.undo(3).unwrap();
+    assert!(history(&other, KEY).is_empty());
+
+    let review = Review {
+        id: "anki-1".to_owned(),
+        key: KEY.to_owned(),
+        rating: Rating::Good,
+        at: 0,
+        ms: None,
+        src: None,
+    };
+    let added = vault.import_reviews(std::slice::from_ref(&review)).unwrap();
+    assert_eq!(added, 1);
+    assert_eq!(other.import_reviews(&[review]).unwrap(), 0);
+}
+
+#[test]
+fn a_card_is_due_when_the_button_said_also_after_a_clock_that_was_ahead() {
+    // The phone is five minutes ahead.
+    let phone = |id, ts| review_line(id, ts).replace(":3", ":1");
+    let log = phone("phone", "2026-10-19T10:05:00Z");
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    let now = time("2026-10-19T10:02:00Z");
+    let shown = vault.due(now, None, None, 1).unwrap()[0].intervals[2];
+    let graded = vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(graded.due, Some(shown));
+    // Also when the phone has only just logged.
+    let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+    let log = log + &phone("later", "2026-10-19T10:20:00Z");
+    std::fs::write(dir.path().join(LOG), log).unwrap();
+    vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(history(&vault, KEY)[2], "later");
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
 fn an_append_schedules_the_same_as_opening() {
     let first = review_line("first", "2026-10-19T09:00:00Z");
     let undo = "{\"id\":\"u\",\"undo\":\"later\",\"ts\":\"2026-10-21T09:00:00Z\"}\n";

@@ -24,6 +24,7 @@ import {
   parseLog,
   preview,
   replay,
+  reviewTime,
   undoneIds,
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
@@ -433,7 +434,7 @@ export class Vault extends EventEmitter {
       const rel = relative(root, p).split(sep).join("/")
       try {
         if (isReviewLog(rel)) {
-          if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
+          this.noticeReviews()
           return
         }
         // A folder that a link replaces at once is one change, without any for its files.
@@ -478,20 +479,27 @@ export class Vault extends EventEmitter {
     let replaced: boolean
     let chunk: Buffer
     try {
+      const size = fd === undefined ? 0 : fstatSync(fd).size
+      // What follows a last line without an ending may change it.
+      const continued = !this.hasLineEnding() && size > this.reviewOffset
       // A folder sync replaces the log, and the new one may differ in what was already read.
-      replaced = copiesNow !== this.copiesRead || !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
+      replaced = continued || copiesNow !== this.copiesRead || !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
       if (replaced) {
+        // Nothing changes when a copy cannot be read.
+        this.entries = parseLog(...copies.map(({ path }) => ifPresent(() => readFileSync(join(this.root, path), "utf8")) ?? ""))
+        this.copiesRead = copiesNow
         this.reviewOffset = 0
         this.reviewTail = Buffer.alloc(0)
         this.lastReviewAt = 0
-        this.entries = parseLog(...copies.map(({ path }) => ifPresent(() => readFileSync(join(this.root, path), "utf8")) ?? ""))
-        this.copiesRead = copiesNow
       }
-      chunk = read(this.reviewOffset, fd === undefined ? 0 : fstatSync(fd).size)
+      chunk = read(this.reviewOffset, size)
     } finally {
       if (fd !== undefined) closeSync(fd)
     }
-    chunk = chunk.subarray(0, chunk.lastIndexOf("\n") + 1)
+    // The last line may not be complete yet.
+    const lastLine = chunk.lastIndexOf("\n") + 1
+    if (!parseLog(chunk.toString("utf8", lastLine)).length) chunk = chunk.subarray(0, lastLine)
+    if (!chunk.length && !replaced) return false
     this.reviewOffset += chunk.length
     this.reviewTail = Buffer.from(Buffer.concat([this.reviewTail, chunk]).subarray(-256))
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
@@ -509,6 +517,15 @@ export class Vault extends EventEmitter {
     if (inOrder) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
     else this.states = replay(this.entries, (k) => this.optsFor(k))
     return true
+  }
+
+  private hasLineEnding(): boolean {
+    return !this.reviewTail.length || this.reviewTail.at(-1) === 10
+  }
+
+  /** Loads what other programs logged and reports it, as the file event that follows finds nothing new. */
+  private noticeReviews(): void {
+    if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
   }
 
   private optsFor(key: string): ScheduleOpts {
@@ -595,7 +612,7 @@ export class Vault extends EventEmitter {
     this.loadReviews()
     const size = statSync(this.reviewsFile, { throwIfNoEntry: false })?.size ?? 0
     // A crash can leave half a line, which would take the first entry with it.
-    const start = size > this.reviewOffset ? "\n" : ""
+    const start = size > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
     appendFileSync(this.reviewsFile, start + entries.map((e) => `${JSON.stringify(e)}\n`).join(""))
     this.loadReviews()
   }
@@ -867,13 +884,16 @@ export class Vault extends EventEmitter {
       if (!card?.blockId) throw new ConflictError(path, "", "")
     }
     const now = opts.now ?? this.now()
-    const review: Review = { id: newId(), key: card.key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
+    this.loadReviews()
+    const ts = reviewTime(this.states.get(card.key)?.card, now).toISOString()
+    const review: Review = { id: newId(), key: card.key, rating, ts, ms: opts.ms, src: opts.src }
     this.appendEntries([review])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return this.toDue(card, now)
   }
 
   importReviews(reviews: Review[]): number {
+    this.noticeReviews()
     const known = new Set(this.entries.map((e) => e.id))
     const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
     if (!fresh.length) return 0
@@ -883,6 +903,7 @@ export class Vault extends EventEmitter {
   }
 
   undo(): { key: string } | undefined {
+    this.noticeReviews()
     const last = lastReview(this.entries)
     if (!last) return undefined
     this.appendEntries([{ id: newId("u"), undo: last.id, ts: this.now().toISOString() }])

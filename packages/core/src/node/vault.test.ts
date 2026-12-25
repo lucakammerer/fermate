@@ -350,6 +350,79 @@ describe("vault", () => {
     }
   })
 
+  it("counts every line with a byte order mark and without a last line ending", async () => {
+    const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": `\uFEFF${line("a", 1)}${line("b", 2).trimEnd()}` })
+    const append = (text: string) => appendFileSync(join(dir, ".gyrus/reviews.jsonl"), text)
+    const v = await open(dir)
+    const history = () => v.state(KEY)?.history.map((h) => h.id)
+    expect(history()).toEqual(["a", "b"])
+
+    append("\n")
+    v.loadReviews()
+    append(line("c", 3).slice(0, 40))
+    expect(v.loadReviews()).toBe(false)
+    append(line("c", 3).slice(40).trimEnd())
+    expect(v.loadReviews()).toBe(true)
+    expect(history()).toEqual(["a", "b", "c"])
+    append(`\r\n${line("d", 4)}`)
+    v.loadReviews()
+    append(line("e", 5).trimEnd())
+    expect(v.undo()).toEqual({ key: KEY })
+    expect(history()).toEqual(["a", "b", "c", "d"])
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trimEnd())
+    v.loadReviews()
+    append(line("g", 7))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("knows what another program has just logged when it undoes and imports", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const [v, other] = [await open(dir), await open(dir)]
+    await v.grade(KEY, 3)
+    await v.grade(KEY, 3)
+    other.loadReviews()
+    v.undo()
+    other.undo()
+    expect(other.state(KEY)).toBeUndefined()
+
+    const review = { id: "anki-1", key: KEY, rating: 3 as const, ts: "2026-10-05T08:00:00Z" }
+    expect(v.importReviews([review])).toBe(1)
+    expect(other.importReviews([review])).toBe(0)
+  })
+
+  it("makes a card due when the button said, also after a clock that was ahead", async () => {
+    // The phone is five minutes ahead.
+    const phone = (id: string, time: string) => `${JSON.stringify({ id, key: KEY, rating: 1, ts: `2026-10-19T${time}:00Z` })}\n`
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": phone("phone", "10:05") })
+    const v = await open(dir)
+    const now = new Date("2026-10-19T10:02:00Z")
+    const shown = v.due({ now })[0].intervals[3]
+    expect((await v.grade(KEY, 3, { now })).due).toBe(shown)
+    // Also when the phone has only just logged.
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), phone("later", "10:20"))
+    await v.grade(KEY, 3, { now })
+    expect(v.state(KEY)?.history.map((h) => h.id).indexOf("later")).toBe(2)
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  // Root reads every file.
+  it.skipIf(process.getuid?.() === 0)("changes nothing when a conflict copy cannot be read", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") + reviewLine("b", "2026-10-10") })
+    const v = await open(dir)
+    const copy = join(dir, ".gyrus/reviews (copy).jsonl")
+    writeFileSync(copy, reviewLine("x", "2026-10-02"))
+    chmodSync(copy, 0)
+    expect(() => v.loadReviews()).toThrow("EACCES")
+    rmSync(copy)
+    v.loadReviews()
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("older", "2026-10-05"))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
   it("gives a note as many new cards as its course needs before the exam", async () => {
     const cards = (name: string, count: number) => Array.from({ length: count }, (_, n) => `- ${name}${n} >> b ^g-${name}${n}\n`).join("")
     const v = await open(vaultWith({ "Bio/course.md": "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n", "Bio/Cards.md": cards("a", 10), "Bio/Other.md": cards("c", 90) }))

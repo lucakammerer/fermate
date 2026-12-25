@@ -4,20 +4,23 @@ const { El, dialog } = vi.hoisted(() => {
   class El {
     children: El[] = []
     onclick = () => {}
-    constructor(public text = "") {}
+    constructor(
+      public tag = "div",
+      public text = "",
+    ) {}
     addClass() {}
     empty() {
       this.children = []
     }
-    createEl(_tag: string, options?: { text?: string }) {
-      const el = new El(options?.text)
+    createEl(tag: string, options?: { text?: string }) {
+      const el = new El(tag, options?.text)
       this.children.push(el)
       return el
     }
     createDiv = (options?: { text?: string }) => this.createEl("div", options)
     createSpan = (options?: { text?: string }) => this.createEl("span", options)
     button(label: string): El | undefined {
-      if (this.text === label || this.children[0]?.text === label) return this
+      if (this.tag === "button" && [this.text, this.children[0]?.text].includes(label)) return this
       return this.children.map((el) => el.button(label)).find(Boolean)
     }
   }
@@ -154,6 +157,19 @@ it("counts the reviews in a conflict copy once and undoes its own", async () => 
   expect(hidden.get(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl")).toBe(copy)
 })
 
+it("makes a card due when the button said, also after a clock that was ahead", async () => {
+  vi.setSystemTime(new Date("2026-10-19T10:02:00Z"))
+  onTestFinished(() => void vi.useRealTimers())
+  const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
+  // The phone is five minutes ahead.
+  hidden.set(".gyrus/reviews.jsonl", `${JSON.stringify({ id: "phone", key: "g-aaaaaa:f", rating: 1, ts: "2026-10-19T10:05:00Z" })}\n`)
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  const { shown, minutes } = await gradeInDialog(plugin, "3 Good")
+  expect(shown).toBe(`${minutes}m`)
+})
+
 it("shows the interval that a copied note in another course gets", async () => {
   vi.setSystemTime(new Date(2026, 9, 19, 12))
   onTestFinished(() => void vi.useRealTimers())
@@ -164,6 +180,8 @@ it("shows the interval that a copied note in another course gets", async () => {
   await plugin.refresh()
   const { shown, minutes } = await gradeInDialog(plugin, "4 Easy", "Exam")
   expect(shown).toBe(`${Math.round(minutes / 1440)}d`)
+  // The first note counts, and its course has no exam.
+  expect(minutes).toBeGreaterThan(3 * 1440)
 })
 
 it("schedules 100,000 reviews of 30,000 cards in seconds", async () => {
