@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 7
+const SCHEMA = 8
 const IGNORE = new Set(["node_modules"])
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 
@@ -97,7 +97,7 @@ export class Vault extends EventEmitter {
         CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER);
         CREATE INDEX links_target ON links(target);
         CREATE INDEX links_path ON links(path);
-        CREATE TABLE cards (key TEXT PRIMARY KEY, path TEXT, data TEXT);
+        CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
         CREATE INDEX cards_path ON cards(path);
         CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
         PRAGMA user_version = ${SCHEMA};
@@ -186,7 +186,7 @@ export class Vault extends EventEmitter {
     if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(note.title, "", rel, 0, null)
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
-    const card = this.db.prepare("INSERT OR IGNORE INTO cards VALUES (?, ?, ?)")
+    const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
     for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
     this.cardCache = undefined
     return hash
@@ -205,6 +205,20 @@ export class Vault extends EventEmitter {
   }
 
   reindex(rel: string): { hash?: string; changed: boolean } {
+    const keys = () => (this.db.prepare("SELECT key FROM cards WHERE path = ?").all(rel) as { key: string }[]).map((c) => c.key)
+    const before = new Set(keys())
+    const result = this.updateIndex(rel)
+    const after = new Set(keys())
+    // A card that moved to another note may have another course, and with it another schedule.
+    const moved = new Set([...before, ...after].filter((k) => before.has(k) !== after.has(k) && this.states.has(k)))
+    if (moved.size) {
+      const entries = this.entries.filter((e) => isUndo(e) || moved.has(e.key))
+      for (const [key, state] of replay(entries, (k) => this.optsFor(k))) this.states.set(key, state)
+    }
+    return result
+  }
+
+  private updateIndex(rel: string): { hash?: string; changed: boolean } {
     const full = join(this.root, rel)
     if (!existsSync(full)) {
       const had = this.db.prepare("SELECT 1 FROM files WHERE path = ?").get(rel)
@@ -242,12 +256,12 @@ export class Vault extends EventEmitter {
     })
     const onFile = (p: string) => {
       const rel = relative(this.root, p).split(sep).join("/")
-      if (isReviewLog(rel)) {
-        if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
-        return
-      }
       this.mutex
         .run(rel, () => {
+          if (isReviewLog(rel)) {
+            if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
+            return
+          }
           const r = this.reindex(rel)
           if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
         })
@@ -301,7 +315,7 @@ export class Vault extends EventEmitter {
     for (const e of added) this.entries.push(e)
     const undone = undoneIds(this.entries)
     let inOrder = !replaced
-    for (const e of added) {
+    for (const e of replaced ? this.entries : added) {
       if (isUndo(e) || undone.has(e.id) || Date.parse(e.ts) < this.lastReviewAt) inOrder = false
       if (!isUndo(e)) this.lastReviewAt = Math.max(this.lastReviewAt, Date.parse(e.ts))
     }
@@ -448,10 +462,10 @@ export class Vault extends EventEmitter {
     const src = this.abs(from)
     const dst = this.abs(target)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-    if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
     const referrers = [...new Set(this.backlinks(from).map((b) => b.path))]
     for (const ref of referrers) this.source(ref)
     await this.mutex.run(from, () => {
+      if (existsSync(dst)) throw new Error(`Invalid path: ${target} already exists`)
       atomicWrite(dst, readFileSync(src))
       unlinkSync(src)
       this.reindex(from)
@@ -491,12 +505,15 @@ export class Vault extends EventEmitter {
   cards(): CardRow[] {
     if (!this.cardCache) {
       const rows = this.db.prepare("SELECT data FROM cards ORDER BY path").all() as { data: string }[]
-      this.cardCache = rows.map((r) => {
+      const cards = rows.map((r) => {
         const c = JSON.parse(r.data) as Card
         return { ...c, course: courseOf(c.path, this.courses)?.id }
       })
-      this.cardCache.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
-      this.cardMap = new Map(this.cardCache.map((c) => [c.key, c]))
+      cards.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+      // A copied note has the same ids, the first one counts.
+      this.cardMap = new Map()
+      for (const c of cards) if (!this.cardMap.has(c.key)) this.cardMap.set(c.key, c)
+      this.cardCache = [...this.cardMap.values()]
     }
     return this.cardCache
   }
@@ -674,9 +691,9 @@ export function normTarget(t: string): string {
 
 export function setFrontmatter(src: string, patch: Record<string, string | number | boolean | null>): string {
   const eol = lineEnding(src)
-  const lines = src.split(/\r?\n/)
+  const lines = src.split(/(?<=\n)/)
   let end = -1
-  if (lines[0] === "---") end = lines.findIndex((l, i) => i > 0 && (l === "---" || l === "..."))
+  if (/^---\r?\n/.test(src)) end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\r?\n?$/.test(l))
   const fmt = (k: string, v: string | number | boolean) => `${k}: ${typeof v === "string" && /[:#\n]|^\s|\s$/.test(v) ? JSON.stringify(v) : v}`
   if (end < 0) {
     const body = Object.entries(patch)
@@ -689,9 +706,8 @@ export function setFrontmatter(src: string, patch: Record<string, string | numbe
     const i = head.findIndex((l) => l.startsWith(`${k}:`))
     if (v === null) {
       if (i >= 0) head.splice(i, 1)
-    } else if (i >= 0) head[i] = fmt(k, v)
-    else head.push(fmt(k, v))
+    } else if (i >= 0) head[i] = fmt(k, v) + eol
+    else head.push(fmt(k, v) + eol)
   }
-  const rest = src.split(/\r?\n/).slice(end + 1)
-  return ["---", ...head, "---", ...rest].join(eol)
+  return [lines[0], ...head, ...lines.slice(end)].join("")
 }

@@ -1,11 +1,11 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
 import { dailyNote, linkMention, preview, tagged, unlinked } from "./notes"
-import { Vault } from "./vault"
+import { Vault, setFrontmatter } from "./vault"
 
 const DEMO = join(import.meta.dirname, "../../../../demo-vault")
 const dirs: string[] = []
@@ -17,6 +17,20 @@ function copyDemo(): string {
   dirs.push(dir)
   return dir
 }
+
+function vaultWith(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-"))
+  dirs.push(dir)
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(dir, path, ".."), { recursive: true })
+    writeFileSync(join(dir, path), content)
+  }
+  return dir
+}
+
+const CARD = "- Nucleus >> DNA ^g-aaaaaa\n"
+const KEY = "g-aaaaaa:f"
+const reviewLine = (id: string, day: string) => `${JSON.stringify({ id, key: KEY, rating: 3, ts: `${day}T08:00:00Z` })}\n`
 
 function snapshot(dir: string): Map<string, Buffer> {
   const out = new Map<string, Buffer>()
@@ -279,6 +293,78 @@ describe("vault", () => {
     expect(before.length).toBeGreaterThan(1)
     expect(before.includes(key)).toBe(dueToday)
     expect(queue("2026-10-20T00:00:00Z")).toContain(key)
+  })
+
+  it("schedules a review from before those in a conflict copy", async () => {
+    const dir = vaultWith({
+      "Bio.md": CARD,
+      ".gyrus/reviews.jsonl": reviewLine("laptop", "2026-10-01"),
+      ".gyrus/reviews (conflicted copy).jsonl": reviewLine("phone", "2026-10-10"),
+    })
+    const v = await open(dir)
+    v.importReviews([{ id: "anki", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }])
+    expect(v.state(KEY)?.history.map((h) => h.id)).toEqual(["laptop", "anki", "phone"])
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("keeps running next to a conflict copy it may not read", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") })
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    await open(dir, true)
+    writeFileSync(join(dir, ".gyrus/reviews (conflicted copy).jsonl"), "", { mode: 0 })
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("b", "2026-10-02"))
+    // Root reads every file, so nothing fails there.
+    if (process.getuid?.() !== 0) await expect.poll(() => errors.mock.calls.length, { timeout: 4000 }).toBeGreaterThan(0)
+    errors.mockRestore()
+  })
+
+  it.each([
+    ["a.md", "b.md"],
+    ["b.md", "a.md"],
+  ])("keeps the cards of a note that another program moves from %s to %s", async (from, to) => {
+    const dir = vaultWith({ [from]: CARD })
+    await (await open(dir)).close()
+    vaults.pop()
+    renameSync(join(dir, from), join(dir, to))
+    const v = await open(dir, true)
+    expect(v.cards().map((c) => c.path)).toEqual([to])
+    renameSync(join(dir, to), join(dir, "c.md"))
+    await expect.poll(() => v.cards().map((c) => c.path), { timeout: 4000 }).toEqual(["c.md"])
+  })
+
+  it("counts a card in a copied note once and keeps it without the original", async () => {
+    const v = await open(vaultWith({ "a.md": CARD, "b.md": CARD }))
+    expect(v.cards().map((c) => c.path)).toEqual(["a.md"])
+    await v.trash("a.md")
+    expect(v.cards().map((c) => c.path)).toEqual(["b.md"])
+  })
+
+  it("schedules a card for the course its note was moved to", async () => {
+    const dir = vaultWith({
+      "Bio/course.md": "---\nexam: 2026-10-12\n---\n",
+      "Bio/Cell.md": CARD,
+      "Chemistry/course.md": "",
+      ".gyrus/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
+    })
+    const v = await open(dir)
+    const before = v.state(KEY)
+    await v.rename("Bio/Cell.md", "Chemistry/Cell.md")
+    expect(v.state(KEY)).not.toEqual(before)
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("keeps both notes when they are renamed to the same name at once", async () => {
+    const v = await open(vaultWith({ "a.md": "a", "b.md": "b" }))
+    const results = await Promise.allSettled([v.rename("a.md", "c.md"), v.rename("b.md", "c.md")])
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"])
+    expect(["b.md", "c.md"].map((path) => v.read(path).content)).toEqual(["b", "a"])
+  })
+
+  it("changes only the lines of the given keys in the frontmatter", () => {
+    const note = "---\r\nexam: 2026-10-19\r\ntags: a\n...\r\n# Bio\nCell\r\n"
+    expect(setFrontmatter(note, { exam: "2026-10-20", exam_mode: true })).toBe(
+      "---\r\nexam: 2026-10-20\r\ntags: a\nexam_mode: true\r\n...\r\n# Bio\nCell\r\n",
+    )
   })
 
   it("ignores an exam on a day that does not exist", async () => {
