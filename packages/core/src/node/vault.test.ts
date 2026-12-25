@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -358,6 +359,17 @@ describe("vault", () => {
     const results = await Promise.allSettled([v.rename("a.md", "c.md"), v.rename("b.md", "c.md")])
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"])
     expect(["b.md", "c.md"].map((path) => v.read(path).content)).toEqual(["b", "a"])
+  })
+
+  it("keeps the old note when the disk is full in the middle of a write", () => {
+    const dir = vaultWith({ "a.md": "old" })
+    const script = `import { atomicWrite } from ${JSON.stringify(join(import.meta.dirname, "fs.ts"))}
+      try { atomicWrite(process.argv[1], "x".repeat(1e6)) } catch (e) { console.log(e.code) }`
+    // The limit on the file size cuts a write short like a full disk does.
+    const out = execFileSync("sh", ["-c", 'ulimit -f 20; exec "$@"', "sh", process.execPath, "--import", "tsx", "--input-type=module", "-e", script, join(dir, "a.md")])
+    expect(out.toString().trim()).toBe("EFBIG")
+    expect(readdirSync(dir)).toEqual(["a.md"])
+    expect(readFileSync(join(dir, "a.md"), "utf8")).toBe("old")
   })
 
   it("changes only the lines of the given keys in the frontmatter", () => {
