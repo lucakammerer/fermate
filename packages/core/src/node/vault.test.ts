@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseBlocks } from "../markdown"
 import { ConflictError } from "./fs"
-import { dailyNote, linkMention, preview, tagged, unlinked } from "./notes"
+import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "./notes"
 import { Vault, setFrontmatter } from "./vault"
 
 const DEMO = join(import.meta.dirname, "../../../../demo-vault")
@@ -774,6 +774,52 @@ describe("vault", () => {
     expect(readFileSync(join(dir, "Notes.md"), "utf8")).toBe("Remember the [[04 Pipelining|Pipelining]] hazards.\n")
     expect(await dailyNote(v, new Date(2026, 9, 20))).toBe("Daily/2026-10-20.md")
     expect(readFileSync(join(dir, "Daily/2026-10-20.md"), "utf8")).toBe("# 2026-10-20\n\n## Plan\n- \n\n## Notes\n- \n")
+  })
+
+  it("links a mention to the note it was found for, and only where a link can be", async () => {
+    const mentions = "---\nabout: my cell\n---\n```\nnew Cell()\n```\n| cell | 1 |\n\n`Cell` %% the\ncell %% Subcell, Cell2, the cell and a cell.\r\n"
+    const v = await open(vaultWith({ "Bio/Cell.md": "", "Prison/Cell.md": "", "Prison/Guard.md": mentions, "Empty.md": '---\ntitle: ""\n---\n' }))
+    expect(unlinked(v, "Bio/Cell.md").map((m) => m.line)).toEqual([9])
+    for (const line of [1, 4, 6, 8]) await linkMention(v, "Prison/Guard.md", line, "Bio/Cell.md")
+    await linkMention(v, "Prison/Guard.md", 9, "Empty.md")
+    expect(v.read("Prison/Guard.md").content).toBe(mentions)
+    await linkMention(v, "Prison/Guard.md", 9, "Bio/Cell.md")
+    expect(v.read("Prison/Guard.md").content).toBe(mentions.replace("the cell and", "the [[Bio/Cell|cell]] and"))
+    expect(v.backlinks("Bio/Cell.md")).toHaveLength(1)
+  })
+
+  it("lists only the lines in which a tag is one", async () => {
+    const v = await open(vaultWith({ "a.md": "#Todo ^id\n\n```\n#todo\n```\n| #todo |\n\n#todo/later %% \n#todo %%\n", "b.md": "---\ntags: todo\n---\n" }))
+    const { notes, lines } = tagged(v, "#todo")
+    expect(lines.map((l) => [l.line, l.text])).toEqual([[0, "#Todo"], [5, "| #todo |"]])
+    expect(notes.map((n) => n.path)).toEqual(["b.md"])
+  })
+
+  it("previews all of a note that is short enough", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `${i}`)
+    const v = await open(vaultWith({
+      "Short.md": `---\n---\n\n# Short\n${lines.join("\n")}\n`,
+      "Long.md": `${lines.join("\n")}\n40\n`,
+      "Rule.md": "---\n---\nbefore\n\n---\nafter\n",
+      "Title.md": "# Title",
+    }))
+    const markdown = (name: string) => preview(v, name).markdown
+    expect(markdown("Short")).toBe(lines.join("\n"))
+    expect(markdown("Long")).toBe(`${lines.join("\n")}\n…`)
+    expect(markdown("Rule")).toBe("before\n\n---\nafter")
+    expect(markdown("Title")).toBe("")
+  })
+
+  it("gives a second attachment of the same name its own place", async () => {
+    const v = await open(vaultWith({}))
+    const save = (name: string) => saveAttachment(v, name, Buffer.from(name))
+    expect([await save("a/b:  c.png"), await save("a-b- c.png"), await save("LICENSE"), await save("LICENSE"), await save(" ")]).toEqual([
+      "Attachments/a-b- c.png",
+      "Attachments/a-b- c 2.png",
+      "Attachments/LICENSE",
+      "Attachments/LICENSE 2",
+      "Attachments/file",
+    ])
   })
 
   it("exam mode keeps every due date before the exam", async () => {

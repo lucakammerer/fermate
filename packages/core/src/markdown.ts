@@ -83,6 +83,9 @@ function dedent(lines: string[]): string[] {
 
 export const isCodeItem = (b: Block) => b.kind === "item" && FENCE.test(b.text)
 
+/** Whether links and tags in it count. */
+export const isProse = (b: Block) => !["code", "frontmatter", "blank", "math"].includes(b.kind) && !isCodeItem(b)
+
 export function parseBlocks(text: string): Block[] {
   const lines = splitLines(text)
   const blocks: Block[] = []
@@ -270,8 +273,10 @@ function countNl(s: string, upto: number): number {
   return n
 }
 
-export function extractTags(text: string): string[] {
-  const masked = maskInline(text)
+export const extractTags = (text: string) => maskedTags(maskInline(text))
+
+/** The tags in a text from `maskInline`. */
+export function maskedTags(masked: string): string[] {
   const out: string[] = []
   for (const m of masked.matchAll(TAG)) if (!/^\d+$/.test(m[2])) out.push(m[2])
   return out
@@ -315,7 +320,7 @@ export function parseNote(path: string, text: string): ParsedNote {
     if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
   }
   for (const b of blocks) {
-    if (b.kind === "code" || b.kind === "frontmatter" || b.kind === "blank" || b.kind === "math" || isCodeItem(b)) continue
+    if (!isProse(b)) continue
     links.push(...extractLinks(text.slice(b.start, b.end), b.line))
     for (const t of extractTags(b.text)) tags.add(t)
   }
