@@ -1,12 +1,8 @@
 import { emitKeypressEvents } from "node:readline"
-import type { DueCard, Grade4 } from "@gyrus/core"
+import { type DueCard, type Grade4, type Review, isUndo, lastReview } from "@gyrus/core"
 import type { Vault } from "@gyrus/core/node"
 
-const plain = (s: string) =>
-  s
-    .replace(/<mark class="cloze">\[…\]<\/mark>/g, "\x1b[38;5;202m[…]\x1b[0m")
-    .replace(/<mark class="cloze">(.*?)<\/mark>/g, "\x1b[38;5;202m$1\x1b[0m")
-    .replace(/<[^>]+>/g, "")
+const plain = (s: string) => s.replace(/<mark class="cloze">([\s\S]*?)<\/mark>/g, "\x1b[38;5;202m$1\x1b[0m")
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`
 
@@ -28,7 +24,7 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
   }
   emitKeypressEvents(process.stdin)
   process.stdin.setRawMode(true)
-  let done = 0
+  const done: string[] = []
   try {
     for (;;) {
       const card: DueCard | undefined = vault.due({ course })[0]
@@ -39,7 +35,11 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       let k = await key()
       if (k === "q") break
       if (k === "u") {
-        if (vault.undo()) done = Math.max(0, done - 1)
+        const last = lastReview(vault.reviewEntries())
+        if (last && last.id === done.at(-1)) {
+          vault.undo()
+          done.pop()
+        } else console.log(dim("nothing to undo, the last review is not from this session"))
         continue
       }
       console.log(`\n${plain(card.back)}\n`)
@@ -48,13 +48,14 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       do k = await key()
       while (!["1", "2", "3", "4", " ", "q"].includes(k))
       if (k === "q") break
-      await vault.grade(card.key, (k === " " ? 3 : Number(k)) as Grade4, { src: "cli" })
-      done++
+      const { key: graded } = await vault.grade(card.key, (k === " " ? 3 : Number(k)) as Grade4, { src: "cli" })
+      const review = vault.reviewEntries().findLast((e): e is Review => !isUndo(e) && e.key === graded)
+      if (review) done.push(review.id)
     }
   } finally {
     process.stdin.setRawMode(false)
     process.stdin.pause()
   }
-  console.log(`\n${done} cards reviewed, ${vault.due({ course }).length} left.`)
-  return done
+  console.log(`\n${done.length} cards reviewed, ${vault.due({ course }).length} left.`)
+  return done.length
 }

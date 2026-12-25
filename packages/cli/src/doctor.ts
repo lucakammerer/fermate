@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { isUndo } from "@gyrus/core"
+import { extractLinks, isProse, isUndo, parseBlocks } from "@gyrus/core"
 import type { Vault } from "@gyrus/core/node"
 
 export interface Finding {
@@ -18,10 +18,11 @@ export function doctor(vault: Vault): Finding[] {
   const seen = new Map<string, string>()
   for (const n of notes) {
     const text = readFileSync(join(vault.root, n.path), "utf8")
-    for (const m of text.matchAll(/[ \t]\^([A-Za-z0-9-]+)[ \t]*(?=\r?\n|$)/g)) {
-      const prev = seen.get(m[1])
-      if (prev) out.push({ level: "error", message: `Duplicate block id ^${m[1]} in ${prev} and ${n.path}` })
-      else seen.set(m[1], n.path)
+    for (const { id } of parseBlocks(text)) {
+      if (!id) continue
+      const prev = seen.get(id)
+      if (prev) out.push({ level: "error", message: `Duplicate block id ^${id} in ${prev} and ${n.path}` })
+      else seen.set(id, n.path)
     }
   }
 
@@ -34,7 +35,7 @@ export function doctor(vault: Vault): Finding[] {
 
   for (const n of notes) {
     for (const l of linksOf(vault, n.path)) {
-      if (!vault.resolve(l, n.path)) out.push({ level: "warn", message: `Broken link [[${l}]] in ${n.path}` })
+      if (!vault.resolve(l, n.path)) out.push({ level: "warn", message: `Broken link to ${l} in ${n.path}` })
     }
   }
   for (const c of vault.courses) {
@@ -44,6 +45,8 @@ export function doctor(vault: Vault): Finding[] {
 }
 
 function linksOf(vault: Vault, path: string): string[] {
-  const text = readFileSync(join(vault.root, path), "utf8").replace(/```[\s\S]*?```/g, "")
-  return [...text.matchAll(/!?\[\[([^\]|#\n]*)[^\]\n]*\]\]/g)].map((m) => m[1].trim()).filter(Boolean)
+  const text = readFileSync(join(vault.root, path), "utf8")
+  const blocks = parseBlocks(text).filter((b) => isProse(b) || b.kind === "frontmatter")
+  const links = blocks.flatMap((b) => extractLinks(text.slice(b.start, b.end), b.line))
+  return links.map((l) => l.target).filter((target) => !/^[a-z][a-z0-9+.-]*:\/\//i.test(target))
 }
