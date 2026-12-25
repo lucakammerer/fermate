@@ -26,15 +26,21 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
   }
 }
 
-/** Some file systems have no permissions, and only root can give a file to another user. */
+/** Some file systems have no permissions, and only root can give a file to another user or to a group that the writer is not in. */
 function keepAccess(fd: number, { uid, gid, mode }: Stats): void {
-  for (const change of [() => fchownSync(fd, -1, gid), () => fchownSync(fd, uid, -1), () => fchmodSync(fd, mode)]) {
+  const succeeds = (change: () => void) => {
     try {
       change()
+      return true
     } catch {
       // The note can still be written.
+      return false
     }
   }
+  const isSameGroup = succeeds(() => fchownSync(fd, -1, gid))
+  succeeds(() => fchownSync(fd, uid, -1))
+  // Another group is one of the writer, to which the note was as to all others.
+  succeeds(() => fchmodSync(fd, isSameGroup ? mode : (mode & ~0o070) | ((mode & 0o007) << 3)))
 }
 
 /** At no time is the file in neither place. */

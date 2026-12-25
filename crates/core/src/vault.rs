@@ -1464,7 +1464,7 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
 
 #[cfg(unix)]
 fn create_like(path: &Path, old: Option<&fs::Metadata>) -> io::Result<File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, fchown};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
     let Some(old) = old else {
         return File::create(path);
     };
@@ -1474,10 +1474,15 @@ fn create_like(path: &Path, old: Option<&fs::Metadata>) -> io::Result<File> {
         .create_new(true)
         .mode(0o600)
         .open(path)?;
-    // Some file systems have no permissions, and only root can give a file to another user.
-    let _ = fchown(&file, None, Some(old.gid()));
+    // Some file systems have no permissions, and only root can give a file to another user or to a
+    // group that the writer is not in.
+    let mut mode = old.mode();
+    if fchown(&file, None, Some(old.gid())).is_err() {
+        // The group is now one of the writer, to which the note was as to all others.
+        mode = mode & !0o070 | (mode & 0o007) << 3;
+    }
     let _ = fchown(&file, Some(old.uid()), None);
-    let _ = file.set_permissions(old.permissions());
+    let _ = file.set_permissions(PermissionsExt::from_mode(mode));
     Ok(file)
 }
 

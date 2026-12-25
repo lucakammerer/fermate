@@ -918,13 +918,21 @@ describe("vault", () => {
     expect(modes("Bio/Zelle.md", "links.md")).toEqual(["600", "664"])
     expect(statSync(join(dir, "links.md")).gid).toBe(group)
 
-    // Some file systems have no permissions and refuse to change them.
+    // Nobody can give a note to a group they are not in, and some file systems refuse all changes.
     const refuse = () => {
       throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
     }
-    const spies = [vi.spyOn(fs, "fchmodSync").mockImplementation(refuse), vi.spyOn(fs, "fchownSync").mockImplementation(refuse)]
+    const spies = [vi.spyOn(fs, "fchownSync").mockImplementation(refuse)]
     syncBuiltinESMExports()
     try {
+      await v.append("links.md", "more")
+      expect(modes("links.md")).toEqual(["644"])
+      chmodSync(join(dir, "links.md"), 0o660)
+      await v.append("links.md", "more")
+      expect(modes("links.md")).toEqual(["600"])
+
+      spies.push(vi.spyOn(fs, "fchmodSync").mockImplementation(refuse))
+      syncBuiltinESMExports()
       await v.edit("Bio/Zelle.md", () => CARD)
       await v.trash("Bio/Zelle.md")
       expect(spies.map((spy) => spy.mock.calls.length > 0)).toEqual([true, true])

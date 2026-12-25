@@ -1543,38 +1543,49 @@ fn a_note_keeps_who_may_read_and_write_it_when_it_is_changed_and_moved() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_file_system_that_refuses_to_change_permissions_can_be_written_to() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    const NAME: &str = "a_file_system_that_refuses_to_change_permissions_can_be_written_to";
+fn a_note_whose_permissions_cannot_be_kept_is_written_but_not_for_more_readers() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    const NAME: &str =
+        "a_note_whose_permissions_cannot_be_kept_is_written_but_not_for_more_readers";
     if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
         let mut vault = open(Path::new(&dir));
         let cell = std::fs::File::open(Path::new(&dir).join("Cell.md")).unwrap();
-        cell.set_permissions(PermissionsExt::from_mode(0o600))
-            .unwrap_err();
+        fchown(&cell, None, None).unwrap_err();
         vault.edit("Cell.md", |_| Ok(CARD.to_owned())).unwrap();
         vault.rename("Cell.md", "Zelle.md").unwrap();
         return;
     }
-    let (dir, vault) = vault_with(&[("Cell.md", "old")]);
-    drop(vault);
-    std::fs::set_permissions(dir.path().join("Cell.md"), PermissionsExt::from_mode(0o600)).unwrap();
-    // Such a file system cannot be mounted without root, so the two calls are replaced.
-    let (source, library) = (dir.path().join(".refuse.c"), dir.path().join(".refuse.so"));
-    let refuse = "#include <errno.h>
-        int fchmod(int file, unsigned mode) { errno = EPERM; return -1; }
+    // The first is a note of a group that the user is not in, the second a file system without
+    // permissions. Both need root, so the calls are replaced.
+    const REFUSE_OWNERS: &str = "#include <errno.h>
         int fchown(int file, unsigned user, unsigned group) { errno = EPERM; return -1; }";
-    std::fs::write(&source, refuse).unwrap();
-    let mut compiler = std::process::Command::new("cc");
-    compiler
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(source);
-    assert!(compiler.status().unwrap().success());
-    let setup = format!("export LD_PRELOAD='{}';", library.display());
-    assert!(run_with_file_limit(NAME, dir.path(), &setup).success());
-    let zelle = dir.path().join("Zelle.md");
-    assert_eq!(std::fs::read(&zelle).unwrap(), CARD.as_bytes());
-    assert_eq!(std::fs::metadata(zelle).unwrap().mode() & 0o777, 0o600);
+    const REFUSE_MODES: &str = "
+        int fchmod(int file, unsigned mode) { errno = EPERM; return -1; }";
+    let refuse_all = [REFUSE_OWNERS, REFUSE_MODES].concat();
+    for (refuse, before, after) in [
+        (REFUSE_OWNERS, 0o660, 0o600),
+        (REFUSE_OWNERS, 0o664, 0o644),
+        (&refuse_all, 0o664, 0o600),
+    ] {
+        let (dir, vault) = vault_with(&[("Cell.md", "old")]);
+        drop(vault);
+        let cell = dir.path().join("Cell.md");
+        std::fs::set_permissions(cell, PermissionsExt::from_mode(before)).unwrap();
+        let (source, library) = (dir.path().join(".refuse.c"), dir.path().join(".refuse.so"));
+        std::fs::write(&source, refuse).unwrap();
+        let mut compiler = std::process::Command::new("cc");
+        compiler
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&library)
+            .arg(source);
+        assert!(compiler.status().unwrap().success());
+        let setup = format!("export LD_PRELOAD='{}';", library.display());
+        assert!(run_with_file_limit(NAME, dir.path(), &setup).success());
+        let zelle = dir.path().join("Zelle.md");
+        assert_eq!(std::fs::read(&zelle).unwrap(), CARD.as_bytes());
+        let mode = std::fs::metadata(zelle).unwrap().mode() & 0o777;
+        assert_eq!(mode, after, "{mode:o} after {before:o}");
+    }
 }
 
 #[cfg(unix)]
