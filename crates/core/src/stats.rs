@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 
 use crate::course::{Course, day_start};
 use crate::fsrs::{DAY, Rating, State};
-use crate::schedule::CardState;
+use crate::schedule::{CardState, timestamp};
 
 const DEFAULT_NEW_PER_DAY: usize = 20;
 
@@ -242,7 +242,7 @@ pub fn due_queue<'a>(
     queue
 }
 
-fn is_in_course(card: &CardRef, course: Option<&str>) -> bool {
+pub(crate) fn is_in_course(card: &CardRef, course: Option<&str>) -> bool {
     let Some(course) = course else {
         return true;
     };
@@ -303,11 +303,10 @@ fn new_per_day(course: Option<&Course>, new: usize, today: Date) -> usize {
     }
 }
 
-fn days_left(course: &Course, today: Date) -> Option<i32> {
+pub(crate) fn days_left(course: &Course, today: Date) -> Option<i32> {
     Some((course.exam? - today).get_days())
 }
 
-fn day_of(time: i64, tz: &TimeZone) -> Date {
-    let time = Timestamp::from_millisecond(time).unwrap_or(Timestamp::MAX);
-    tz.to_datetime(time).date()
+pub(crate) fn day_of(time: i64, tz: &TimeZone) -> Date {
+    tz.to_datetime(timestamp(time)).date()
 }

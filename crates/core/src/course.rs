@@ -5,7 +5,7 @@ use crate::fsrs::DAY;
 use crate::markdown::trim;
 use crate::schedule::ScheduleOpts;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Course {
     /// The folder of the course.
     pub id: String,

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::course::digits_as_zeros;
 use crate::fsrs::{DAY, FsrsCard, Rating, State};
@@ -13,6 +13,10 @@ pub struct Review {
     pub key: String,
     pub rating: Rating,
     pub at: i64,
+    /// How long the answer took.
+    pub ms: Option<u64>,
+    /// The program it was reviewed in.
+    pub src: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -22,7 +26,7 @@ pub enum LogEntry {
     Undo(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ScheduleOpts {
     pub retention: f64,
     /// When the exam day starts, if the course is in exam mode.
@@ -70,7 +74,44 @@ fn parse_entry(line: &str) -> Option<LogEntry> {
             .into_iter()
             .find(|&r| r as u8 as f64 == rating)?,
         at: parse_time(text("ts")?)?,
+        ms: entry.get("ms").and_then(Value::as_u64),
+        src: text("src").map(str::to_owned),
     }))
+}
+
+pub(crate) fn review_line(review: &Review) -> String {
+    let mut line = json!({
+        "id": review.id,
+        "key": review.key,
+        "rating": review.rating as u8,
+        "ts": format_time(review.at),
+    });
+    if let Some(ms) = review.ms {
+        line["ms"] = json!(ms);
+    }
+    if let Some(src) = &review.src {
+        line["src"] = json!(src);
+    }
+    format!("{line}\n")
+}
+
+pub(crate) fn undo_line(id: &str, undone: &str, at: i64) -> String {
+    let line = json!({ "id": id, "undo": undone, "ts": format_time(at) });
+    format!("{line}\n")
+}
+
+/// The time makes ids of devices differ even if they draw the same number.
+pub(crate) fn new_id(prefix: char, now: i64) -> String {
+    format!("{prefix}{now:x}{:08x}", fastrand::u32(..))
+}
+
+/// The end of the year 9999 for anything later.
+pub(crate) fn timestamp(time: i64) -> Timestamp {
+    Timestamp::from_millisecond(time).unwrap_or(Timestamp::MAX)
+}
+
+fn format_time(time: i64) -> String {
+    format!("{:.3}", timestamp(time))
 }
 
 fn parse_time(text: &str) -> Option<i64> {
@@ -97,7 +138,8 @@ pub fn last_review(entries: &[LogEntry]) -> Option<&Review> {
     counting_reviews(entries).next_back()
 }
 
-fn counting_reviews(entries: &[LogEntry]) -> impl DoubleEndedIterator<Item = &Review> {
+/// The reviews that were not undone.
+pub fn counting_reviews(entries: &[LogEntry]) -> impl DoubleEndedIterator<Item = &Review> {
     let undone: HashSet<&str> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -112,11 +154,11 @@ fn counting_reviews(entries: &[LogEntry]) -> impl DoubleEndedIterator<Item = &Re
 }
 
 /// The state of every card that has reviews.
-pub fn replay(
-    entries: &[LogEntry],
+pub fn replay<'a>(
+    reviews: impl Iterator<Item = &'a Review>,
     opts_for: impl Fn(&str) -> ScheduleOpts,
 ) -> HashMap<String, CardState> {
-    let mut reviews: Vec<&Review> = counting_reviews(entries).collect();
+    let mut reviews: Vec<&Review> = reviews.collect();
     reviews.sort_by_key(|review| review.at);
     let mut states: HashMap<String, CardState> = HashMap::new();
     for review in reviews {

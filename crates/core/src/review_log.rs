@@ -1,0 +1,166 @@
+//! The log of all reviews and the copies that a folder sync left next to it.
+
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::schedule::{LogEntry, Review, parse_log};
+use crate::vault::{Result, file_error};
+
+const NAME: &str = "reviews.jsonl";
+/// How much of the log is compared to notice that it was replaced.
+const TAIL: usize = 256;
+
+pub(crate) struct ReviewLog {
+    /// `.gyrus` of the vault.
+    dir: PathBuf,
+    /// Those of the copies come first, so that undo takes back the last review of the log.
+    pub entries: Vec<LogEntry>,
+    copies: Vec<ConflictCopy>,
+    /// How many bytes of the log were read, and the last of them.
+    read: u64,
+    tail: Vec<u8>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ConflictCopy {
+    path: PathBuf,
+    modified: SystemTime,
+    size: u64,
+}
+
+pub(crate) enum Change {
+    Nothing,
+    /// New reviews or undone ones of the cards with these keys.
+    Cards(HashSet<String>),
+    Everything,
+}
+
+impl ReviewLog {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            entries: Vec::new(),
+            copies: Vec::new(),
+            read: 0,
+            tail: Vec::new(),
+        }
+    }
+
+    /// Reads what was added to the log, or everything if a file was replaced.
+    pub fn load(&mut self) -> Result<Change> {
+        let log = self.dir.join(NAME);
+        let copies = conflict_copies(&self.dir)?;
+        let mut start = self.read - self.tail.len() as u64;
+        let mut bytes = read_from(&log, start)?;
+        let is_replaced = copies != self.copies || !bytes.starts_with(&self.tail);
+        if is_replaced && start > 0 {
+            start = 0;
+            bytes = read_from(&log, 0)?;
+        }
+        // The last line may not be complete yet.
+        let line_ending = bytes.iter().rposition(|byte| *byte == b'\n');
+        bytes.truncate(line_ending.map_or(0, |at| at + 1));
+        let known = if is_replaced { 0 } else { self.tail.len() };
+        let added = String::from_utf8_lossy(&bytes[known..]);
+
+        let change = if is_replaced {
+            let read = |copy: &ConflictCopy| read_from(&copy.path, 0);
+            let texts = copies.iter().map(read).collect::<Result<Vec<_>>>()?;
+            let texts = texts.iter().map(|bytes| String::from_utf8_lossy(bytes));
+            let texts: Vec<_> = texts.chain([added]).collect();
+            let texts: Vec<&str> = texts.iter().map(|text| &**text).collect();
+            self.entries = parse_log(&texts);
+            self.copies = copies;
+            Change::Everything
+        } else {
+            self.add(parse_log(&[&added]))
+        };
+        self.read = start + bytes.len() as u64;
+        self.tail = bytes.split_off(bytes.len().saturating_sub(TAIL));
+        Ok(change)
+    }
+
+    fn add(&mut self, mut added: Vec<LogEntry>) -> Change {
+        let ids: HashSet<&str> = reviews(&added).map(|review| review.id.as_str()).collect();
+        let known = reviews(&self.entries).filter(|review| ids.contains(review.id.as_str()));
+        let known: HashSet<String> = known.map(|review| review.id.clone()).collect();
+        added.retain(
+            |entry| !matches!(entry, LogEntry::Review(review) if known.contains(&review.id)),
+        );
+        if added.is_empty() {
+            return Change::Nothing;
+        }
+        let new = self.entries.len();
+        self.entries.append(&mut added);
+        let undone = self.entries[new..].iter().filter_map(|entry| match entry {
+            LogEntry::Undo(id) => Some(id.as_str()),
+            LogEntry::Review(_) => None,
+        });
+        let undone: HashSet<&str> = undone.collect();
+        let changed = reviews(&self.entries).filter(|review| undone.contains(review.id.as_str()));
+        let changed = changed.chain(reviews(&self.entries[new..]));
+        Change::Cards(changed.map(|review| review.key.clone()).collect())
+    }
+
+    /// Writes complete lines to the end of the log, which has to be loaded.
+    pub fn append(&self, lines: &str) -> Result<()> {
+        let path = self.dir.join(NAME);
+        let write = || {
+            let mut log = File::options().append(true).create(true).open(&path)?;
+            // A crash can leave half a line, which would take the first new one with it.
+            let is_torn = log.metadata()?.len() > self.read;
+            let start = if is_torn { "\n" } else { "" };
+            log.write_all(format!("{start}{lines}").as_bytes())
+        };
+        write().map_err(file_error(&path))
+    }
+}
+
+pub(crate) fn reviews(entries: &[LogEntry]) -> impl Iterator<Item = &Review> {
+    entries.iter().filter_map(|entry| match entry {
+        LogEntry::Review(review) => Some(review),
+        LogEntry::Undo(_) => None,
+    })
+}
+
+/// Every sync tool puts its addition between the name and the ending.
+fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {
+    let mut copies = Vec::new();
+    for entry in fs::read_dir(dir).map_err(file_error(dir))? {
+        let entry = entry.map_err(file_error(dir))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == NAME || !name.starts_with("reviews") || !name.ends_with(".jsonl") {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = entry.metadata().map_err(file_error(&path))?;
+        if metadata.is_file() {
+            copies.push(ConflictCopy {
+                modified: metadata.modified().map_err(file_error(&path))?,
+                size: metadata.len(),
+                path,
+            });
+        }
+    }
+    copies.sort();
+    Ok(copies)
+}
+
+/// The file from this byte on. A file that does not exist is empty.
+fn read_from(path: &Path, start: u64) -> Result<Vec<u8>> {
+    let read = || {
+        let mut bytes = Vec::new();
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(start))?;
+        file.read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
+    };
+    match read() {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        bytes => bytes.map_err(file_error(path)),
+    }
+}

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, rmSync } from "node:fs"
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
@@ -51,9 +51,30 @@ interface Questions {
   links: string[]
   searches: string[]
   ids: string[]
+  zone: string
+  now: number
 }
 
-async function answers(dir: string, { links, searches, ids }: Questions) {
+const dueCard = ({ state, due, reps, intervals }: core.DueCard) => [state, due ?? null, reps, ...Object.values(intervals)].map((x) => (typeof x === "string" ? Date.parse(x) : x))
+
+/** What a vault says about its cards. */
+function schedule(vault: Vault, now: Date) {
+  const folders = [undefined, "", "Bio", "Bio/Äpfel"]
+  const paths = [undefined, "Cell.md", "Bio/"]
+  return {
+    cards: vault.cards().map((card) => dueCard(vault.toDue(card, now))),
+    undo: core.lastReview([...vault.reviewEntries()])?.id ?? null,
+    queues: folders.map((course) => paths.map((path) => vault.due({ course, path, now, limit: 30 }).map((card) => [card.key, ...dueCard(card)]))),
+    stats: folders.map((course) => {
+      const stats = vault.stats(course, now)
+      return { ...stats, heatmap: daysWithReviews(stats.heatmap), forecast: daysWithReviews(stats.forecast) }
+    }),
+    plan: vault.plan(now),
+  }
+}
+
+async function answers(dir: string, { links, searches, ids, zone, now }: Questions) {
+  process.env.TZ = zone
   const vault = await Vault.open(dir)
   const files = vault.files()
   const notes = files.filter((file) => file.kind === "note").map((file) => file.path)
@@ -67,6 +88,7 @@ async function answers(dir: string, { links, searches, ids }: Questions) {
     links: [undefined, ...notes].map((from) => links.map((link) => vault.resolve(link, from) ?? null)),
     searches: searches.map((text) => vault.search(text, 20)),
     blocks: ids.map((id) => vault.locateBlock(id) ?? null),
+    schedule: schedule(vault, new Date(now)),
   }
   await vault.close()
   return found
@@ -84,15 +106,32 @@ async function vault(dir: string, questions: Questions) {
   const before = schema()
   const shared = await answers(dir, questions)
   const keptIndex = schema() === before
-  rmSync(join(dir, ".gyrus"), { recursive: true })
+  for (const end of ["", "-wal", "-shm"]) rmSync(index + end, { force: true })
   return { keptIndex, shared, own: await answers(dir, questions) }
 }
 
 const errorKind = (e: Error) => ("code" in e ? "File" : e.message.startsWith("Invalid path") ? "InvalidPath" : e.constructor.name.replace("Error", ""))
 
+/** The logs of a vault, with the same names for the ids that it gave. */
+function reviewLogs(dir: string) {
+  const names = readdirSync(join(dir, ".gyrus")).filter((name) => name.endsWith(".jsonl")).sort()
+  const logs = names.map((name) => [name, readFileSync(join(dir, ".gyrus", name), "utf8")])
+  const ids = [...new Set(logs.flatMap(([, log]) => log.match(/\b[ru][0-9a-z]{9,}\b/g) ?? []))]
+  const parse = (line: string) => {
+    try {
+      return JSON.parse(ids.reduce((line, id, i) => line.replaceAll(id, `review-${i}`), line))
+    } catch {
+      return line
+    }
+  }
+  return logs.map(([name, log]) => [name, log.split("\n").map(parse)])
+}
+
 /** Runs the steps one after the other. Returns what each gave and every file at the end, both with the same names for new ids. */
-async function writes(dir: string, steps: [name: string, path: string, ...args: never[]][]) {
-  const vault = await Vault.open(dir)
+async function writes(dir: string, steps: [name: string, path: string, ...args: never[]][], zone: string) {
+  process.env.TZ = zone
+  let now = 0
+  const vault = await Vault.open(dir, { now: () => new Date(now) })
   const hashOf = (path: string) => vault.read(path).hash
   const run: Record<string, (path: string, ...args: never[]) => unknown> = {
     write: (path, content, base) => vault.write(path, content, { any: undefined, new: null, current: base === "current" ? hashOf(path) : "", other: "other" }[base as string]),
@@ -102,6 +141,21 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
       const tempIds = vault.cards().filter((card) => card.path === path && !card.blockId).map((card) => card.tempId)
       const ids = await vault.ensureIds(path, tempIds)
       return tempIds.map((id) => ids.get(id))
+    },
+    async grade(key, rating, time, ms) {
+      now = time
+      const card = await vault.grade(key, rating, { ms: ms ?? undefined, src: "test" })
+      return [...card.key.split(":"), ...dueCard(card)]
+    },
+    undo(_, time) {
+      now = time
+      return vault.undo()?.key.split(":")
+    },
+    importReviews: (_, reviews) => vault.importReviews(reviews),
+    changeLog(name, text, flag) {
+      if (flag) writeFileSync(join(dir, ".gyrus", name), text, { flag })
+      else rmSync(join(dir, ".gyrus", name), { force: true })
+      return vault.loadReviews()
     },
   }
   const results: unknown[] = []
@@ -117,7 +171,7 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
   await vault.close()
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
   const notes = files.map((file) => [relative(dir, file), file] as const).filter(([path]) => !path.startsWith(".gyrus"))
-  const answer = JSON.stringify({ results, files: Object.fromEntries(notes.map(([path, file]) => [path, readFileSync(file, "latin1")])) })
+  const answer = JSON.stringify({ results, logs: reviewLogs(dir), files: Object.fromEntries(notes.map(([path, file]) => [path, readFileSync(file, "latin1")])) })
   const newIds = [...new Set(results.flat().filter((id) => /^g-[0-9a-z]{6}$/.test(String(id))))]
   return JSON.parse(newIds.reduce<string>((text, id, i) => text.replaceAll(id as string, `new-${i}`), answer))
 }

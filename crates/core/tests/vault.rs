@@ -1,14 +1,19 @@
 //! The tests of the TypeScript vault, on what this crate can do so far.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use gyrus_core::fsrs::Rating;
+use gyrus_core::schedule::Review;
 use gyrus_core::vault::{Base, Error, Vault};
+use jiff::{Timestamp, civil::date, tz::TimeZone};
 use serde_json::json;
 use tempfile::TempDir;
 
 const CARD: &str = "- Nucleus >> DNA ^g-aaaaaa\n";
+const KEY: &str = "g-aaaaaa:f";
+const LOG: &str = ".gyrus/reviews.jsonl";
 
 fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
     let dir = tempfile::tempdir().unwrap();
@@ -17,8 +22,46 @@ fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
-    let vault = Vault::open(dir.path()).unwrap();
+    let vault = open(dir.path());
     (dir, vault)
+}
+
+fn open(dir: &Path) -> Vault {
+    Vault::open(dir, TimeZone::UTC).unwrap()
+}
+
+/// Every file of the demo vault.
+fn demo_vault() -> (TempDir, Vault) {
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo-vault");
+    let files = snapshot(&demo).into_iter();
+    let files: Vec<_> = files
+        .map(|(path, bytes)| (path.strip_prefix(&demo).unwrap().to_owned(), bytes))
+        .collect();
+    let files = files
+        .iter()
+        .map(|(path, bytes)| (path.to_str().unwrap(), bytes));
+    vault_with(&files.collect::<Vec<_>>())
+}
+
+fn time(text: &str) -> i64 {
+    text.parse::<Timestamp>().unwrap().as_millisecond()
+}
+
+fn review_line(id: &str, ts: &str) -> String {
+    format!("{{\"id\":\"{id}\",\"key\":\"{KEY}\",\"rating\":3,\"ts\":\"{ts}\"}}\n")
+}
+
+/// The ids of the reviews that count.
+fn history<'a>(vault: &'a Vault, key: &str) -> Vec<&'a str> {
+    let state = vault.state(key).into_iter();
+    let history = state.flat_map(|state| &state.history);
+    history.map(|review| review.id.as_str()).collect()
+}
+
+/// The schedule has to be the one that reading the whole log gives.
+fn assert_same_after_opening(dir: &Path, vault: &Vault, key: &str) {
+    let states = [vault, &open(dir)].map(|vault| format!("{:?}", vault.state(key)));
+    assert_eq!(states[0], states[1]);
 }
 
 fn content(vault: &Vault, path: &str) -> String {
@@ -101,6 +144,7 @@ fn a_note_that_is_not_valid_utf_8_is_never_written() {
         vec![card.unwrap().temp_id.clone()]
     };
     let alt = temp_id(&vault, "Alt.md");
+    let key = format!("{}:f", alt[0]);
     let hash = vault.read("Alt.md").unwrap().hash;
     let results = [
         vault.ensure_ids("Alt.md", &alt).map(drop),
@@ -110,12 +154,14 @@ fn a_note_that_is_not_valid_utf_8_is_never_written() {
         vault.write("Alt.md", "neu\n", Base::Hash(&hash)).map(drop),
         vault.write("Alt.md", "neu\n", Base::Any).map(drop),
         vault.rename("Ziel.md", "Neues Ziel.md").map(drop),
+        vault.grade(&key, Rating::Good, 0, None, "").map(drop),
     ];
     for result in results {
         let error = result.unwrap_err().to_string();
         assert!(error.starts_with("Alt.md is not valid UTF-8"), "{error}");
     }
     assert_eq!(snapshot(dir.path()), before);
+    assert!(vault.review_entries().is_empty());
 
     let ziel = temp_id(&vault, "Ziel.md");
     let id = &vault.ensure_ids("Ziel.md", &ziel).unwrap()[&ziel[0]];
@@ -133,7 +179,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
     let (dir, mut vault) = vault_with(&[("vault/a.md", "a")]);
     drop(vault);
     let before = snapshot(dir.path());
-    vault = Vault::open(dir.path().join("vault")).unwrap();
+    vault = open(&dir.path().join("vault"));
     for path in [
         "../b.md",
         "a/../../b.md",
@@ -222,16 +268,7 @@ fn a_rename_keeps_every_link_to_the_note_and_leaves_those_to_others_with_its_nam
 
 #[test]
 fn renamed_moved_and_trashed_notes_of_the_demo_vault_stay_linked() {
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo-vault");
-    let files = snapshot(&demo).into_iter();
-    let files: Vec<_> = files
-        .map(|(path, bytes)| (path.strip_prefix(&demo).unwrap().to_owned(), bytes))
-        .collect();
-    let files = files
-        .iter()
-        .map(|(path, bytes)| (path.to_str().unwrap(), bytes));
-    let (_dir, mut vault) = vault_with(&files.collect::<Vec<_>>());
-
+    let (_dir, mut vault) = demo_vault();
     let to = "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md";
     let renamed = vault
         .rename("Linear Algebra/03 Eigenvalues.md", to)
@@ -331,6 +368,306 @@ fn only_the_lines_of_the_given_keys_change_in_the_frontmatter() {
     assert_eq!(vault.courses[0].exam.unwrap().to_string(), "2026-10-20");
 }
 
+#[test]
+fn grading_every_new_card_only_adds_ids_to_the_notes() {
+    let (dir, mut vault) = demo_vault();
+    let before = snapshot(dir.path());
+    let new = vault.cards().unwrap().iter().map(|row| &row.card);
+    let new = new.filter(|card| card.block_id.is_none());
+    // As a browser has them that loaded the queue before the first review.
+    let keys: Vec<String> = new.map(|card| card.key.clone()).collect();
+    assert!(keys.len() > 10);
+
+    let mut graded = HashSet::new();
+    for key in &keys {
+        let card = vault
+            .grade(key, Rating::Good, 0, Some(5200), "web")
+            .unwrap();
+        assert_eq!(history(&vault, &card.row.card.key).len(), 1);
+        graded.insert(card.row.card.key);
+    }
+    assert_eq!(graded.len(), keys.len());
+    let without_ids = |bytes: &Vec<u8>| {
+        let ids = graded.iter().map(|key| key.split(':').next().unwrap());
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        ids.fold(text, |text, id| text.replace(&format!(" ^{id}"), ""))
+    };
+    let after = snapshot(dir.path());
+    assert!(before.keys().eq(after.keys()));
+    for (path, bytes) in &after {
+        assert!(
+            without_ids(bytes) == String::from_utf8_lossy(&before[path]),
+            "{path:?}"
+        );
+    }
+
+    let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+    let line: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    let id = &line["id"];
+    let expected = json!({
+        "id": id, "key": line["key"], "rating": 3, "ts": "1970-01-01T00:00:00.000Z", "ms": 5200, "src": "web",
+    });
+    assert_eq!(line, expected);
+    let vault = open(dir.path());
+    assert!(graded.iter().all(|key| history(&vault, key).len() == 1));
+}
+
+#[test]
+fn undo_takes_back_one_review_after_the_other() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    for (n, rating) in [Rating::Easy, Rating::Again].into_iter().enumerate() {
+        vault.grade(KEY, rating, n as i64, None, "").unwrap();
+    }
+    for left in [1, 0] {
+        assert_eq!(vault.undo(2).unwrap().as_deref(), Some(KEY));
+        assert_eq!(history(&vault, KEY).len(), left);
+        assert_same_after_opening(dir.path(), &vault, KEY);
+    }
+    assert_eq!(vault.undo(2).unwrap(), None);
+    assert_eq!(vault.due(2, None, None, 1).unwrap()[0].reps, 0);
+}
+
+#[test]
+fn imported_reviews_count_once_and_in_the_order_of_their_time() {
+    // The phone reviewed offline, so the copy has a later review than the log.
+    let copy = ".gyrus/reviews (conflicted copy).jsonl";
+    let (dir, mut vault) = vault_with(&[
+        ("Bio.md", CARD),
+        (LOG, &review_line("laptop", "2026-10-01T08:00:00Z")),
+        (copy, &review_line("phone", "2026-10-10T08:00:00Z")),
+    ]);
+    let review = |id: &str, ts| Review {
+        id: id.to_owned(),
+        key: KEY.to_owned(),
+        rating: Rating::Good,
+        at: time(ts),
+        ms: None,
+        src: Some("anki".to_owned()),
+    };
+    let reviews = [
+        review("b", "2026-10-07T08:00:00Z"),
+        review("phone", "2026-10-10T08:00:00Z"),
+        review("a", "2026-10-05T08:00:00Z"),
+    ];
+    assert_eq!(vault.import_reviews(&reviews).unwrap(), 2);
+    assert_eq!(vault.import_reviews(&reviews).unwrap(), 0);
+    assert_eq!(history(&vault, KEY), ["laptop", "a", "b", "phone"]);
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
+fn log_lines_that_are_json_but_no_reviews_are_skipped() {
+    let valid = review_line("ok", "2026-10-19T08:12:44.120Z");
+    let broken = [
+        "null\n".to_owned(),
+        "5\n".to_owned(),
+        valid.replace(":3", ":0"),
+        valid.replace(":3", ":\"3\""),
+        valid.replace("ts", "time"),
+        valid.replace("10-19", "02-30"),
+        valid.replace("\"id\"", "\"name\""),
+    ];
+    let odd = valid.replace('}', ",\"ms\":{},\"src\":[]}");
+    let log = broken.concat() + &odd;
+    let (_dir, vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    assert_eq!(history(&vault, KEY), ["ok"]);
+    let queue = vault.due(time("2026-10-30T08:00:00Z"), None, None, 10);
+    assert_eq!(queue.unwrap()[0].row.card.key, KEY);
+}
+
+#[test]
+fn a_log_of_300_000_reviews_opens_and_takes_one_more() {
+    let start = time("2020-01-01T00:00:00Z");
+    let review = |i: i64| {
+        let ts = Timestamp::from_millisecond(start + i * 600_000).unwrap();
+        let key = i % 10_000;
+        format!("{{\"id\":\"r{i}\",\"key\":\"g-{key}:f\",\"rating\":3,\"ts\":\"{ts}\"}}\n")
+    };
+    let log: String = (0..300_000).map(review).collect();
+    let (_dir, mut vault) = vault_with(&[("Bio.md", "- Nucleus >> DNA ^g-9999\n"), (LOG, &log)]);
+    assert_eq!(vault.review_entries().len(), 300_000);
+    let key = "g-9999:f";
+    assert_eq!(history(&vault, key).len(), 30);
+    let now = time("2026-10-01T00:00:00Z");
+    vault.grade(key, Rating::Good, now, None, "").unwrap();
+    assert_eq!(history(&vault, key).len(), 31);
+}
+
+#[test]
+fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let log = dir.path().join(LOG);
+    // Also in the middle of a character.
+    let torn = &"{\"id\":\"torn\",\"key\":\"g-ä".as_bytes()[..23];
+    assert!(std::str::from_utf8(torn).is_err());
+    let first = review_line("first", "2026-10-19T08:00:00Z");
+    for (before, reviews) in [(torn, 1), (first.trim_end().as_bytes(), 2)] {
+        std::fs::write(&log, before).unwrap();
+        let now = time("2026-10-20T08:00:00Z");
+        vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+        assert_eq!(history(&vault, KEY).len(), reviews);
+        assert!(std::fs::read(&log).unwrap().starts_with(before));
+    }
+}
+
+#[test]
+fn an_append_schedules_the_same_as_opening() {
+    let first = review_line("first", "2026-10-19T09:00:00Z");
+    let undo = "{\"id\":\"u\",\"undo\":\"later\",\"ts\":\"2026-10-21T09:00:00Z\"}\n";
+    let with = |before: &str, id, ts| before.to_owned() + &review_line(id, ts);
+    let undone = first.clone() + undo;
+    let cases = [
+        // Earlier, in another time zone.
+        (&first, with(&first, "zone", "2026-10-19T10:00:00+05:00")),
+        // Undone before it arrives.
+        (&undone, with(&undone, "later", "2026-10-20T09:00:00Z")),
+        // Replaced by a folder sync.
+        (
+            &first,
+            review_line("other", "2026-10-18T09:00:00Z") + &first,
+        ),
+    ];
+    for (before, after) in cases {
+        let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, before)]);
+        std::fs::write(dir.path().join(LOG), after).unwrap();
+        assert!(vault.load_reviews().unwrap());
+        assert!(!vault.load_reviews().unwrap());
+        assert_same_after_opening(dir.path(), &vault, KEY);
+    }
+}
+
+#[test]
+fn the_reviews_in_conflict_copies_count_once_on_both_devices() {
+    let mut devices = [
+        vault_with(&[("Bio.md", CARD)]),
+        vault_with(&[("Bio.md", CARD)]),
+    ];
+    let path = |device: &(TempDir, Vault), name| device.0.path().join(".gyrus").join(name);
+    let read =
+        |device: &(TempDir, Vault)| std::fs::read_to_string(path(device, "reviews.jsonl")).unwrap();
+    let mut counted = Vec::new();
+    let mut now = 0;
+    let mut grade = |(_, vault): &mut (TempDir, Vault), counted: &mut Vec<i64>, rating| {
+        now += 86_400_000;
+        vault.grade(KEY, rating, now, None, "").unwrap();
+        counted.push(now);
+    };
+    let undo = |(_, vault): &mut (TempDir, Vault), counted: &mut Vec<i64>| {
+        vault.undo(0).unwrap();
+        counted.pop();
+    };
+    let assert_counted = |(dir, vault): &mut (TempDir, Vault), counted: &[i64]| {
+        vault.load_reviews().unwrap();
+        let state = vault.state(KEY).unwrap();
+        let history: Vec<i64> = state.history.iter().map(|review| review.at).collect();
+        assert_eq!(history, counted);
+        assert_same_after_opening(dir.path(), vault, KEY);
+    };
+
+    grade(&mut devices[0], &mut counted, Rating::Good);
+    grade(&mut devices[0], &mut counted, Rating::Good);
+    std::fs::write(path(&devices[1], "reviews.jsonl"), read(&devices[0])).unwrap();
+    assert_counted(&mut devices[1], &counted);
+    undo(&mut devices[1], &mut counted);
+
+    let copies = [
+        "reviews.sync-conflict-20261001-120000-ABCDEFG.jsonl",
+        "reviews (conflicted copy).jsonl",
+    ];
+    for (i, name) in copies.into_iter().enumerate() {
+        for device in &mut devices {
+            grade(device, &mut counted, Rating::Good);
+            grade(device, &mut counted, Rating::Again);
+            undo(device, &mut counted);
+        }
+        let (kept, copy) = (read(&devices[i]), read(&devices[1 - i]));
+        for device in &mut devices {
+            std::fs::write(path(device, name), &copy).unwrap();
+            std::fs::write(path(device, "reviews.jsonl"), &kept).unwrap();
+            assert_counted(device, &counted);
+        }
+        grade(&mut devices[0], &mut counted, Rating::Again);
+        undo(&mut devices[0], &mut counted);
+        assert_counted(&mut devices[0], &counted);
+        assert!(read(&devices[0]).starts_with(&kept));
+        assert_eq!(
+            std::fs::read_to_string(path(&devices[0], name)).unwrap(),
+            copy
+        );
+    }
+}
+
+#[test]
+fn the_queue_ends_with_the_local_day_also_when_the_clock_of_a_device_is_ahead() {
+    for (zone, is_due_today) in [("Europe/Berlin", true), ("UTC", false)] {
+        let (dir, _) = vault_with(&[("Bio.md", CARD), ("New.md", "- a >> b\n")]);
+        let mut vault = Vault::open(dir.path(), TimeZone::get(zone).unwrap()).unwrap();
+        let ahead = time("2026-10-20T00:00:05Z");
+        vault.grade(KEY, Rating::Again, ahead, None, "").unwrap();
+        let queue = |now| -> Vec<String> {
+            let queue = vault.due(time(now), None, None, 10).unwrap().into_iter();
+            queue.map(|due| due.row.card.key).collect()
+        };
+        let before = queue("2026-10-19T23:59:55Z");
+        assert!(before[0].starts_with("h-"));
+        assert_eq!(
+            before[1..].contains(&KEY.to_owned()),
+            is_due_today,
+            "{zone}"
+        );
+        assert!(queue("2026-10-20T00:00:00Z").contains(&KEY.to_owned()));
+    }
+}
+
+#[test]
+fn a_card_is_scheduled_for_the_course_its_note_was_moved_to() {
+    let days = ["01", "02", "06"].map(|day| review_line(day, &format!("2026-10-{day}T08:00:00Z")));
+    let (dir, mut vault) = vault_with(&[
+        ("Bio/course.md", "---\nexam: 2026-10-12\n---\n"),
+        ("Bio/Cell.md", CARD),
+        ("Chemistry/course.md", ""),
+        (LOG, &days.concat()),
+    ]);
+    let due = |vault: &Vault| vault.state(KEY).unwrap().card.due;
+    let before = due(&vault);
+    vault.rename("Bio/Cell.md", "Chemistry/Cell.md").unwrap();
+    let moved = due(&vault);
+    assert_ne!(moved, before);
+    assert_same_after_opening(dir.path(), &vault, KEY);
+
+    // Of two copies the first counts.
+    vault.create("Bio/Copy", CARD).unwrap();
+    assert_eq!(due(&vault), before);
+    vault.trash("Bio/Copy.md").unwrap();
+    assert_eq!(due(&vault), moved);
+
+    let exam = [("exam", json!("2026-10-12"))];
+    vault
+        .update_frontmatter("Chemistry/course.md", &exam)
+        .unwrap();
+    assert_eq!(due(&vault), before);
+}
+
+#[test]
+fn exam_mode_keeps_every_due_date_before_the_exam() {
+    let (_dir, mut vault) = demo_vault();
+    let now = time("2026-10-19T10:00:00Z");
+    let course = Some("Linear Algebra");
+    let queue = vault.due(now, course, None, 5).unwrap();
+    assert_eq!(queue.len(), 5);
+    let last_day = TimeZone::UTC
+        .to_timestamp(date(2026, 11, 8).at(0, 0, 0, 0))
+        .unwrap()
+        .as_millisecond();
+    for card in queue {
+        assert!(card.intervals[3] <= last_day);
+        let graded = vault
+            .grade(&card.row.card.key, Rating::Easy, now, None, "")
+            .unwrap();
+        assert_eq!(graded.due, Some(card.intervals[3]));
+    }
+}
+
 /// Runs the test of this name again in a process that may only write files up to 1 MB. More than
 /// that kills it in the middle of a write, or fails like a full disk if it ignores the signal.
 #[cfg(unix)]
@@ -355,9 +692,7 @@ fn a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note() {
     use std::os::unix::process::ExitStatusExt;
     const NAME: &str = "a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note";
     if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
-        let result = Vault::open(dir)
-            .unwrap()
-            .write("a.md", &"x".repeat(4_000_000), Base::Any);
+        let result = open(Path::new(&dir)).write("a.md", &"x".repeat(4_000_000), Base::Any);
         assert!(matches!(result, Err(Error::File(..))), "{result:?}");
         return;
     }
@@ -374,7 +709,7 @@ fn a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note() {
         std::fs::read(dir.path().join("a.md")).unwrap(),
         CARD.as_bytes()
     );
-    let vault = Vault::open(dir.path()).unwrap();
+    let vault = open(dir.path());
     assert_eq!(card_paths(&vault), ["a.md"]);
     assert_eq!(vault.files().unwrap().len(), 1);
 }

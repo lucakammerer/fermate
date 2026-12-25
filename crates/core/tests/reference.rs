@@ -9,15 +9,16 @@ use std::time::{Duration, UNIX_EPOCH};
 use gyrus_core::cards::{Card, cards_from_note};
 use gyrus_core::course::{Course, course_from_note, schedule_opts};
 use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
+use gyrus_core::fsrs::Rating;
 use gyrus_core::markdown::{
     Block, BlockKind, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
     parse_note,
 };
-use gyrus_core::schedule::{last_review, parse_log, preview, replay};
+use gyrus_core::schedule::{Review, counting_reviews, last_review, parse_log, preview, replay};
 use gyrus_core::stats::{
     CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
 };
-use gyrus_core::vault::{Base, Error, FileInfo, FileKind, Vault, Written};
+use gyrus_core::vault::{Base, DueCard, Error, FileInfo, FileKind, Vault, Written};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -1082,7 +1083,7 @@ fn schedules_queues_and_statistics_match() {
             let id = card.and_then(|card| card.course);
             schedule_opts(courses.iter().find(|c| Some(c.id.as_str()) == id), &tz)
         };
-        let states = replay(&entries, opts_for);
+        let states = replay(counting_reviews(&entries), opts_for);
         let queue = due_queue(&cards, &states, &courses, now, &tz, course);
 
         let scheduled = states.iter().map(|(key, state)| {
@@ -1377,8 +1378,50 @@ const SEARCHES: &[&str] = &[
 
 const BLOCK_IDS: &[&str] = &["g-a", "g-b", "g-1a", "id", "none"];
 
+/// The clocks change on 25 October 2026, six days after the exam of the generated courses.
+const VAULT_ZONE: &str = "Europe/Berlin";
+const OCTOBER: i64 = 1_790_805_600_000;
+
+fn open(dir: &Path) -> Vault {
+    Vault::open(dir, TimeZone::get(VAULT_ZONE).unwrap()).unwrap()
+}
+
+fn questions(now: i64) -> Value {
+    json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS, "zone": VAULT_ZONE, "now": now })
+}
+
+/// Like `dueCard` in `reference.ts`.
+fn reference_due(card: &DueCard) -> Vec<Value> {
+    let mut json = vec![json!(card.state as u8), json!(card.due), json!(card.reps)];
+    json.extend(card.intervals.map(Value::from));
+    json
+}
+
+/// Like `schedule` in `reference.ts`.
+fn vault_schedule(vault: &Vault, now: i64) -> Value {
+    let folders = [None, Some(""), Some("Bio"), Some("Bio/Äpfel")];
+    let paths = [None, Some("Cell.md"), Some("Bio/")];
+    let cards = vault.cards().unwrap().iter();
+    let queue = |course, path| -> Value {
+        let queue = vault.due(now, course, path, 30).unwrap().into_iter();
+        let with_key = |card: DueCard| {
+            let key = json!(card.row.card.key);
+            json!([vec![key], reference_due(&card)].concat())
+        };
+        queue.map(with_key).collect()
+    };
+    let queues = folders.map(|course| paths.map(|path| queue(course, path)));
+    json!({
+        "cards": cards.map(|row| json!(reference_due(&vault.to_due(row, now)))).collect::<Value>(),
+        "undo": last_review(vault.review_entries()).map(|review| &review.id),
+        "queues": queues,
+        "stats": folders.map(|course| reference_stats(&vault.stats(course, now).unwrap())),
+        "plan": reference_plan(&vault.plan(now).unwrap()),
+    })
+}
+
 /// Like `answers` in `reference.ts`.
-fn vault_answers(vault: &Vault) -> Value {
+fn vault_answers(vault: &Vault, now: i64) -> Value {
     let files = vault.files().unwrap();
     let notes = files.iter().filter(|file| file.kind == FileKind::Note);
     let notes: Vec<&str> = notes.map(|file| file.path.as_str()).collect();
@@ -1401,6 +1444,7 @@ fn vault_answers(vault: &Vault) -> Value {
         "links": origins.map(resolve_all).collect::<Value>(),
         "searches": SEARCHES.iter().map(search).collect::<Value>(),
         "blocks": BLOCK_IDS.iter().map(locate).collect::<Value>(),
+        "schedule": vault_schedule(vault, now),
     })
 }
 
@@ -1418,16 +1462,16 @@ fn vaults_match_after_changes_and_opening_changes_no_file() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "a").unwrap();
     }
-    let demo = (Vault::open(&demo).unwrap(), demo);
+    let demo = (open(&demo), demo);
     let generated = (0..1000).map(|seed| {
         let dir = root.path().join(seed.to_string());
         let mut rng = fastrand::Rng::with_seed(seed);
         change_vault(&mut rng, &dir);
-        let mut vault = Vault::open(&dir).unwrap();
+        let mut vault = open(&dir);
         change_vault(&mut rng, &dir);
         let before = snapshot(&dir);
         if rng.bool() {
-            vault = Vault::open(&dir).unwrap();
+            vault = open(&dir);
         } else {
             vault.sync().unwrap();
         }
@@ -1436,9 +1480,8 @@ fn vaults_match_after_changes_and_opening_changes_no_file() {
     });
     let mut answered = Vec::new();
     let calls = std::iter::once(demo).chain(generated).map(|(vault, dir)| {
-        let answers = vault_answers(&vault);
-        let questions = json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS });
-        let args = json!([dir, questions]);
+        let answers = vault_answers(&vault, OCTOBER);
+        let args = json!([dir, questions(OCTOBER)]);
         answered.push((dir, answers.clone()));
         let rust = json!({ "keptIndex": true, "shared": answers, "own": answers });
         ("vault", args, rust)
@@ -1446,7 +1489,42 @@ fn vaults_match_after_changes_and_opening_changes_no_file() {
     assert_eq!(differences(calls), [] as [Value; 0]);
     for (dir, answers) in answered {
         // Now with the index of the reference.
-        assert_eq!(vault_answers(&Vault::open(dir).unwrap()), answers);
+        assert_eq!(vault_answers(&open(&dir), OCTOBER), answers);
+    }
+}
+
+/// A review, an undo or what another program or a folder sync does to the logs.
+fn generated_review_step(rng: &mut fastrand::Rng, keys: &[String], now: i64) -> Value {
+    const LOGS: &[&str] = &[
+        "reviews.jsonl",
+        "reviews.jsonl",
+        "reviews (conflicted copy).jsonl",
+        "reviews.sync-conflict-20261001-120000-ABCDEFG.jsonl",
+        "Reviews.jsonl",
+    ];
+    // Only the vault that gave a card its id knows the key from before.
+    let with_ids = keys.iter().filter(|key| !key.starts_with("h-"));
+    let with_ids: Vec<String> = with_ids.cloned().chain(["g-a:f".to_owned()]).collect();
+    match rng.u8(..8) {
+        0..4 if !keys.is_empty() => {
+            let ms = rng.bool().then(|| rng.u32(..60_000));
+            json!(["grade", rng.choice(keys).unwrap(), rng.u8(1..=4), now, ms])
+        }
+        4 => json!(["undo", "", now]),
+        5 => {
+            let review = |n: i64| {
+                let at = now - rng.i64(0..60 * DAY);
+                let ts = format!("{:.3}", Timestamp::from_millisecond(at).unwrap());
+                let id = rng.usize(..60);
+                json!({ "id": format!("r{id}"), "key": rng.choice(&with_ids).unwrap(), "rating": 3, "ts": ts, "ms": n, "src": "anki" })
+            };
+            json!(["importReviews", "", (0..5).map(review).collect::<Value>()])
+        }
+        _ => {
+            let log = generated_log(rng, &with_ids, &mut (now - 60 * DAY));
+            let flag = rng.choice(["a", "a", "w", ""]).unwrap();
+            json!(["changeLog", rng.choice(LOGS).unwrap(), log, flag])
+        }
     }
 }
 
@@ -1526,7 +1604,7 @@ fn generated_step(rng: &mut fastrand::Rng, vault: &Vault) -> Value {
 }
 
 /// Like `writes` in `reference.ts`.
-fn run_step(vault: &mut Vault, step: &Value) -> Result<Value, Error> {
+fn run_step(dir: &Path, vault: &mut Vault, step: &Value) -> Result<Value, Error> {
     let text = |i: usize| step[i].as_str().unwrap();
     let path = text(1);
     let is_current = |vault: &Vault, written: &Written| {
@@ -1588,6 +1666,46 @@ fn run_step(vault: &mut Vault, step: &Value) -> Result<Value, Error> {
         "trash" => json!({ "path": vault.trash(path)? }),
         "rename" => json!(vault.rename(path, text(2))?),
         "renameFolder" => json!({ "moved": vault.rename_folder(path, text(2))? }),
+        "grade" => {
+            let rating = Rating::ALL[step[2].as_u64().unwrap() as usize - 1];
+            let (now, ms) = (step[3].as_i64().unwrap(), step[4].as_u64());
+            let card = vault.grade(path, rating, now, ms, "test")?;
+            let key = card.row.card.key.split(':').map(Value::from);
+            key.chain(reference_due(&card)).collect()
+        }
+        "undo" => {
+            let key = vault.undo(step[2].as_i64().unwrap())?;
+            json!(key.map(|key| key.split(':').map(Value::from).collect::<Value>()))
+        }
+        "importReviews" => {
+            let reviews = step[2].as_array().unwrap().iter();
+            let text = |review: &Value, name: &str| review[name].as_str().unwrap().to_owned();
+            let review = |review: &Value| Review {
+                id: text(review, "id"),
+                key: text(review, "key"),
+                rating: Rating::Good,
+                at: text(review, "ts")
+                    .parse::<Timestamp>()
+                    .unwrap()
+                    .as_millisecond(),
+                ms: review["ms"].as_u64(),
+                src: Some(text(review, "src")),
+            };
+            json!(vault.import_reviews(&reviews.map(review).collect::<Vec<_>>())?)
+        }
+        "changeLog" => {
+            let log = dir.join(".gyrus").join(path);
+            match text(3) {
+                "" => drop(std::fs::remove_file(log)),
+                flag => {
+                    let mut options = std::fs::File::options();
+                    let options = options.create(true).append(flag == "a").write(true);
+                    let mut log = options.truncate(flag == "w").open(log).unwrap();
+                    log.write_all(text(2).as_bytes()).unwrap();
+                }
+            }
+            json!(vault.load_reviews()?)
+        }
         name => panic!("{name}"),
     })
 }
@@ -1616,8 +1734,44 @@ fn name_new_ids(answer: &Value) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// Like `reviewLogs` in `reference.ts`.
+fn review_logs(dir: &Path) -> Value {
+    let mut logs = BTreeMap::new();
+    for entry in std::fs::read_dir(dir.join(".gyrus")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        if name.ends_with(".jsonl") {
+            logs.insert(name, std::fs::read_to_string(entry.path()).unwrap());
+        }
+    }
+    let is_new = |word: &&str| {
+        let digits = word.strip_prefix(['r', 'u']).unwrap_or_default();
+        digits.len() >= 9 && digits.chars().all(|c| matches!(c, '0'..='9' | 'a'..='z'))
+    };
+    let mut ids: Vec<&str> = Vec::new();
+    for word in logs.values().flat_map(|log| log.split('"')).filter(is_new) {
+        if !ids.contains(&word) {
+            ids.push(word);
+        }
+    }
+    let parse = |line: &str| {
+        let named = ids
+            .iter()
+            .enumerate()
+            .fold(line.to_owned(), |line, (i, id)| {
+                line.replace(id, &format!("review-{i}"))
+            });
+        serde_json::from_str(&named).unwrap_or(json!(line))
+    };
+    let logs = logs.iter().map(|(name, log)| {
+        let lines = log.split('\n').map(parse);
+        json!([name, lines.collect::<Value>()])
+    });
+    logs.collect()
+}
+
 #[test]
-fn writes_match_and_the_index_follows() {
+fn writes_and_reviews_match_and_the_index_and_the_schedule_follow() {
     let root = tempfile::tempdir().unwrap();
     let calls = (0..1000).flat_map(|seed| {
         let dir = root.path().join(seed.to_string());
@@ -1625,11 +1779,34 @@ fn writes_match_and_the_index_follows() {
         let mut rng = fastrand::Rng::with_seed(seed);
         change_vault(&mut rng.clone(), &copy);
         change_vault(&mut rng, &dir);
-        let mut vault = Vault::open(&dir).unwrap();
+        if let Some(exam) = rng
+            .choice([
+                Some("2026-10-19"),
+                Some("2026-11-20"),
+                Some("2027-03-01"),
+                None,
+            ])
+            .unwrap()
+        {
+            for vault in [&dir, &copy] {
+                std::fs::create_dir_all(vault.join("Bio")).unwrap();
+                let course = format!("---\nexam: {exam}\nretention: 0.8\n---\n");
+                std::fs::write(vault.join("Bio/course.md"), course).unwrap();
+            }
+        }
+        let mut vault = open(&dir);
         let (mut steps, mut results) = (Vec::new(), Vec::new());
-        for _ in 0..10 {
-            let step = generated_step(&mut rng, &vault);
-            let result = run_step(&mut vault, &step);
+        // The keys stay the same like in a browser that loaded the cards before.
+        let cards = vault.cards().unwrap().iter();
+        let keys: Vec<String> = cards.map(|row| row.card.key.clone()).collect();
+        let mut now = OCTOBER + rng.i64(0..30 * DAY);
+        for _ in 0..20 {
+            now += rng.i64(0..DAY);
+            let step = match rng.bool() {
+                true => generated_step(&mut rng, &vault),
+                false => generated_review_step(&mut rng, &keys, now),
+            };
+            let result = run_step(&dir, &mut vault, &step);
             results.push(result.unwrap_or_else(|error| {
                 let error = format!("{error:?}");
                 json!(error.split(['(', ' ']).next())
@@ -1642,13 +1819,13 @@ fn writes_match_and_the_index_follows() {
             (path.to_owned(), json!(latin1))
         });
         let files: serde_json::Map<_, _> = files.collect();
-        let written = name_new_ids(&json!({ "results": results, "files": files }));
-        let answers = vault_answers(&vault);
-        let questions = json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS });
+        let written =
+            name_new_ids(&json!({ "results": results, "logs": review_logs(&dir), "files": files }));
+        let answers = vault_answers(&vault, now);
         let same = json!({ "keptIndex": true, "shared": answers, "own": answers });
         [
-            ("writes", json!([copy, steps]), written),
-            ("vault", json!([dir, questions]), same),
+            ("writes", json!([copy, steps, VAULT_ZONE]), written),
+            ("vault", json!([dir, questions(now)]), same),
         ]
     });
     assert_eq!(differences(calls), [] as [Value; 0]);

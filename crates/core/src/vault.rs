@@ -9,21 +9,32 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
+use jiff::tz::TimeZone;
 use rusqlite::{Connection, Params, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 
 use crate::cards::{Card, cards_from_note};
-use crate::course::{Course, course_from_note, course_of};
+use crate::course::{Course, course_from_note, course_of, schedule_opts};
 use crate::edit::{
     assign_ids, find_block_by_id, insert_block_id, line_ending, new_block_id, replace_block_text,
     set_frontmatter,
 };
 use crate::frontmatter::to_js_string;
+use crate::fsrs::{Rating, State};
 use crate::markdown::{
     BlockKind, basename, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension,
     trim,
+};
+use crate::review_log::{self, Change, ReviewLog};
+use crate::schedule::{
+    CardState, LogEntry, Review, ScheduleOpts, counting_reviews, last_review, new_id, preview,
+    replay, review_line, undo_line,
+};
+use crate::stats::{
+    CardRef, Stats, StudyPlan, compute_stats, day_of, days_left, due_queue, is_in_course,
+    study_plan,
 };
 
 /// The same number as in the TypeScript core.
@@ -81,9 +92,9 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-type Result<T> = std::result::Result<T, Error>;
+pub(crate) type Result<T> = std::result::Result<T, Error>;
 
-fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
+pub(crate) fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
     move |error| Error::File(path.to_owned(), error)
 }
 
@@ -126,6 +137,18 @@ pub struct CardRow {
     pub card: Card,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub course: Option<String>,
+}
+
+/// A card with its schedule. Times are milliseconds since 1970.
+#[derive(Clone, Debug)]
+pub struct DueCard {
+    pub row: CardRow,
+    pub state: State,
+    /// None for a new card.
+    pub due: Option<i64>,
+    pub reps: u32,
+    /// When it is due after each rating.
+    pub intervals: [i64; 4],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -190,6 +213,8 @@ pub struct Renamed {
 
 pub struct Vault {
     root: PathBuf,
+    /// Decides when the day of an exam and today start and end.
+    tz: TimeZone,
     db: Connection,
     collator: CollatorBorrowed<'static>,
     /// The ids that temporary ones were replaced with.
@@ -197,10 +222,13 @@ pub struct Vault {
     pub courses: Vec<Course>,
     /// Read again when they are asked for after a change.
     cards: OnceCell<Vec<CardRow>>,
+    log: ReviewLog,
+    /// By key, for every card in the log.
+    states: HashMap<String, CardState>,
 }
 
 impl Vault {
-    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+    pub fn open(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
         let root = root.into();
         let dir = root.join(".gyrus");
         // Not `create_dir_all`, which would make a vault of any mistyped path.
@@ -214,12 +242,16 @@ impl Vault {
         let mut vault = Self {
             db: open_index(&dir)?,
             root,
+            tz,
             collator: collator.expect("the crate contains its data"),
             assigned: HashMap::new(),
             courses: Vec::new(),
             cards: OnceCell::new(),
+            log: ReviewLog::new(dir),
+            states: HashMap::new(),
         };
         vault.sync()?;
+        vault.load_reviews()?;
         Ok(vault)
     }
 
@@ -249,12 +281,14 @@ impl Vault {
         }
         index.commit()?;
         self.cards.take();
-        self.load_courses()
+        self.load_courses()?;
+        self.schedule(None)
     }
 
     /// Reads these files again.
     fn reindex(&mut self, paths: &[&str]) -> Result<()> {
         let index = self.db.transaction()?;
+        let before = card_places(&index, paths)?;
         for path in paths {
             let full = self.root.join(path);
             remove_file(&index, path)?;
@@ -268,26 +302,220 @@ impl Vault {
                 Err(error) => return Err(Error::File(full, error)),
             }
         }
+        let after = card_places(&index, paths)?;
         index.commit()?;
         self.cards.take();
-        if paths.iter().any(|path| is_course(path)) {
-            self.load_courses()?;
+        if paths.iter().any(|path| is_course(path)) && self.load_courses()? {
+            return self.schedule(None);
         }
-        Ok(())
+        // In another note a card may have another course, and with it another schedule.
+        let moved = before.symmetric_difference(&after).map(|(key, _)| key);
+        let moved = moved.filter(|key| self.states.contains_key(*key));
+        let moved: HashSet<String> = moved.cloned().collect();
+        if moved.is_empty() {
+            return Ok(());
+        }
+        self.schedule(Some(&moved))
     }
 
-    fn load_courses(&mut self) -> Result<()> {
+    /// Returns whether they are others than before.
+    fn load_courses(&mut self) -> Result<bool> {
         const COURSES: &str = "SELECT path, title, fm FROM files
             WHERE path = 'course.md' OR path GLOB '*/course.md' ORDER BY path";
-        self.courses = self.rows(COURSES, [], |row| {
+        let mut courses = self.rows(COURSES, [], |row| {
             let frontmatter = from_json(row, 2)?;
             let (path, title): (String, String) = (row.get(0)?, row.get(1)?);
             Ok(course_from_note(&path, &frontmatter, &title))
         })?;
-        let collator = &self.collator;
-        self.courses
-            .sort_by(|a, b| collator.compare(&a.title, &b.title));
+        courses.sort_by(|a, b| self.collator.compare(&a.title, &b.title));
+        let is_changed = courses != self.courses;
+        self.courses = courses;
+        Ok(is_changed)
+    }
+
+    /// Replays the reviews of the cards with these keys, or all.
+    fn schedule(&mut self, keys: Option<&HashSet<String>>) -> Result<()> {
+        let is_meant = |key: &str| keys.is_none_or(|keys| keys.contains(key));
+        let rows = self.cards()?.iter().filter(|row| is_meant(&row.card.key));
+        let opts: HashMap<&str, ScheduleOpts> = rows
+            .map(|row| {
+                (
+                    row.card.key.as_str(),
+                    self.schedule_opts(row.course.as_deref()),
+                )
+            })
+            .collect();
+        let without_card = self.schedule_opts(None);
+        let reviews = counting_reviews(&self.log.entries).filter(|review| is_meant(&review.key));
+        let states = replay(reviews, |key| *opts.get(key).unwrap_or(&without_card));
+        self.states.retain(|key, _| !is_meant(key));
+        self.states.extend(states);
         Ok(())
+    }
+
+    fn schedule_opts(&self, course: Option<&str>) -> ScheduleOpts {
+        let course = course.and_then(|id| self.courses.iter().find(|course| course.id == id));
+        schedule_opts(course, &self.tz)
+    }
+
+    /// Reads the reviews that other programs added. Returns whether there were any.
+    pub fn load_reviews(&mut self) -> Result<bool> {
+        match self.log.load()? {
+            Change::Nothing => return Ok(false),
+            Change::Cards(keys) => self.schedule(Some(&keys))?,
+            Change::Everything => self.schedule(None)?,
+        }
+        Ok(true)
+    }
+
+    fn log(&mut self, lines: &str) -> Result<()> {
+        self.load_reviews()?;
+        self.log.append(lines)?;
+        self.load_reviews()?;
+        Ok(())
+    }
+
+    pub fn review_entries(&self) -> &[LogEntry] {
+        &self.log.entries
+    }
+
+    /// None for a card without reviews.
+    pub fn state(&self, key: &str) -> Option<&CardState> {
+        self.states.get(key)
+    }
+
+    /// The card with this key, also if the key is from before the card had an id.
+    pub fn card(&self, key: &str) -> Result<Option<&CardRow>> {
+        let cards = self.cards()?;
+        if let Some(row) = cards.iter().find(|row| row.card.key == key) {
+            return Ok(Some(row));
+        }
+        let new_key = key.split_once(':').and_then(|(temp_id, variant)| {
+            let id = self.assigned.get(temp_id)?;
+            Some(format!("{id}:{variant}"))
+        });
+        Ok(new_key.and_then(|key| cards.iter().find(|row| row.card.key == key)))
+    }
+
+    pub fn to_due(&self, row: &CardRow, now: i64) -> DueCard {
+        let card = self.state(&row.card.key).map(|state| &state.card);
+        let opts = self.schedule_opts(row.course.as_deref());
+        DueCard {
+            row: row.clone(),
+            state: card.map_or(State::New, |card| card.state),
+            due: card.map(|card| card.due),
+            reps: card.map_or(0, |card| card.reps),
+            intervals: preview(card, now, &opts),
+        }
+    }
+
+    /// What to study at `now`, in all of the vault or only in a course, a note or a folder.
+    pub fn due(
+        &self,
+        now: i64,
+        course: Option<&str>,
+        path: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DueCard>> {
+        let is_below = |row: &&CardRow| {
+            path.is_none_or(|path| {
+                let rest = row.card.path.strip_prefix(path.trim_end_matches('/'));
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        };
+        let rows: Vec<&CardRow> = self.cards()?.iter().filter(is_below).collect();
+        let cards: Vec<CardRef> = rows.iter().map(|row| card_ref(row)).collect();
+        let rows: HashMap<&str, &CardRow> = rows
+            .into_iter()
+            .map(|row| (row.card.key.as_str(), row))
+            .collect();
+        let queue = due_queue(&cards, &self.states, &self.courses, now, &self.tz, course);
+        let queue = queue.iter().take(limit);
+        Ok(queue.map(|card| self.to_due(rows[card.key], now)).collect())
+    }
+
+    /// Logs a review. A card without an id gets one first.
+    pub fn grade(
+        &mut self,
+        key: &str,
+        rating: Rating,
+        now: i64,
+        ms: Option<u64>,
+        src: &str,
+    ) -> Result<DueCard> {
+        let not_found = || Error::NotFound(format!("the card {key}"));
+        let mut row = self.card(key)?.ok_or_else(not_found)?.clone();
+        if row.card.block_id.is_none() {
+            let Card { path, temp_id, .. } = &row.card;
+            let ids = self.ensure_ids(path, std::slice::from_ref(temp_id))?;
+            let Some(id) = ids.get(temp_id) else {
+                return Err(Error::Conflict {
+                    path: path.clone(),
+                    current: String::new(),
+                    hash: String::new(),
+                });
+            };
+            // The old key may now mean another card with the same text.
+            let new_key = format!("{id}:{}", row.card.variant);
+            row = self.card(&new_key)?.ok_or_else(not_found)?.clone();
+        }
+        self.log(&review_line(&Review {
+            id: new_id('r', now),
+            key: row.card.key.clone(),
+            rating,
+            at: now,
+            ms,
+            src: Some(src.to_owned()),
+        }))?;
+        Ok(self.to_due(&row, now))
+    }
+
+    /// Adds the reviews with new ids to the log. Returns how many there were.
+    pub fn import_reviews(&mut self, reviews: &[Review]) -> Result<usize> {
+        let known = review_log::reviews(&self.log.entries).map(|review| review.id.as_str());
+        let known: HashSet<&str> = known.collect();
+        let new = reviews.iter();
+        let mut new: Vec<&Review> = new.filter(|r| !known.contains(r.id.as_str())).collect();
+        new.sort_by_key(|review| review.at);
+        if !new.is_empty() {
+            let lines: String = new.iter().map(|review| review_line(review)).collect();
+            self.log(&lines)?;
+        }
+        Ok(new.len())
+    }
+
+    /// Takes back the last review and returns the key of its card.
+    pub fn undo(&mut self, now: i64) -> Result<Option<String>> {
+        let Some(last) = last_review(&self.log.entries).cloned() else {
+            return Ok(None);
+        };
+        self.log(&undo_line(&new_id('u', now), &last.id, now))?;
+        Ok(Some(last.key))
+    }
+
+    /// Of all of the vault, or only of the cards and the exam of one course.
+    pub fn stats(&self, course: Option<&str>, now: i64) -> Result<Stats<'_>> {
+        let cards = self.cards()?.iter().map(card_ref);
+        let cards: Vec<CardRef> = cards.filter(|card| is_in_course(card, course)).collect();
+        let courses = match course {
+            None => self.courses.as_slice(),
+            Some(id) => {
+                let course = self.courses.iter().find(|course| course.id == id);
+                course.map(std::slice::from_ref).unwrap_or_default()
+            }
+        };
+        Ok(compute_stats(&cards, &self.states, courses, now, &self.tz))
+    }
+
+    /// Up to the last exam, but at least two weeks and at most 60 days.
+    pub fn plan(&self, now: i64) -> Result<StudyPlan<'_>> {
+        let today = day_of(now, &self.tz);
+        let courses = self.courses.iter();
+        let last = courses.filter_map(|course| days_left(course, today)).max();
+        let days = last.map_or(0, |days| days + 1).clamp(14, 60) as usize;
+        let cards: Vec<CardRef> = self.cards()?.iter().map(card_ref).collect();
+        let (states, courses) = (&self.states, &self.courses);
+        Ok(study_plan(&cards, states, courses, now, &self.tz, days))
     }
 
     /// The cards of all notes in the order of paths and lines.
@@ -717,6 +945,25 @@ impl Vault {
         counts.sort_by_key(|tag| std::cmp::Reverse(tag.count));
         Ok(counts)
     }
+}
+
+fn card_ref(row: &CardRow) -> CardRef<'_> {
+    CardRef {
+        key: &row.card.key,
+        course: row.course.as_deref(),
+    }
+}
+
+/// The keys of the cards in these notes, each with its note.
+fn card_places(index: &Connection, paths: &[&str]) -> rusqlite::Result<HashSet<(String, String)>> {
+    let mut statement = index.prepare_cached("SELECT key, path FROM cards WHERE path = ?1")?;
+    let mut places = HashSet::new();
+    for path in paths {
+        for place in statement.query_map([path], |row| Ok((row.get(0)?, row.get(1)?)))? {
+            places.insert(place?);
+        }
+    }
+    Ok(places)
 }
 
 /// What links can point to.
