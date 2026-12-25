@@ -2400,6 +2400,21 @@ fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
     assert_eq!(card_paths(&vault), ["Bio/a.md"]);
 }
 
+#[test]
+fn a_vault_answers_while_a_change_waits_for_another_program() {
+    let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));
+    let other = Connection::open(watched.dir.path().join(".gyrus/lock.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    watched.write("Cell.md", "- Cell >> small\n");
+    // Until the change is noticed.
+    std::thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    assert_eq!(card_paths(&watched.vault()), ["Bio.md"]);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    drop(other);
+    watched.expect_events(&["+Cell.md"]);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn folders_whose_events_were_dropped_are_watched_too() {

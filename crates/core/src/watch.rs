@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use jiff::tz::TimeZone;
 use notify::event::ModifyKind;
 use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
+use rusqlite::ErrorCode;
 
 use crate::review_log::is_review_log;
-use crate::vault::{Error, Event, Result, Vault, is_ignored};
+use crate::vault::{Error, Event, Result, Vault, WriteLock, is_ignored};
 
 /// How long nothing may change before the files are read, as programs write them in parts.
 const PAUSE: Duration = Duration::from_millis(80);
@@ -53,6 +54,7 @@ pub fn open(
     // If this came first, changes between the reading and the watching would be missed.
     let mut vault = Vault::open(&root, tz)?;
     vault.on_event(listener);
+    let write_lock = WriteLock::open(&root.join(".gyrus"))?;
     let vault = Arc::new(Mutex::new(vault));
 
     let watched = Arc::clone(&vault);
@@ -66,6 +68,14 @@ pub fn open(
                 && let Ok(path) = changes.recv_timeout(PAUSE)
             {
                 paths.insert(path);
+            }
+            // Until another program is done with its write the vault still answers, and no change
+            // is lost if that takes too long.
+            while let Err(error) = write_lock.take() {
+                eprintln!("{error}");
+                if error.sqlite_error_code() != Some(ErrorCode::DatabaseBusy) {
+                    break;
+                }
             }
             // The system does not watch new folders whose events it dropped.
             if paths.contains("")

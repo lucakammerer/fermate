@@ -1449,7 +1449,7 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
 
 /// Keeps other programs from writing. Its databases never have any content, so a sync has no reason
 /// to replace them.
-struct WriteLock {
+pub(crate) struct WriteLock {
     turn: Connection,
     lock: Connection,
 }
@@ -1479,7 +1479,7 @@ impl WriteLock {
 
     /// Only the one that has the turn waits for the lock, or a program that writes without a break
     /// would leave no gap for it.
-    fn take(&self) -> rusqlite::Result<Transaction<'_>> {
+    pub(crate) fn take(&self) -> rusqlite::Result<Transaction<'_>> {
         let _turn = Transaction::new_unchecked(&self.turn, TransactionBehavior::Immediate)?;
         Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate)
     }
