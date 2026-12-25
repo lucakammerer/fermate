@@ -98,6 +98,18 @@ pub(crate) fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
     move |error| Error::File(path.to_owned(), error)
 }
 
+/// None if the file is gone, as other programs can delete it at any time.
+pub(crate) fn if_present<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Err(Error::File(_, error))
+            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+        {
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FileKind {
@@ -305,14 +317,10 @@ impl Vault {
         for path in &paths {
             let full = self.root.join(path);
             remove_file(&index, path)?;
-            match fs::metadata(&full) {
-                Ok(metadata) => {
-                    let modified = metadata.modified().map_err(file_error(&full))?;
-                    let mtime = milliseconds(modified);
-                    index_file(&index, &self.root, path, mtime, metadata.len())?;
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(Error::File(full, error)),
+            if let Some(metadata) = if_present(fs::metadata(&full).map_err(file_error(&full)))? {
+                let modified = metadata.modified().map_err(file_error(&full))?;
+                let mtime = milliseconds(modified);
+                index_file(&index, &self.root, path, mtime, metadata.len())?;
             }
         }
         let after = card_places(&index, &paths)?;
@@ -1173,9 +1181,11 @@ fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, f64, u64)>) -> Result
         let (full, path) = (entry.path(), format!("{prefix}{name}"));
         let kind = entry.file_type().map_err(file_error(&full))?;
         if kind.is_dir() {
-            walk(&full, &format!("{path}/"), files)?;
+            if_present(walk(&full, &format!("{path}/"), files))?;
         } else if kind.is_file() {
-            let metadata = entry.metadata().map_err(file_error(&full))?;
+            let Some(metadata) = if_present(entry.metadata().map_err(file_error(&full)))? else {
+                continue;
+            };
             let modified = metadata.modified().map_err(file_error(&full))?;
             files.push((path, milliseconds(modified), metadata.len()));
         }
@@ -1218,7 +1228,9 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         insert_file.execute(params![path, kind, name, mtime, size, none, none, none])?;
         return Ok(());
     }
-    let source = read_text(&root.join(path))?;
+    let Some(source) = if_present(read_text(&root.join(path)))? else {
+        return Ok(());
+    };
     let hash = hash(&source);
     let note = parse_note(path, &source);
     let frontmatter = json!(note.frontmatter).to_string();

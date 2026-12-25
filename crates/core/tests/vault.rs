@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gyrus_core::fsrs::Rating;
 use gyrus_core::schedule::Review;
@@ -718,6 +719,55 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
             }
         });
     }
+}
+
+#[test]
+fn a_vault_opens_with_every_other_card_and_review_while_files_are_deleted() {
+    let paths: Vec<String> = (0..50).map(|i| format!("{i}.md")).collect();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (&**path, "- a >> b\n".to_owned()))
+        .collect();
+    files.push(("z/Cell.md", CARD.to_owned()));
+    files.push((LOG, review_line("a", "2026-10-01T08:00:00Z")));
+    let (dir, vault) = vault_with(&files);
+    drop(vault);
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let other = scope.spawn(|| {
+            let folders: Vec<_> = (0..10)
+                .map(|i| dir.path().join(format!("gone/{i}")))
+                .collect();
+            let note = |i| dir.path().join(format!("gone {i}.md"));
+            let copy = |i| dir.path().join(format!(".gyrus/reviews ({i}).jsonl"));
+            while !is_over.load(Ordering::Relaxed) {
+                for (i, folder) in folders.iter().enumerate() {
+                    std::fs::create_dir_all(folder).unwrap();
+                    for j in 0..5 {
+                        std::fs::write(folder.join(format!("{j}.md")), "- gone >> gone").unwrap();
+                    }
+                    std::fs::write(note(i), "- gone >> gone").unwrap();
+                    std::fs::write(copy(i), "").unwrap();
+                }
+                for (i, folder) in folders.iter().enumerate() {
+                    std::fs::remove_dir_all(folder).unwrap();
+                    std::fs::remove_file(note(i)).unwrap();
+                    std::fs::remove_file(copy(i)).unwrap();
+                }
+            }
+        });
+        let opened: Result<Vec<_>, Error> = (0..300)
+            .map(|_| {
+                let vault = Vault::open(dir.path(), TimeZone::UTC)?;
+                let paths = card_paths(&vault).into_iter();
+                let others = paths.filter(|path| !path.starts_with("gone")).count();
+                Ok((others, history(&vault, KEY).len()))
+            })
+            .collect();
+        is_over.store(true, Ordering::Relaxed);
+        other.join().unwrap();
+        assert_eq!(opened.unwrap(), [(51, 1); 300]);
+    });
 }
 
 #[test]

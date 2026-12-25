@@ -35,6 +35,16 @@ export function moveFile(from: string, to: string): void {
   }
 }
 
+/** Undefined if the file is gone, as other programs can delete it at any time. */
+export function ifPresent<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e
+  }
+}
+
 export class ConflictError extends Error {
   constructor(
     readonly path: string,

@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, atomicWrite, moveFile, sha1 } from "./fs"
+import { ConflictError, atomicWrite, ifPresent, moveFile, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -132,9 +132,7 @@ export class Vault extends EventEmitter {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (isIgnored(e.name)) continue
       const full = join(dir, e.name)
-      // Node cannot open files whose names are not valid UTF-8.
-      if (!existsSync(full)) continue
-      if (e.isDirectory()) this.walk(full, out)
+      if (e.isDirectory()) ifPresent(() => this.walk(full, out))
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
     }
     return out
@@ -147,8 +145,10 @@ export class Vault extends EventEmitter {
     )
     this.tx(() => {
       for (const rel of this.walk()) {
+        const st = statSync(join(this.root, rel), { throwIfNoEntry: false })
+        // Node also cannot open files whose names are not valid UTF-8.
+        if (!st) continue
         seen.add(rel)
-        const st = statSync(join(this.root, rel))
         const k = known.get(rel)
         if (k && k.mtime === st.mtimeMs && k.size === st.size) continue
         this.indexFile(rel, st.mtimeMs, st.size)
@@ -193,7 +193,8 @@ export class Vault extends EventEmitter {
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
       return
     }
-    const text = content ?? readFileSync(join(this.root, rel), "utf8")
+    const text = content ?? ifPresent(() => readFileSync(join(this.root, rel), "utf8"))
+    if (text === undefined) return
     const note = parseNote(rel, text)
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
@@ -302,9 +303,12 @@ export class Vault extends EventEmitter {
 
   loadReviews(): boolean {
     const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
-    const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).map((path) => ({ path, stat: statSync(join(this.root, path)) }))
+    const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).flatMap((path) => {
+      const stat = statSync(join(this.root, path), { throwIfNoEntry: false })
+      return stat ? [{ path, stat }] : []
+    })
     const copiesNow = JSON.stringify(copies.map(({ path, stat }) => [path, stat.mtimeMs, stat.size]))
-    const fd = existsSync(this.reviewsFile) ? openSync(this.reviewsFile, "r") : undefined
+    const fd = ifPresent(() => openSync(this.reviewsFile, "r"))
     const read = (from: number, to: number) => {
       if (fd === undefined) return Buffer.alloc(0)
       const buf = Buffer.alloc(Math.max(0, to - from))
@@ -319,7 +323,7 @@ export class Vault extends EventEmitter {
         this.reviewOffset = 0
         this.reviewTail = Buffer.alloc(0)
         this.lastReviewAt = 0
-        this.entries = parseLog(...copies.map(({ path }) => readFileSync(join(this.root, path), "utf8")))
+        this.entries = parseLog(...copies.map(({ path }) => ifPresent(() => readFileSync(join(this.root, path), "utf8")) ?? ""))
         this.copiesRead = copiesNow
       }
       chunk = read(this.reviewOffset, fd === undefined ? 0 : fstatSync(fd).size)

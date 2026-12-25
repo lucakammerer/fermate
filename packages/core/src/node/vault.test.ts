@@ -586,6 +586,42 @@ describe("vault", () => {
     expect(await exit).toEqual([0, null])
   }, 30_000)
 
+  it("opens with every other card and review while another program deletes files", async () => {
+    const cards = Array.from({ length: 50 }, (_, i) => [`${i}.md`, `- question ${i} >> answer\n`])
+    const dir = vaultWith({ ...Object.fromEntries(cards), "z/Cell.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") })
+    const script = `
+      const { mkdirSync, rmSync, writeFileSync } = require("node:fs")
+      process.chdir(process.argv[1])
+      for (let round = 0; ; round++) {
+        for (let i = 0; i < 10; i++) {
+          mkdirSync("gone/" + i, { recursive: true })
+          for (let j = 0; j < 5; j++) writeFileSync("gone/" + i + "/" + j + ".md", "- gone >> gone")
+          writeFileSync(".gyrus/reviews (" + i + ").jsonl", "")
+        }
+        for (let i = 0; i < 10; i++) {
+          rmSync("gone/" + i, { recursive: true })
+          rmSync(".gyrus/reviews (" + i + ").jsonl")
+        }
+        if (round === 0) console.log("running")
+      }`
+    const other = spawn(process.execPath, ["-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(other, "exit")
+    try {
+      await once(other.stdout, "data")
+      for (let i = 0; i < 300; i++) {
+        const v = await Vault.open(dir)
+        const paths = v.cards().map((c) => c.path)
+        const reviews = v.state(KEY)?.history.length
+        await v.close()
+        expect(paths.filter((path) => !path.startsWith("gone/"))).toHaveLength(51)
+        expect(reviews).toBe(1)
+      }
+    } finally {
+      other.kill()
+      await exit
+    }
+  }, 60_000)
+
   it("keeps what several programs write to the same note at once", async () => {
     const cards = Array.from({ length: 100 }, (_, i) => `- question ${i} >> answer`)
     const dir = vaultWith({ "Bio.md": `${cards.join("\n")}\n` })

@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::schedule::{LogEntry, Review, parse_log};
-use crate::vault::{Result, file_error};
+use crate::vault::{Result, file_error, if_present};
 
 const NAME: &str = "reviews.jsonl";
 /// How much of the log is compared to notice that it was replaced.
@@ -137,7 +137,9 @@ fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {
             continue;
         }
         let path = entry.path();
-        let metadata = entry.metadata().map_err(file_error(&path))?;
+        let Some(metadata) = if_present(entry.metadata().map_err(file_error(&path)))? else {
+            continue;
+        };
         if metadata.is_file() {
             copies.push(ConflictCopy {
                 modified: metadata.modified().map_err(file_error(&path))?,
@@ -159,8 +161,5 @@ fn read_from(path: &Path, start: u64) -> Result<Vec<u8>> {
         file.read_to_end(&mut bytes)?;
         Ok::<_, std::io::Error>(bytes)
     };
-    match read() {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-        bytes => bytes.map_err(file_error(path)),
-    }
+    Ok(if_present(read().map_err(file_error(path)))?.unwrap_or_default())
 }
