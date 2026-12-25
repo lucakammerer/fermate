@@ -1130,6 +1130,101 @@ fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_dama
 }
 
 #[test]
+fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is_kept() {
+    const NAME: &str =
+        "what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is_kept";
+    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
+        let mut vault = open(Path::new(&std::env::var_os("GYRUS_TEST_VAULT").unwrap()));
+        for i in 0..200 {
+            vault.append("Bio.md", &format!("- {program} {i}")).unwrap();
+        }
+        return;
+    }
+    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    drop(vault);
+    let place = |name| dir.path().join(".gyrus").join(name);
+    std::fs::copy(place("index.db"), place("older")).unwrap();
+    let replace = || {
+        std::fs::copy(place("older"), place("synced")).unwrap();
+        std::fs::rename(place("synced"), place("index.db")).unwrap();
+    };
+    let append = |program| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("GYRUS_TEST_VAULT", dir.path())
+            .env("GYRUS_TEST_PROGRAM", program)
+            .spawn()
+            .unwrap()
+    };
+    let note = || std::fs::read_to_string(dir.path().join("Bio.md")).unwrap();
+    let mut first = append("a");
+    while note() == CARD {
+        assert!(first.try_wait().unwrap().is_none(), "ended early");
+    }
+    replace();
+    let mut programs = [first, append("b")];
+    let mut replaced = 1;
+    while programs
+        .iter_mut()
+        .any(|program| program.try_wait().unwrap().is_none())
+    {
+        std::thread::sleep(Duration::from_millis(replaced % 20));
+        replace();
+        replaced += 1;
+    }
+    assert!(replaced > 10);
+    for mut program in programs {
+        assert!(program.wait().unwrap().success());
+    }
+    let note = note();
+    for name in ["a", "b"] {
+        let start = format!("- {name} ");
+        let appended = note.lines().filter(|line| line.starts_with(&start));
+        assert!(appended.eq((0..200).map(|i| format!("- {name} {i}"))));
+    }
+    assert_eq!(note.lines().count(), 401);
+}
+
+#[cfg(unix)]
+#[test]
+fn changes_of_other_programs_are_known_and_reported_after_a_sync_replaced_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let notes = [("Cell.md", CARD), ("links.md", ""), ("Secret.md", "")];
+    let watched = Watched::new(vault_with(&notes));
+    let dir = watched.dir.path();
+    let place = |name| dir.join(".gyrus").join(name);
+    let set_mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.join("Secret.md"), permissions).unwrap();
+    };
+    let mut other = open(dir);
+    // Held, so that the watcher does not notice the changes first.
+    let mut vault = watched.vault();
+    std::fs::copy(place("index.db"), place("synced")).unwrap();
+    vault.append("Secret.md", "newer than the index").unwrap();
+    std::fs::rename(place("synced"), place("index.db")).unwrap();
+    set_mode(0);
+    let refused = vault.rename("Cell.md", "Zelle.md");
+    assert!(matches!(refused, Err(Error::File(..))));
+    set_mode(0o600);
+    other.append("links.md", "[[Cell]]").unwrap();
+    vault.rename("Cell.md", "Zelle.md").unwrap();
+    assert_eq!(content(&vault, "links.md"), "[[Zelle]]\n");
+
+    other.append("Other.md", "- a >> b").unwrap();
+    std::fs::rename(place("index.db"), place("synced")).unwrap();
+    vault.append("Mine.md", "- c >> d").unwrap();
+    drop(vault);
+    let mut events = Vec::new();
+    while !events.contains(&"+Other.md".to_owned()) {
+        let event = watched.events.recv_timeout(Duration::from_secs(5));
+        events.push(event_name(event.unwrap()));
+    }
+    let paths = ["Mine.md", "Other.md", "Zelle.md"];
+    assert_eq!(card_paths(&watched.vault()), paths);
+}
+
+#[test]
 fn a_new_index_that_another_program_puts_in_the_place_of_a_damaged_one_is_kept() {
     let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
     drop(vault);

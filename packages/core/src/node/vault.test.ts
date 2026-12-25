@@ -765,6 +765,60 @@ describe("vault", () => {
     expect((await open(dir)).cards()).toHaveLength(4)
   })
 
+  it("keeps what two programs append while a sync replaces the index with an older one", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    await (await Vault.open(dir)).close()
+    const place = (name: string) => join(dir, ".gyrus", name)
+    cpSync(place("index.db"), place("older"))
+    const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+      const v = await Vault.open(process.argv[1])
+      for (let i = 0; i < 200; i++) await v.append("Bio.md", "- " + process.argv[2] + " " + i)
+      await v.close()`
+    const append = (name: string) => once(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir, name], { stdio: "inherit" }), "exit")
+    const replace = () => {
+      cpSync(place("older"), place("synced"))
+      renameSync(place("synced"), place("index.db"))
+    }
+    const first = append("a")
+    await waitFor(() => readFileSync(join(dir, "Bio.md"), "utf8") !== CARD)
+    replace()
+    let running = true
+    const ends = Promise.all([first, append("b")]).finally(() => (running = false))
+    let replaced = 1
+    for (; running; replaced++) {
+      await new Promise((r) => setTimeout(r, replaced % 20))
+      replace()
+    }
+    expect(await ends).toEqual([[0, null], [0, null]])
+    expect(replaced).toBeGreaterThan(10)
+    const lines = readFileSync(join(dir, "Bio.md"), "utf8").trimEnd().split("\n")
+    for (const name of ["a", "b"]) expect(lines.filter((line) => line.startsWith(`- ${name} `))).toEqual(Array.from({ length: 200 }, (_, i) => `- ${name} ${i}`))
+    expect(lines).toHaveLength(401)
+  }, 60_000)
+
+  it("knows and reports what another program changed after a sync replaced the index", async () => {
+    const dir = vaultWith({ "Cell.md": CARD, "links.md": "", "Secret.md": "" })
+    const v = await open(dir, true)
+    const other = await open(dir)
+    const place = (name: string) => join(dir, ".gyrus", name)
+    cpSync(place("index.db"), place("synced"))
+    await v.append("Secret.md", "newer than the index")
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.path))
+    renameSync(place("synced"), place("index.db"))
+    chmodSync(join(dir, "Secret.md"), 0)
+    await expect(v.rename("Cell.md", "Zelle.md")).rejects.toThrow("EACCES")
+    chmodSync(join(dir, "Secret.md"), 0o600)
+    await other.append("links.md", "[[Cell]]")
+    await v.rename("Cell.md", "Zelle.md")
+    expect(v.read("links.md").content).toBe("[[Zelle]]\n")
+    await other.append("Other.md", "- a >> b")
+    renameSync(place("index.db"), place("synced"))
+    await v.append("Mine.md", "- c >> d")
+    await waitFor(() => events.includes("Other.md"))
+    expect(v.cards().map((c) => c.path)).toEqual(["Mine.md", "Other.md", "Zelle.md"])
+  })
+
   it("keeps the damaged index's replacement that another program made meanwhile", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await (await Vault.open(dir)).close()

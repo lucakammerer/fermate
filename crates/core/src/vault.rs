@@ -12,7 +12,7 @@ use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior,
-    params, params_from_iter, types::Type,
+    ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
 };
 use serde::{
     Serialize,
@@ -260,7 +260,7 @@ pub struct Vault {
     /// Decides when the day of an exam and today start and end.
     tz: TimeZone,
     db: Connection,
-    turn: Connection,
+    lock: WriteLock,
     /// By path. The index may be ahead, as other programs update it too.
     seen: HashMap<String, Seen>,
     listener: Box<dyn Fn(Event) + Send>,
@@ -287,12 +287,13 @@ impl Vault {
             _ => {}
         }
         let collator = Collator::try_new(Default::default(), CollatorOptions::default());
-        let turn = Connection::open(dir.join("turn.db"))?;
-        turn.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
-        let (db, seen) = open_index(&root, &turn)?;
+        let lock = WriteLock::open(&dir)?;
+        let locked = lock.take()?;
+        let (db, seen) = open_index(&root)?;
+        drop(locked);
         let mut vault = Self {
             db,
-            turn,
+            lock,
             seen,
             listener: Box::new(|_| {}),
             root,
@@ -325,43 +326,56 @@ impl Vault {
 
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
-        let index = begin(&self.db, &self.turn)?;
-        let seen = read_changes(&index, &self.root)?;
-        index.commit()?;
-        self.seen = seen;
+        self.seen = self.transaction(|vault| read_changes(&vault.db, &vault.root))?;
         self.cards.take();
         self.load_courses()?;
         self.schedule(None)
+    }
+
+    /// Runs this while no other program writes, once the index is the file that all of them use.
+    fn transaction<T>(&mut self, run: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        let _locked = self.lock.take()?;
+        let index = loop {
+            if let Some(index) = begin(&self.db)? {
+                break index;
+            }
+            // What other programs changed is still to be reported, so `seen` stays.
+            self.db = open_index(&self.root)?.0;
+        };
+        let result = run(self)?;
+        index.commit()?;
+        Ok(result)
     }
 
     fn change_file<T>(&mut self, path: &str, write: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         self.change_files(|vault| Ok((write(vault)?, vec![path.to_owned()])))
     }
 
-    /// Reads the files again whose paths `write` returns. The lock on the index keeps other
-    /// programs from changing them between its reads and writes.
+    /// Reads the files again whose paths `write` returns. The lock keeps other programs
+    /// from changing them between its reads and writes.
     pub(crate) fn change_files<T>(
         &mut self,
         write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
-        let index = begin(&self.db, &self.turn)?;
-        let (result, paths) = write(self)?;
-        let mut files = Vec::new();
-        for path in &paths {
-            let full = self.root.join(path);
-            let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
-            let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
-            let is_linked = folders.any(|folder| self.root.join(folder).is_symlink());
-            match metadata.filter(|metadata| metadata.is_file() && !is_linked) {
-                Some(metadata) => {
-                    let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
-                    index_file(&index, &self.root, path, mtime, metadata.len())?;
+        let (result, paths, files) = self.transaction(|vault| {
+            let (result, paths) = write(vault)?;
+            let mut files = Vec::new();
+            for path in &paths {
+                let full = vault.root.join(path);
+                let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+                let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+                let is_linked = folders.any(|folder| vault.root.join(folder).is_symlink());
+                match metadata.filter(|metadata| metadata.is_file() && !is_linked) {
+                    Some(metadata) => {
+                        let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
+                        index_file(&vault.db, &vault.root, path, mtime, metadata.len())?;
+                    }
+                    None => remove_file(&vault.db, path)?,
                 }
-                None => remove_file(&index, path)?,
+                files.push(indexed(&vault.db, Some(path))?.remove(path));
             }
-            files.push(indexed(&index, Some(path))?.remove(path));
-        }
-        index.commit()?;
+            Ok((result, paths, files))
+        })?;
         self.cards.take();
 
         let mut events = Vec::new();
@@ -1204,21 +1218,53 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
     names.map(link_target).collect()
 }
 
-/// Also reads the files that changed since the last time.
-fn open_index(root: &Path, turn: &Connection) -> Result<(Connection, HashMap<String, Seen>)> {
+/// Keeps other programs from writing. Its databases never have any content, so a sync has no reason
+/// to replace them.
+struct WriteLock {
+    turn: Connection,
+    lock: Connection,
+}
+
+impl WriteLock {
+    fn open(dir: &Path) -> rusqlite::Result<Self> {
+        let open = |name| -> rusqlite::Result<Connection> {
+            let db = Connection::open(dir.join(name))?;
+            db.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
+            Ok(db)
+        };
+        Ok(Self {
+            turn: open("turn.db")?,
+            lock: open("lock.db")?,
+        })
+    }
+
+    /// Only the one that has the turn waits for the lock, or a program that writes without a break
+    /// would leave no gap for it.
+    fn take(&self) -> rusqlite::Result<Transaction<'_>> {
+        let _turn = Transaction::new_unchecked(&self.turn, TransactionBehavior::Immediate)?;
+        Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate)
+    }
+}
+
+/// Also reads the files that changed since the last time. Without the lock, a damaged index could
+/// be replaced by another program right before it is deleted here.
+fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
     let path = root.join(".gyrus/index.db");
-    // Without the turn, a damaged index could be replaced by another program right before it is
-    // deleted here.
-    let _turn = Transaction::new_unchecked(turn, TransactionBehavior::Immediate)?;
-    match read_index(&path, root) {
-        Err(Error::Index(error)) if is_damage(&error) => {}
-        result => return result,
+    let mut is_rebuilt = false;
+    loop {
+        match read_index(&path, root) {
+            Ok(Some(index)) => return Ok(index),
+            Ok(None) => {}
+            Err(Error::Index(error)) if !is_rebuilt && is_damage(&error) => {
+                is_rebuilt = true;
+                for end in ["-wal", "-shm", ""] {
+                    let file = path.with_file_name(format!("index.db{end}"));
+                    if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
+                }
+            }
+            Err(error) => return Err(error),
+        }
     }
-    for end in ["-wal", "-shm", ""] {
-        let file = path.with_file_name(format!("index.db{end}"));
-        if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
-    }
-    read_index(&path, root)
 }
 
 fn is_damage(error: &rusqlite::Error) -> bool {
@@ -1230,20 +1276,28 @@ fn is_damage(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn read_index(path: &Path, root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
+/// None if the index was replaced meanwhile.
+fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<String, Seen>)>> {
     // The own check of the text search is left out, as it takes several times as long as all others.
     const FIND_DAMAGE: &str = "SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t.name) c
         WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.integrity_check <> 'ok'";
     let db = Connection::open(path)?;
-    db.execute_batch("PRAGMA busy_timeout = 60000")?;
+    // Waiting for the disk would take longer than writing the note. Others could not read once
+    // changes spill to the disk before the commit.
+    db.execute_batch(
+        "PRAGMA busy_timeout = 60000; PRAGMA synchronous = OFF; PRAGMA cache_spill = OFF",
+    )?;
     if db.prepare(FIND_DAMAGE)?.exists([])? {
         let error = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
         return Err(rusqlite::Error::SqliteFailure(error, None).into());
     }
-    // Fails without waiting when another program uses the index in the old mode, which works as
-    // well.
-    let _ = db.execute_batch("PRAGMA journal_mode = WAL");
-    let index = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
+    // The files of the other mode, WAL, would be taken for those of an index that a sync puts here.
+    // This fails without waiting when another program uses the index in the other mode, which works
+    // as well.
+    let _ = db.execute_batch("PRAGMA journal_mode = DELETE");
+    let Some(index) = begin(&db)? else {
+        return Ok(None);
+    };
     // Deleting the file instead would take it from another program that has it open.
     if index.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? != SCHEMA {
         for table in ["files", "ids", "links", "cards", "fts", "reviews"] {
@@ -1255,7 +1309,7 @@ fn read_index(path: &Path, root: &Path) -> Result<(Connection, HashMap<String, S
     expect_readable(&index)?;
     let seen = read_changes(&index, root)?;
     index.commit()?;
-    Ok((db, seen))
+    Ok(Some((db, seen)))
 }
 
 /// Damage inside of a text breaks no rule of SQLite.
@@ -1293,13 +1347,16 @@ fn read_changes(index: &Connection, root: &Path) -> Result<HashMap<String, Seen>
     Ok(indexed(index, None)?)
 }
 
-/// Waits for other programs that write. After a read SQLite would fail instead.
-///
-/// Only the one that has the turn waits for the index, or a program that writes without a break
-/// would leave no gap for it. The database of the turn never has any content.
-fn begin<'a>(index: &'a Connection, turn: &Connection) -> rusqlite::Result<Transaction<'a>> {
-    let _turn = Transaction::new_unchecked(turn, TransactionBehavior::Immediate)?;
-    Transaction::new_unchecked(index, TransactionBehavior::Immediate)
+/// None if another file is in the place of the index.
+fn begin(db: &Connection) -> rusqlite::Result<Option<Transaction<'_>>> {
+    let index = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    // Changes nothing, but SQLite looks for the file only at the first change.
+    match index.execute_batch("PRAGMA application_id = 0") {
+        Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_READONLY_DBMOVED) => {
+            Ok(None)
+        }
+        result => result.map(|()| Some(index)),
+    }
 }
 
 pub(crate) fn is_ignored(name: &str) -> bool {

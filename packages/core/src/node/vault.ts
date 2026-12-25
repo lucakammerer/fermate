@@ -49,14 +49,17 @@ const FIND_UNREADABLE = `SELECT 1 FROM cards WHERE (data ->> 'key', data ->> 'pa
 const SQLITE_CORRUPT = 11
 /** The others are SQLITE_ERROR, as for a missing table, SQLITE_CONSTRAINT and SQLITE_NOTADB. Only the lowest byte of a code is the kind of the error. */
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
+/** SQLITE_READONLY_DBMOVED: another file is in the place of the index. */
+const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
 export class NotFoundError extends Error {}
 
 export class Vault extends EventEmitter {
   readonly dir: string
   private db!: DatabaseSync
-  /** Never has any content, only its lock is used. */
+  /** These two never have any content, so a sync has no reason to replace them. Only their locks are used. */
   private turn: DatabaseSync
+  private lock: DatabaseSync
   private watcher?: FSWatcher
   /** The version of each file that this vault knows. The index may be ahead, as other programs update it too. */
   private seen = new Map<string, string>()
@@ -80,8 +83,14 @@ export class Vault extends EventEmitter {
     this.now = opts.now ?? (() => new Date())
     this.dir = join(root, ".gyrus")
     mkdirSync(this.dir, { recursive: true })
-    this.turn = new DatabaseSync(join(this.dir, "turn.db"))
-    this.turn.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
+    this.turn = this.openLock("turn.db")
+    this.lock = this.openLock("lock.db")
+  }
+
+  private openLock(name: string): DatabaseSync {
+    const db = new DatabaseSync(join(this.dir, name))
+    db.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
+    return db
   }
 
   static async open(root: string, opts: VaultOptions = {}): Promise<Vault> {
@@ -90,7 +99,8 @@ export class Vault extends EventEmitter {
     try {
       // If this came last, changes between the reading and the watching would be missed.
       if (opts.watch) await v.startWatching()
-      v.openIndex()
+      v.locked(() => v.openIndex())
+      v.loadCourses()
       v.loadReviews()
     } catch (e) {
       // A watcher keeps the program running.
@@ -100,40 +110,43 @@ export class Vault extends EventEmitter {
     return v
   }
 
-  private openIndex(): void {
+  /** Without the lock, a damaged index could be replaced by another program right before it is deleted here. */
+  private openIndex(rebuild = true): void {
     const path = join(this.dir, "index.db")
-    // Without the turn, a damaged index could be replaced by another program right before it is deleted here.
-    this.turn.exec("BEGIN IMMEDIATE")
     try {
-      try {
-        this.readIndex(path)
-      } catch (e) {
-        if (!isDamage(e)) throw e
-        this.db.close()
-        for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
-        this.readIndex(path)
-      }
-    } finally {
-      this.turn.exec("ROLLBACK")
+      this.readIndex(path)
+    } catch (e) {
+      if (isReplaced(e)) return this.openIndex(rebuild)
+      if (!rebuild || !isDamage(e)) throw e
+      for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+      this.openIndex(false)
     }
-    this.loadCourses()
   }
 
   private readIndex(path: string): void {
+    const before = this.db
     const db = (this.db = new DatabaseSync(path))
-    db.exec("PRAGMA busy_timeout = 60000")
-    this.expectNone(FIND_DAMAGE)
     try {
-      db.exec("PRAGMA journal_mode = WAL")
-    } catch {
-      // Fails without waiting when another program uses the index in the old mode, which works as well.
+      // Waiting for the disk would take longer than writing the note. Others could not read once changes spill to the disk before the commit.
+      db.exec("PRAGMA busy_timeout = 60000; PRAGMA synchronous = OFF; PRAGMA cache_spill = OFF")
+      this.expectNone(FIND_DAMAGE)
+      try {
+        // The files of the other mode, WAL, would be taken for those of an index that a sync puts here.
+        db.exec("PRAGMA journal_mode = DELETE")
+      } catch {
+        // Fails without waiting when another program uses the index in the other mode, which works as well.
+      }
+      this.transaction(() => {
+        this.createTables()
+        this.expectNone(FIND_UNREADABLE)
+        this.readChanges()
+      })
+    } catch (e) {
+      db.close()
+      this.db = before
+      throw e
     }
-    db.exec("BEGIN IMMEDIATE")
-    this.commit(() => {
-      this.createTables()
-      this.expectNone(FIND_UNREADABLE)
-      this.readChanges()
-    })
+    before?.close()
   }
 
   private expectNone(damage: string): void {
@@ -207,20 +220,42 @@ export class Vault extends EventEmitter {
     this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
   }
 
-  private tx<T>(fn: () => T): T {
-    // Waits for other programs that write. After a read SQLite would fail instead.
-    // Only one at a time waits for the index, or a program that writes without a break would leave no gap for it.
+  /** Keeps other programs from writing. Only one at a time waits for that, or a program that writes without a break would leave no gap for it. */
+  private locked<T>(fn: () => T): T {
     this.turn.exec("BEGIN IMMEDIATE")
     try {
-      this.db.exec("BEGIN IMMEDIATE")
+      this.lock.exec("BEGIN IMMEDIATE")
     } finally {
       this.turn.exec("ROLLBACK")
     }
-    return this.commit(fn)
+    try {
+      return fn()
+    } finally {
+      this.lock.exec("ROLLBACK")
+    }
   }
 
-  private commit<T>(fn: () => T): T {
+  private tx<T>(fn: () => T): T {
+    return this.locked(() => {
+      for (;;) {
+        try {
+          return this.transaction(fn)
+        } catch (e) {
+          if (!isReplaced(e)) throw e
+          // What other programs changed is still to be reported.
+          const { seen } = this
+          this.openIndex()
+          this.seen = seen
+        }
+      }
+    })
+  }
+
+  private transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE")
     try {
+      // Changes nothing, but SQLite looks at the first change whether the index was replaced, and `fn` must not run twice.
+      this.db.exec("PRAGMA application_id = 0")
       const result = fn()
       this.db.exec("COMMIT")
       return result
@@ -287,7 +322,7 @@ export class Vault extends EventEmitter {
     })[0]
   }
 
-  /** The lock on the index keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
+  /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
   private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     const versions = this.tx(() => write().map((path) => ({ path, version: this.updateIndex(path) })))
     this.cardCache = undefined
@@ -365,6 +400,7 @@ export class Vault extends EventEmitter {
     await this.watcher?.close()
     this.db?.close()
     this.turn.close()
+    this.lock.close()
   }
 
   private get reviewsFile(): string {
