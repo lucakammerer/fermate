@@ -8,3 +8,4 @@ mod review_log;
 pub mod schedule;
 pub mod stats;
 pub mod vault;
+pub mod watch;

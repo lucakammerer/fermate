@@ -2,12 +2,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
 use gyrus_core::fsrs::Rating;
 use gyrus_core::schedule::Review;
-use gyrus_core::vault::{Base, Error, Vault};
+use gyrus_core::vault::{Base, Error, Event, Vault};
+use gyrus_core::watch::{Watcher, watch};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
 use serde_json::json;
@@ -30,6 +32,85 @@ fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
 
 fn open(dir: &Path) -> Vault {
     Vault::open(dir, TimeZone::UTC).unwrap()
+}
+
+/// A vault that notices what other programs change.
+struct Watched {
+    dir: TempDir,
+    vault: Arc<Mutex<Vault>>,
+    events: mpsc::Receiver<Event>,
+    _watcher: Watcher,
+}
+
+impl Watched {
+    fn new((dir, mut vault): (TempDir, Vault)) -> Self {
+        let events = listen(&mut vault);
+        let vault = Arc::new(Mutex::new(vault));
+        Self {
+            _watcher: watch(&vault).unwrap(),
+            dir,
+            vault,
+            events,
+        }
+    }
+
+    fn vault(&self) -> MutexGuard<'_, Vault> {
+        self.vault.lock().unwrap()
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        std::fs::write(self.dir.path().join(path), content).unwrap();
+    }
+
+    fn wait_until(&self, is_met: impl Fn(&Vault) -> bool) {
+        let start = Instant::now();
+        while !is_met(&self.vault()) {
+            assert!(start.elapsed() < Duration::from_secs(5), "not noticed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits for these events and allows no others. Afterwards the vault has to give the same as
+    /// one that was just opened.
+    fn expect_events(&self, expected: &[&str]) {
+        let expected: Vec<String> = expected.iter().map(|event| event.to_string()).collect();
+        let mut events = Vec::new();
+        while !expected.iter().all(|event| events.contains(event)) {
+            match self.events.recv_timeout(Duration::from_secs(5)) {
+                Ok(event) => events.push(event_name(event)),
+                Err(_) => panic!("{events:?} instead of {expected:?}"),
+            }
+        }
+        events.extend(self.events.try_iter().map(event_name));
+        events.sort();
+        assert_eq!(events, expected);
+        let (vault, fresh) = (self.vault(), open(self.dir.path()));
+        assert_eq!(json!(vault.cards().unwrap()), json!(fresh.cards().unwrap()));
+        for row in fresh.cards().unwrap() {
+            let states = [&*vault, &fresh].map(|vault| vault.state(&row.card.key));
+            assert_eq!(format!("{:?}", states[0]), format!("{:?}", states[1]));
+        }
+    }
+}
+
+fn listen(vault: &mut Vault) -> mpsc::Receiver<Event> {
+    let (sender, events) = mpsc::channel();
+    vault.on_event(move |event| drop(sender.send(event)));
+    events
+}
+
+fn event_name(event: Event) -> String {
+    match event {
+        Event::File {
+            path,
+            hash,
+            deleted,
+        } => {
+            assert_eq!(hash.is_some(), !deleted && path.ends_with(".md"));
+            format!("{}{path}", if deleted { '-' } else { '+' })
+        }
+        Event::Reviews => "reviews".to_owned(),
+    }
 }
 
 /// Every file of the demo vault.
@@ -540,57 +621,57 @@ fn an_append_schedules_the_same_as_opening() {
 
 #[test]
 fn the_reviews_in_conflict_copies_count_once_on_both_devices() {
-    let mut devices = [
-        vault_with(&[("Bio.md", CARD)]),
-        vault_with(&[("Bio.md", CARD)]),
-    ];
-    let path = |device: &(TempDir, Vault), name| device.0.path().join(".gyrus").join(name);
-    let read =
-        |device: &(TempDir, Vault)| std::fs::read_to_string(path(device, "reviews.jsonl")).unwrap();
+    let devices = [(); 2].map(|()| Watched::new(vault_with(&[("Bio.md", CARD)])));
+    let path = |device: &Watched, name| device.dir.path().join(".gyrus").join(name);
+    let read = |device: &Watched| std::fs::read_to_string(path(device, "reviews.jsonl")).unwrap();
     let mut counted = Vec::new();
     let mut now = 0;
-    let mut grade = |(_, vault): &mut (TempDir, Vault), counted: &mut Vec<i64>, rating| {
+    let mut grade = |device: &Watched, counted: &mut Vec<i64>, rating| {
         now += 86_400_000;
+        let mut vault = device.vault();
         vault.grade(KEY, rating, now, None, "").unwrap();
         counted.push(now);
     };
-    let undo = |(_, vault): &mut (TempDir, Vault), counted: &mut Vec<i64>| {
-        vault.undo(0).unwrap();
+    let undo = |device: &Watched, counted: &mut Vec<i64>| {
+        device.vault().undo(0).unwrap();
         counted.pop();
     };
-    let assert_counted = |(dir, vault): &mut (TempDir, Vault), counted: &[i64]| {
-        vault.load_reviews().unwrap();
-        let state = vault.state(KEY).unwrap();
-        let history: Vec<i64> = state.history.iter().map(|review| review.at).collect();
-        assert_eq!(history, counted);
-        assert_same_after_opening(dir.path(), vault, KEY);
+    let assert_counted = |device: &Watched, counted: &[i64]| {
+        device.wait_until(|vault| {
+            let history = vault
+                .state(KEY)
+                .into_iter()
+                .flat_map(|state| &state.history);
+            history.map(|review| review.at).eq(counted.iter().copied())
+        });
+        assert_same_after_opening(device.dir.path(), &device.vault(), KEY);
     };
 
-    grade(&mut devices[0], &mut counted, Rating::Good);
-    grade(&mut devices[0], &mut counted, Rating::Good);
+    grade(&devices[0], &mut counted, Rating::Good);
+    grade(&devices[0], &mut counted, Rating::Good);
     std::fs::write(path(&devices[1], "reviews.jsonl"), read(&devices[0])).unwrap();
-    assert_counted(&mut devices[1], &counted);
-    undo(&mut devices[1], &mut counted);
+    assert_counted(&devices[1], &counted);
+    undo(&devices[1], &mut counted);
 
     let copies = [
         "reviews.sync-conflict-20261001-120000-ABCDEFG.jsonl",
         "reviews (conflicted copy).jsonl",
     ];
     for (i, name) in copies.into_iter().enumerate() {
-        for device in &mut devices {
+        for device in &devices {
             grade(device, &mut counted, Rating::Good);
             grade(device, &mut counted, Rating::Again);
             undo(device, &mut counted);
         }
         let (kept, copy) = (read(&devices[i]), read(&devices[1 - i]));
-        for device in &mut devices {
+        for device in &devices {
             std::fs::write(path(device, name), &copy).unwrap();
             std::fs::write(path(device, "reviews.jsonl"), &kept).unwrap();
             assert_counted(device, &counted);
         }
-        grade(&mut devices[0], &mut counted, Rating::Again);
-        undo(&mut devices[0], &mut counted);
-        assert_counted(&mut devices[0], &counted);
+        grade(&devices[0], &mut counted, Rating::Again);
+        undo(&devices[0], &mut counted);
+        assert_counted(&devices[0], &counted);
         assert!(read(&devices[0]).starts_with(&kept));
         assert_eq!(
             std::fs::read_to_string(path(&devices[0], name)).unwrap(),
@@ -678,7 +759,7 @@ fn use_index(dir: &Path, sql: &str) -> std::thread::JoinHandle<()> {
         .execute_batch(&format!("BEGIN IMMEDIATE; {sql}"))
         .unwrap();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(5500));
+        std::thread::sleep(Duration::from_millis(5500));
         index.execute_batch("COMMIT").unwrap();
     })
 }
@@ -988,4 +1069,192 @@ fn a_file_that_cannot_be_deleted_gets_no_second_copy() {
     assert!(matches!(renamed, Err(Error::File(..))), "{renamed:?}");
     assert!(matches!(trashed, Err(Error::File(..))), "{trashed:?}");
     assert_eq!(snapshot(dir.path()), before);
+}
+
+#[test]
+fn an_edit_reports_what_another_program_changed_also_without_a_change_of_its_own() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", "old\n")]);
+    let events = listen(&mut vault);
+    std::fs::write(dir.path().join("Bio.md"), CARD).unwrap();
+    vault
+        .edit("Bio.md", |source| Ok(source.to_owned()))
+        .unwrap();
+    assert_eq!(card_paths(&vault), ["Bio.md"]);
+    assert!(events.try_iter().map(event_name).eq(["+Bio.md"]));
+}
+
+#[test]
+fn changes_of_other_programs_are_noticed_and_own_ones_reported_once() {
+    let days = ["01", "02", "06"].map(|day| review_line(day, &format!("2026-10-{day}T08:00:00Z")));
+    let watched = Watched::new(vault_with(&[
+        ("Bio/course.md", "---\nexam: 2026-10-12\n---\n"),
+        ("Bio/Cell.md", CARD),
+        ("Chemistry/course.md", ""),
+        ("Mine.md", "mine\n"),
+        ("Old.md", "old\n"),
+        ("Gone.md", "gone\n"),
+        ("Theirs.md", "- Theirs >> Card\n"),
+        (LOG, &days.concat()),
+    ]));
+    let mut other = open(watched.dir.path());
+    let mut vault = watched.vault();
+    vault.append("Mine.md", "more\n").unwrap();
+    vault.rename("Old.md", "New.md").unwrap();
+    vault.trash("Gone.md").unwrap();
+    vault.write_binary("cell.png", b"1").unwrap();
+    drop(vault);
+    std::thread::sleep(Duration::from_millis(500));
+    watched.expect_events(&["+Mine.md", "+New.md", "+cell.png", "-Gone.md", "-Old.md"]);
+
+    other
+        .append("Bio/Cell.md", "- Ribosome >> Protein\n")
+        .unwrap();
+    watched.expect_events(&["+Bio/Cell.md"]);
+    let key = other.cards().unwrap()[1].card.key.clone();
+    let now = time("2026-10-06T08:00:00Z");
+    other.grade(&key, Rating::Easy, now, None, "").unwrap();
+    watched.expect_events(&["+Bio/Cell.md", "reviews"]);
+    other.rename("Bio/Cell.md", "Chemistry/Cell.md").unwrap();
+    let now = time("2026-10-08T08:00:00Z");
+    other.grade(KEY, Rating::Good, now, None, "").unwrap();
+    watched
+        .vault()
+        .append("Mine.md", "- Atom >> Nucleus\n")
+        .unwrap();
+    watched.expect_events(&["+Chemistry/Cell.md", "+Mine.md", "-Bio/Cell.md", "reviews"]);
+    other.trash("Theirs.md").unwrap();
+    other.trash("cell.png").unwrap();
+    watched.expect_events(&["-Theirs.md", "-cell.png"]);
+
+    // Programs without the index.
+    watched.write("Inbox.md", "- Fresh card >> from outside ^g-ext001\n");
+    watched.expect_events(&["+Inbox.md"]);
+    let review = review_line("x", "2026-10-09T08:00:00Z").replace(KEY, "g-ext001:f");
+    let log = std::fs::read_to_string(watched.dir.path().join(LOG)).unwrap();
+    watched.write(LOG, &(log + &review));
+    watched.expect_events(&["reviews"]);
+    assert_eq!(history(&watched.vault(), "g-ext001:f"), ["x"]);
+}
+
+#[test]
+fn the_cards_of_whole_folders_that_appear_move_and_disappear_are_noticed() {
+    let watched = Watched::new(vault_with(&[("Bio/a.md", CARD), ("Biology.md", "")]));
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("New/Deep")).unwrap();
+    for path in ["New/b.md", "New/Deep/c.md"] {
+        std::fs::write(outside.path().join(path), format!("- {path} >> b")).unwrap();
+    }
+    let root = watched.dir.path();
+    // The watcher of the system may only learn of the folder when its files are there already.
+    for path in ["New/Deep", "New"] {
+        std::fs::create_dir_all(root.join(path)).unwrap();
+    }
+    for path in ["New/b.md", "New/Deep/c.md"] {
+        std::fs::copy(outside.path().join(path), root.join(path)).unwrap();
+    }
+    watched.expect_events(&["+New/Deep/c.md", "+New/b.md"]);
+
+    std::fs::rename(root.join("Bio"), root.join("New/Bio")).unwrap();
+    watched.expect_events(&["+New/Bio/a.md", "-Bio/a.md"]);
+    watched.write("New/Bio/a.md", "");
+    watched.expect_events(&["+New/Bio/a.md"]);
+    std::fs::rename(root.join("New"), outside.path().join("Away")).unwrap();
+    watched.expect_events(&["-New/Bio/a.md", "-New/Deep/c.md", "-New/b.md"]);
+    std::fs::rename(outside.path().join("Away"), root.join("Back")).unwrap();
+    watched.expect_events(&["+Back/Bio/a.md", "+Back/Deep/c.md", "+Back/b.md"]);
+    std::fs::remove_dir_all(root.join("Back")).unwrap();
+    watched.expect_events(&["-Back/Bio/a.md", "-Back/Deep/c.md", "-Back/b.md"]);
+}
+
+#[test]
+fn a_card_is_kept_when_another_program_moves_its_note() {
+    for (from, to) in [("a.md", "b.md"), ("b.md", "a.md")] {
+        let (dir, vault) = vault_with(&[(from, CARD)]);
+        drop(vault);
+        let root = dir.path().to_owned();
+        std::fs::rename(root.join(from), root.join(to)).unwrap();
+        let vault = open(&root);
+        assert_eq!(card_paths(&vault), [to]);
+        let watched = Watched::new((dir, vault));
+        std::fs::rename(root.join(to), root.join("c.md")).unwrap();
+        watched.expect_events(&["+c.md", &format!("-{to}")]);
+    }
+}
+
+#[test]
+fn five_thousand_notes_are_indexed_in_seconds() {
+    let paths: Vec<String> = (0..5000).map(|i| format!("{i}.md")).collect();
+    let body = "- a\n".repeat(20);
+    let notes: Vec<_> = paths.iter().map(|path| (&**path, &body)).collect();
+    let start = Instant::now();
+    vault_with(&notes);
+    assert!(start.elapsed() < Duration::from_secs(15));
+}
+
+#[test]
+fn a_change_is_noticed_while_a_folder_sync_writes_other_files_without_a_break() {
+    let watched = Watched::new(vault_with(&[("Bio.md", "")]));
+    let is_over = AtomicBool::new(false);
+    let other = watched.dir.path().join("Other.md");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0.. {
+                if is_over.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::fs::write(&other, format!("{i}")).unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        watched.write("Bio.md", CARD);
+        let start = Instant::now();
+        let is_noticed = || !watched.vault().cards().unwrap().is_empty();
+        while !is_noticed() && start.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        is_over.store(true, Ordering::Relaxed);
+        assert!(is_noticed());
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let first = review_line("a", "2026-10-01T08:00:00Z");
+    let watched = Watched::new(vault_with(&[("Bio.md", CARD), (LOG, &first)]));
+    let locked = ["Locked.md", ".gyrus/reviews (conflicted copy).jsonl"];
+    let set_mode = |path, mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(watched.dir.path().join(path), permissions).unwrap();
+    };
+    watched.write("Zoology.md", "- Animal >> Cell\n");
+    for path in locked {
+        let review = review_line("b", "2026-10-02T08:00:00Z");
+        watched.write(path, if path == "Locked.md" { "" } else { &review });
+        set_mode(path, 0);
+    }
+    watched.wait_until(|vault| card_paths(vault) == ["Bio.md", "Zoology.md"]);
+    for path in locked {
+        set_mode(path, 0o600);
+    }
+    watched.wait_until(|vault| history(vault, KEY) == ["a", "b"]);
+    watched.wait_until(|vault| vault.files().unwrap().len() == 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn files_behind_links_stay_out_of_the_vault_when_they_change() {
+    let outside = tempfile::tempdir().unwrap();
+    let write = |content| std::fs::write(outside.path().join("a.md"), content).unwrap();
+    write("");
+    let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Folder")).unwrap();
+    let watched = Watched::new((dir, vault));
+    let link = watched.dir.path().join("Note.md");
+    std::os::unix::fs::symlink(outside.path().join("a.md"), link).unwrap();
+    write("- Link >> Card\n");
+    std::thread::sleep(Duration::from_millis(500));
+    watched.write("Bio.md", "");
+    watched.expect_events(&["+Bio.md"]);
 }

@@ -126,14 +126,22 @@ pub(crate) fn reviews(entries: &[LogEntry]) -> impl Iterator<Item = &Review> {
     })
 }
 
-/// Every sync tool puts its addition between the name and the ending.
+/// The log or a conflict copy. Every sync tool puts its addition between the name and the ending.
+fn is_log_name(name: &str) -> bool {
+    name.starts_with("reviews") && name.ends_with(".jsonl")
+}
+
+pub(crate) fn is_review_log(path: &str) -> bool {
+    path.strip_prefix(".gyrus/").is_some_and(is_log_name)
+}
+
 fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {
     let mut copies = Vec::new();
     for entry in fs::read_dir(dir).map_err(file_error(dir))? {
         let entry = entry.map_err(file_error(dir))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name == NAME || !name.starts_with("reviews") || !name.ends_with(".jsonl") {
+        if name == NAME || !is_log_name(&name) {
             continue;
         }
         let path = entry.path();

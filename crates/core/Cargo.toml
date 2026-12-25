@@ -10,6 +10,7 @@ fastrand = "2.5.0"
 icu_collator = "2.4.1"
 jiff = "1.1.1"
 libm = "0.2.16"
+notify = "9.0.1"
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 saphyr-parser = "0.4.1"
 serde = { version = "1.0.228", features = ["derive"] }

@@ -1,0 +1,112 @@
+//! Tells a vault what other programs change in its folder.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use notify::event::ModifyKind;
+use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
+
+use crate::review_log::is_review_log;
+use crate::vault::{Error, Result, Vault, is_ignored};
+
+/// How long nothing may change before the files are read, as programs write them in parts.
+const PAUSE: Duration = Duration::from_millis(80);
+/// The files are read after this time even if there was no pause.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
+/// The vault is watched until this is dropped.
+pub struct Watcher {
+    _watcher: RecommendedWatcher,
+}
+
+/// Changes of other programs from now on reach the vault and its listener.
+pub fn watch(vault: &Arc<Mutex<Vault>>) -> Result<Watcher> {
+    let root = lock(vault).root().to_owned();
+    let (sender, changes) = mpsc::channel();
+    let folder = root.clone();
+    let on_event = move |event: notify::Result<notify::Event>| match event {
+        Ok(event) => {
+            for path in changed_paths(&folder, &event) {
+                // Fails only when the thread below is gone, and it ends after this watcher.
+                let _ = sender.send(path);
+            }
+        }
+        Err(error) => eprintln!("{error}"),
+    };
+    // Reading a file must not count as a change, or every change would cause the next one.
+    let config = Config::default()
+        .with_event_kinds(EventKindMask::CORE)
+        .with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(on_event, config).map_err(Error::Watch)?;
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(Error::Watch)?;
+
+    let vault = Arc::clone(vault);
+    std::thread::spawn(move || {
+        while let Ok(first) = changes.recv() {
+            let start = Instant::now();
+            let mut paths = BTreeSet::from([first]);
+            while start.elapsed() < LONGEST_WAIT
+                && let Ok(path) = changes.recv_timeout(PAUSE)
+            {
+                paths.insert(path);
+            }
+            lock(&vault).refresh(&paths);
+        }
+    });
+    Ok(Watcher { _watcher: watcher })
+}
+
+fn lock(vault: &Mutex<Vault>) -> std::sync::MutexGuard<'_, Vault> {
+    vault.lock().expect("no thread panicked with the vault")
+}
+
+/// As in the index, and the empty path if everything may have changed.
+fn changed_paths(root: &Path, event: &notify::Event) -> Vec<String> {
+    if event.need_rescan() {
+        return vec![String::new()];
+    }
+    // Windows reports the folder of every file that is written, whose other files are the same.
+    let is_content =
+        matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
+    let paths = event.paths.iter();
+    let paths = paths.filter(|path| !(is_content && path.is_dir()));
+    paths.filter_map(|path| vault_path(root, path)).collect()
+}
+
+fn vault_path(root: &Path, path: &Path) -> Option<String> {
+    let names = path.strip_prefix(root).ok()?.iter();
+    let names: Vec<&str> = names.map(|name| name.to_str()).collect::<Option<_>>()?;
+    let path = names.join("/");
+    (is_review_log(&path) || !names.into_iter().any(is_ignored)).then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::Flag;
+
+    /// The system drops events when there are too many at once, like in a large `git checkout`.
+    #[test]
+    fn dropped_events_are_made_up_for_unless_the_vault_itself_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        std::fs::create_dir_all(root.join("Bio")).unwrap();
+        std::fs::write(root.join("Bio/old.md"), "- old >> card").unwrap();
+        let mut vault = Vault::open(&root, jiff::tz::TimeZone::UTC).unwrap();
+        let mut refresh = || {
+            let event = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
+            let paths = changed_paths(&root, &event).into_iter().collect();
+            vault.refresh(&paths);
+            let cards = vault.cards().unwrap().iter();
+            cards.map(|row| row.card.path.clone()).collect::<Vec<_>>()
+        };
+        std::fs::rename(root.join("Bio/old.md"), root.join("new.md")).unwrap();
+        assert_eq!(refresh(), ["new.md"]);
+        std::fs::rename(&root, dir.path().join("moved")).unwrap();
+        assert_eq!(refresh(), ["new.md"]);
+    }
+}

@@ -2,7 +2,7 @@
 //! TypeScript core, so both can use the one of the other.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
@@ -10,7 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
-use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior, params, types::Type};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
+    params_from_iter, types::Type,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
@@ -27,7 +30,7 @@ use crate::markdown::{
     BlockKind, basename, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension,
     trim,
 };
-use crate::review_log::{self, Change, ReviewLog};
+use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
     CardState, LogEntry, Review, ScheduleOpts, counting_reviews, last_review, new_id, preview,
     replay, review_line, undo_line,
@@ -56,6 +59,7 @@ const TABLES: &str = "
 pub enum Error {
     File(PathBuf, io::Error),
     Index(rusqlite::Error),
+    Watch(notify::Error),
     InvalidPath(String),
     NotFound(String),
     /// A note that is not valid UTF-8 cannot be changed without damage.
@@ -73,6 +77,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::File(path, error) => write!(f, "{}: {error}", path.display()),
             Self::Index(error) => write!(f, "The index of the vault failed: {error}"),
+            Self::Watch(error) => write!(f, "The vault cannot be watched: {error}"),
             Self::InvalidPath(path) => write!(f, "Invalid path: {path}"),
             Self::NotFound(what) => write!(f, "Not found: {what}"),
             Self::Encoding(path) => write!(
@@ -223,12 +228,39 @@ pub struct Renamed {
     pub updated: Vec<String>,
 }
 
+/// What changed, no matter which program did it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Event {
+    File {
+        path: String,
+        /// Only notes have one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+        deleted: bool,
+    },
+    Reviews,
+}
+
+/// A file as this vault last read it.
+#[derive(Clone, PartialEq, Eq)]
+struct Seen {
+    hash: Option<String>,
+    /// The time and size of files without a hash.
+    version: Option<String>,
+    /// The keys of its cards.
+    cards: HashSet<String>,
+}
+
 pub struct Vault {
     root: PathBuf,
     /// Decides when the day of an exam and today start and end.
     tz: TimeZone,
     db: Connection,
     turn: Connection,
+    /// By path. The index may be ahead, as other programs update it too.
+    seen: HashMap<String, Seen>,
+    listener: Box<dyn Fn(Event) + Send>,
     collator: CollatorBorrowed<'static>,
     /// The ids that temporary ones were replaced with.
     assigned: HashMap<String, String>,
@@ -257,6 +289,8 @@ impl Vault {
         let mut vault = Self {
             db: open_index(&dir, &turn)?,
             turn,
+            seen: HashMap::new(),
+            listener: Box::new(|_| {}),
             root,
             tz,
             collator: collator.expect("the crate contains its data"),
@@ -271,6 +305,16 @@ impl Vault {
         Ok(vault)
     }
 
+    /// Calls this with every change from now on. The vault is in use meanwhile, so the listener has
+    /// to pass the event on and cannot ask the vault about it.
+    pub fn on_event(&mut self, listener: impl Fn(Event) + Send + 'static) {
+        self.listener = Box::new(listener);
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
         let index = begin(&self.db, &self.turn)?;
@@ -283,19 +327,16 @@ impl Vault {
             .into_iter()
             .collect();
         for (path, mtime, size) in found {
-            let before = known.remove(&path);
-            if before == Some((mtime, size)) {
-                continue;
+            if known.remove(&path) != Some((mtime, size)) {
+                index_file(&index, &self.root, &path, mtime, size)?;
             }
-            if before.is_some() {
-                remove_file(&index, &path)?;
-            }
-            index_file(&index, &self.root, &path, mtime, size)?;
         }
         for path in known.keys() {
             remove_file(&index, path)?;
         }
+        let seen = indexed(&index, None)?;
         index.commit()?;
+        self.seen = seen;
         self.cards.take();
         self.load_courses()?;
         self.schedule(None)
@@ -313,31 +354,93 @@ impl Vault {
     ) -> Result<T> {
         let index = begin(&self.db, &self.turn)?;
         let (result, paths) = write(self)?;
-        let before = card_places(&index, &paths)?;
+        let mut files = Vec::new();
         for path in &paths {
             let full = self.root.join(path);
-            remove_file(&index, path)?;
-            if let Some(metadata) = if_present(fs::metadata(&full).map_err(file_error(&full)))? {
-                let modified = metadata.modified().map_err(file_error(&full))?;
-                let mtime = milliseconds(modified);
-                index_file(&index, &self.root, path, mtime, metadata.len())?;
+            let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+            match metadata.filter(fs::Metadata::is_file) {
+                Some(metadata) => {
+                    let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
+                    index_file(&index, &self.root, path, mtime, metadata.len())?;
+                }
+                None => remove_file(&index, path)?,
             }
+            files.push(indexed(&index, Some(path))?.remove(path));
         }
-        let after = card_places(&index, &paths)?;
         index.commit()?;
         self.cards.take();
-        if paths.iter().any(|path| is_course(path)) && self.load_courses()? {
-            self.schedule(None)?;
-            return Ok(result);
-        }
+
+        let mut events = Vec::new();
         // In another note a card may have another course, and with it another schedule.
-        let moved = before.symmetric_difference(&after).map(|(key, _)| key);
-        let moved = moved.filter(|key| self.states.contains_key(*key));
-        let moved: HashSet<String> = moved.cloned().collect();
-        if !moved.is_empty() {
+        let mut moved = HashSet::new();
+        let are_courses = paths.iter().any(|path| is_course(path));
+        for (path, now) in paths.into_iter().zip(files) {
+            let before = match now.clone() {
+                Some(now) => self.seen.insert(path.clone(), now),
+                None => self.seen.remove(&path),
+            };
+            if before == now {
+                continue;
+            }
+            let cards = [&before, &now].map(|file| file.as_ref().map(|file| &file.cards));
+            let cards = cards.map(|cards| cards.cloned().unwrap_or_default());
+            moved.extend(cards[0].symmetric_difference(&cards[1]).cloned());
+            events.push(Event::File {
+                path,
+                deleted: now.is_none(),
+                hash: now.and_then(|file| file.hash),
+            });
+        }
+        moved.retain(|key| self.states.contains_key(key));
+        if are_courses && self.load_courses()? {
+            self.schedule(None)?;
+        } else if !moved.is_empty() {
             self.schedule(Some(&moved))?;
         }
+        events.into_iter().for_each(&self.listener);
         Ok(result)
+    }
+
+    /// Reads what other programs may have changed: the reviews and everything at or below these
+    /// paths. The empty path is the whole vault.
+    pub(crate) fn refresh(&mut self, paths: &BTreeSet<String>) {
+        let mut files = BTreeSet::new();
+        for path in paths.iter().filter(|path| !is_review_log(path)) {
+            match self.files_at(path) {
+                Ok(found) => files.extend(found),
+                Err(error) => eprintln!("{error}"),
+            }
+        }
+        let files: Vec<String> = files.into_iter().collect();
+        if self.change_files(|_| Ok(((), files.clone()))).is_err() {
+            // A file that cannot be read does not hide the changes of the others.
+            for path in &files {
+                if let Err(error) = self.change_file(path, |_| Ok(())) {
+                    eprintln!("{error}");
+                }
+            }
+        }
+        if let Err(error) = self.load_reviews() {
+            eprintln!("{error}");
+        }
+    }
+
+    /// The files at or below this path, also those that are gone by now.
+    fn files_at(&self, path: &str) -> Result<Vec<String>> {
+        let full = self.root.join(path);
+        let folder = if path.is_empty() {
+            String::new()
+        } else {
+            format!("{path}/")
+        };
+        let mut found = vec![(path.to_owned(), 0.0, 0)];
+        // Without the folder of the vault this fails, or all of its files would count as deleted.
+        if path.is_empty() || fs::symlink_metadata(&full).is_ok_and(|metadata| metadata.is_dir()) {
+            walk(&full, &folder, &mut found)?;
+        }
+        let known = self.seen.keys().filter(|known| known.starts_with(&folder));
+        let found = found.into_iter().map(|(path, ..)| path);
+        Ok(found.chain(known.cloned()).collect())
     }
 
     /// Returns whether they are others than before.
@@ -380,13 +483,14 @@ impl Vault {
         schedule_opts(course, &self.tz)
     }
 
-    /// Reads the reviews that other programs added. Returns whether there were any.
+    /// Reads the reviews that were added to the log. Returns whether there were any.
     pub fn load_reviews(&mut self) -> Result<bool> {
         match self.log.load()? {
             Change::Nothing => return Ok(false),
             Change::Cards(keys) => self.schedule(Some(&keys))?,
             Change::Everything => self.schedule(None)?,
         }
+        (self.listener)(Event::Reviews);
         Ok(true)
     }
 
@@ -1018,19 +1122,30 @@ fn card_ref(row: &CardRow) -> CardRef<'_> {
     }
 }
 
-/// The keys of the cards in these notes, each with its note.
-fn card_places(
-    index: &Connection,
-    paths: &[String],
-) -> rusqlite::Result<HashSet<(String, String)>> {
-    let mut statement = index.prepare_cached("SELECT key, path FROM cards WHERE path = ?1")?;
-    let mut places = HashSet::new();
-    for path in paths {
-        for place in statement.query_map([path], |row| Ok((row.get(0)?, row.get(1)?)))? {
-            places.insert(place?);
+/// What the index has of every file, or only of the one at this path.
+fn indexed(index: &Connection, path: Option<&str>) -> rusqlite::Result<HashMap<String, Seen>> {
+    let filter = path.map_or("", |_| "WHERE path = ?1");
+    let files = format!(
+        "SELECT path, hash, iif(hash IS NULL, mtime || ':' || size, NULL) FROM files {filter}"
+    );
+    let mut files = index.prepare_cached(&files)?;
+    let files = files.query_map(params_from_iter(path), |row| {
+        let seen = Seen {
+            hash: row.get(1)?,
+            version: row.get(2)?,
+            cards: HashSet::new(),
+        };
+        Ok((row.get(0)?, seen))
+    })?;
+    let mut files: HashMap<String, Seen> = files.collect::<rusqlite::Result<_>>()?;
+    let mut cards = index.prepare_cached(&format!("SELECT path, key FROM cards {filter}"))?;
+    let mut cards = cards.query(params_from_iter(path))?;
+    while let Some(row) = cards.next()? {
+        if let Some(file) = files.get_mut(row.get_ref(0)?.as_str()?) {
+            file.cards.insert(row.get(1)?);
         }
     }
-    Ok(places)
+    Ok(files)
 }
 
 /// What links can point to.
@@ -1120,7 +1235,7 @@ fn begin<'a>(index: &'a Connection, turn: &Connection) -> rusqlite::Result<Trans
     Transaction::new_unchecked(index, TransactionBehavior::Immediate)
 }
 
-fn is_ignored(name: &str) -> bool {
+pub(crate) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
@@ -1200,10 +1315,14 @@ fn milliseconds(time: SystemTime) -> f64 {
 }
 
 fn remove_file(index: &Connection, path: &str) -> rusqlite::Result<()> {
+    let mut id = index.prepare_cached("SELECT id FROM files WHERE path = ?1")?;
+    let id: Option<i64> = id.query_row([path], |row| row.get(0)).optional()?;
+    let Some(id) = id else {
+        return Ok(());
+    };
     // Finding the rows by path would read the text of every note.
-    const TEXT: &str = "DELETE FROM fts WHERE rowid BETWEEN
-        (SELECT id << 32 FROM files WHERE path = ?1) AND (SELECT (id + 1 << 32) - 1 FROM files WHERE path = ?1)";
-    index.prepare_cached(TEXT)?.execute([path])?;
+    const TEXT: &str = "DELETE FROM fts WHERE rowid BETWEEN ?1 << 32 AND (?1 + 1 << 32) - 1";
+    index.prepare_cached(TEXT)?.execute([id])?;
     for table in ["files", "ids", "links", "cards"] {
         let sql = format!("DELETE FROM {table} WHERE path = ?1");
         index.prepare_cached(&sql)?.execute([path])?;
@@ -1211,12 +1330,24 @@ fn remove_file(index: &Connection, path: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Parses a file unless the index has it already.
 fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64) -> Result<()> {
+    const SAME: &str = "UPDATE files SET mtime = ?2, size = ?3 WHERE path = ?1 AND hash IS ?4";
     const FILE: &str = "INSERT INTO files VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
     const TEXT: &str = "INSERT INTO fts(rowid, title, text, path, line, bid)
         VALUES (?1 << 32 | ?5, ?2, ?3, ?4, ?5, ?6)";
-    let mut insert_file = index.prepare_cached(FILE)?;
     let kind = FileKind::of(path);
+    let source = match kind {
+        FileKind::Note => if_present(read_text(&root.join(path)))?,
+        _ => None,
+    };
+    let hash = source.as_deref().map(hash);
+    let is_known = params![path, mtime, size, hash];
+    if index.prepare_cached(SAME)?.execute(is_known)? > 0 {
+        return Ok(());
+    }
+    remove_file(index, path)?;
+    let mut insert_file = index.prepare_cached(FILE)?;
     if kind != FileKind::Note {
         let name = path.rsplit('/').next();
         let kind = if kind == FileKind::Pdf {
@@ -1228,10 +1359,9 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         insert_file.execute(params![path, kind, name, mtime, size, none, none, none])?;
         return Ok(());
     }
-    let Some(source) = if_present(read_text(&root.join(path)))? else {
+    let Some(source) = source else {
         return Ok(());
     };
-    let hash = hash(&source);
     let note = parse_note(path, &source);
     let frontmatter = json!(note.frontmatter).to_string();
     let tags = json!(note.tags).to_string();
