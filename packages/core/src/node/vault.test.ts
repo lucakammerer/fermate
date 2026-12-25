@@ -490,6 +490,31 @@ describe("vault", () => {
     expect(v.read("Prison/Guard.md").content).toBe("[[Cell]], ![[Zelle#Core|that one]], [[Zelle]]\n")
   })
 
+  it("keeps Markdown links, links in properties and those that a move would give to another file", async () => {
+    const dir = vaultWith({
+      "Bio/course.md": "",
+      "Chem/course.md": "",
+      "Bio/Cell.md": "[[course]], [a](course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+      "Bio/Guard.md": '---\nup: "[[Cell]]"\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n',
+      "Chem/Acid.md": "[a](./Bio/Cell.md) ![[Bio/Cell|b]]\n",
+      "Gone.md": "[[Cell]]\n",
+    })
+    const v = await open(dir)
+    rmSync(join(dir, "Gone.md"))
+    const before = snapshot(dir)
+    await expect(v.rename("Bio/Cell.md", "Chem/a|b")).rejects.toThrow("Invalid path: Chem/a|b.md would break a link in Bio/Guard.md")
+    expect(snapshot(dir)).toEqual(before)
+
+    const { updated } = await v.rename("Bio/Cell.md", "Chem/100% (new) cell")
+    expect(snapshot(dir).has("Gone.md")).toBe(false)
+    expect(updated).toEqual(["Chem/100% (new) cell.md", "Bio/Guard.md", "Chem/Acid.md"])
+    expect(updated.map((path) => v.read(path).content)).toEqual([
+      "[[Bio/course]], [a](Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+      '---\nup: "[[100% (new) cell]]"\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n',
+      "[a](100%25%20%28new%29%20cell.md) ![[100% (new) cell|b]]\n",
+    ])
+  })
+
   it("keeps notes with a dot in their name notes, and other files what they are", async () => {
     const v = await open(vaultWith({ "Code/LICENSE": "MIT", "Code/a.md": CARD }))
     expect((await v.create("Chapter 1.2", CARD)).path).toBe("Chapter 1.2.md")
@@ -544,17 +569,18 @@ describe("vault", () => {
       }
       syncBuiltinESMExports()
       await v.rename("Cell.md", "Bio/Zelle.md")`
-    // Three notes with links, one of them the note itself, and then the move.
+    // Three notes with links, one of them the note itself, and then the move. Until then `[[Zelle]]` leads to another note.
     for (const writes of [0, 1, 2, 3]) {
-      const dir = vaultWith({ "Cell.md": `[[Cell#Core]]\n${CARD}`, "a.md": "[[Cell]]\n", "z.md": "![[Cell|that one]]\n" })
+      const dir = vaultWith({ "Cell.md": `[[Cell#Core]]\n${CARD}`, "a.md": "[[Cell]]\n", "z.md": "![[Cell|that one]]\n", "zoo/a/Zelle.md": "" })
       const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir, String(writes)], { stdio: "inherit" })
       expect(await once(program, "exit")).toEqual([null, "SIGKILL"])
       const v = await open(dir)
       await v.rename("Cell.md", "Bio/Zelle.md")
       expect(v.files().map((f) => [f.path, v.read(f.path).content])).toEqual([
-        ["Bio/Zelle.md", `[[Zelle#Core]]\n${CARD}`],
-        ["a.md", "[[Zelle]]\n"],
-        ["z.md", "![[Zelle|that one]]\n"],
+        ["Bio/Zelle.md", `[[Bio/Zelle#Core]]\n${CARD}`],
+        ["a.md", "[[Bio/Zelle]]\n"],
+        ["z.md", "![[Bio/Zelle|that one]]\n"],
+        ["zoo/a/Zelle.md", ""],
       ])
     }
   }, 60_000)

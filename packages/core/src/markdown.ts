@@ -250,19 +250,54 @@ const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
 const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s]+\.md)(?:#[^)\s]*)?\)/g
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
 
-export function extractLinks(text: string, line: number): Link[] {
-  const out: Link[] = []
+interface FoundLink {
+  /** Where its target is in the text. */
+  start: number
+  end: number
+  target: string
+  embed: boolean
+  isMarkdown: boolean
+}
+
+function findLinks(text: string): FoundLink[] {
+  const out: FoundLink[] = []
   const code = maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), /<!--[\s\S]*?-->/g)
   for (const m of code.matchAll(WIKILINK)) {
-    const target = text.slice(m.index! + m[1].length + 2, m.index! + m[1].length + 2 + m[2].length).trim()
-    if (target) out.push({ target, embed: m[1] === "!", line: line + countNl(text, m.index!) })
+    const start = m.index + m[1].length + 2
+    const end = start + m[2].length
+    const target = text.slice(start, end).trim()
+    if (target) out.push({ start, end, target, embed: m[1] === "!", isMarkdown: false })
   }
   for (const m of code.matchAll(MDLINK)) {
-    const start = m.index! + m[0].indexOf("](") + 2
-    out.push({ target: safeDecode(text.slice(start, start + m[2].length)), embed: m[1] === "!", line: line + countNl(text, m.index!) })
+    const start = m.index + m[0].indexOf("](") + 2
+    const end = start + m[2].length
+    out.push({ start, end, target: safeDecode(text.slice(start, end)), embed: m[1] === "!", isMarkdown: true })
   }
   return out
 }
+
+export const extractLinks = (text: string, line: number): Link[] => findLinks(text).map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
+
+/** Replaces the targets of the links in a note, also in its properties, by the paths without `.md` that `change` returns. */
+export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
+  let out = ""
+  let at = 0
+  for (const b of parseBlocks(note)) {
+    if (!isProse(b) && b.kind !== "frontmatter") continue
+    const links = findLinks(note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
+    for (const { start, end, target, isMarkdown } of links) {
+      const path = change(target, isMarkdown)
+      // A link can be in the target of another one.
+      if (path === undefined || b.start + start < at) continue
+      out += note.slice(at, b.start + start) + (isMarkdown ? `${encodePath(path)}.md` : path)
+      at = b.start + end
+    }
+  }
+  return out + note.slice(at)
+}
+
+/** Only what would end the target of a Markdown link or be decoded in it. */
+const encodePath = (path: string) => path.replace(/[\s%]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")
 
 function safeDecode(s: string): string {
   try {

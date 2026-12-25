@@ -142,7 +142,7 @@ function reviewLogs(dir: string) {
   return logs.map(([name, log]) => [name, log.split("\n").map(parse)])
 }
 
-/** Runs the steps one after the other. Returns what each gave and every file at the end, both with the same names for new ids. */
+/** Runs the steps one after the other and deletes the vault. Returns what each gave and every file at the end, both with the same names for new ids. */
 async function writes(dir: string, steps: [name: string, path: string, ...args: never[]][], zone: string) {
   process.env.TZ = zone
   let now = 0
@@ -197,6 +197,8 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
   const notes = files.map((file) => [relative(dir, file), file] as const).filter(([path]) => !path.startsWith(".gyrus"))
   const answer = JSON.stringify({ results, logs: reviewLogs(dir), files: Object.fromEntries(notes.map(([path, file]) => [path, readFileSync(file, "latin1")])) })
+  // All vaults of a test together would take several hundred megabytes.
+  rmSync(dir, { recursive: true })
   const newIds = [...new Set(results.flat().filter((id) => /^g-[0-9a-z]{6}$/.test(String(id))))]
   return JSON.parse(newIds.reduce<string>((text, id, i) => text.replaceAll(id as string, `new-${i}`), answer))
 }

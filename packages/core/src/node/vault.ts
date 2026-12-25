@@ -6,7 +6,7 @@ import { type FSWatcher, watch } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
-import { basename, parseBlocks, parseNote } from "../markdown"
+import { basename, parseBlocks, parseNote, relink } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -596,40 +596,35 @@ export class Vault extends EventEmitter {
     return id
   }
 
-  /** The note moves after its links are changed, so a rename that was killed can be repeated. */
+  /** The note moves after the links are changed, so a rename that was killed can be repeated. */
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
     from = this.canonical(from)
     const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
     const src = this.abs(from)
-    let notes: string[] = []
+    const written: { note: string; before: string; after: string }[] = []
     this.changeFiles(() => {
       if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-      const links = this.linksTo(from)
-      notes = [...links.keys()]
-      for (const note of notes) this.source(note)
       this.expectFree(target)
-      const name = basename(target)
-      const unique = !this.files().some((f) => f.path !== from && normTarget(basename(f.path)) === normTarget(name))
-      const link = unique ? name : target.replace(/\.md$/i, "")
-      const relinked: { note: string; before: string; after: string }[] = []
+      const { notes, relinked } = this.linksAfter(from, target)
+      for (const note of notes) relinked(note)
       try {
-        for (const [note, targets] of links) {
-          const before = this.source(note) ?? ""
-          const after = before.replace(/(!?\[\[)([^\]|#\n]*)((?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\])/g, (m, open: string, t: string, rest: string) => (targets.has(normTarget(t.trim())) ? `${open}${link}${rest}` : m))
+        for (const note of notes) {
+          const { before, after } = relinked(note)
+          // The index does not know yet what another program has changed or deleted.
           if (after === before) continue
           atomicWrite(this.abs(note), after)
-          relinked.push({ note, before, after })
+          written.push({ note, before, after })
         }
         // Programs that do not know the lock may have taken the name since.
         this.expectFree(target)
         moveFile(src, this.abs(target))
       } catch (e) {
-        if (existsSync(src)) for (const { note, before, after } of relinked) this.restore(note, before, after)
+        if (existsSync(src)) for (const { note, before, after } of written) this.restore(note, before, after)
         throw e
       }
       return [...notes.filter((note) => note !== from), from, target]
     })
-    return { path: target, updated: notes.map((note) => (note === from ? target : note)) }
+    return { path: target, updated: written.map(({ note }) => (note === from ? target : note)) }
   }
 
   private restore(note: string, before: string, after: string): void {
@@ -640,14 +635,42 @@ export class Vault extends EventEmitter {
     }
   }
 
-  /** The targets of the links to this file by note. Links to an alias stay valid when it is renamed. */
-  private linksTo(rel: string): Map<string, Set<string>> {
-    const out = new Map<string, Set<string>>()
-    const name = normTarget(basename(rel))
-    for (const l of this.db.prepare("SELECT DISTINCT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]) {
-      if (l.target.split("/").pop() === name && this.resolve(l.target, l.path) === rel) out.set(l.path, (out.get(l.path) ?? new Set()).add(l.target))
+  /** The notes with links that would lead to another file or nowhere after this move, and what they have to become. */
+  private linksAfter(from: string, to: string) {
+    const [before, after] = [this.resolver(), this.resolver(from, to)]
+    const moved = (path: string) => (path === from ? to : path)
+    const leadOf = (link: string, note: string) => {
+      const file = before(link, note)
+      return file === undefined ? undefined : moved(file)
     }
-    return out
+    const isKept = (link: string, note: string, lead = leadOf(link, note)) => lead === undefined || after(link, moved(note)) === lead
+    const links = this.db.prepare("SELECT DISTINCT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]
+    const notes = [...new Set(links.filter((l) => !isKept(l.target, l.path)).map((l) => l.path))]
+
+    const relinked = (note: string) => {
+      const source = this.source(note) ?? ""
+      const place = moved(note)
+      const leads: (string | undefined)[] = []
+      const changed = relink(source, (target, isMarkdown) => {
+        const link = normTarget(target)
+        const lead = leadOf(link, note)
+        leads.push(lead)
+        if (lead === undefined || isKept(link, note, lead)) return undefined
+        const path = lead.replace(/\.md$/i, "")
+        // Other programs take the path of a Markdown link as relative to its note.
+        const near = isMarkdown ? place : path
+        const folder = near.slice(0, near.lastIndexOf("/") + 1)
+        const short = path.startsWith(folder) ? path.slice(folder.length) : path
+        // If the rename is killed before the file moves, the next one takes the file that the link leads to until then for the right one.
+        const isSafe = after(normTarget(short), place) === lead && [undefined, lead].includes(leadOf(normTarget(short), note))
+        return isSafe ? short : path
+      })
+      const now: (string | undefined)[] = []
+      relink(changed, (target) => void now.push(after(normTarget(target), place)))
+      if (leads.some((lead, i) => lead !== undefined && lead !== now[i])) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
+      return { before: source, after: changed }
+    }
+    return { notes, relinked }
   }
 
   async trash(rel: string): Promise<{ path: string }> {
@@ -788,25 +811,38 @@ export class Vault extends EventEmitter {
   }
 
   resolve(target: string, from?: string): string | undefined {
-    const t = normTarget(target)
-    if (!t) return from
-    const files = (this.db.prepare("SELECT path FROM files ORDER BY path").all() as { path: string }[]).map((f) => f.path)
-    const direct = files.find((p) => normTarget(p) === t)
-    if (direct) return direct
-    const name = t.split("/").pop()!
-    const dir = from?.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : ""
-    const hits = files.filter((p) => normTarget(basename(p)) === name && (!t.includes("/") || normTarget(p).endsWith(`/${t}`)))
-    hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
-    return hits[0] ?? this.aliases().get(t)
+    return this.resolver()(normTarget(target), from)
+  }
+
+  /** Finds the file that a target from `normTarget` in the note `near` leads to, now or once `from` has moved to `to`. */
+  private resolver(from = "", to = ""): (target: string, near?: string) => string | undefined {
+    const paths = new Map<string, string>()
+    const names = new Map<string, string[]>()
+    for (const { place } of this.db.prepare("SELECT iif(path = ?, ?, path) AS place FROM files ORDER BY place").all(from, to) as { place: string }[]) {
+      const [path, name] = [normTarget(place), normTarget(basename(place))]
+      if (!paths.has(path)) paths.set(path, place)
+      if (!names.get(name)?.push(place)) names.set(name, [place])
+    }
+    let aliases: Map<string, string> | undefined
+    return (target, near) => {
+      if (!target) return near
+      const direct = paths.get(target)
+      if (direct) return direct
+      const dir = near?.includes("/") ? near.slice(0, near.lastIndexOf("/") + 1) : ""
+      const hits = (names.get(target.split("/").pop()!) ?? []).filter((p) => !target.includes("/") || normTarget(p).endsWith(`/${target}`))
+      hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
+      return hits[0] ?? (aliases ??= this.aliases(from, to)).get(target)
+    }
   }
 
   /** An alias of several notes belongs to the first. */
-  aliases(): Map<string, string> {
+  aliases(from = "", to = ""): Map<string, string> {
     const out = new Map<string, string>()
-    for (const r of this.db.prepare("SELECT path, fm FROM files WHERE fm LIKE '%alias%' ORDER BY path DESC").all() as { path: string; fm: string }[]) {
-      const fm = JSON.parse(r.fm) as Record<string, unknown>
-      const raw = fm.aliases ?? fm.alias
-      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(normTarget(String(a).trim()), r.path)
+    const notes = this.db.prepare("SELECT iif(path = ?, ?, path) AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC").all(from, to)
+    for (const { place, fm } of notes as { place: string; fm: string }[]) {
+      const properties = JSON.parse(fm) as Record<string, unknown>
+      const raw = properties.aliases ?? properties.alias
+      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(normTarget(String(a).trim()), place)
     }
     return out
   }
@@ -828,9 +864,10 @@ export class Vault extends EventEmitter {
       .prepare(`SELECT l.path, l.line, l.target, f.title FROM links l JOIN files f ON f.path = l.path WHERE l.path != ? ORDER BY l.path, l.line`)
       .all(rel) as { path: string; line: number; target: string; title: string }[]
     const cache = new Map<string, string[]>()
+    const resolve = this.resolver()
     const aliases = new Set([...this.aliases()].filter(([, p]) => p === rel).map(([a]) => a))
     return rows
-      .filter((r) => (r.target.split("/").pop() === name || aliases.has(r.target)) && this.resolve(r.target, r.path) === rel)
+      .filter((r) => (r.target.split("/").pop() === name || aliases.has(r.target)) && resolve(r.target, r.path) === rel)
       .map((r) => {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }

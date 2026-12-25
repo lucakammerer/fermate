@@ -516,38 +516,97 @@ pub(crate) fn unlinkable(s: &str) -> Option<usize> {
 
 /// `line` is the line of the note that `text` starts on.
 pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
+    let links = find_links(text).into_iter().map(|link| Link {
+        target: link.target,
+        embed: link.embed,
+        line: line + text[..link.place.start].matches('\n').count(),
+    });
+    links.collect()
+}
+
+struct FoundLink {
+    /// Where its target is in the text.
+    place: Range<usize>,
+    target: String,
+    embed: bool,
+    is_markdown: bool,
+}
+
+/// The wikilinks and then the Markdown links to notes.
+fn find_links(text: &str) -> Vec<FoundLink> {
     let code = mask(&mask(text, code_span), html_comment);
-    let is_embed = |found: &Range<usize>| code[found.start..].starts_with('!');
-    let link = |found: &Range<usize>, target: String| Link {
-        target,
-        embed: is_embed(found),
-        line: line + text[..found.start].matches('\n').count(),
-    };
+    let is_embed = |start: usize| code[start..].starts_with('!');
     let mut links = Vec::new();
-    for (found, target) in wikilinks(&code) {
-        let target = trim(&text[target]);
+    for link in find_all(&code, wikilink) {
+        let start = link.start + if is_embed(link.start) { 3 } else { 2 };
+        let inside = &code[start..link.end - 2];
+        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
+        let target = trim(&text[start..end]);
         if !target.is_empty() {
-            links.push(link(&found, target.to_owned()));
+            links.push(FoundLink {
+                place: start..end,
+                target: target.to_owned(),
+                embed: is_embed(link.start),
+                is_markdown: false,
+            });
         }
     }
-    for found in find_all(&code, |s| markdown_link(s).map(|(_, len)| len)) {
-        if let Some((target, _)) = markdown_link(&code[found.clone()]) {
-            let target = &text[found.start + target.start..found.start + target.end];
-            links.push(link(&found, decode_uri(target)));
+    for link in find_all(&code, |s| markdown_link(s).map(|(_, len)| len)) {
+        if let Some((target, _)) = markdown_link(&code[link.clone()]) {
+            let place = link.start + target.start..link.start + target.end;
+            links.push(FoundLink {
+                target: decode_uri(&text[place.clone()]),
+                place,
+                embed: is_embed(link.start),
+                is_markdown: true,
+            });
         }
     }
     links
 }
 
-/// Lets the wikilinks whose target `is_meant` point to `link`. Anchors and aliases stay.
-pub(crate) fn relink(text: &str, link: &str, is_meant: impl Fn(&str) -> bool) -> String {
-    let mut relinked = text.to_owned();
-    for (_, target) in wikilinks(text).into_iter().rev() {
-        if is_meant(trim(&text[target.clone()])) {
-            relinked.replace_range(target, link);
+/// Replaces the targets of the links in a note, also in its properties, by the paths without `.md`
+/// that `change` returns. It is told the target and whether the link is a Markdown link.
+pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<String>) -> String {
+    let mut relinked = String::new();
+    let mut at = 0;
+    for block in parse_blocks(note) {
+        if !block.is_prose() && block.kind != BlockKind::Frontmatter {
+            continue;
+        }
+        let mut links = find_links(&note[block.start..block.end]);
+        links.sort_by_key(|link| link.place.start);
+        for link in links {
+            let path = change(&link.target, link.is_markdown);
+            let start = block.start + link.place.start;
+            // A link can be in the target of another one.
+            let Some(path) = path.filter(|_| start >= at) else {
+                continue;
+            };
+            relinked += &note[at..start];
+            relinked += &if link.is_markdown {
+                format!("{}.md", encode_path(&path))
+            } else {
+                path
+            };
+            at = block.start + link.place.end;
         }
     }
-    relinked
+    relinked + &note[at..]
+}
+
+/// Only what would end the target of a Markdown link or be decoded in it.
+fn encode_path(path: &str) -> String {
+    let mut encoded = String::new();
+    for c in path.chars() {
+        if is_space(c) || matches!(c, '%' | '(' | ')') {
+            let bytes = c.to_string().into_bytes();
+            encoded.extend(bytes.iter().map(|byte| format!("%{byte:02X}")));
+        } else {
+            encoded.push(c);
+        }
+    }
+    encoded
 }
 
 pub fn extract_tags(text: &str) -> Vec<String> {
@@ -646,22 +705,6 @@ fn inline_math(s: &str) -> Option<usize> {
         }
     }
     None
-}
-
-/// The places of all wikilinks and of their targets.
-fn wikilinks(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
-    let links = find_all(text, wikilink).into_iter().map(|link| {
-        let start = link.start
-            + if text[link.start..].starts_with('!') {
-                3
-            } else {
-                2
-            };
-        let inside = &text[start..link.end - 2];
-        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
-        (link, start..end)
-    });
-    links.collect()
 }
 
 fn wikilink(s: &str) -> Option<usize> {

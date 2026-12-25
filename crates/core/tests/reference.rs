@@ -1330,9 +1330,14 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         note = format!("---\n{note}---\n");
     }
     for _ in 0..rng.usize(..5) {
-        note += &match rng.u8(..4) {
+        note += &match rng.u8(..6) {
             0 => format!("see [[{}|x]]", rng.choice(LINKS).unwrap()),
             1 => format!("![[{}]] cell", rng.choice(LINKS).unwrap()),
+            2 => {
+                let target = rng.choice(LINKS).unwrap().replace(' ', "%20");
+                let target = target.strip_suffix(".md").unwrap_or(&target);
+                format!("a [cell]({target}.md) and [x]({target}.md#Cell)")
+            }
             _ => rng.choice(LINES).unwrap().to_string(),
         };
         note += rng.choice(["\n", "\n", "\r\n"]).unwrap();
@@ -1923,14 +1928,9 @@ fn writes_and_reviews_match_and_the_index_and_the_schedule_follow() {
             results.push(result.unwrap_or_else(|error| error_kind(&error)));
             steps.push(step);
         }
-        let files = snapshot(&dir).into_iter().map(|(path, bytes)| {
-            let path = path.strip_prefix(&dir).unwrap().to_str().unwrap();
-            let latin1 = bytes.into_iter().map(char::from).collect::<String>();
-            (path.to_owned(), json!(latin1))
-        });
-        let files: serde_json::Map<_, _> = files.collect();
         let written =
-            name_new_ids(&json!({ "results": results, "logs": review_logs(&dir), "files": files }));
+            json!({ "results": results, "logs": review_logs(&dir), "files": files_at(&dir) });
+        let written = name_new_ids(&written);
         let answers = vault_answers(&vault, now);
         let same = json!({ "keptIndex": true, "shared": answers, "own": answers });
         [
@@ -1939,6 +1939,108 @@ fn writes_and_reviews_match_and_the_index_and_the_schedule_follow() {
         ]
     });
     assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// The links of every note and where they lead.
+fn leads(vault: &Vault) -> BTreeMap<String, Vec<(String, Option<String>)>> {
+    let files = vault.files().unwrap().into_iter();
+    let notes = files.filter(|file| file.kind == FileKind::Note);
+    let leads = notes.map(|FileInfo { path, .. }| {
+        let content = vault.read(&path).unwrap().content;
+        let links = parse_note(&path, &content).links.into_iter();
+        let links = links.map(|Link { target, .. }| {
+            let lead = vault.resolve(&target, Some(&path)).unwrap();
+            (target, lead)
+        });
+        let links = links.collect();
+        (path, links)
+    });
+    leads.collect()
+}
+
+#[test]
+fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
+    const FOLDERS: &[&str] = &["Bio", "Bio/Äpfel", "Microbio", "Neu"];
+    const NEW_PATHS: &[&str] = &[
+        "Neu/Cell",
+        "Neu/course.md",
+        "Zelle",
+        "Bio/DNA.md",
+        "Bio/dna 2",
+        "100% (a).md",
+        "a]].md",
+        "a|b",
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let calls = (0..1000).map(|seed| {
+        let dir = root.path().join(seed.to_string());
+        let copy = root.path().join(format!("{seed} copy"));
+        let mut rng = fastrand::Rng::with_seed(seed);
+        change_vault(&mut rng.clone(), &copy);
+        change_vault(&mut rng, &dir);
+        let mut vault = open(&dir);
+        let (mut steps, mut results) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            let files: Vec<FileInfo> = vault.files().unwrap();
+            let Some(file) = rng.choice(&files) else {
+                break;
+            };
+            let from_to = if rng.u8(..3) == 0 {
+                let to = rng.choice([FOLDERS, &["", "Bio/v1.2"]].concat()).unwrap();
+                ["renameFolder", rng.choice(FOLDERS).unwrap(), to].map(str::to_owned)
+            } else {
+                let to = rng.choice([VAULT_PATHS, NEW_PATHS].concat()).unwrap();
+                let to = match file.kind {
+                    FileKind::Note => to.to_owned(),
+                    _ => to.replace(".md", "").replace(".MD", ""),
+                };
+                ["rename".to_owned(), file.path.clone(), to]
+            };
+            let before = leads(&vault);
+            let result = run_step(&dir, &mut vault, &json!(from_to));
+            let is_there = |path: &str| dir.join(path).exists();
+            let place = |path: &str| {
+                let [step, from, to] = &from_to;
+                let below = path.strip_prefix(&format!("{from}/"));
+                match (&result, below) {
+                    // A folder can stop halfway.
+                    (_, Some(name)) if step == "renameFolder" && !is_there(path) => {
+                        format!("{to}/{name}").trim_start_matches('/').to_owned()
+                    }
+                    (Ok(renamed), None) if path == from => {
+                        renamed["path"].as_str().unwrap().to_owned()
+                    }
+                    _ => path.to_owned(),
+                }
+            };
+            let after = leads(&vault);
+            for (note, links) in before {
+                let now = &after[&place(&note)];
+                let context = format!("{seed}: {from_to:?} in {note}: {links:?} are now {now:?}");
+                assert_eq!(links.len(), now.len(), "{context}");
+                for ((_, before), (_, now)) in links.iter().zip(now) {
+                    let expected = before.as_deref().map(place);
+                    assert!(expected.is_none() || *now == expected, "{context}");
+                }
+            }
+            results.push(result.unwrap_or_else(|error| error_kind(&error)));
+            steps.push(json!(from_to));
+        }
+        let written = json!({ "results": results, "logs": [], "files": files_at(&dir) });
+        std::fs::remove_dir_all(dir).unwrap();
+        ("writes", json!([copy, steps, VAULT_ZONE]), written)
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Every file with its bytes as Latin-1.
+fn files_at(dir: &Path) -> Value {
+    let files = snapshot(dir).into_iter().map(|(path, bytes)| {
+        let path = path.strip_prefix(dir).unwrap().to_str().unwrap();
+        let latin1 = bytes.into_iter().map(char::from).collect::<String>();
+        (path.to_owned(), json!(latin1))
+    });
+    Value::Object(files.collect())
 }
 
 fn copy_dir(from: &Path, to: &Path) {

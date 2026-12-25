@@ -357,6 +357,50 @@ fn a_rename_keeps_every_link_to_the_note_and_leaves_those_to_others_with_its_nam
 }
 
 #[test]
+fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
+    let (dir, mut vault) = vault_with(&[
+        ("Bio/course.md", ""),
+        ("Chem/course.md", ""),
+        (
+            "Bio/Cell.md",
+            "[[course]], [a](course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+        ),
+        (
+            "Bio/Guard.md",
+            "---\nup: \"[[Cell]]\"\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
+        ),
+        ("Chem/Acid.md", "[a](./Bio/Cell.md) ![[Bio/Cell|b]]\n"),
+        ("Gone.md", "[[Cell]]\n"),
+    ]);
+    std::fs::remove_file(dir.path().join("Gone.md")).unwrap();
+    let before = snapshot(dir.path());
+    let refused = vault.rename("Bio/Cell.md", "Chem/a|b");
+    assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    assert_eq!(snapshot(dir.path()), before);
+
+    let renamed = vault.rename("Bio/Cell.md", "Chem/100% (new) cell").unwrap();
+    assert!(!dir.path().join("Gone.md").exists());
+    let expected = [
+        (
+            "Chem/100% (new) cell.md",
+            "[[Bio/course]], [a](Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+        ),
+        (
+            "Bio/Guard.md",
+            "---\nup: \"[[100% (new) cell]]\"\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+        ),
+        (
+            "Chem/Acid.md",
+            "[a](100%25%20%28new%29%20cell.md) ![[100% (new) cell|b]]\n",
+        ),
+    ];
+    assert_eq!(renamed.updated, expected.map(|(path, _)| path));
+    for (path, text) in expected {
+        assert_eq!(content(&vault, path), text);
+    }
+}
+
+#[test]
 fn renamed_moved_and_trashed_notes_of_the_demo_vault_stay_linked() {
     let (_dir, mut vault) = demo_vault();
     let to = "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md";
@@ -1490,6 +1534,9 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
         });
         let (dir, vault) = vault_with(&notes);
         drop(vault);
+        // Until the note moves, `[[Zelle]]` leads here.
+        std::fs::create_dir_all(dir.path().join("zoo/a")).unwrap();
+        std::fs::write(dir.path().join("zoo/a/Zelle.md"), "").unwrap();
         let before = snapshot(dir.path());
         let full = run_with_file_limit(NAME, dir.path(), "trap '' XFSZ;");
         assert!(full.success());
@@ -1500,14 +1547,14 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
         let mut vault = open(dir.path());
         vault.rename("Cell.md", "Bio/Zelle.md").unwrap();
         let files = vault.files().unwrap().into_iter().map(|file| file.path);
-        assert!(files.eq(["1.md", "Bio/Zelle.md", "z.md"]));
+        assert!(files.eq(["1.md", "Bio/Zelle.md", "z.md", "zoo/a/Zelle.md"]));
         for (path, content_before) in &notes {
             let path = if *path == "Cell.md" {
                 "Bio/Zelle.md"
             } else {
                 path
             };
-            let expected = content_before.replace("[[Cell", "[[Zelle");
+            let expected = content_before.replace("[[Cell", "[[Bio/Zelle");
             assert!(content(&vault, path) == expected, "{large}: {path}");
         }
     }
