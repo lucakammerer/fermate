@@ -1357,6 +1357,96 @@ aliases: ['${"`"}', DNA]
     expect(notes.map((n) => n.path)).toEqual(["b.md"])
   })
 
+  it("finds words in Chinese and Japanese, which have no spaces, and in Hindi", async () => {
+    const v = await open(vaultWith({ "Zellen.md": "细胞分裂是生物学的基础\n\nDNA复制\n\n東京タワーに登った\n\nहिन्दी भाषा\n", "分裂.md": "", "其他.md": "没有\n" }))
+    const found = (text: string) => v.search(text).map((h) => [h.path, h.snippet])
+    expect(found("分裂")).toEqual([
+      ["分裂.md", ""],
+      ["Zellen.md", "细胞[[[分裂]]]是生物学的基础"],
+    ])
+    expect(found("分 细胞")).toEqual([["Zellen.md", "[[[细胞]]][[[分]]]裂是生物学的基础"]])
+    expect(found("dna复")).toEqual([["Zellen.md", "[[[DNA复]]]制"]])
+    expect(found("タワー")).toEqual([["Zellen.md", "東京[[[タワー]]]に登った"]])
+    expect(found("裂分")).toEqual([])
+    expect(found("हिन्")).toHaveLength(1)
+    expect(unlinked(v, "分裂.md").map((l) => l.path)).toEqual(["Zellen.md"])
+    await linkMention(v, "Zellen.md", 0, "分裂.md")
+    expect(v.read("Zellen.md").content.split("\n")[0]).toBe("细胞[[分裂]]是生物学的基础")
+  })
+
+  it("takes letters with separate accents, as in names of files on macOS, for the same", async () => {
+    const separate = "Übung".normalize("NFD")
+    const v = await open(vaultWith({ [`${separate}.md`]: `[[${separate}]] #${separate}\n`, "a.md": "---\naliases: Größe\n---\nDie Übung [[Übung]] #Übung\n", "b.md": `---\ntags: ${separate}\n---\n`, [`${separate}/c/d.md`]: "[e](../e.md)\n", [`${separate}/e.md`]: "" }))
+    for (const text of ["Übung", separate]) {
+      expect(v.search(text).map((h) => h.path)).toEqual(expect.arrayContaining(["a.md", `${separate}.md`]))
+      expect(v.resolve(text, "a.md")).toBe(`${separate}.md`)
+      expect(tagged(v, text)).toMatchObject({ notes: [{ path: "b.md" }], lines: [{ path: `${separate}.md` }, { path: "a.md" }] })
+    }
+    expect(v.resolve("Größe".normalize("NFD"))).toBe("a.md")
+    expect(v.files().map((f) => f.title)).toContain("Übung")
+    expect(v.backlinks(`${separate}.md`).map((b) => b.path)).toEqual(["a.md"])
+    expect(v.backlinks(`${separate}/e.md`).map((b) => b.path)).toEqual([`${separate}/c/d.md`])
+    expect(v.tags()).toEqual([{ tag: "Übung", count: 3 }])
+  })
+
+  it("finds mentions with separate accents, and in Chinese right next to other letters", async () => {
+    const cafe = "Café".normalize("NFD")
+    const v = await open(vaultWith({
+      [`${cafe}.md`]: "",
+      "复制.md": "",
+      "DNA.md": "",
+      "a.md": `- He\u0301, das ${cafe}, café\n- Cafés, ${cafe}\u030c\n- Ein ${cafe.toUpperCase()}\n`,
+      "b.md": "在DNA复制中\n\n复制2次\n\nmDNA复\n\n制复\n",
+    }))
+    const mentions = (path: string) => unlinked(v, path).map((l) => `${l.path}:${l.line}`)
+    expect(mentions(`${cafe}.md`)).toEqual(["a.md:0", "a.md:2"])
+    expect(mentions("复制.md")).toEqual(["b.md:0", "b.md:2"])
+    expect(mentions("DNA.md")).toEqual(["b.md:0"])
+    for (const line of [0, 1, 2]) await linkMention(v, "a.md", line, `${cafe}.md`)
+    expect(v.read("a.md").content).toBe(`- He\u0301, das [[${cafe}]], café\n- Cafés, ${cafe}\u030c\n- Ein [[Café|${cafe.toUpperCase()}]]\n`)
+    expect(v.backlinks(`${cafe}.md`).map((b) => b.line)).toEqual([0, 2])
+    await linkMention(v, "b.md", 0, "复制.md")
+    expect(v.read("b.md").content.split("\n")[0]).toBe("在DNA[[复制]]中")
+  })
+
+  it("finds a note by its title, file name and aliases, and its lines by a word of them and one of their own", async () => {
+    const lines = Array.from({ length: 80 }, (_, i) => `- Zeile ${i}`).join("\n")
+    const v = await open(vaultWith({
+      "Bio/DNA.md": `---\naliases: [DNS, Erbgut]\n---\n# Desoxyribonukleinsäure\n\n${lines}\n`,
+      "Mention.md": "- Viren mit Desoxyribonukleinsäure\n",
+      "Leer.md": "---\naliases: Vakuum\n---\n",
+    }))
+    const found = (text: string) => v.search(text).map((h) => `${h.path}:${h.line}`)
+    for (const name of ["DNA", "dns", "Erbgut"]) expect(found(name)).toEqual(["Bio/DNA.md:3"])
+    expect(found("Desoxy")).toEqual(["Bio/DNA.md:3", "Mention.md:0"])
+    expect(found("Erbgut 42")).toEqual(["Bio/DNA.md:47"])
+    expect(found("42 Viren")).toEqual([])
+    expect(found("Vakuum")).toEqual(["Leer.md:0"])
+    expect(unlinked(v, "Bio/DNA.md").map((l) => l.path)).toEqual(["Mention.md"])
+  })
+
+  it("finds lines that have all words before those that have one only in the name of their note", async () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `- helix ${i}\n`).join("")
+    const v = await open(vaultWith({ "DNA.md": lines, "Long.md": "- A long line about many other things, a helix and in the end also DNA\n" }))
+    const found = v.search("DNA helix").map((h) => `${h.path}:${h.line}`)
+    expect(found).toEqual(["DNA.md:0", "Long.md:0", ...Array.from({ length: 28 }, (_, i) => `DNA.md:${i + 1}`)])
+    expect(v.search("DNA helix", 2)).toHaveLength(2)
+  })
+
+  it("does not find block ids", async () => {
+    const v = await open(vaultWith({ "a.md": "- cell ^block-a\n\n| b |\n\n^block-b\n\n```\n^block-c\n```\n" }))
+    expect(v.search("block").map((h) => h.line)).toEqual([6])
+  })
+
+  it("takes operators, quotes and any other characters in a search for what they are", async () => {
+    const v = await open(vaultWith({ "a.md": "NEAR(cell) OR title AND x*\n", "b.md": "cell\n" }))
+    const found = (text: string) => v.search(text).map((h) => h.path)
+    for (const text of ["NEAR(cell", "cell OR", '"cell" AND', "title:x", "cell NOT* near", "-x ^near"]) expect(found(text)).toEqual(text.includes("NOT") ? [] : ["a.md"])
+    for (const text of ["", " ", '"', "*", "_", "🙂", "\0", "\u0308", "\ud83d"]) expect(found(text)).toEqual([])
+    expect(found("cell \0 🙂 _")).toHaveLength(2)
+    expect(found("cell ".repeat(3000))).toHaveLength(2)
+  })
+
   it("previews all of a note that is short enough", async () => {
     const lines = Array.from({ length: 40 }, (_, i) => `${i}`)
     const v = await open(vaultWith({

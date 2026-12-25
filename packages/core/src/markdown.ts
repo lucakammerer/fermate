@@ -291,6 +291,9 @@ function dedent(lines: string[]): string[] {
   return lines.map((l) => " ".repeat(Math.max(0, indentWidth(l) - margin)) + l.replace(/^[ \t]+/, ""))
 }
 
+/** The characters of Chinese and Japanese, which have no spaces between words, for a class in a regular expression. */
+export const UNSPACED = "\\u3005-\\u3007\\u3031-\\u3035\\u3041-\\u30ff\\u31f0-\\u31ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\uff66-\\uff9f\\u{20000}-\\u{3ffff}"
+
 export const isCodeItem = (b: Block) => b.kind === "item" && FENCE.test(b.text)
 
 /** Whether links and tags in it count. */
@@ -473,7 +476,7 @@ export function maskInline(text: string): string {
   return s
 }
 
-const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\t]\\^[A-Za-z0-9-]+\\s*$`, "gu")
+const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}\\p{M}_/-]+|[ \\t]\\^[A-Za-z0-9-]+\\s*$`, "gu")
 
 /** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
 export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
@@ -483,7 +486,7 @@ const WIKILINK = /(!?)\[\[([^\]|#\n]*?)(#[^\]|\n]*)?(?:\\?\|[^\]\n]*)?\]\]/g
 const MDLINK = new RegExp(`(!?)\\[[^\\]\\n]*${MDTARGET.source}`, "g")
 /** Without an extension it can also be `P[X](t)` in a formula. */
 const isFile = (target: string) => /[^/]\.\w+$/.test(target) && !target.includes("://")
-const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
+const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}\p{M}_/-]*)/gu
 
 interface FoundLink {
   /** Where its target is in the text. */
@@ -577,7 +580,7 @@ export const extractTags = (text: string) => maskedTags(maskInline(text))
 /** The tags in a text from `maskInline`. */
 export function maskedTags(masked: string): string[] {
   const out: string[] = []
-  for (const m of masked.matchAll(TAG)) if (!/^\d+$/.test(m[2])) out.push(m[2])
+  for (const m of masked.matchAll(TAG)) if (!/^\d+$/.test(m[2])) out.push(m[2].normalize("NFC"))
   return out
 }
 
@@ -648,7 +651,7 @@ export function parseNote(path: string, text: string): ParsedNote {
   const tags = new Set<string>()
   const fmTags = frontmatter.tags
   for (const t of Array.isArray(fmTags) ? fmTags.flat(Infinity) : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : []) {
-    if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
+    if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, "").normalize("NFC"))
   }
   for (const b of blocks.filter(hasLinks)) {
     const source = text.slice(b.start, b.end)
@@ -656,6 +659,6 @@ export function parseNote(path: string, text: string): ParsedNote {
     for (const t of extractTags(b.text)) tags.add(t)
   }
   const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1)
-  const title = typeof frontmatter.title === "string" ? frontmatter.title : h1 ? h1.text.trim() : basename(path)
+  const title = typeof frontmatter.title === "string" ? frontmatter.title : h1 ? h1.text.trim() : basename(path).normalize("NFC")
   return { frontmatter, blocks, links, tags: [...tags], title }
 }
