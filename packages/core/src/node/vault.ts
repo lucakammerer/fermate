@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
@@ -224,7 +224,7 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = replay(this.entries, (k) => this.optsFor(k))
   }
 
-  private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean } {
+  private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean; deleted: boolean } {
     return this.reindexAll(() => {
       write()
       return [rel]
@@ -232,14 +232,14 @@ export class Vault extends EventEmitter {
   }
 
   /** The lock on the index keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
-  private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean }[] {
+  private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     const versions = this.tx(() => write().map((path) => ({ path, version: this.updateIndex(path) })))
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
       const changed = this.seen.get(path) !== version
       if (version === undefined) this.seen.delete(path)
       else this.seen.set(path, version)
-      return { path, hash: noteKind(path) === "note" ? version : undefined, changed }
+      return { path, hash: noteKind(path) === "note" ? version : undefined, changed, deleted: version === undefined }
     })
     if (files.some((f) => f.changed && isCourseFile(f.path))) this.loadCourses()
     return files
@@ -247,11 +247,11 @@ export class Vault extends EventEmitter {
 
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
-    if (!existsSync(full)) {
+    const st = lstatSync(full, { throwIfNoEntry: false })
+    if (!st?.isFile()) {
       this.removeFile(rel)
       return undefined
     }
-    const st = statSync(full)
     const prev = this.db.prepare("SELECT hash, mtime, size FROM files WHERE path = ?").get(rel) as { hash: string; mtime: number; size: number } | undefined
     if (noteKind(rel) === "note") {
       const text = readFileSync(full, "utf8")
@@ -267,6 +267,7 @@ export class Vault extends EventEmitter {
   private async startWatching(): Promise<void> {
     this.watcher = watch(this.root, {
       ignoreInitial: true,
+      followSymlinks: false,
       ignored: (p: string) => {
         const rel = relative(this.root, p).split(sep).join("/")
         if (rel === "" || rel === ".gyrus" || isReviewLog(rel)) return false
@@ -282,7 +283,7 @@ export class Vault extends EventEmitter {
           return
         }
         const r = this.reindex(rel)
-        if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: !r.hash && noteKind(rel) === "note" } satisfies VaultEvent)
+        if (r.changed) this.emit("event", { type: "file", path: rel, hash: r.hash, deleted: r.deleted } satisfies VaultEvent)
       } catch (e) {
         console.error(e)
       }
@@ -523,7 +524,7 @@ export class Vault extends EventEmitter {
       }
       return [...notes.filter((note) => note !== from), from, target]
     })
-    for (const { path, hash, changed } of files) if (changed) this.emit("event", { type: "file", path, hash, deleted: path === from } satisfies VaultEvent)
+    for (const { path, hash, changed, deleted } of files) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
     return { path: target, updated: notes.map((note) => (note === from ? target : note)) }
   }
 

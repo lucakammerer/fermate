@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -208,7 +208,24 @@ describe("vault", () => {
     await v.append("Mine.md", "- Atom >> Nucleus\n")
     await expectEvents("+Mine.md", "-Bio/Cell.md", "+Chemistry/Cell.md", "reviews")
     await other.trash("Theirs.md")
-    await expectEvents("-Theirs.md")
+    await other.trash("cell.png")
+    await expectEvents("-Theirs.md", "-cell.png")
+  })
+
+  it("keeps files behind links out of the vault when they change", async () => {
+    const outside = vaultWith({ "a.md": "" })
+    const dir = vaultWith({ "Bio.md": CARD })
+    symlinkSync(outside, join(dir, "Folder"))
+    const v = await open(dir, true)
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.path))
+    symlinkSync(join(outside, "a.md"), join(dir, "Note.md"))
+    writeFileSync(join(outside, "a.md"), "- Link >> Card\n")
+    await new Promise((r) => setTimeout(r, 500))
+    writeFileSync(join(dir, "Bio.md"), "")
+    await waitFor(() => events.includes("Bio.md"))
+    expect(events).toEqual(["Bio.md"])
+    expect(v.files().map((f) => f.path)).toEqual(["Bio.md"])
   })
 
   it("undo removes the last review from the schedule", async () => {
