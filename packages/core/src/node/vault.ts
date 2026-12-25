@@ -36,7 +36,7 @@ export interface VaultOptions {
 }
 
 const SCHEMA = 9
-const IGNORE = new Set(["node_modules"])
+const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
@@ -111,7 +111,7 @@ export class Vault extends EventEmitter {
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
-    if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p.startsWith(".") && p !== ".")) {
+    if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
       throw new Error(`Invalid path: ${rel}`)
     }
     return full
@@ -123,7 +123,7 @@ export class Vault extends EventEmitter {
 
   private walk(dir = this.root, out: string[] = []): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.name.startsWith(".") || IGNORE.has(e.name)) continue
+      if (isIgnored(e.name)) continue
       const full = join(dir, e.name)
       // Node cannot open files whose names are not valid UTF-8.
       if (!existsSync(full)) continue
@@ -257,7 +257,7 @@ export class Vault extends EventEmitter {
       ignored: (p: string) => {
         const rel = relative(this.root, p).split(sep).join("/")
         if (rel === "" || rel === ".gyrus" || isReviewLog(rel)) return false
-        return rel.split("/").some((s) => s.startsWith(".") || IGNORE.has(s))
+        return rel.split("/").some(isIgnored)
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
     })

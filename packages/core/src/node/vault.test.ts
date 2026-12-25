@@ -412,6 +412,12 @@ describe("vault", () => {
     expect((await v.renameFolder("Code", "Old 0.9")).moved).toEqual(["Old 0.9/a.md", "Old 0.9/LICENSE"].sort())
   })
 
+  it("writes no note where it would be gone after opening", async () => {
+    const v = await open(vaultWith({ "a.md": CARD }))
+    for (const folder of ["node_modules", ".notes", ".."]) await expect(v.rename("a.md", `${folder}/a.md`)).rejects.toThrow("Invalid path")
+    expect(v.cards()).toHaveLength(1)
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
