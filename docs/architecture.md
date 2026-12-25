@@ -38,7 +38,7 @@
 
 **Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.gyrus/index.db`. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
-**Writing.** All note writes go through `Vault.edit` or `Vault.write`: a re-read of the current file, a splice or a hash check, `atomicWrite` (temp file in the same folder, fsync, rename) and the update of the index. All of it happens under the write lock of `index.db`, so the server, the CLI and the MCP server never overwrite each other. `turn.db` is always empty; its lock decides who is next. Every write emits an event. A rename changes the links first and moves the note last, so one that was killed can be repeated. Nothing re-serializes a whole file, so bytes outside the edited block never change.
+**Writing.** All note writes go through `Vault.edit` or `Vault.write`: a re-read of the current file, a splice or a hash check, `atomicWrite` (temp file in the same folder, fsync, rename) and the update of the index. All of it happens under the lock of `lock.db`, so the server, the CLI and the MCP server never overwrite each other. The lock of `turn.db` decides who is next. Both files are always empty, so a folder sync has no reason to replace them. When it replaces `index.db`, the next write notices and opens the new one. Every write emits an event. A rename changes the links first and moves the note last, so one that was killed can be repeated. Nothing re-serializes a whole file, so bytes outside the edited block never change.
 
 **Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `gyrus mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
@@ -46,7 +46,7 @@
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db`, `turn.db` and `anki.json` can be deleted, and a damaged `index.db` is deleted when the vault opens; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` and `anki.json` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.
