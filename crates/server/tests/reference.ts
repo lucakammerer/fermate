@@ -37,7 +37,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
     const text = Buffer.from(await res.arrayBuffer()).toString("latin1")
     const data = headers["content-type"]?.startsWith("application/json") ? JSON.parse(Buffer.from(text, "latin1").toString()) : text
     // Only the words of an error may differ.
-    const answer = res.ok || data.error === "conflict" ? pick(data) : Object.keys(data)
+    const answer = res.ok || ["conflict", "graded"].includes(data.error) ? pick(data) : Object.keys(data)
     answers.push({ call: `${method} ${url}`, status: res.status, headers, answer })
     return data
   }
@@ -105,6 +105,10 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await post("grade", { key: due[0].key, rating: 3, ms: -5 })
   await post("grade", { key: due[0].key, rating: 5 })
   await post("grade", { key: "none:f", rating: 3 })
+  // An answer that is sent again, and one from a window that still shows the card as it was.
+  const { key, reps } = due.find((card) => card.blockId)!
+  for (const shown of [{ id: "first", reps }, { id: "first", reps }, { id: "second", reps }, { id: "second", reps: reps + 1 }, { id: "second" }]) await post("grade", { key, rating: 3, ...shown })
+  for (const id of ["first", "first", "none"]) await post("undo", { id })
   await post("undo")
   for (const path of ["stats", "plan", "due", "cards"]) await get(path)
 

@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
+import { ConflictError, GradedError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -852,7 +852,15 @@ export class Vault extends EventEmitter {
       .map((c) => this.toDue(c, now))
   }
 
-  async grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date } = {}): Promise<DueCard> {
+  private review(id?: string): Review | undefined {
+    return this.entries.find((e): e is Review => !isUndo(e) && e.id === id)
+  }
+
+  /**
+   * An answer that is sent again with the same `id` counts once. With `reps`, the number of reviews the
+   * card had when it was shown, it only counts if the card was not graded since.
+   */
+  async grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date; id?: string; reps?: number } = {}): Promise<DueCard> {
     let card = this.cardByKey(key)
     if (!card) throw new NotFoundError(`Card not found: ${key}`)
     if (!card.blockId) {
@@ -862,7 +870,10 @@ export class Vault extends EventEmitter {
       if (!card?.blockId) throw new ConflictError(path, "", "")
     }
     const now = opts.now ?? this.now()
-    const review: Review = { id: newId(), key: card.key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
+    if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
+    if (this.review(opts.id)) return this.toDue(card, now)
+    if (opts.reps !== undefined && opts.reps !== (this.states.get(card.key)?.card.reps ?? 0)) throw new GradedError(card.key)
+    const review: Review = { id: opts.id ?? newId(), key: card.key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
     this.appendEntries([review])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return this.toDue(card, now)
@@ -877,12 +888,15 @@ export class Vault extends EventEmitter {
     return fresh.length
   }
 
-  undo(): { key: string } | undefined {
-    const last = lastReview(this.entries)
-    if (!last) return undefined
-    this.appendEntries([{ id: newId("u"), undo: last.id, ts: this.now().toISOString() }])
-    this.emit("event", { type: "reviews" } satisfies VaultEvent)
-    return { key: last.key }
+  /** Takes back the review with this id, or else the last one. */
+  undo(id?: string): { key: string } | undefined {
+    const review = id === undefined ? lastReview(this.entries) : this.review(id)
+    if (!review) return undefined
+    if (!undoneIds(this.entries).has(review.id)) {
+      this.appendEntries([{ id: newId("u"), undo: review.id, ts: this.now().toISOString() }])
+      this.emit("event", { type: "reviews" } satisfies VaultEvent)
+    }
+    return { key: review.key }
   }
 
   reviewEntries(): readonly LogEntry[] {
