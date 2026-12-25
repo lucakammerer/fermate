@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events"
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { type FSWatcher, watch } from "chokidar"
+import { FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
@@ -53,6 +53,20 @@ const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { er
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
 export class NotFoundError extends Error {}
+
+/** chokidar lists a folder again if it changed during the listing, but forgets those changes after a second. */
+class Watcher extends FSWatcher {
+  override _throttle(...[action, path, timeout]: Parameters<FSWatcher["_throttle"]>) {
+    const throttler = super._throttle(action, path, timeout)
+    if (throttler && action === "readdir") clearTimeout(throttler.timeoutObject)
+    return throttler
+  }
+
+  /** A listing that fails has no end either. */
+  override _readdirp(...[folder, opts]: Parameters<FSWatcher["_readdirp"]>) {
+    return super._readdirp(folder, opts)?.once("error", () => this._throttled.get("readdir")?.delete(folder))
+  }
+}
 
 export class Vault extends EventEmitter {
   readonly dir: string
@@ -364,7 +378,7 @@ export class Vault extends EventEmitter {
   private async startWatching(): Promise<void> {
     // Only the vault itself may be a link.
     const root = realpathSync(this.root)
-    this.watcher = watch(root, {
+    this.watcher = new Watcher({
       ignoreInitial: true,
       followSymlinks: false,
       ignored: (p: string) => {
@@ -373,7 +387,7 @@ export class Vault extends EventEmitter {
         return rel.split("/").some(isIgnored)
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
-    })
+    }).add(root)
     const onFile = (p: string) => {
       const rel = relative(root, p).split(sep).join("/")
       try {

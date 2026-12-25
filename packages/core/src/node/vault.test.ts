@@ -705,6 +705,46 @@ describe("vault", () => {
     await waitFor(() => JSON.stringify(v.cards().map((c) => c.path).sort()) === JSON.stringify(onDisk))
   })
 
+  it("has the cards that another program adds while this one is too busy to look", async () => {
+    const dir = vaultWith(Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`${i}.md`, `- question ${i} >> answer\n`])))
+    const script = `
+      const { writeFileSync } = require("node:fs")
+      process.chdir(process.argv[1])
+      for (let i = 0; i < 1000; i++) {
+        writeFileSync("new " + i + ".md", "- new >> card")
+        if (i === 0) console.log("running")
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2)
+      }`
+    const v = await open(dir, true)
+    const other = spawn(process.execPath, ["-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+    const exit = once(other, "exit")
+    await once(other.stdout, "data")
+    while (other.exitCode === null) {
+      await new Promise((res) => setTimeout(res, 20))
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100)
+    }
+    await exit
+    await waitFor(() => v.cards().length === 2000, 15_000)
+  }, 30_000)
+
+  it("has the cards of a folder that could not be listed before", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const v = await open(dir, true)
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const list = vi.spyOn(fs.promises, "readdir").mockRejectedValue(Object.assign(new Error("too many open files"), { code: "EMFILE" }))
+    syncBuiltinESMExports()
+    try {
+      writeFileSync(join(dir, "a.md"), "- a >> a\n")
+      await waitFor(() => log.mock.calls.length > 0)
+    } finally {
+      list.mockRestore()
+      syncBuiltinESMExports()
+      log.mockRestore()
+    }
+    writeFileSync(join(dir, "b.md"), "- b >> b\n")
+    await waitFor(() => v.cards().length === 3)
+  })
+
   it("watches nothing after it failed to open, or the program would never end", async () => {
     const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl/folder": "" })
     await expect(open(dir, true)).rejects.toThrow("EISDIR")
