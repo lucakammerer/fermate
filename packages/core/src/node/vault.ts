@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync, truncateSync } from "node:fs"
 import { basename as fileName, dirname, join, posix, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ChokidarOptions, FSWatcher } from "chokidar"
@@ -134,7 +134,13 @@ export class Vault extends EventEmitter {
   }
 
   private openLock(name: string): DatabaseSync {
-    const db = new DatabaseSync(join(this.dir, name))
+    const path = join(this.dir, name)
+    // Any content is damage, unless a link leads to another file. Without the file, programs that have it open would no longer share the lock.
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (stat?.isFile() && stat.size) truncateSync(path)
+    const db = new DatabaseSync(path)
+    // SQLite would give the lock of a read-only file to several programs at once.
+    accessSync(path, constants.W_OK)
     db.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
     return db
   }

@@ -1051,6 +1051,40 @@ aliases: ['${"`"}', DNA]
     expect(v.cards().map((c) => c.back)).toEqual(["RNA"])
   })
 
+  it("opens when a file of the write lock is damaged", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    for (const name of ["turn.db", "lock.db"]) {
+      await (await Vault.open(dir)).close()
+      writeFileSync(join(dir, ".gyrus", name), "damaged".repeat(1000))
+      const v = await open(dir)
+      await v.append("Bio.md", `- ${name} >> kept`)
+    }
+    expect((await open(dir)).cards()).toHaveLength(3)
+  })
+
+  it("leaves a note as it is when a file of the write lock links to it", async () => {
+    for (const name of ["turn.db", "lock.db"]) {
+      const dir = vaultWith({ "Bio.md": CARD })
+      await (await Vault.open(dir)).close()
+      rmSync(join(dir, ".gyrus", name))
+      symlinkSync(join(dir, "Bio.md"), join(dir, ".gyrus", name))
+      await expect(Vault.open(dir)).rejects.toThrow("file is not a database")
+      expect(readFileSync(join(dir, "Bio.md"), "utf8")).toBe(CARD)
+    }
+  })
+
+  // Root may change every file.
+  it.skipIf(process.getuid?.() === 0)("does not open without the right to change the write lock, as programs would not wait for each other", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const other = await open(dir)
+    for (const name of ["turn.db", "lock.db"]) {
+      chmodSync(join(dir, ".gyrus", name), 0o444)
+      await expect(Vault.open(dir)).rejects.toThrow(`permission denied, access '${join(dir, ".gyrus", name)}'`)
+      chmodSync(join(dir, ".gyrus", name), 0o600)
+    }
+    await other.append("Bio.md", "- still >> works")
+  })
+
   it("opens when a sync puts a damaged index in the place of the one that a running program uses", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await (await Vault.open(dir)).close()

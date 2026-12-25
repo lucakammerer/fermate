@@ -1455,9 +1455,19 @@ struct WriteLock {
 }
 
 impl WriteLock {
-    fn open(dir: &Path) -> rusqlite::Result<Self> {
-        let open = |name| -> rusqlite::Result<Connection> {
-            let db = Connection::open(dir.join(name))?;
+    pub(crate) fn open(dir: &Path) -> Result<Self> {
+        let open = |name| -> Result<Connection> {
+            let path = dir.join(name);
+            // Any content is damage, unless a link leads to another file. Without the file, programs
+            // that have it open would no longer share the lock.
+            if fs::symlink_metadata(&path).is_ok_and(|file| file.is_file() && file.len() > 0) {
+                File::create(&path).map_err(file_error(&path))?;
+            }
+            let db = Connection::open(&path)?;
+            // SQLite would give the lock of a read-only file to several programs at once.
+            if db.is_readonly("main")? {
+                return Err(Error::File(path, ErrorKind::PermissionDenied.into()));
+            }
             db.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
             Ok(db)
         };

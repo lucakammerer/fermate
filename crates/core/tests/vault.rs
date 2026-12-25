@@ -1432,6 +1432,55 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
 }
 
 #[test]
+fn a_vault_opens_when_a_file_of_the_write_lock_is_damaged() {
+    let (dir, _) = vault_with(&[("Bio.md", CARD)]);
+    for name in ["turn.db", "lock.db"] {
+        let path = dir.path().join(".gyrus").join(name);
+        std::fs::write(path, "damaged".repeat(1000)).unwrap();
+        let card = format!("- {name} >> kept");
+        open(dir.path()).append("Bio.md", &card).unwrap();
+    }
+    assert_eq!(card_paths(&open(dir.path())).len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_the_write_lock_that_links_to_a_note_leaves_the_note_as_it_is() {
+    for name in ["turn.db", "lock.db"] {
+        let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+        drop(vault);
+        let note = dir.path().join("Bio.md");
+        let file = dir.path().join(".gyrus").join(name);
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&note, &file).unwrap();
+        let opened = Vault::open(dir.path(), TimeZone::UTC);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), CARD);
+        assert!(matches!(opened, Err(Error::Index(_))));
+    }
+}
+
+/// Otherwise programs would not wait for each other.
+#[cfg(unix)]
+#[test]
+fn a_vault_does_not_open_without_the_right_to_change_the_write_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _other) = vault_with(&[("Bio.md", CARD)]);
+    for name in ["turn.db", "lock.db"] {
+        let file = dir.path().join(".gyrus").join(name);
+        let set_mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&file, permissions).unwrap();
+        };
+        set_mode(0o444);
+        assert!(matches!(
+            Vault::open(dir.path(), TimeZone::UTC),
+            Err(Error::File(path, _)) if path == file
+        ));
+        set_mode(0o600);
+    }
+}
+
+#[test]
 fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one() {
     const NAME: &str =
         "a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one";
