@@ -6,8 +6,8 @@ use std::ops::Range;
 use serde::Serialize;
 
 use crate::markdown::{
-    BlockKind, basename, find_all, is_letter_or_number, is_space, mask_inline, masked_tags,
-    parse_blocks, strip_eol, strip_extension, subtree_end, trim, trim_end,
+    BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline, masked_tags,
+    parse_blocks, strip_eol, strip_extension, subtree_end, trim, trim_end, unlinkable,
 };
 use crate::schedule::timestamp;
 use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
@@ -188,7 +188,11 @@ fn names<'a>(title: &'a str, path: &'a str) -> Vec<&'a str> {
 /// In a table the `|` of a link would start a new cell.
 fn linkable(source: &str) -> impl Iterator<Item = ProseLine<'_>> {
     let lines = prose_lines(source).into_iter();
-    lines.filter(|line| line.kind != BlockKind::Table)
+    let lines = lines.filter(|line| line.kind != BlockKind::Table);
+    lines.map(|mut line| {
+        line.masked = mask(&line.masked, unlinkable);
+        line
+    })
 }
 
 /// The first place of the name as whole words, in any case.

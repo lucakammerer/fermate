@@ -499,6 +499,21 @@ pub fn mask_inline(text: &str) -> String {
         .fold(text.to_owned(), |text, matcher| mask(&text, matcher))
 }
 
+/// The label of a link, a tag or the block id at the start of what is left of a line from
+/// `mask_inline`. Another link in them would break them.
+pub(crate) fn unlinkable(s: &str) -> Option<usize> {
+    if let Some(label) = s.strip_prefix('[') {
+        return closed(s, label, |c| matches!(c, ']' | '\u{1}'), "\u{1}");
+    }
+    if let Some(tag) = s.strip_prefix('#') {
+        let rest = tag.trim_start_matches(is_tag_char);
+        return (rest.len() < tag.len()).then(|| s.len() - rest.len());
+    }
+    let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
+    let rest = id.trim_start_matches(|c: char| c == '-' || c.is_ascii_alphanumeric());
+    (rest.len() < id.len() && trim(rest).is_empty()).then_some(s.len())
+}
+
 /// `line` is the line of the note that `text` starts on.
 pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
     let code = mask(&mask(text, code_span), html_comment);

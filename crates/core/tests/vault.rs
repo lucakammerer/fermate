@@ -832,6 +832,22 @@ fn a_mention_is_linked_to_its_note_and_only_where_a_link_can_be() {
 }
 
 #[test]
+fn the_ids_tags_and_links_on_a_line_are_kept_when_a_mention_is_linked() {
+    let line = "- [the cell](a.pdf) #cell/wall >> a cell ^cell-wall\n";
+    let without_mention = "- #cell >> [cell](a.pdf) ^cell\n";
+    let notes = [("Cell.md", ""), ("a.md", line), ("b.md", without_mention)];
+    let (_dir, mut vault) = vault_with(&notes);
+    let found = unlinked(&vault, "Cell.md").unwrap();
+    assert_eq!(found.len(), 1);
+    for path in ["a.md", "b.md"] {
+        link_mention(&mut vault, path, 0, "Cell.md").unwrap();
+    }
+    let linked = line.replace("a cell", "a [[Cell|cell]]");
+    assert_eq!(content(&vault, "a.md"), linked);
+    assert_eq!(content(&vault, "b.md"), without_mention);
+}
+
+#[test]
 fn all_of_a_note_that_is_short_enough_is_previewed() {
     let lines: Vec<String> = (0..40).map(|i| i.to_string()).collect();
     let lines = lines.join("\n");

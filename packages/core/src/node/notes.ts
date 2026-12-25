@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { type BlockKind, basename, isProse, maskInline, maskedTags, parseBlocks, splitLines, subtreeEnd } from "../markdown"
+import { type BlockKind, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd } from "../markdown"
 import { dayKey } from "../stats"
 import { NotFoundError, type Vault } from "./vault"
 
@@ -86,7 +86,10 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
 const names = (title: string, path: string) => [...new Set([title, basename(path)])].filter((n) => n.length >= 3)
 
 /** In a table the `|` of a link would start a new cell. */
-const linkable = (source: string) => proseLines(source).filter((l) => l.kind !== "table")
+const linkable = (source: string) =>
+  proseLines(source)
+    .filter((l) => l.kind !== "table")
+    .map((l) => ({ ...l, masked: maskUnlinkable(l.masked) }))
 
 export function unlinked(vault: Vault, path: string): TaggedLine[] {
   const info = vault.files().find((f) => f.path === path)

@@ -907,6 +907,17 @@ describe("vault", () => {
     expect(markdown("Title")).toBe("")
   })
 
+  it("keeps the ids, tags and links on a line when a mention is linked", async () => {
+    const line = "- [the cell](a.pdf) #cell/wall >> a cell ^cell-wall\n"
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": line, "b.md": "- #cell >> [cell](a.pdf) ^cell\n" }))
+    await v.grade("cell-wall:f", 3)
+    expect(unlinked(v, "Cell.md").map((m) => m.path)).toEqual(["a.md"])
+    for (const path of ["a.md", "b.md"]) await linkMention(v, path, 0, "Cell.md")
+    expect(v.read("a.md").content).toBe(line.replace("a cell", "a [[Cell|cell]]"))
+    expect(v.read("b.md").content).toBe("- #cell >> [cell](a.pdf) ^cell\n")
+    expect(v.cards().map((c) => v.state(c.key)?.card.reps)).toEqual([1, undefined])
+  })
+
   it("gives a second attachment of the same name its own place", async () => {
     const v = await open(vaultWith({}))
     const save = (name: string) => saveAttachment(v, name, Buffer.from(name))

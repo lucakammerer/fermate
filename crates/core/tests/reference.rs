@@ -1307,6 +1307,8 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "cell membrane #b #ä/c",
         "a_b-c 42 cells",
         "The cell, `cell` and DNA.",
+        "[a cell](Cell.md) #cell ^cell",
+        "[cell `a` #C cell\t^g-a ^cell",
         "| cell | Größe #b |",
         "  - deep apfel ^g-c",
         "\t\t- Zebra (#A) ^g-b",

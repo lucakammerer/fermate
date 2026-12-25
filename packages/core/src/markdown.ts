@@ -241,6 +241,11 @@ export function maskInline(text: string): string {
   return s
 }
 
+const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\t]\\^[A-Za-z0-9-]+\\s*$`, "gu")
+
+/** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
+export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
+
 const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
 const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s]+\.md)(?:#[^)\s]*)?\)/g
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
