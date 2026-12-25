@@ -51,6 +51,11 @@ const FIND_DAMAGE = `SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t
 /** Damage inside of a text breaks no rule of SQLite. */
 const FIND_UNREADABLE = `SELECT 1 FROM cards WHERE (data ->> 'key', data ->> 'path') IS NOT (key, path)
   UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND (json_valid(fm) AND json_valid(tags)) IS NOT 1`
+/** In a copy that a sync makes during a write, one table can be older than another. */
+const FIND_MIXED = `SELECT 1 FROM (SELECT DISTINCT path FROM cards UNION ALL SELECT DISTINCT path FROM links UNION ALL SELECT DISTINCT path FROM ids)
+    WHERE path NOT IN (SELECT path FROM files)
+  UNION ALL SELECT 1 FROM (SELECT DISTINCT id >> 32 AS id FROM fts_docsize) WHERE id NOT IN (SELECT id FROM files)
+  UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND NOT EXISTS (SELECT 1 FROM fts_docsize WHERE id BETWEEN files.id << 32 AND (files.id + 1 << 32) - 1)`
 const SQLITE_CORRUPT = 11
 /** The others are SQLITE_ERROR, as for a missing table, SQLITE_CONSTRAINT and SQLITE_NOTADB. Only the lowest byte of a code is the kind of the error. */
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
@@ -170,8 +175,40 @@ export class Vault extends EventEmitter {
     } catch (e) {
       if (isReplaced(e)) return this.openIndex(rebuild)
       if (!rebuild || !isDamage(e)) throw e
-      for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+      this.deleteIndex()
       this.openIndex(false)
+    }
+  }
+
+  private deleteIndex(): void {
+    const path = ownFile(this.dir, "index.db")
+    for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+  }
+
+  /** Takes the place of one whose text search is damaged. That is not checked when a vault opens, so it only shows in use. */
+  private renewIndex(): void {
+    this.locked(() => {
+      const { seen } = this
+      let replaced = false
+      try {
+        this.transaction(() => {})
+      } catch (e) {
+        replaced = isReplaced(e)
+      }
+      // Another program may have made a new one already.
+      if (!replaced) this.deleteIndex()
+      this.openIndex()
+      this.seen = seen
+    })
+  }
+
+  private repaired<T>(run: () => T): T {
+    try {
+      return run()
+    } catch (e) {
+      if (!isDamage(e)) throw e
+      this.renewIndex()
+      return run()
     }
   }
 
@@ -191,6 +228,7 @@ export class Vault extends EventEmitter {
       this.transaction(() => {
         this.createTables()
         this.expectNone(FIND_UNREADABLE)
+        this.expectNone(FIND_MIXED)
         this.readChanges()
       })
     } catch (e) {
@@ -251,7 +289,7 @@ export class Vault extends EventEmitter {
   }
 
   sync(): void {
-    this.tx(() => this.readChanges())
+    this.repaired(() => this.tx(() => this.readChanges()))
     this.loadCourses()
   }
 
@@ -291,10 +329,15 @@ export class Vault extends EventEmitter {
   private tx<T>(fn: () => T): T {
     return this.locked(() => {
       for (;;) {
+        let started = false
         try {
-          return this.transaction(fn)
+          return this.transaction(() => {
+            started = true
+            return fn()
+          })
         } catch (e) {
-          if (!isReplaced(e)) throw e
+          // `openIndex` makes a new one if this one is too damaged to start.
+          if (!isReplaced(e) && (started || !isDamage(e))) throw e
           // What other programs changed is still to be reported.
           const { seen } = this
           this.openIndex()
@@ -351,13 +394,16 @@ export class Vault extends EventEmitter {
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, text, path, line, bid) VALUES (?1 << 32 | ?5, ?2, ?3, ?4, CAST(?5 AS INTEGER), ?6)")
+    let hasText = false
     for (const b of note.blocks) {
       if (b.id) ids.run(b.id, rel, b.line)
       if (b.kind === "blank" || b.kind === "frontmatter") continue
       const body = b.text || text.slice(b.start, b.end)
-      if (body.trim()) fts.run(file.lastInsertRowid, note.title, body, rel, b.line, b.id ?? null)
+      if (!body.trim()) continue
+      fts.run(file.lastInsertRowid, note.title, body, rel, b.line, b.id ?? null)
+      hasText = true
     }
-    if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(file.lastInsertRowid, note.title, "", rel, 0, null)
+    if (!hasText) fts.run(file.lastInsertRowid, note.title, "", rel, 0, null)
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
@@ -366,15 +412,13 @@ export class Vault extends EventEmitter {
   }
 
   private loadCourses(): void {
-    const rows = this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md' ORDER BY path").all() as {
-      path: string
-      title: string
-      fm: string
-    }[]
+    // The note is already written, so an error would be wrong.
+    const find = () => this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md' ORDER BY path").all()
+    const rows = this.repaired(find) as { path: string; title: string; fm: string }[]
     this.courses = rows.filter((r) => isCourseFile(r.path)).map((r) => courseFromNote(r.path, JSON.parse(r.fm), r.title))
     this.courses.sort((a, b) => a.title.localeCompare(b.title))
     this.cardCache = undefined
-    if (this.entries.length) this.states = replay(this.entries, (k) => this.optsFor(k))
+    if (this.entries.length) this.states = this.repaired(() => replay(this.entries, (k) => this.optsFor(k)))
   }
 
   private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean; deleted: boolean } {
@@ -386,7 +430,18 @@ export class Vault extends EventEmitter {
 
   /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
   private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
-    const versions = this.tx(() => write().map((path) => ({ path, version: this.updateIndex(path) })))
+    let paths: string[] | undefined
+    const read = () => this.tx(() => (paths ??= write()).map((path) => ({ path, version: this.updateIndex(path) })))
+    let versions: ReturnType<typeof read>
+    try {
+      versions = read()
+    } catch (e) {
+      if (!isDamage(e)) throw e
+      this.renewIndex()
+      // `write` may have stopped halfway, so only the next try can succeed. Once it is done, an error would say that the files are not written.
+      if (!paths) throw e
+      versions = read()
+    }
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
       const changed = this.seen.get(path) !== version
@@ -468,6 +523,8 @@ export class Vault extends EventEmitter {
   }
 
   loadReviews(): boolean {
+    // Later, an error would lose what was just read or say that nothing was written. Moved cards are scheduled again here, and if that saw the new entries, they would count twice.
+    this.repaired(() => this.cards())
     const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
     const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).flatMap((path) => {
       const stat = statSync(join(this.root, path), { throwIfNoEntry: false })
@@ -502,8 +559,6 @@ export class Vault extends EventEmitter {
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
     const added = parseLog(chunk.toString("utf8")).filter((e) => isUndo(e) || !known.has(e.id))
     if (!added.length && !replaced) return false
-    // Moved cards are scheduled again here. If that saw the new entries, they would count twice.
-    this.cards()
     for (const e of added) this.entries.push(e)
     const undone = undoneIds(this.entries)
     let inOrder = !replaced
@@ -911,12 +966,14 @@ export class Vault extends EventEmitter {
       .filter(Boolean)
       .map((t) => `"${t.replace(/"/g, "")}"*`)
     if (!terms.length) return []
-    const rows = this.db
-      .prepare(
-        `SELECT path, title, line, bid, snippet(fts, 1, '[[[', ']]]', '…', 14) AS snippet, bm25(fts, 4.0, 1.0) AS rank
-         FROM fts WHERE fts MATCH ? ORDER BY rank, path, line LIMIT ?`,
-      )
-      .all(terms.join(" "), limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
+    const find = () =>
+      this.db
+        .prepare(
+          `SELECT path, title, line, bid, snippet(fts, 1, '[[[', ']]]', '…', 14) AS snippet, bm25(fts, 4.0, 1.0) AS rank
+           FROM fts WHERE fts MATCH ? ORDER BY rank, path, line LIMIT ?`,
+        )
+        .all(terms.join(" "), limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
+    const rows = this.repaired(find)
     return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: r.snippet }))
   }
 

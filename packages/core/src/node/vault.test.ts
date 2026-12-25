@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -1051,6 +1051,121 @@ aliases: ['${"`"}', DNA]
     expect(v.cards().map((c) => c.back)).toEqual(["RNA"])
   })
 
+  it("searches, reads changes and reports an edit as saved after damage that only shows in use", async () => {
+    const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n", "Cell.md": "- Cell >> small\n" })
+    const damage = () => {
+      const index = new DatabaseSync(join(dir, ".gyrus/index.db"), { defensive: false })
+      index.exec("UPDATE fts_data SET block = x'ffffffffffffffff' WHERE id >= 10")
+      index.close()
+    }
+    const [v, other] = [await open(dir), await open(dir)]
+    damage()
+    expect(v.search("nucleus").map((hit) => hit.path)).toEqual(["Bio.md"])
+    expect(other.search("nucleus").map((hit) => hit.path)).toEqual(["Bio.md"])
+    damage()
+    const events: string[] = []
+    v.on("event", (e) => events.push(e.path))
+    await v.append("Cell.md", "- Nucleus >> centre")
+    expect(v.read("Cell.md").content).toBe("- Cell >> small\n- Nucleus >> centre\n")
+    expect(events).toEqual(["Cell.md"])
+    expect(v.search("nucleus")).toHaveLength(2)
+    // The new index has a change of another program already, which is still to be reported.
+    damage()
+    writeFileSync(join(dir, "Cell.md"), "- Nucleus >> core\n")
+    await v.edit("Cell.md", (source) => source)
+    expect(events).toEqual(["Cell.md", "Cell.md"])
+    damage()
+    writeFileSync(join(dir, "Heart.md"), "- Nucleus >> none\n")
+    v.sync()
+    expect(v.search("nucleus")).toHaveLength(3)
+    expect(other.search("nucleus")).toHaveLength(3)
+    // The new index is kept, not made again for each search.
+    rmSync(join(dir, ".gyrus/index.db"))
+    expect(other.search("nucleus")).toHaveLength(3)
+    expect(existsSync(join(dir, ".gyrus/index.db"))).toBe(false)
+  })
+
+  // A copy may write into the file that is there instead of replacing it.
+  it("saves edits after an index was overwritten, with and without a search before", async () => {
+    for (const damage of [(index: Buffer) => index.subarray(0, index.length / 2), (index: Buffer) => index.fill(0xa5)]) {
+      for (const isSearched of [false, true]) {
+        const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })
+        const [v, other] = [await open(dir), await open(dir)]
+        const events: string[] = []
+        v.on("event", (e) => events.push(e.path))
+        const index = join(dir, ".gyrus/index.db")
+        writeFileSync(index, damage(readFileSync(index)))
+        if (isSearched) {
+          expect(v.search("nucleus")).toHaveLength(1)
+          expect(v.files()).toHaveLength(1)
+        }
+        await v.append("Bio.md", "- Nucleus >> centre")
+        await other.append("Bio.md", "- Nucleus >> core")
+        await v.append("Bio.md", "- Nucleus >> last")
+        expect(v.read("Bio.md").content).toBe("- Nucleus >> DNA\n- Nucleus >> centre\n- Nucleus >> core\n- Nucleus >> last\n")
+        expect(events).toEqual(["Bio.md", "Bio.md"])
+        for (const vault of [v, other]) expect(vault.search("nucleus")).toHaveLength(4)
+      }
+    }
+  })
+
+  it("reports an edit as saved although the index cannot be read after it", async () => {
+    const dir = vaultWith({ "Bio/course.md": "---\ntitle: Bio\n---\n", "Bio/a.md": CARD })
+    const v = await open(dir)
+    await v.grade(KEY, 3)
+    for (const [damage, title] of [["ALTER TABLE files RENAME fm TO damaged", "Cells"], ["ALTER TABLE cards RENAME data TO damaged", "Biology"]]) {
+      const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+      index.exec(damage)
+      index.close()
+      await v.write("Bio/course.md", `---\ntitle: ${title}\n---\n`)
+      expect(v.courses.map((c) => c.title)).toEqual([title])
+      expect(v.state(KEY)?.card.reps).toBe(1)
+    }
+  })
+
+  it("counts no review twice and loses none because of a damaged index", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "" })
+    const [v, index] = [await open(dir), join(dir, ".gyrus/index.db")]
+    const reps = (vault: Vault) => vault.state(KEY)?.card.reps
+    const damage = async () => {
+      // After an edit, the cards are read again.
+      await v.append("Cell.md", "- a >> b")
+      writeFileSync(index, "damaged".repeat(1000))
+    }
+    for (let i = 0; i < 3; i++) await v.grade(KEY, 3)
+    await damage()
+    // Now the index cannot be made again either.
+    rmSync(index)
+    mkdirSync(index)
+    expect(() => v.undo()).toThrow()
+    rmSync(index, { recursive: true })
+    expect(v.undo()).toEqual({ key: KEY })
+    expect(reps(v)).toBe(2)
+
+    await damage()
+    expect(v.undo()).toEqual({ key: KEY })
+    expect(reps(v)).toBe(1)
+
+    await damage()
+    await (await open(dir)).grade(KEY, 3)
+    writeFileSync(index, "damaged".repeat(1000))
+    expect(v.loadReviews()).toBe(true)
+    expect(reps(v)).toBe(2)
+    expect(reps(await open(dir))).toBe(2)
+  })
+
+  it("can repeat a rename that a damaged index stopped", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "See [[Bio]].\n" })
+    const v = await open(dir)
+    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    index.exec("DROP TABLE links")
+    index.close()
+    await expect(async () => v.rename("Bio.md", "Biology.md")).rejects.toThrow("no such table")
+    expect(v.read("Cell.md").content).toBe("See [[Bio]].\n")
+    await v.rename("Bio.md", "Biology.md")
+    expect(v.read("Cell.md").content).toBe("See [[Biology]].\n")
+  })
+
   it("opens when a file of the write lock is damaged", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     for (const name of ["turn.db", "lock.db"]) {
@@ -1060,6 +1175,51 @@ aliases: ['${"`"}', DNA]
       await v.append("Bio.md", `- ${name} >> kept`)
     }
     expect((await open(dir)).cards()).toHaveLength(3)
+  })
+
+  it("makes an index again whose tables are from different times", async () => {
+    const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n\nSee [[Cell]].\n", "Cell.md": "- Cell >> small\n" })
+    for (const sql of ["DELETE FROM files WHERE path = 'Bio.md'", "DELETE FROM fts WHERE path = 'Bio.md'"]) {
+      await (await Vault.open(dir)).close()
+      const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+      index.exec(sql)
+      index.close()
+      const v = await open(dir)
+      expect(v.cards().map((c) => c.path)).toEqual(["Bio.md", "Cell.md"])
+      expect(v.search("nucleus")).toHaveLength(1)
+      expect(v.backlinks("Cell.md")).toHaveLength(1)
+    }
+  })
+
+  it("keeps an index whose note has nothing to search in", async () => {
+    const dir = vaultWith({ "Empty.md": "- \u00a0\n" })
+    await (await Vault.open(dir)).close()
+    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    index.exec("UPDATE files SET title = 'kept'")
+    index.close()
+    expect((await open(dir)).files()).toMatchObject([{ title: "kept" }])
+  })
+
+  it("makes a damaged index again and leaves the one of another user", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    await open(dir)
+    const ofAnother = () => readFileSync(join(dir, ".gyrus/index.db"))
+    const before = ofAnother()
+    const uid = process.geteuid!() + 1
+    const user = vi.spyOn(process, "geteuid").mockReturnValue(uid)
+    try {
+      const v = await open(dir)
+      const damage = () => writeFileSync(join(dir, `.gyrus/index-${uid}.db`), "damaged".repeat(1000), { flag: "r+" })
+      damage()
+      expect(v.search("nucleus")).toHaveLength(1)
+      damage()
+      await v.append("Bio.md", "- Nucleus >> centre")
+      damage()
+      expect((await open(dir)).search("nucleus")).toHaveLength(2)
+      expect(ofAnother().equals(before)).toBe(true)
+    } finally {
+      user.mockRestore()
+    }
   })
 
   it("leaves a note as it is when a file of the write lock links to it", async () => {

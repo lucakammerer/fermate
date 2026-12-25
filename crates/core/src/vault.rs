@@ -2,7 +2,7 @@
 //! TypeScript core, so both can use the one of the other.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -274,6 +274,8 @@ pub struct Vault {
     /// Decides when the day of an exam and today start and end.
     tz: TimeZone,
     db: Connection,
+    /// Made by a search in the place of a damaged one. The next change moves it to `db`.
+    renewed: RefCell<Option<Connection>>,
     lock: WriteLock,
     /// By path. The index may be ahead, as other programs update it too.
     seen: HashMap<String, Seen>,
@@ -307,6 +309,7 @@ impl Vault {
         drop(locked);
         let mut vault = Self {
             db,
+            renewed: RefCell::new(None),
             lock,
             seen,
             listener: Box::new(|_| {}),
@@ -340,7 +343,10 @@ impl Vault {
 
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
-        self.seen = self.transaction(|vault| read_changes(&vault.db, &vault.root))?;
+        match self.transaction(|vault| read_changes(&vault.db, &vault.root)) {
+            Err(Error::Index(error)) if is_damage(&error) => self.seen = self.renew()?,
+            seen => self.seen = seen?,
+        }
         self.cards.take();
         self.load_courses()?;
         self.schedule(None)
@@ -350,11 +356,18 @@ impl Vault {
     fn transaction<T>(&mut self, run: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         let _locked = self.lock.take()?;
         let index = loop {
-            if let Some(index) = begin(&self.db)? {
-                break index;
+            match begin(&self.db) {
+                Ok(Some(index)) => break index,
+                Ok(None) => {}
+                // `run` has not changed anything yet. `open_index` makes a new one.
+                Err(error) if is_damage(&error) => {}
+                Err(error) => return Err(error.into()),
             }
             // What other programs changed is still to be reported, so `seen` stays.
-            self.db = open_index(&self.root)?.0;
+            self.db = match self.renewed.take() {
+                Some(index) => index,
+                None => open_index(&self.root)?.0,
+            };
         };
         let result = run(self)?;
         index.commit()?;
@@ -371,23 +384,23 @@ impl Vault {
         &mut self,
         write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
-        let (result, paths, files) = self.transaction(|vault| {
-            let (result, paths) = write(vault)?;
-            let mut files = Vec::new();
-            for path in &paths {
-                let full = vault.root.join(path);
-                let metadata = if_shared(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
-                match metadata.filter(|metadata| metadata.is_file() && !vault.is_linked(path)) {
-                    Some(metadata) => {
-                        let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
-                        index_file(&vault.db, &vault.root, path, mtime, metadata.len())?;
-                    }
-                    None => remove_file(&vault.db, path)?,
-                }
-                files.push(indexed(&vault.db, Some(path))?.remove(path));
+        let mut written = None;
+        let files = self.transaction(|vault| {
+            let (_, paths) = written.insert(write(vault)?);
+            vault.index_files(paths)
+        });
+        let files = match files {
+            Err(Error::Index(error)) if is_damage(&error) => {
+                self.renew()?;
+                // `write` may have stopped halfway, so only the next try can succeed.
+                let Some((_, paths)) = &written else {
+                    return Err(error.into());
+                };
+                self.transaction(|vault| vault.index_files(paths))?
             }
-            Ok((result, paths, files))
-        })?;
+            files => files?,
+        };
+        let (result, paths) = written.expect("it was read into the index");
         self.cards.take();
 
         let mut events = Vec::new();
@@ -427,12 +440,59 @@ impl Vault {
         places.any(|place| self.root.join(place).is_symlink())
     }
 
+    /// Returns what the index has of them now.
+    fn index_files(&self, paths: &[String]) -> Result<Vec<Option<Seen>>> {
+        let mut files = Vec::new();
+        for path in paths {
+            let full = self.root.join(path);
+            let metadata = if_shared(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+            match metadata.filter(|metadata| metadata.is_file() && !self.is_linked(path)) {
+                Some(metadata) => {
+                    let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
+                    index_file(&self.db, &self.root, path, mtime, metadata.len())?;
+                }
+                None => remove_file(&self.db, path)?,
+            }
+            files.push(indexed(&self.db, Some(path))?.remove(path));
+        }
+        Ok(files)
+    }
+
+    /// Takes the place of one whose text search is damaged. That is not checked when a vault
+    /// opens, so it only shows in use.
+    fn new_index(&self, damaged: &Connection) -> Result<(Connection, HashMap<String, Seen>)> {
+        let _locked = self.lock.take()?;
+        // Another program may have made a new one already.
+        if !matches!(begin(damaged), Ok(None)) {
+            delete_index(&index_path(&self.root)?)?;
+        }
+        open_index(&self.root)
+    }
+
+    /// Returns what the new index has. What of it is still to be reported is up to the caller.
+    fn renew(&mut self) -> Result<HashMap<String, Seen>> {
+        let renewed = self.renewed.take();
+        let (index, seen) = self.new_index(renewed.as_ref().unwrap_or(&self.db))?;
+        self.db = index;
+        Ok(seen)
+    }
+
+    fn repaired<T>(&mut self, read: impl Fn(&Self) -> Result<T>) -> Result<T> {
+        match read(self) {
+            Err(Error::Index(error)) if is_damage(&error) => {
+                self.renew()?;
+                read(self)
+            }
+            result => result,
+        }
+    }
+
     /// Reads what other programs may have changed: the reviews and everything at or below these
     /// paths. The empty path is the whole vault.
     pub(crate) fn refresh(&mut self, paths: &BTreeSet<String>) {
         let mut files = BTreeSet::new();
         for path in paths.iter().filter(|path| !is_review_log(path)) {
-            match self.files_at(path) {
+            match self.repaired(|vault| vault.files_at(path)) {
                 Ok(found) => files.extend(found),
                 Err(error) => eprintln!("{error}"),
             }
@@ -483,10 +543,12 @@ impl Vault {
     fn load_courses(&mut self) -> Result<bool> {
         const COURSES: &str = "SELECT path, title, fm FROM files
             WHERE path = 'course.md' OR path GLOB '*/course.md' ORDER BY path";
-        let mut courses = self.rows(COURSES, [], |row| {
-            let frontmatter = from_json(row, 2)?;
-            let (path, title): (String, String) = (row.get(0)?, row.get(1)?);
-            Ok(course_from_note(&path, &frontmatter, &title))
+        let mut courses = self.repaired(|vault| {
+            vault.rows(COURSES, [], |row| {
+                let frontmatter = from_json(row, 2)?;
+                let (path, title): (String, String) = (row.get(0)?, row.get(1)?);
+                Ok(course_from_note(&path, &frontmatter, &title))
+            })
         })?;
         courses.sort_by(|a, b| self.collator.compare(&a.title, &b.title));
         let is_changed = courses != self.courses;
@@ -496,6 +558,8 @@ impl Vault {
 
     /// Replays the reviews of the cards with these keys, or all.
     fn schedule(&mut self, keys: Option<&HashSet<String>>) -> Result<()> {
+        // What changed is already written, so an error would be wrong.
+        self.repaired(|vault| vault.cards().map(|_| ()))?;
         let is_meant = |key: &str| keys.is_none_or(|keys| keys.contains(key));
         let rows = self.cards()?.iter().filter(|row| is_meant(&row.card.key));
         let opts: HashMap<&str, ScheduleOpts> = rows
@@ -531,6 +595,8 @@ impl Vault {
     }
 
     fn log(&mut self, lines: &str) -> Result<()> {
+        // Later, an error would say that nothing was written.
+        self.repaired(|vault| vault.cards().map(|_| ()))?;
         self.load_reviews()?;
         self.log.append(lines)?;
         self.load_reviews()?;
@@ -710,7 +776,9 @@ impl Vault {
         params: impl Params,
         read: impl FnMut(&Row) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>> {
-        let mut statement = self.db.prepare_cached(sql)?;
+        let renewed = self.renewed.borrow();
+        let index = renewed.as_ref().unwrap_or(&self.db);
+        let mut statement = index.prepare_cached(sql)?;
         let rows = statement.query_map(params, read)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -1137,15 +1205,28 @@ impl Vault {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        self.rows(SEARCH, params![query.join(" "), limit], |row| {
-            Ok(SearchHit {
-                path: row.get(0)?,
-                title: row.get(1)?,
-                line: row.get(2)?,
-                block_id: row.get(3)?,
-                snippet: row.get(4)?,
-            })
-        })
+        let find = |index: &Connection| -> rusqlite::Result<Vec<SearchHit>> {
+            let mut hits = index.prepare_cached(SEARCH)?;
+            let hits = hits.query_map(params![query.join(" "), limit], |row| {
+                Ok(SearchHit {
+                    path: row.get(0)?,
+                    title: row.get(1)?,
+                    line: row.get(2)?,
+                    block_id: row.get(3)?,
+                    snippet: row.get(4)?,
+                })
+            })?;
+            hits.collect()
+        };
+        let mut renewed = self.renewed.borrow_mut();
+        let index = renewed.as_ref().unwrap_or(&self.db);
+        match find(index) {
+            Err(error) if is_damage(&error) => {
+                let (index, _) = self.new_index(index)?;
+                Ok(find(renewed.insert(index))?)
+            }
+            hits => Ok(hits?),
+        }
     }
 
     /// The file that a link in the note `from` points to.
@@ -1488,25 +1569,34 @@ impl WriteLock {
 /// Also reads the files that changed since the last time. Without the lock, a damaged index could
 /// be replaced by another program right before it is deleted here.
 fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
-    let dir = root.join(".gyrus");
     let mut is_rebuilt = false;
     loop {
-        let path = own_file(&dir, "index.db").map_err(file_error(&dir))?;
+        let path = index_path(root)?;
         match read_index(&path, root) {
             Ok(Some(index)) => return Ok(index),
             Ok(None) => {}
             Err(Error::Index(error)) if !is_rebuilt && is_damage(&error) => {
                 is_rebuilt = true;
-                for end in ["-wal", "-shm", ""] {
-                    let mut file = path.clone().into_os_string();
-                    file.push(end);
-                    let file = PathBuf::from(file);
-                    if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
-                }
+                delete_index(&path)?;
             }
             Err(error) => return Err(error),
         }
     }
+}
+
+fn index_path(root: &Path) -> Result<PathBuf> {
+    let dir = root.join(".gyrus");
+    own_file(&dir, "index.db").map_err(file_error(&dir))
+}
+
+fn delete_index(path: &Path) -> Result<()> {
+    for end in ["-wal", "-shm", ""] {
+        let mut file = path.to_owned().into_os_string();
+        file.push(end);
+        let file = PathBuf::from(file);
+        if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
+    }
+    Ok(())
 }
 
 fn is_damage(error: &rusqlite::Error) -> bool {
@@ -1523,16 +1613,21 @@ fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<St
     // The own check of the text search is left out, as it takes several times as long as all others.
     const FIND_DAMAGE: &str = "SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t.name) c
         WHERE t.schema = 'main' AND t.type <> 'virtual' AND c.integrity_check <> 'ok'";
+    // In a copy that a sync makes during a write, one table can be older than another.
+    const FIND_MIXED: &str = "SELECT 1 FROM (SELECT DISTINCT path FROM cards
+            UNION ALL SELECT DISTINCT path FROM links UNION ALL SELECT DISTINCT path FROM ids)
+            WHERE path NOT IN (SELECT path FROM files)
+        UNION ALL SELECT 1 FROM (SELECT DISTINCT id >> 32 AS id FROM fts_docsize)
+            WHERE id NOT IN (SELECT id FROM files)
+        UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND NOT EXISTS (SELECT 1 FROM fts_docsize
+            WHERE id BETWEEN files.id << 32 AND (files.id + 1 << 32) - 1)";
     let db = Connection::open(path)?;
     // Waiting for the disk would take longer than writing the note. Others could not read once
     // changes spill to the disk before the commit.
     db.execute_batch(
         "PRAGMA busy_timeout = 60000; PRAGMA synchronous = OFF; PRAGMA cache_spill = OFF",
     )?;
-    if db.prepare(FIND_DAMAGE)?.exists([])? {
-        let error = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
-        return Err(rusqlite::Error::SqliteFailure(error, None).into());
-    }
+    expect_none(&db, FIND_DAMAGE)?;
     // The files of the other mode, WAL, would be taken for those of an index that a sync puts here.
     // This fails without waiting when another program uses the index in the other mode, which works
     // as well.
@@ -1549,9 +1644,18 @@ fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<St
         index.pragma_update(None, "user_version", SCHEMA)?;
     }
     expect_readable(&index)?;
+    expect_none(&index, FIND_MIXED)?;
     let seen = read_changes(&index, root)?;
     index.commit()?;
     Ok(Some((db, seen)))
+}
+
+fn expect_none(index: &Connection, damage: &str) -> rusqlite::Result<()> {
+    if index.prepare(damage)?.exists([])? {
+        let error = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
+        return Err(rusqlite::Error::SqliteFailure(error, None));
+    }
+    Ok(())
 }
 
 /// Damage inside of a text breaks no rule of SQLite.
@@ -1773,13 +1877,13 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         if matches!(block.kind, BlockKind::Blank | BlockKind::Frontmatter) {
             continue;
         }
-        has_text = true;
         let text = match block.text.as_str() {
             "" => &source[block.start..block.end],
             text => text,
         };
         if !trim(text).is_empty() {
             insert_text.execute(params![file, note.title, text, path, block.line, block.id])?;
+            has_text = true;
         }
     }
     if !has_text {

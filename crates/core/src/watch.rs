@@ -144,4 +144,17 @@ mod tests {
         std::fs::rename(&root, dir.path().join("moved")).unwrap();
         assert_eq!(refresh(), ["new.md"]);
     }
+
+    #[test]
+    fn a_change_is_reported_although_the_index_is_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(dir.path(), jiff::tz::TimeZone::UTC).unwrap();
+        let (sender, events) = std::sync::mpsc::channel();
+        vault.on_event(move |event| drop(sender.send(event)));
+        std::fs::write(dir.path().join(".gyrus/index.db"), "damaged".repeat(1000)).unwrap();
+        std::fs::create_dir(dir.path().join("Bio")).unwrap();
+        std::fs::write(dir.path().join("Bio/new.md"), "- new >> card").unwrap();
+        vault.refresh(&BTreeSet::from(["Bio".to_owned()]));
+        assert_eq!(events.try_iter().count(), 1);
+    }
 }
