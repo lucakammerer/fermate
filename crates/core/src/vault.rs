@@ -1237,7 +1237,7 @@ impl Vault {
         Ok(self.targets("", "")?.aliases)
     }
 
-    /// The links in other notes that point to this file.
+    /// The lines of other notes with links that point to this file.
     pub fn backlinks(&self, path: &str) -> Result<Vec<NoteLine>> {
         const LINKS: &str = "SELECT l.target, l.path, f.title, l.line
             FROM links l JOIN files f ON f.path = l.path WHERE l.path != ?1 ORDER BY l.path, l.line";
@@ -1263,7 +1263,11 @@ impl Vault {
             {
                 continue;
             }
-            if backlinks.last().is_none_or(|last| last.path != link.path) {
+            let last = backlinks.last();
+            if last.is_some_and(|last| last.path == link.path && last.line == link.line) {
+                continue;
+            }
+            if last.is_none_or(|last| last.path != link.path) {
                 note = read_text(&self.root.join(&link.path))?;
             }
             let line = note.split('\n').nth(link.line);
@@ -1279,17 +1283,25 @@ impl Vault {
         Ok(tags.into_iter().next().unwrap_or_default())
     }
 
-    /// Every tag with the number of its notes, the most used first.
+    /// Every tag with the number of its notes, the most used first. Upper and lower case are the
+    /// same tag, which is written as in the first note.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         const TAGS: &str = "SELECT tags FROM files WHERE tags IS NOT NULL ORDER BY path";
         let notes: Vec<Vec<String>> = self.rows(TAGS, [], |row| from_json(row, 0))?;
         let mut counts: Vec<TagCount> = Vec::new();
         let mut places = HashMap::new();
-        for tag in notes.into_iter().flatten() {
-            let place = *places.entry(tag.clone()).or_insert(counts.len());
-            match counts.get_mut(place) {
-                Some(known) => known.count += 1,
-                None => counts.push(TagCount { tag, count: 1 }),
+        for tags in notes {
+            let mut counted = HashSet::new();
+            for tag in tags {
+                let key = tag.to_lowercase();
+                if !counted.insert(key.clone()) {
+                    continue;
+                }
+                let place = *places.entry(key).or_insert(counts.len());
+                match counts.get_mut(place) {
+                    Some(known) => known.count += 1,
+                    None => counts.push(TagCount { tag, count: 1 }),
+                }
             }
         }
         counts.sort_by_key(|tag| std::cmp::Reverse(tag.count));

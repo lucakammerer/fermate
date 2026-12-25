@@ -658,7 +658,7 @@ export function parseNote(path: string, text: string): ParsedNote {
     links.push(...withLine(linksOf(b, source), source, b.line))
     for (const t of extractTags(b.text)) tags.add(t)
   }
-  const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1)
-  const title = typeof frontmatter.title === "string" ? frontmatter.title : h1 ? h1.text.trim() : basename(path).normalize("NFC")
+  const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1 && b.text.trim())
+  const title = typeof frontmatter.title === "string" && frontmatter.title.trim() ? frontmatter.title : h1 ? h1.text.trim() : basename(path).normalize("NFC")
   return { frontmatter, blocks, links, tags: [...tags], title }
 }

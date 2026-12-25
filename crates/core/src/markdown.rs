@@ -104,9 +104,11 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let mut seen = HashSet::new();
     tags.retain(|tag| seen.insert(tag.clone()));
 
-    let h1 = |block: &&Block| block.kind == BlockKind::Heading && block.level == 1;
+    let h1 = |block: &&Block| {
+        block.kind == BlockKind::Heading && block.level == 1 && !is_blank(&block.text)
+    };
     let title = match frontmatter.get("title") {
-        Some(Value::String(title)) => title.clone(),
+        Some(Value::String(title)) if !is_blank(title) => title.clone(),
         _ => match blocks.iter().find(h1) {
             Some(heading) => trim(&heading.text).to_owned(),
             None => nfc(basename(path)),

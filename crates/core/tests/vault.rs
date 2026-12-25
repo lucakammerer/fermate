@@ -428,7 +428,7 @@ fn links_as_other_programs_write_them_are_found_and_kept() {
         let links = vault.backlinks(path).unwrap().into_iter();
         links.map(|link| link.line).collect()
     };
-    assert_eq!(lines(&vault, "Bio/Cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Bio/Cell.md"), [0, 1, 3]);
     assert_eq!(lines(&vault, "Bio/My cell.md"), [2]);
     assert_eq!(lines(&vault, "Bio/Cell.pdf"), [4]);
     assert_eq!(lines(&vault, "Bio/My cell (1).pdf"), [4]);
@@ -450,7 +450,7 @@ fn links_as_other_programs_write_them_are_found_and_kept() {
 ([g](../../Cell.pdf#page=2)) ![h](../My%20cell%20%281%29.pdf (x))
 [web](https://example.com/Cell.pdf) $P[X](t)$"#;
     assert_eq!(content(&vault, "Life/Notes/a.md"), expected);
-    assert_eq!(lines(&vault, "Life/Notes/<b> cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Life/Notes/<b> cell.md"), [0, 1, 3]);
     assert_eq!(lines(&vault, "Chem/My cell.md"), [2]);
     assert_eq!(lines(&vault, "Cell.pdf"), [4]);
     assert_eq!(lines(&vault, "Life/My cell (1).pdf"), [4]);
@@ -523,10 +523,7 @@ up:
         ["a.md:2", "a.md:5", "b.md:4"]
     );
     assert_eq!(lines(&vault, "Bio/Äpfel und Zellen.md"), ["b.md:2"]);
-    assert_eq!(
-        lines(&vault, "Cell.md"),
-        ["a.md:3", "a.md:3", "a.md:3", "a.md:4"]
-    );
+    assert_eq!(lines(&vault, "Cell.md"), ["a.md:3", "a.md:4"]);
 
     vault.rename("Cell.md", r#"The "cell's" core"#).unwrap();
     vault.rename("Bio/Crohn's disease.md", "Bio/Crohn").unwrap();
@@ -1308,10 +1305,46 @@ fn lines_that_have_all_words_come_before_those_that_have_one_only_in_the_name_of
 }
 
 #[test]
+fn a_line_that_links_to_a_note_twice_is_one_backlink() {
+    let (_dir, vault) = vault_with(&[
+        ("DNA.md", "---\naliases: DNS\n---\n"),
+        ("a.md", "[[DNA]] or [[dns]]\n\n[[DNA]]\n"),
+        ("b.md", "[[DNA]]\n"),
+    ]);
+    let backlinks = vault.backlinks("DNA.md").unwrap().into_iter();
+    let lines: Vec<_> = backlinks.map(|link| (link.path, link.line)).collect();
+    let line = |path: &str, line| (path.to_owned(), line);
+    assert_eq!(lines, [line("a.md", 0), line("a.md", 2), line("b.md", 0)]);
+}
+
+#[test]
 fn block_ids_are_not_found() {
     let note = "- cell ^block-a\n\n| b |\n\n^block-b\n\n```\n^block-c\n```\n";
     let (_dir, vault) = vault_with(&[("a.md", note)]);
     assert_eq!(found(&vault, "block"), [("a.md".to_owned(), 6)]);
+}
+
+#[test]
+fn a_note_without_a_title_is_called_by_its_file_name() {
+    let (_dir, vault) = vault_with(&[
+        ("a.md", "---\ntitle: \"\"\n---\ntext\n"),
+        ("b.md", "# \n\n# B\n"),
+        ("c.md", "---\ntitle: \" \"\n---\n#  \n"),
+    ]);
+    let titles = vault.files().unwrap().into_iter().map(|file| file.title);
+    assert_eq!(titles.collect::<Vec<_>>(), ["a", "B", "c"]);
+}
+
+#[test]
+fn a_tag_counts_once_however_it_is_written() {
+    let (_dir, vault) = vault_with(&[
+        ("a.md", "#bio #Bio #chemie\n"),
+        ("b.md", "---\ntags: [BIO, Chemie]\n---\n"),
+        ("c.md", "#Bio\n"),
+    ]);
+    let tags = json!(vault.tags().unwrap());
+    let expected = json!([{ "tag": "bio", "count": 3 }, { "tag": "chemie", "count": 2 }]);
+    assert_eq!(tags, expected);
 }
 
 #[test]

@@ -580,7 +580,7 @@ describe("vault", () => {
     const dir = vaultWith({ "Bio/Cell.md": "", "Bio/Cell.pdf": "", "Bio/My cell.md": "", "Bio/My cell (1).pdf": "", "Chem/Cell.md": "", "t.md": "", "Notes/a.md": links.join("\n") })
     const v = await open(dir)
     const lines = (...paths: string[]) => paths.map((path) => v.backlinks(path).map((l) => l.line))
-    expect(lines("Bio/Cell.md", "Bio/My cell.md", "Bio/Cell.pdf", "Bio/My cell (1).pdf")).toEqual([[0, 1, 1, 3, 3], [2], [4], [4]])
+    expect(lines("Bio/Cell.md", "Bio/My cell.md", "Bio/Cell.pdf", "Bio/My cell (1).pdf")).toEqual([[0, 1, 3], [2], [4], [4]])
     expect(lines("Chem/Cell.md", "t.md")).toEqual([[], []])
 
     await v.rename("Notes/a.md", "Bio/Notes/a.md")
@@ -597,7 +597,7 @@ describe("vault", () => {
       "([g](../../Cell.pdf#page=2)) ![h](../My%20cell%20%281%29.pdf (x))",
       "[web](https://example.com/Cell.pdf) $P[X](t)$",
     ])
-    expect(lines("Life/Notes/<b> cell.md", "Chem/My cell.md", "Cell.pdf", "Life/My cell (1).pdf")).toEqual([[0, 1, 1, 3, 3], [2], [4], [4]])
+    expect(lines("Life/Notes/<b> cell.md", "Chem/My cell.md", "Cell.pdf", "Life/My cell (1).pdf")).toEqual([[0, 1, 3], [2], [4], [4]])
   })
 
   it("keeps links in notes that have them only in their properties", async () => {
@@ -647,7 +647,7 @@ up:
     const lines = (path: string) => v.backlinks(path).map((l) => `${l.path}:${l.line}`)
     expect(lines("Bio/Crohn's disease.md")).toEqual(["a.md:2", "a.md:5", "b.md:4"])
     expect(lines("Bio/Äpfel und Zellen.md")).toEqual(["b.md:2"])
-    expect(lines("Cell.md")).toEqual(["a.md:3", "a.md:3", "a.md:3", "a.md:4"])
+    expect(lines("Cell.md")).toEqual(["a.md:3", "a.md:4"])
 
     await v.rename("Cell.md", `The "cell's" core`)
     await v.rename("Bio/Crohn's disease.md", "Bio/Crohn")
@@ -1438,6 +1438,19 @@ aliases: ['${"`"}', DNA]
     expect(v.search("block").map((h) => h.line)).toEqual([6])
   })
 
+  it("calls a note without a title by its file name", async () => {
+    const v = await open(vaultWith({ "a.md": "---\ntitle: \"\"\n---\ntext\n", "b.md": "# \n\n# B\n", "c.md": "---\ntitle: \" \"\n---\n#  \n" }))
+    expect(v.files().map((f) => f.title)).toEqual(["a", "B", "c"])
+  })
+
+  it("counts a tag once however it is written", async () => {
+    const v = await open(vaultWith({ "a.md": "#bio #Bio #chemie\n", "b.md": "---\ntags: [BIO, Chemie]\n---\n", "c.md": "#Bio\n" }))
+    expect(v.tags()).toEqual([
+      { tag: "bio", count: 3 },
+      { tag: "chemie", count: 2 },
+    ])
+  })
+
   it("takes operators, quotes and any other characters in a search for what they are", async () => {
     const v = await open(vaultWith({ "a.md": "NEAR(cell) OR title AND x*\n", "b.md": "cell\n" }))
     const found = (text: string) => v.search(text).map((h) => h.path)
@@ -1445,6 +1458,11 @@ aliases: ['${"`"}', DNA]
     for (const text of ["", " ", '"', "*", "_", "🙂", "\0", "\u0308", "\ud83d"]) expect(found(text)).toEqual([])
     expect(found("cell \0 🙂 _")).toHaveLength(2)
     expect(found("cell ".repeat(3000))).toHaveLength(2)
+  })
+
+  it("shows a line once that links to a note twice", async () => {
+    const v = await open(vaultWith({ "DNA.md": "---\naliases: DNS\n---\n", "a.md": "[[DNA]] or [[dns]]\n\n[[DNA]]\n", "b.md": "[[DNA]]\n" }))
+    expect(v.backlinks("DNA.md").map((b) => [b.path, b.line])).toEqual([["a.md", 0], ["a.md", 2], ["b.md", 0]])
   })
 
   it("previews all of a note that is short enough", async () => {

@@ -979,6 +979,7 @@ export class Vault extends EventEmitter {
     const aliases = new Set([...this.aliases()].filter(([, p]) => p === rel).map(([a]) => a))
     return rows
       .filter((r) => (r.target.split("/").pop() === name || aliases.has(r.target)) && resolve(r.target, r.path) === rel)
+      .filter((r, i, all) => r.path !== all[i - 1]?.path || r.line !== all[i - 1].line)
       .map((r) => {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
@@ -990,12 +991,21 @@ export class Vault extends EventEmitter {
     return r?.tags ? (JSON.parse(r.tags) as string[]) : []
   }
 
+  /** Upper and lower case are the same tag, which is written as in the first note. */
   tags(): { tag: string; count: number }[] {
-    const counts = new Map<string, number>()
+    const counts = new Map<string, { tag: string; count: number }>()
     for (const r of this.db.prepare("SELECT tags FROM files WHERE tags IS NOT NULL ORDER BY path").all() as { tags: string }[]) {
-      for (const t of JSON.parse(r.tags) as string[]) counts.set(t, (counts.get(t) ?? 0) + 1)
+      const counted = new Set<string>()
+      for (const tag of JSON.parse(r.tags) as string[]) {
+        const key = tag.toLowerCase()
+        if (counted.has(key)) continue
+        counted.add(key)
+        const known = counts.get(key)
+        if (known) known.count++
+        else counts.set(key, { tag, count: 1 })
+      }
     }
-    return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count)
+    return [...counts.values()].sort((a, b) => b.count - a.count)
   }
 }
 
