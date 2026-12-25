@@ -669,14 +669,15 @@ fn exam_mode_keeps_every_due_date_before_the_exam() {
     }
 }
 
-/// Another program that keeps the index locked for a moment and then has changed it with this.
+/// Another program that keeps the index locked as long as reading a large vault for the first time
+/// takes, and then has changed it with this.
 fn use_index(dir: &Path, sql: &str) -> std::thread::JoinHandle<()> {
     let index = Connection::open(dir.join(".gyrus/index.db")).unwrap();
     index
         .execute_batch(&format!("BEGIN IMMEDIATE; {sql}"))
         .unwrap();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(5500));
         index.execute_batch("COMMIT").unwrap();
     })
 }
@@ -865,4 +866,23 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
             assert!(content(&vault, path) == expected, "{large}: {path}");
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_deleted_gets_no_second_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut vault) = vault_with(&[("Locked/Cell.md", CARD), ("links.md", "[[Cell]]\n")]);
+    let before = snapshot(dir.path());
+    let set_mode = |mode| {
+        let permissions = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path().join("Locked"), permissions).unwrap();
+    };
+    set_mode(0o500);
+    let renamed = vault.rename("Locked/Cell.md", "Zelle.md");
+    let trashed = vault.trash("Locked/Cell.md");
+    set_mode(0o700);
+    assert!(matches!(renamed, Err(Error::File(..))), "{renamed:?}");
+    assert!(matches!(trashed, Err(Error::File(..))), "{trashed:?}");
+    assert_eq!(snapshot(dir.path()), before);
 }

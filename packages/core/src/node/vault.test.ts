@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -529,21 +529,33 @@ describe("vault", () => {
     }
   }, 60_000)
 
-  it("waits for another program that writes to the index", async () => {
+  it("leaves no second copy of a file that cannot be deleted", async () => {
+    const dir = vaultWith({ "Locked/Cell.md": CARD, "links.md": "[[Cell]]\n" })
+    const v = await open(dir)
+    const before = snapshot(dir)
+    chmodSync(join(dir, "Locked"), 0o500)
+    const results = await Promise.allSettled([v.rename("Locked/Cell.md", "Zelle.md"), v.trash("Locked/Cell.md")])
+    chmodSync(join(dir, "Locked"), 0o700)
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"])
+    expect(snapshot(dir)).toEqual(before)
+    expect(readdirSync(join(dir, ".trash/Locked"))).toEqual([])
+  })
+
+  it("waits for another program that writes to the index, also while it reads a large vault", async () => {
     const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })
     const v = await open(dir)
     const script = `
       const index = new (require("node:sqlite").DatabaseSync)(process.argv[1])
       index.exec("BEGIN IMMEDIATE; UPDATE files SET title = 'Bio'")
       console.log("locked")
-      setTimeout(() => index.exec("COMMIT"), 300)`
+      setTimeout(() => index.exec("COMMIT"), 5500)`
     const other = spawn(process.execPath, ["-e", script, join(dir, ".gyrus/index.db")], { stdio: ["ignore", "pipe", "inherit"] })
     const exit = once(other, "exit")
     await once(other.stdout, "data")
     const graded = await v.grade(v.cards()[0].key, 3)
     expect(v.state(graded.key)?.history).toHaveLength(1)
     expect(await exit).toEqual([0, null])
-  })
+  }, 30_000)
 
   it("keeps what several programs write to the same note at once", async () => {
     const cards = Array.from({ length: 100 }, (_, i) => `- question ${i} >> answer`)

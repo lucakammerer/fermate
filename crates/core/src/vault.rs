@@ -805,9 +805,15 @@ impl Vault {
 
     /// At no time is the file in neither place.
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
-        atomic_write(&self.root.join(to), &self.bytes(from)?)?;
-        let full = self.root.join(from);
-        fs::remove_file(&full).map_err(file_error(&full))
+        let (full, copy) = (self.root.join(from), self.root.join(to));
+        atomic_write(&copy, &self.bytes(from)?)?;
+        fs::remove_file(&full).map_err(|error| {
+            // If the file is gone all the same, the copy is the only one.
+            if full.exists() {
+                let _ = fs::remove_file(copy);
+            }
+            Error::File(full, error)
+        })
     }
 
     /// The targets of the links to this file by note. Links to an alias stay valid when it is
@@ -1068,7 +1074,7 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
 
 fn open_index(dir: &Path, turn: &Connection) -> Result<Connection> {
     let db = Connection::open(dir.join("index.db"))?;
-    db.execute_batch("PRAGMA busy_timeout = 5000")?;
+    db.execute_batch("PRAGMA busy_timeout = 60000")?;
     // Fails without waiting when another program does the same, and then one of the two is enough.
     let _ = db.execute_batch("PRAGMA journal_mode = WAL");
     let index = begin(&db, turn)?;

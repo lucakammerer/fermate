@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
@@ -19,6 +19,18 @@ export function atomicWrite(abs: string, content: string | Uint8Array): void {
     renameSync(tmp, abs)
   } catch (e) {
     rmSync(tmp, { force: true })
+    throw e
+  }
+}
+
+/** At no time is the file in neither place. */
+export function moveFile(from: string, to: string): void {
+  atomicWrite(to, readFileSync(from))
+  try {
+    unlinkSync(from)
+  } catch (e) {
+    // If the file is gone all the same, the copy is the only one.
+    if (existsSync(from)) rmSync(to, { force: true })
     throw e
   }
 }

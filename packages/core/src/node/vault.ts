@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type FSWatcher, watch } from "chokidar"
@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, atomicWrite, sha1 } from "./fs"
+import { ConflictError, atomicWrite, moveFile, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -86,7 +86,7 @@ export class Vault extends EventEmitter {
 
   private openDb(): DatabaseSync {
     const db = new DatabaseSync(join(this.dir, "index.db"))
-    db.exec("PRAGMA busy_timeout = 5000")
+    db.exec("PRAGMA busy_timeout = 60000")
     try {
       db.exec("PRAGMA journal_mode = WAL")
     } catch {
@@ -503,8 +503,7 @@ export class Vault extends EventEmitter {
       }
       hash = this.reindex(target, () => {
         this.expectFree(target)
-        atomicWrite(this.abs(target), readFileSync(src))
-        unlinkSync(src)
+        moveFile(src, this.abs(target))
       }).hash
     } catch (e) {
       if (existsSync(src)) for (const { note, before, after } of relinked) await this.edit(note, (text) => (text === after ? before : text)).catch(() => {})
@@ -533,8 +532,7 @@ export class Vault extends EventEmitter {
     let dest = join(this.root, ".trash", rel)
     this.reindex(rel, () => {
       for (let i = 2; existsSync(dest); i++) dest = join(this.root, ".trash", rel.replace(/(\.[^./]+)?$/, ` ${i}$1`))
-      atomicWrite(dest, readFileSync(src))
-      unlinkSync(src)
+      moveFile(src, dest)
     })
     this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
     return { path: relative(this.root, dest).split(sep).join("/") }
