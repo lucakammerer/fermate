@@ -181,7 +181,7 @@ pub struct SearchHit {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Backlink {
+pub struct NoteLine {
     pub path: String,
     pub title: String,
     pub line: usize,
@@ -320,6 +320,10 @@ impl Vault {
         &self.root
     }
 
+    pub(crate) fn time_zone(&self) -> &TimeZone {
+        &self.tz
+    }
+
     /// Reads the files that changed since the last time.
     pub fn sync(&mut self) -> Result<()> {
         let index = begin(&self.db, &self.turn)?;
@@ -353,7 +357,7 @@ impl Vault {
 
     /// Reads the files again whose paths `write` returns. The lock on the index keeps other
     /// programs from changing them between its reads and writes.
-    fn change_files<T>(
+    pub(crate) fn change_files<T>(
         &mut self,
         write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
@@ -985,10 +989,7 @@ impl Vault {
     /// Returns the path in the trash.
     pub fn trash(&mut self, path: &str) -> Result<String> {
         let path = canonical(path)?;
-        let (stem, extension) = match path.rsplit_once('.') {
-            Some((stem, end)) if !end.is_empty() && !end.contains('/') => path.split_at(stem.len()),
-            _ => (path.as_str(), ""),
-        };
+        let (stem, extension) = split_extension(&path);
         self.change_file(&path, |vault| {
             let mut trashed = format!(".trash/{path}");
             let mut n = 2;
@@ -1068,7 +1069,7 @@ impl Vault {
     }
 
     /// The links in other notes that point to this file.
-    pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>> {
+    pub fn backlinks(&self, path: &str) -> Result<Vec<NoteLine>> {
         const LINKS: &str = "SELECT l.target, l.path, f.title, l.line
             FROM links l JOIN files f ON f.path = l.path WHERE l.path != ?1 ORDER BY l.path, l.line";
         let targets = self.targets()?;
@@ -1078,7 +1079,7 @@ impl Vault {
                 || targets.aliases.get(target).is_some_and(|to| to == path)
         };
         let links = self.rows(LINKS, [path], |row| {
-            let link = Backlink {
+            let link = NoteLine {
                 path: row.get(1)?,
                 title: row.get(2)?,
                 line: row.get(3)?,
@@ -1086,7 +1087,7 @@ impl Vault {
             };
             Ok((row.get::<_, String>(0)?, link))
         })?;
-        let mut backlinks: Vec<Backlink> = Vec::new();
+        let mut backlinks: Vec<NoteLine> = Vec::new();
         let mut note = String::new();
         for (target, mut link) in links {
             if !may_point_here(&target) || targets.resolve(&target, Some(&link.path)) != Some(path)
@@ -1252,7 +1253,7 @@ pub(crate) fn is_ignored(name: &str) -> bool {
 }
 
 /// The path as in the index. Ignored files and those outside of the vault have none.
-fn canonical(path: &str) -> Result<String> {
+pub(crate) fn canonical(path: &str) -> Result<String> {
     let slashes = path.replace('\\', "/");
     let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
     let names: Vec<&str> = names.collect();
@@ -1267,6 +1268,14 @@ fn canonical(path: &str) -> Result<String> {
     Ok(names.join("/"))
 }
 
+/// The extension has its dot, or is empty.
+pub(crate) fn split_extension(path: &str) -> (&str, &str) {
+    match path.rsplit_once('.') {
+        Some((stem, end)) if !end.is_empty() && !end.contains('/') => path.split_at(stem.len()),
+        _ => (path, ""),
+    }
+}
+
 fn as_note(path: &str) -> String {
     match FileKind::of(path) {
         FileKind::Note => path.to_owned(),
@@ -1279,7 +1288,7 @@ fn is_course(path: &str) -> bool {
 }
 
 /// Replaces the file only when all of the content is on the disk.
-fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {

@@ -56,6 +56,12 @@ impl Block {
     pub(crate) fn is_code_item(&self) -> bool {
         self.kind == BlockKind::Item && fence(&self.text).is_some()
     }
+
+    /// Whether links and tags in it count.
+    pub(crate) fn is_prose(&self) -> bool {
+        use BlockKind::{Blank, Code, Frontmatter, Math};
+        !matches!(self.kind, Code | Frontmatter | Blank | Math) && !self.is_code_item()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -85,12 +91,9 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let frontmatter = raw.map_or_else(Map::new, |block| parse_frontmatter(&note[..block.end]));
     let mut links = Vec::new();
     let mut tags = frontmatter_tags(&frontmatter);
-    for block in &blocks {
-        use BlockKind::{Blank, Code, Frontmatter, Math};
-        if !matches!(block.kind, Code | Frontmatter | Blank | Math) && !block.is_code_item() {
-            links.extend(extract_links(&note[block.start..block.end], block.line));
-            tags.extend(extract_tags(&block.text));
-        }
+    for block in blocks.iter().filter(|block| block.is_prose()) {
+        links.extend(extract_links(&note[block.start..block.end], block.line));
+        tags.extend(extract_tags(&block.text));
     }
     let mut seen = HashSet::new();
     tags.retain(|tag| seen.insert(tag.clone()));
@@ -355,6 +358,18 @@ pub(crate) fn children(blocks: &[Block], i: usize) -> impl Iterator<Item = &Bloc
         .filter(move |block| block.parent == Some(i))
 }
 
+/// The end of a block with everything below it in its list.
+pub(crate) fn subtree_end(blocks: &[Block], i: usize) -> usize {
+    let below = blocks[i + 1..].iter();
+    let below = below
+        .filter(|block| block.kind != BlockKind::Blank)
+        .take_while(|block| {
+            let are_items = [&blocks[i], block].map(|block| block.kind == BlockKind::Item);
+            are_items == [true; 2] && block.indent > blocks[i].indent
+        });
+    below.last().unwrap_or(&blocks[i]).end
+}
+
 pub(crate) fn strip_eol(line: &str) -> &str {
     match line.strip_suffix('\n') {
         Some(line) => line.strip_suffix('\r').unwrap_or(line),
@@ -363,7 +378,7 @@ pub(crate) fn strip_eol(line: &str) -> &str {
 }
 
 /// `\s` in JavaScript, which counts the byte order mark but not U+0085.
-fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     c == '\u{feff}' || c.is_whitespace() && c != '\u{85}'
 }
 
@@ -371,7 +386,7 @@ pub(crate) fn trim_start(s: &str) -> &str {
     s.trim_start_matches(is_space)
 }
 
-fn trim_end(s: &str) -> &str {
+pub(crate) fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
 }
 
@@ -522,19 +537,21 @@ pub(crate) fn relink(text: &str, link: &str, is_meant: impl Fn(&str) -> bool) ->
 
 pub fn extract_tags(text: &str) -> Vec<String> {
     let masked = mask_inline(text);
-    let mut tags = Vec::new();
-    for (at, _) in masked.match_indices('#') {
+    masked_tags(&masked).map(str::to_owned).collect()
+}
+
+/// The tags in a text from `mask_inline`.
+pub(crate) fn masked_tags(masked: &str) -> impl Iterator<Item = &str> {
+    masked.match_indices('#').filter_map(|(at, _)| {
         let before = masked[..at].chars().next_back();
         if before.is_some_and(|c| c != '(' && !is_space(c)) {
-            continue;
+            return None;
         }
         let rest = &masked[at + 1..];
         let tag = &rest[..rest.find(|c| !is_tag_char(c)).unwrap_or(rest.len())];
-        if !tag.starts_with(['/', '-']) && !tag.chars().all(|c| c.is_ascii_digit()) {
-            tags.push(tag.to_owned());
-        }
-    }
-    tags
+        let is_tag = !tag.starts_with(['/', '-']) && !tag.chars().all(|c| c.is_ascii_digit());
+        is_tag.then_some(tag)
+    })
 }
 
 fn is_tag_char(c: char) -> bool {

@@ -1,0 +1,328 @@
+//! What the interface shows of notes and adds to them, on top of the vault.
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+use serde::Serialize;
+
+use crate::markdown::{
+    BlockKind, basename, find_all, is_letter_or_number, is_space, mask_inline, masked_tags,
+    parse_blocks, strip_eol, strip_extension, subtree_end, trim, trim_end,
+};
+use crate::schedule::timestamp;
+use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
+
+const PREVIEW_LINES: usize = 40;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Preview {
+    pub path: String,
+    pub title: String,
+    pub markdown: String,
+}
+
+/// The start of what a link in the note `from` points to: a note, or a block or heading in it.
+pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Preview> {
+    let not_found = || Error::NotFound(target.to_owned());
+    let mut parts = target.split('#');
+    let name = parts.next().unwrap_or_default();
+    let anchor = parts.next().unwrap_or_default();
+    let path = vault.resolve(name, from)?;
+    let path = path.filter(|path| strip_extension(path, "md").is_some());
+    let path = path.ok_or_else(not_found)?;
+    let source = vault.read(&path)?.content;
+    let title = title_of(vault, &path)?.unwrap_or_else(|| name.to_owned());
+
+    let blocks = parse_blocks(&source);
+    let first = blocks.first();
+    let frontmatter = first.filter(|block| block.kind == BlockKind::Frontmatter);
+    let mut shown = frontmatter.map_or(0, |block| block.end)..source.len();
+    let mut indent = 0;
+    if let Some(id) = anchor.strip_prefix('^') {
+        let i = blocks.iter().position(|b| b.id.as_deref() == Some(id));
+        let i = i.ok_or_else(not_found)?;
+        shown = blocks[i].start..subtree_end(&blocks, i);
+        let line = source[shown.clone()].split('\n').next();
+        indent = line.map_or(0, |line| line.chars().take_while(|c| is_space(*c)).count());
+    } else if !anchor.is_empty() {
+        let wanted = trim(anchor).to_lowercase();
+        let mut headings = blocks.iter().filter(|b| b.kind == BlockKind::Heading);
+        if let Some(heading) = headings.find(|b| trim(&b.text).to_lowercase() == wanted) {
+            let next = headings.find(|b| b.level <= heading.level);
+            shown = heading.end..next.map_or(source.len(), |next| next.start);
+        }
+    } else {
+        let mut text = blocks
+            .iter()
+            .filter(|b| !matches!(b.kind, BlockKind::Frontmatter | BlockKind::Blank));
+        if let Some(heading) = text.next().filter(|b| b.level == 1) {
+            shown.start = heading.end;
+        }
+    }
+
+    let lines = source[shown].split_inclusive('\n').map(|line| {
+        let margin = line.chars().take(indent).take_while(|c| is_space(*c));
+        let margin: usize = margin.map(char::len_utf8).sum();
+        without_id(strip_eol(line.get(margin..).unwrap_or_default()))
+    });
+    let text = lines.collect::<Vec<_>>().join("\n");
+    let lines: Vec<&str> = trim(&text).split('\n').collect();
+    let start = lines[..lines.len().min(PREVIEW_LINES)].join("\n");
+    let more = if lines.len() > PREVIEW_LINES {
+        "\n…"
+    } else {
+        ""
+    };
+    Ok(Preview {
+        path,
+        title,
+        markdown: format!("{}{more}", trim(&start)),
+    })
+}
+
+fn title_of(vault: &Vault, path: &str) -> Result<Option<String>> {
+    let mut files = vault.files()?.into_iter();
+    Ok(files.find(|file| file.path == path).map(|file| file.title))
+}
+
+fn without_id(line: &str) -> &str {
+    let is_id = |c: char| matches!(c, '-' | '_') || c.is_ascii_alphanumeric();
+    let before = line.trim_end_matches(is_id);
+    match before.strip_suffix('^') {
+        Some(text)
+            if before.len() < line.len() && (text.is_empty() || text.ends_with(is_space)) =>
+        {
+            trim_end(text)
+        }
+        _ => line,
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Tagged {
+    /// The notes that have the tag only in their frontmatter.
+    pub notes: Vec<NoteRef>,
+    pub lines: Vec<NoteLine>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NoteRef {
+    pub path: String,
+    pub title: String,
+}
+
+/// A line in which links and tags count.
+struct ProseLine<'a> {
+    kind: BlockKind,
+    line: usize,
+    start: usize,
+    text: &'a str,
+    /// The same with a mask on what hides links and tags.
+    masked: String,
+}
+
+impl ProseLine<'_> {
+    fn found_in(&self, path: &str, title: &str) -> NoteLine {
+        NoteLine {
+            path: path.to_owned(),
+            title: title.to_owned(),
+            line: self.line,
+            text: without_id(trim(self.text)).to_owned(),
+        }
+    }
+}
+
+fn prose_lines(source: &str) -> Vec<ProseLine<'_>> {
+    let mut lines = Vec::new();
+    for block in parse_blocks(source).iter().filter(|block| block.is_prose()) {
+        let text = &source[block.start..block.end];
+        let masked = mask_inline(text);
+        let mut at = 0;
+        for (i, text) in text.split_inclusive('\n').enumerate() {
+            lines.push(ProseLine {
+                kind: block.kind,
+                line: block.line + i,
+                start: block.start + at,
+                text,
+                masked: masked[at..at + text.len()].to_owned(),
+            });
+            at += text.len();
+        }
+    }
+    lines
+}
+
+/// Where a tag is, with or without its `#`.
+pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
+    let wanted = tag.strip_prefix('#').unwrap_or(tag).to_lowercase();
+    let is_meant = |tag: &str| tag.to_lowercase() == wanted;
+    let (mut notes, mut lines) = (Vec::new(), Vec::new());
+    for file in vault.files()? {
+        if !vault.tags_of(&file.path)?.iter().any(|tag| is_meant(tag)) {
+            continue;
+        }
+        let source = vault.read(&file.path)?.content;
+        let mut found = prose_lines(&source);
+        found.retain(|line| masked_tags(&line.masked).any(is_meant));
+        lines.extend(
+            found
+                .iter()
+                .map(|line| line.found_in(&file.path, &file.title)),
+        );
+        if found.is_empty() {
+            let (path, title) = (file.path, file.title);
+            notes.push(NoteRef { path, title });
+        }
+    }
+    Ok(Tagged { notes, lines })
+}
+
+/// The names under which other notes may mention this one, but not very short ones.
+fn names<'a>(title: &'a str, path: &'a str) -> Vec<&'a str> {
+    let mut names = vec![title, basename(path)];
+    names.dedup();
+    names.retain(|name| name.encode_utf16().count() >= 3);
+    names
+}
+
+/// In a table the `|` of a link would start a new cell.
+fn linkable(source: &str) -> impl Iterator<Item = ProseLine<'_>> {
+    let lines = prose_lines(source).into_iter();
+    lines.filter(|line| line.kind != BlockKind::Table)
+}
+
+/// The first place of the name as whole words, in any case.
+fn find_name(text: &str, name: &str) -> Option<Range<usize>> {
+    let is_same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let is_in_word = |c: Option<char>| c.is_some_and(is_letter_or_number);
+    text.char_indices().find_map(|(start, _)| {
+        let mut rest = text[start..].chars();
+        let is_name = name
+            .chars()
+            .all(|c| rest.next().is_some_and(|other| is_same(c, other)));
+        let end = text.len() - rest.as_str().len();
+        let is_word = !is_in_word(text[..start].chars().next_back()) && !is_in_word(rest.next());
+        (is_name && is_word).then_some(start..end)
+    })
+}
+
+/// The lines of notes without a link to this one that mention its name.
+pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
+    let Some(title) = title_of(vault, path)? else {
+        return Ok(Vec::new());
+    };
+    let names = names(&title, path);
+    let linked = vault.backlinks(path)?.into_iter().map(|link| link.path);
+    let mut done: HashSet<String> = linked.chain([path.to_owned()]).collect();
+    let mut mentions = Vec::new();
+    for name in &names {
+        for hit in vault.search(name, 60)? {
+            if !done.insert(hit.path.clone()) {
+                continue;
+            }
+            let source = vault.read(&hit.path)?.content;
+            let has_name =
+                |line: &ProseLine| names.iter().any(|n| find_name(&line.masked, n).is_some());
+            let found = linkable(&source).filter(has_name);
+            mentions.extend(found.map(|line| line.found_in(&hit.path, &hit.title)));
+        }
+    }
+    mentions.truncate(50);
+    Ok(mentions)
+}
+
+/// Makes a link of the first mention of `target` on this line. Does nothing if it is gone.
+pub fn link_mention(vault: &mut Vault, path: &str, line: usize, target: &str) -> Result<()> {
+    let title = title_of(vault, target)?;
+    let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
+    let mut link = basename(target);
+    if vault.resolve(link, Some(path))?.as_deref() != Some(target) {
+        link = strip_extension(target, "md").unwrap_or(target);
+    }
+    vault.edit(path, |source| {
+        let mut linked = source.to_owned();
+        if let Some(place) = linkable(source).find(|place| place.line == line) {
+            let names = names(&title, target).into_iter();
+            if let Some(found) = names
+                .filter_map(|name| find_name(&place.masked, name))
+                .next()
+            {
+                let text = &place.text[found.clone()];
+                let alias = if text == link {
+                    String::new()
+                } else {
+                    format!("|{text}")
+                };
+                let range = place.start + found.start..place.start + found.end;
+                linked.replace_range(range, &format!("[[{link}{alias}]]"));
+            }
+        }
+        Ok(linked)
+    })?;
+    Ok(())
+}
+
+/// The path of the note of this day, which is made from `Templates/Daily.md` if there is none.
+pub fn daily_note(vault: &mut Vault, now: i64) -> Result<String> {
+    let now = vault.time_zone().to_datetime(timestamp(now));
+    let day = now.date().to_string();
+    let path = format!("Daily/{day}.md");
+    if vault.root().join(&path).exists() {
+        return Ok(path);
+    }
+    let mut files = vault.files()?.into_iter().map(|file| file.path);
+    let body = match files.find(|path| path.eq_ignore_ascii_case("templates/daily.md")) {
+        Some(template) => {
+            let time = now.strftime("%H:%M").to_string();
+            fill_template(&vault.read(&template)?.content, &day, &time)
+        }
+        None => format!("# {day}\n\n- "),
+    };
+    vault.write(&path, &body, Base::New)?;
+    Ok(path)
+}
+
+fn fill_template(template: &str, day: &str, time: &str) -> String {
+    let value = |text: &str| {
+        let (name, _) = text.strip_prefix("{{")?.split_once("}}")?;
+        let value = match trim(name) {
+            "date" | "title" => day,
+            "time" => time,
+            _ => return None,
+        };
+        Some((name.len() + 4, value))
+    };
+    let mut filled = template.to_owned();
+    for place in find_all(template, |text| Some(value(text)?.0))
+        .into_iter()
+        .rev()
+    {
+        if let Some((_, value)) = value(&template[place.clone()]) {
+            filled.replace_range(place, value);
+        }
+    }
+    filled
+}
+
+/// Returns the path that the file got.
+pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<String> {
+    let name = name.replace(|c| r#"\/:*?"<>|#^[]"#.contains(c), "-");
+    let words: Vec<&str> = name
+        .split(is_space)
+        .filter(|word| !word.is_empty())
+        .collect();
+    let name = if words.is_empty() {
+        "file".to_owned()
+    } else {
+        words.join(" ")
+    };
+    let (stem, extension) = split_extension(&name);
+    let mut path = format!("Attachments/{name}");
+    let mut n = 2;
+    while vault.root().join(&path).exists() {
+        path = format!("Attachments/{stem} {n}{extension}");
+        n += 1;
+    }
+    vault.write_binary(&path, content)?;
+    Ok(path)
+}

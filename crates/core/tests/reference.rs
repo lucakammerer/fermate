@@ -14,6 +14,10 @@ use gyrus_core::markdown::{
     Block, BlockKind, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
     parse_note,
 };
+use gyrus_core::notes::{
+    daily_note, link_mention, preview as preview_note, save_attachment, tagged, unlinked,
+};
+use gyrus_core::plan::{Action, ImportPlan, PlannedFile, apply_plan, resolve_plan};
 use gyrus_core::schedule::{Review, counting_reviews, last_review, parse_log, preview, replay};
 use gyrus_core::stats::{
     CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
@@ -1302,6 +1306,15 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "- Äpfel und apfel #a",
         "cell membrane #b #ä/c",
         "a_b-c 42 cells",
+        "The cell, `cell` and DNA.",
+        "| cell | Größe #b |",
+        "  - deep apfel ^g-c",
+        "\t\t- Zebra (#A) ^g-b",
+        "## Cell ^g-1a",
+        "## äpfel",
+        "cell ^ä",
+        "```",
+        "{{date}} {{ time }} {{{title}}} {{ date }",
         "",
     ];
     let mut note = String::new();
@@ -1376,6 +1389,22 @@ const SEARCHES: &[&str] = &[
     "cell", "CELL mem", "apfel", "gro", "a_b", "4", "a\"b*", "ä🧠x", "nucleus", " ",
 ];
 
+const PREVIEWS: &[&str] = &[
+    "",
+    "#^g-a",
+    "#^g-b",
+    "#^g-1a",
+    "#cell",
+    "Cell",
+    "Cell# Äpfel ",
+    "Bio/course#Nowhere",
+    "C#^none",
+    "Cell.pdf",
+    "Nowhere",
+];
+
+const TAGS: &[&str] = &["a", "#B", "Ä/c", "ä", ""];
+
 const BLOCK_IDS: &[&str] = &["g-a", "g-b", "g-1a", "id", "none"];
 
 /// The clocks change on 25 October 2026, six days after the exam of the generated courses.
@@ -1387,7 +1416,7 @@ fn open(dir: &Path) -> Vault {
 }
 
 fn questions(now: i64) -> Value {
-    json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS, "zone": VAULT_ZONE, "now": now })
+    json!({ "links": LINKS, "searches": SEARCHES, "ids": BLOCK_IDS, "previews": PREVIEWS, "tags": TAGS, "zone": VAULT_ZONE, "now": now })
 }
 
 /// Like `dueCard` in `reference.ts`.
@@ -1420,6 +1449,10 @@ fn vault_schedule(vault: &Vault, now: i64) -> Value {
     })
 }
 
+fn error_kind(error: &Error) -> Value {
+    json!(format!("{error:?}").split(['(', ' ']).next())
+}
+
 /// Like `answers` in `reference.ts`.
 fn vault_answers(vault: &Vault, now: i64) -> Value {
     let files = vault.files().unwrap();
@@ -1433,6 +1466,15 @@ fn vault_answers(vault: &Vault, now: i64) -> Value {
         let resolve = |link: &&str| json!(vault.resolve(link, from).unwrap());
         LINKS.iter().map(resolve).collect()
     };
+    let preview_all = |from: &&str| -> Value {
+        let preview = |target: &&str| match preview_note(vault, target, Some(from)) {
+            Ok(preview) => json!(preview),
+            Err(error) => error_kind(&error),
+        };
+        PREVIEWS.iter().map(preview).collect()
+    };
+    let tagged = |tag: &&str| json!(tagged(vault, tag).unwrap());
+    let mentions = |file: &FileInfo| json!(unlinked(vault, &file.path).unwrap());
     let origins = std::iter::once(None).chain(notes.iter().copied().map(Some));
     json!({
         "files": files,
@@ -1444,6 +1486,9 @@ fn vault_answers(vault: &Vault, now: i64) -> Value {
         "links": origins.map(resolve_all).collect::<Value>(),
         "searches": SEARCHES.iter().map(search).collect::<Value>(),
         "blocks": BLOCK_IDS.iter().map(locate).collect::<Value>(),
+        "previews": notes.iter().map(preview_all).collect::<Value>(),
+        "tagged": TAGS.iter().map(tagged).collect::<Value>(),
+        "mentions": files.iter().map(mentions).collect::<Value>(),
         "schedule": vault_schedule(vault, now),
     })
 }
@@ -1525,6 +1570,34 @@ fn generated_review_step(rng: &mut fastrand::Rng, keys: &[String], now: i64) -> 
             let flag = rng.choice(["a", "a", "w", ""]).unwrap();
             json!(["changeLog", rng.choice(LOGS).unwrap(), log, flag])
         }
+    }
+}
+
+/// A write of the note helpers or an import plan.
+fn generated_note_step(rng: &mut fastrand::Rng, files: &[String], now: i64) -> Value {
+    const NAMES: &[&str] = &["cell.png", "a/b:\t [c].v1.PNG", " ", "LICENSE", ".cell"];
+    let file = |rng: &mut fastrand::Rng| match rng.choice(files) {
+        Some(path) => path.clone(),
+        None => "Cell.md".to_owned(),
+    };
+    match rng.u8(..6) {
+        0 => json!(["dailyNote", "", now]),
+        1 => json!(["saveAttachment", rng.choice(NAMES).unwrap(), "a"]),
+        2 => {
+            const PATHS: &[&str] = &["Bio//Cell.md", "./Neu.md", "Neu.md", "Cell", "Bio"];
+            let last = if rng.u8(..8) == 0 { "../a.md" } else { "a.md" };
+            let mut plan = vec![json!([last, "- a >> b\n"])];
+            for _ in 0..rng.usize(..6) {
+                let path = match rng.bool() {
+                    true => file(rng),
+                    false => rng.choice(PATHS).unwrap().to_string(),
+                };
+                plan.push(json!([path, rng.choice(["", "- cell >> b\n"]).unwrap()]));
+            }
+            plan.reverse();
+            json!(["applyPlan", "", plan])
+        }
+        _ => json!(["linkMention", file(rng), rng.usize(..10), file(rng)]),
     }
 }
 
@@ -1662,6 +1735,40 @@ fn run_step(dir: &Path, vault: &mut Vault, step: &Value) -> Result<Value, Error>
         "ensureBlockAt" => {
             let line = step[2].as_u64().unwrap();
             json!(vault.ensure_block_at(path, line as usize)?)
+        }
+        "linkMention" => {
+            let line = step[2].as_u64().unwrap() as usize;
+            json!(link_mention(vault, path, line, text(3))?)
+        }
+        "saveAttachment" => json!(save_attachment(vault, path, text(2).as_bytes())?),
+        "dailyNote" => json!(daily_note(vault, step[2].as_i64().unwrap())?),
+        "applyPlan" => {
+            let files = step[2].as_array().unwrap().iter().map(|file| PlannedFile {
+                path: file[0].as_str().unwrap().to_owned(),
+                content: file[1].as_str().unwrap().into(),
+            });
+            let plan = ImportPlan {
+                files: files.collect(),
+                ..ImportPlan::default()
+            };
+            let planned = resolve_plan(vault, &plan)?;
+            let applied = apply_plan(vault, &plan)?;
+            let done = |action| {
+                applied
+                    .steps
+                    .iter()
+                    .filter(move |step| step.action == action)
+            };
+            let paths = |action| done(action).map(|step| &step.path).collect::<Vec<_>>();
+            let renamed = done(Action::Rename);
+            let renamed = renamed.map(|step| json!({ "from": step.path, "to": step.target }));
+            let applied = json!({
+                "written": paths(Action::Write),
+                "renamed": renamed.collect::<Value>(),
+                "skipped": paths(Action::Skip),
+                "reviews": applied.reviews,
+            });
+            json!([planned, applied])
         }
         "trash" => json!({ "path": vault.trash(path)? }),
         "rename" => json!(vault.rename(path, text(2))?),
@@ -1802,15 +1909,16 @@ fn writes_and_reviews_match_and_the_index_and_the_schedule_follow() {
         let mut now = OCTOBER + rng.i64(0..30 * DAY);
         for _ in 0..20 {
             now += rng.i64(0..DAY);
-            let step = match rng.bool() {
-                true => generated_step(&mut rng, &vault),
-                false => generated_review_step(&mut rng, &keys, now),
+            let step = match rng.u8(..5) {
+                0 | 1 => generated_step(&mut rng, &vault),
+                2 | 3 => generated_review_step(&mut rng, &keys, now),
+                _ => {
+                    let files = vault.files().unwrap().into_iter().map(|file| file.path);
+                    generated_note_step(&mut rng, &files.collect::<Vec<_>>(), now)
+                }
             };
             let result = run_step(&dir, &mut vault, &step);
-            results.push(result.unwrap_or_else(|error| {
-                let error = format!("{error:?}");
-                json!(error.split(['(', ' ']).next())
-            }));
+            results.push(result.unwrap_or_else(|error| error_kind(&error)));
             steps.push(step);
         }
         let files = snapshot(&dir).into_iter().map(|(path, bytes)| {

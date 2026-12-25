@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use gyrus_core::fsrs::Rating;
+use gyrus_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
+use gyrus_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use gyrus_core::schedule::Review;
 use gyrus_core::vault::{Base, Error, Event, Vault};
 use gyrus_core::watch::{self, Watcher};
@@ -753,6 +755,220 @@ fn exam_mode_keeps_every_due_date_before_the_exam() {
             .grade(&card.row.card.key, Rating::Easy, now, None, "")
             .unwrap();
         assert_eq!(graded.due, Some(card.intervals[3]));
+    }
+}
+
+#[test]
+fn blocks_are_referenced_previewed_and_mentions_linked_in_the_demo_vault() {
+    let (dir, mut vault) = demo_vault();
+    let path = "Linear Algebra/02 Linear Maps.md";
+    let before = content(&vault, path);
+    let id = vault.ensure_block_at(path, 18).unwrap();
+    assert_eq!(
+        content(&vault, path).replace(&format!(" ^{id}"), ""),
+        before
+    );
+    let block = preview(&vault, &format!("02 Linear Maps#^{id}"), None).unwrap();
+    assert_eq!(
+        block.markdown,
+        "- Three ways to compute the rank of a matrix >>1.\n  - Row echelon form and count the nonzero rows\n  - Maximal number of independent columns\n  - Largest nonzero minor"
+    );
+    let lines = tagged(&vault, "example").unwrap().lines;
+    let paths: Vec<_> = lines.iter().map(|line| line.path.as_str()).collect();
+    assert_eq!(paths, ["Linear Algebra/01 Vector Spaces.md"]);
+
+    let text = "Remember the Pipelining hazards.\n";
+    vault.write("Notes.md", text, Base::New).unwrap();
+    let pipelining = "Rechnerarchitektur/04 Pipelining.md";
+    let mentions = unlinked(&vault, pipelining).unwrap();
+    assert!(mentions.iter().any(|line| line.path == "Notes.md"));
+    link_mention(&mut vault, "Notes.md", 0, pipelining).unwrap();
+    assert_eq!(
+        content(&vault, "Notes.md"),
+        "Remember the [[04 Pipelining|Pipelining]] hazards.\n"
+    );
+
+    let now = time("2026-10-20T07:05:00Z");
+    let day = daily_note(&mut vault, now).unwrap();
+    assert_eq!(day, "Daily/2026-10-20.md");
+    let from_template = "# 2026-10-20\n\n## Plan\n- \n\n## Notes\n- \n";
+    assert_eq!(content(&vault, &day), from_template);
+    vault.append(&day, "mine").unwrap();
+    daily_note(&mut vault, now).unwrap();
+    assert!(content(&vault, &day).ends_with("mine\n"));
+
+    // The day and the time are those of the vault.
+    let mut vault = Vault::open(dir.path(), TimeZone::get("Asia/Tokyo").unwrap()).unwrap();
+    let template = "{{date}} {{ time }} {{title}}";
+    vault
+        .write("Templates/Daily.md", template, Base::Any)
+        .unwrap();
+    let day = daily_note(&mut vault, time("2026-10-21T22:05:00Z")).unwrap();
+    assert_eq!(content(&vault, &day), "2026-10-22 07:05 2026-10-22");
+}
+
+#[test]
+fn a_mention_is_linked_to_its_note_and_only_where_a_link_can_be() {
+    let mentions = "---\nabout: my cell\n---\n```\nnew Cell()\n```\n| cell | 1 |\n\n`Cell` %% the\ncell %% Subcell, Cell2, the cell and a cell.\r\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("Bio/Cell.md", ""),
+        ("Prison/Cell.md", ""),
+        ("Prison/Guard.md", mentions),
+        ("Empty.md", "---\ntitle: \"\"\n---\n"),
+    ]);
+    let found = unlinked(&vault, "Bio/Cell.md").unwrap();
+    assert_eq!(found.iter().map(|line| line.line).collect::<Vec<_>>(), [9]);
+    for line in [1, 4, 6, 8] {
+        link_mention(&mut vault, "Prison/Guard.md", line, "Bio/Cell.md").unwrap();
+    }
+    link_mention(&mut vault, "Prison/Guard.md", 9, "Empty.md").unwrap();
+    assert_eq!(content(&vault, "Prison/Guard.md"), mentions);
+    link_mention(&mut vault, "Prison/Guard.md", 9, "Bio/Cell.md").unwrap();
+    assert_eq!(
+        content(&vault, "Prison/Guard.md"),
+        mentions.replace("the cell and", "the [[Bio/Cell|cell]] and")
+    );
+    assert_eq!(vault.backlinks("Bio/Cell.md").unwrap().len(), 1);
+}
+
+#[test]
+fn all_of_a_note_that_is_short_enough_is_previewed() {
+    let lines: Vec<String> = (0..40).map(|i| i.to_string()).collect();
+    let lines = lines.join("\n");
+    let (_dir, vault) = vault_with(&[
+        ("Short.md", format!("---\n---\n\n# Short\n{lines}\n")),
+        ("Long.md", format!("{lines}\n40\n")),
+    ]);
+    let markdown = |name| preview(&vault, name, None).unwrap().markdown;
+    assert_eq!(markdown("Short"), lines);
+    assert_eq!(markdown("Long"), format!("{lines}\n…"));
+}
+
+#[test]
+fn a_second_attachment_of_the_same_name_gets_its_own_place() {
+    let (_dir, mut vault) = vault_with::<&str>(&[]);
+    for (name, path) in [
+        ("a/b:  c.png", "a-b- c.png"),
+        ("a-b- c.png", "a-b- c 2.png"),
+        ("LICENSE", "LICENSE"),
+        ("LICENSE", "LICENSE 2"),
+        (" ", "file"),
+    ] {
+        let saved = save_attachment(&mut vault, name, path.as_bytes()).unwrap();
+        assert_eq!(saved, format!("Attachments/{path}"));
+        assert_eq!(content(&vault, &saved), path);
+    }
+}
+
+fn plan(files: &[(&str, &str)]) -> ImportPlan {
+    let files = files.iter().map(|(path, content)| PlannedFile {
+        path: path.to_string(),
+        content: content.as_bytes().to_vec(),
+    });
+    ImportPlan {
+        files: files.collect(),
+        ..ImportPlan::default()
+    }
+}
+
+#[test]
+fn a_plan_never_overwrites_a_file_not_even_its_own_and_is_applied_once() {
+    let (dir, mut vault) = vault_with(&[("a.md", "mine"), ("Bio/b.md", "same"), ("c/d.md", "")]);
+    let files = [
+        ("a.md", "1"),
+        ("./a.md", "2"),
+        ("a.md", "2"),
+        ("Bio/b.md", "same"),
+        ("new.md", CARD),
+        ("new.md", "4"),
+        ("c", "5"),
+        ("link.md", "6"),
+    ];
+    let mut plan = plan(&files);
+    plan.reviews.push(Review {
+        id: "anki-1".to_owned(),
+        key: KEY.to_owned(),
+        rating: Rating::Good,
+        at: 0,
+        ms: None,
+        src: None,
+    });
+    // It leads nowhere, but writing there would still replace it.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("nowhere", dir.path().join("link.md")).unwrap();
+    let before = snapshot(dir.path());
+    let mut invalid = plan.clone();
+    invalid.files.push(PlannedFile {
+        path: "../b.md".to_owned(),
+        content: Vec::new(),
+    });
+    let refused = apply_plan(&mut vault, &invalid);
+    assert!(matches!(refused, Err(Error::InvalidPath(_))));
+
+    let targets = |steps: &[Step]| -> Vec<(Action, String)> {
+        let steps = steps.iter();
+        steps
+            .map(|step| (step.action, step.target.clone()))
+            .collect()
+    };
+    let steps = targets(&resolve_plan(&vault, &plan).unwrap());
+    assert_eq!(snapshot(dir.path()), before);
+    let expected = [
+        (Action::Rename, "a (imported).md"),
+        (Action::Rename, "a (imported 2).md"),
+        (Action::Skip, "a (imported 2).md"),
+        (Action::Skip, "Bio/b.md"),
+        (Action::Write, "new.md"),
+        (Action::Rename, "new (imported).md"),
+        (Action::Rename, "c (imported)"),
+        #[cfg(unix)]
+        (Action::Rename, "link (imported).md"),
+        #[cfg(not(unix))]
+        (Action::Write, "link.md"),
+    ];
+    assert_eq!(
+        steps,
+        expected.map(|(action, path)| (action, path.to_owned()))
+    );
+
+    let applied = apply_plan(&mut vault, &plan).unwrap();
+    assert_eq!(targets(&applied.steps), steps);
+    assert_eq!(applied.reviews, 1);
+    assert_eq!(history(&vault, KEY), ["anki-1"]);
+    assert_eq!(card_paths(&vault), ["new.md"]);
+    let after = snapshot(dir.path());
+    assert!(before.iter().all(|(path, bytes)| after[path] == *bytes));
+    for ((_, target), (_, content)) in steps.iter().zip(files) {
+        assert_eq!(
+            after[&dir.path().join(target)],
+            content.as_bytes(),
+            "{target}"
+        );
+    }
+
+    let again = apply_plan(&mut vault, &plan).unwrap();
+    assert!(again.steps.iter().all(|step| step.action == Action::Skip));
+    assert_eq!(again.reviews, 0);
+    assert_eq!(snapshot(dir.path()), after);
+}
+
+#[test]
+fn the_files_of_both_are_kept_when_two_programs_apply_a_plan_at_once() {
+    let (dir, vault) = vault_with::<&str>(&[]);
+    let paths: Vec<String> = (0..300).map(|i| format!("{i}.md")).collect();
+    let vaults = [("a", vault), ("b", open(dir.path()))];
+    std::thread::scope(|scope| {
+        for (name, mut vault) in vaults {
+            let files: Vec<_> = paths.iter().map(|path| (path.as_str(), name)).collect();
+            scope.spawn(move || apply_plan(&mut vault, &plan(&files)).unwrap());
+        }
+    });
+    let files = snapshot(dir.path());
+    for path in &paths {
+        let copy = path.replace(".md", " (imported).md");
+        let mut contents = [path, &copy].map(|path| files[&dir.path().join(path)].as_slice());
+        contents.sort();
+        assert_eq!(contents, [b"a", b"b"], "{path}");
     }
 }
 

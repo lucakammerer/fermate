@@ -4,6 +4,8 @@ pub mod edit;
 mod frontmatter;
 pub mod fsrs;
 pub mod markdown;
+pub mod notes;
+pub mod plan;
 mod review_log;
 pub mod schedule;
 pub mod stats;

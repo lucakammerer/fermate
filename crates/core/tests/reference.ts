@@ -3,6 +3,8 @@ import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import * as core from "../../../packages/core/src/index"
+import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "../../../packages/core/src/node/notes"
+import { applyPlan, resolvePlan } from "../../../packages/core/src/node/plan"
 import { Vault } from "../../../packages/core/src/node/vault"
 
 /** The random ids are compared as the temporary ids they stand for. */
@@ -51,6 +53,8 @@ interface Questions {
   links: string[]
   searches: string[]
   ids: string[]
+  previews: string[]
+  tags: string[]
   zone: string
   now: number
 }
@@ -73,7 +77,15 @@ function schedule(vault: Vault, now: Date) {
   }
 }
 
-async function answers(dir: string, { links, searches, ids, zone, now }: Questions) {
+function previewOrError(vault: Vault, target: string, from: string) {
+  try {
+    return preview(vault, target, from)
+  } catch (e) {
+    return errorKind(e as Error)
+  }
+}
+
+async function answers(dir: string, { links, searches, ids, previews, tags, zone, now }: Questions) {
   process.env.TZ = zone
   const vault = await Vault.open(dir)
   const files = vault.files()
@@ -88,6 +100,9 @@ async function answers(dir: string, { links, searches, ids, zone, now }: Questio
     links: [undefined, ...notes].map((from) => links.map((link) => vault.resolve(link, from) ?? null)),
     searches: searches.map((text) => vault.search(text, 20)),
     blocks: ids.map((id) => vault.locateBlock(id) ?? null),
+    previews: notes.map((from) => previews.map((target) => previewOrError(vault, target, from))),
+    tagged: tags.map((tag) => tagged(vault, tag)),
+    mentions: files.map((file) => unlinked(vault, file.path)),
     schedule: schedule(vault, new Date(now)),
   }
   await vault.close()
@@ -152,6 +167,16 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
       return vault.undo()?.key.split(":")
     },
     importReviews: (_, reviews) => vault.importReviews(reviews),
+    linkMention: (path, line, target) => linkMention(vault, path, line, target),
+    saveAttachment: (name, text) => saveAttachment(vault, name, Buffer.from(text)),
+    dailyNote(_, time) {
+      now = time
+      return dailyNote(vault)
+    },
+    applyPlan(_, files: [path: string, content: string][]) {
+      const plan = { files: files.map(([path, content]) => ({ path, content })), reviews: [], warnings: [] }
+      return [resolvePlan(vault, plan), applyPlan(vault, plan)]
+    },
     changeLog(name, text, flag) {
       if (flag) writeFileSync(join(dir, ".gyrus", name), text, { flag })
       else rmSync(join(dir, ".gyrus", name), { force: true })
