@@ -560,6 +560,16 @@ describe("vault", () => {
     expect(v.cards().map((c) => c.path)).toEqual(["Empty/Sub/b.md"])
   })
 
+  it("forgets the notes of a folder when a file has taken its place", async () => {
+    const dir = vaultWith({ "Bio/Sub/Cell.md": CARD, "a.md": "" })
+    const v = await open(dir)
+    rmSync(join(dir, "Bio"), { recursive: true })
+    writeFileSync(join(dir, "Bio"), "")
+    expect(await v.ensureIds("Bio/Sub/Cell.md", [])).toEqual(new Map())
+    expect(v.files().map((f) => f.path)).toEqual(["a.md"])
+    expect(v.cards()).toEqual([])
+  })
+
   it("keeps notes with a dot in their name notes, and other files what they are", async () => {
     const v = await open(vaultWith({ "Code/LICENSE": "MIT", "Code/a.md": CARD }))
     expect((await v.create("Chapter 1.2", CARD)).path).toBe("Chapter 1.2.md")

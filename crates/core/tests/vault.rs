@@ -357,6 +357,17 @@ fn a_rename_keeps_every_link_to_the_note_and_leaves_those_to_others_with_its_nam
 }
 
 #[test]
+fn the_notes_of_a_folder_are_forgotten_when_a_file_has_taken_its_place() {
+    let (dir, mut vault) = vault_with(&[("Bio/Sub/Cell.md", CARD), ("a.md", "")]);
+    std::fs::remove_dir_all(dir.path().join("Bio")).unwrap();
+    std::fs::write(dir.path().join("Bio"), "").unwrap();
+    assert!(vault.ensure_ids("Bio/Sub/Cell.md", &[]).unwrap().is_empty());
+    let files = vault.files().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(vault.cards().unwrap().is_empty());
+}
+
+#[test]
 fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     let (dir, mut vault) = vault_with(&[
         ("Bio/course.md", ""),

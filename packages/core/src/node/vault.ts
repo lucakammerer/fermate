@@ -367,8 +367,9 @@ export class Vault extends EventEmitter {
 
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
-    const st = lstatSync(full, { throwIfNoEntry: false })
-    const linked = [...rel.matchAll(/\//g)].some((m) => lstatSync(join(this.root, rel.slice(0, m.index)), { throwIfNoEntry: false })?.isSymbolicLink())
+    // A file can lie where a folder of this path was.
+    const st = ifPresent(() => lstatSync(full))
+    const linked = [...rel.matchAll(/\//g)].some((m) => ifPresent(() => lstatSync(join(this.root, rel.slice(0, m.index))))?.isSymbolicLink())
     if (!st?.isFile() || linked) {
       this.removeFile(rel)
       return undefined
