@@ -15,7 +15,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Courses are folders.** A folder with a `course.md` is a course; its frontmatter holds `exam`, `exam_mode`, `retention` and `new_per_day`. Exam mode defaults to on when an exam date is set.
 - **Exam mode.** The daily new card limit (`new_per_day`, default 20) is raised when needed so that all new cards are introduced two days before the exam; it is never lowered, so a distant exam does not throttle learning. In addition, and any interval that would end after the day before the exam is clamped to that day. Within 36 hours of the exam no clamping happens, otherwise the last review would loop.
 - **Conflict-safe writes.** Writes go to a temp file in the same directory, are fsynced and renamed into place. A per-file mutex serializes writers in one process, and full-file writes carry the hash they were based on and fail with 409 on mismatch. Block updates re-read the file and splice by block id, so concurrent edits to different blocks never conflict.
-- **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path.
+- **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path. A Markdown link looks next to its note before that.
 
 ## Milestone 2: Web
 
