@@ -85,6 +85,7 @@ export const isCodeItem = (b: Block) => b.kind === "item" && FENCE.test(b.text)
 
 /** Whether links and tags in it count. */
 export const isProse = (b: Block) => !["code", "frontmatter", "blank", "math"].includes(b.kind) && !isCodeItem(b)
+const hasLinks = (b: Block) => isProse(b) || b.kind === "frontmatter"
 
 export function parseBlocks(text: string): Block[] {
   const lines = splitLines(text)
@@ -282,8 +283,7 @@ export const extractLinks = (text: string, line: number): Link[] => findLinks(te
 export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
   let out = ""
   let at = 0
-  for (const b of parseBlocks(note)) {
-    if (!isProse(b) && b.kind !== "frontmatter") continue
+  for (const b of parseBlocks(note).filter(hasLinks)) {
     const links = findLinks(note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
     for (const { start, end, target, isMarkdown } of links) {
       const path = change(target, isMarkdown)
@@ -359,8 +359,7 @@ export function parseNote(path: string, text: string): ParsedNote {
   for (const t of Array.isArray(fmTags) ? fmTags.flat(Infinity) : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : []) {
     if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
   }
-  for (const b of blocks) {
-    if (!isProse(b)) continue
+  for (const b of blocks.filter(hasLinks)) {
     links.push(...extractLinks(text.slice(b.start, b.end), b.line))
     for (const t of extractTags(b.text)) tags.add(t)
   }

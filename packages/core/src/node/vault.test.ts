@@ -519,6 +519,25 @@ describe("vault", () => {
     ])
   })
 
+  it("keeps links in notes that have them only in their properties", async () => {
+    const dir = vaultWith({
+      "Bio/course.md": "",
+      "Chem/course.md": "",
+      "Bio/Cell.md": '---\nup: "[[course]]"\n---\n',
+      "Index.md": '---\nparts:\n  - "[[Cell|the cell]]"\n  - "[x](Bio/Cell.md)"\n---\n',
+    })
+    const v = await open(dir)
+    const { updated } = await v.rename("Bio/Cell.md", "Chem/Zelle.md")
+    expect(updated.map((path) => [path, v.read(path).content])).toEqual([
+      ["Chem/Zelle.md", '---\nup: "[[Bio/course]]"\n---\n'],
+      ["Index.md", '---\nparts:\n  - "[[Zelle|the cell]]"\n  - "[x](Chem/Zelle.md)"\n---\n'],
+    ])
+    expect(v.backlinks("Chem/Zelle.md").map(({ path, line, text }) => [path, line, text])).toEqual([
+      ["Index.md", 2, '- "[[Zelle|the cell]]"'],
+      ["Index.md", 3, '- "[x](Chem/Zelle.md)"'],
+    ])
+  })
+
   it("renames a folder whole or not at all", async () => {
     const dir = vaultWith({
       "Bio/A.md": "[[course]] and [b](Bio/Sub/b.md)\n",
@@ -836,7 +855,7 @@ describe("vault", () => {
   it("updates an old index in place, as another program may have it open", async () => {
     const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
     const other = new DatabaseSync(join(dir, ".gyrus/index.db"))
-    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 8")
+    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 9")
     await open(dir)
     expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
     other.close()

@@ -1298,6 +1298,10 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "exam: 2026-10-19",
         "retention: 0.8",
         "new_per_day: 7",
+        "up: \"[[Cell]]\"",
+        "up: '[[course|x]]'",
+        "up: [[Bio/Cell]]",
+        "see:\n  - \"[[DNA]]\"\n  - \"![x](Bio/Cell.md#Core)\"",
     ];
     const LINES: &[&str] = &[
         "# Cell",
@@ -1971,6 +1975,7 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
         "Bio/DNA.md",
         "Bio/dna 2",
         "100% (a).md",
+        "Crohn's",
         "a]].md",
         "a|b",
     ];

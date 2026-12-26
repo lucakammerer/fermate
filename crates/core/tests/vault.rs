@@ -407,6 +407,39 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
 }
 
 #[test]
+fn links_are_kept_in_notes_that_have_them_only_in_their_properties() {
+    let (_dir, mut vault) = vault_with(&[
+        ("Bio/course.md", ""),
+        ("Chem/course.md", ""),
+        ("Bio/Cell.md", "---\nup: \"[[course]]\"\n---\n"),
+        (
+            "Index.md",
+            "---\nparts:\n  - \"[[Cell|the cell]]\"\n  - \"[x](Bio/Cell.md)\"\n---\n",
+        ),
+    ]);
+    let renamed = vault.rename("Bio/Cell.md", "Chem/Zelle.md").unwrap();
+    assert_eq!(renamed.updated, ["Chem/Zelle.md", "Index.md"]);
+    assert_eq!(
+        content(&vault, "Chem/Zelle.md"),
+        "---\nup: \"[[Bio/course]]\"\n---\n"
+    );
+    assert_eq!(
+        content(&vault, "Index.md"),
+        "---\nparts:\n  - \"[[Zelle|the cell]]\"\n  - \"[x](Chem/Zelle.md)\"\n---\n"
+    );
+    let backlinks = vault.backlinks("Chem/Zelle.md").unwrap().into_iter();
+    let backlinks: Vec<_> = backlinks.map(|b| (b.path, b.line, b.text)).collect();
+    let index = |line, text: &str| ("Index.md".to_owned(), line, text.to_owned());
+    assert_eq!(
+        backlinks,
+        [
+            index(2, "- \"[[Zelle|the cell]]\""),
+            index(3, "- \"[x](Chem/Zelle.md)\""),
+        ]
+    );
+}
+
+#[test]
 fn renamed_moved_and_trashed_notes_of_the_demo_vault_stay_linked() {
     let (_dir, mut vault) = demo_vault();
     let to = "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md";
@@ -1146,7 +1179,7 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
             std::fs::remove_file(index).unwrap();
         } else {
             let index = Connection::open(index).unwrap();
-            index.pragma_update(None, "user_version", 8).unwrap();
+            index.pragma_update(None, "user_version", 9).unwrap();
         }
         std::thread::scope(|scope| {
             for _ in 0..4 {

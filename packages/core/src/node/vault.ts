@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 9
+const SCHEMA = 10
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -691,7 +691,7 @@ export class Vault extends EventEmitter {
       return file === undefined ? undefined : moved(file)
     }
     const isKept = (link: string, note: string, lead = leadOf(link, note)) => lead === undefined || after(link, moved(note)) === lead
-    const links = this.db.prepare("SELECT DISTINCT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]
+    const links = this.db.prepare("SELECT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]
     const notes = [...new Set(links.filter((l) => !isKept(l.target, l.path)).map((l) => l.path))]
 
     const relinked = (note: string) => {

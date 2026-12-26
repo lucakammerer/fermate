@@ -62,6 +62,10 @@ impl Block {
         use BlockKind::{Blank, Code, Frontmatter, Math};
         !matches!(self.kind, Code | Frontmatter | Blank | Math) && !self.is_code_item()
     }
+
+    fn has_links(&self) -> bool {
+        self.is_prose() || self.kind == BlockKind::Frontmatter
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +95,7 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let frontmatter = raw.map_or_else(Map::new, |block| parse_frontmatter(&note[..block.end]));
     let mut links = Vec::new();
     let mut tags = frontmatter_tags(&frontmatter);
-    for block in blocks.iter().filter(|block| block.is_prose()) {
+    for block in blocks.iter().filter(|block| block.has_links()) {
         links.extend(extract_links(&note[block.start..block.end], block.line));
         tags.extend(extract_tags(&block.text));
     }
@@ -571,7 +575,7 @@ pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<St
     let mut relinked = String::new();
     let mut at = 0;
     for block in parse_blocks(note) {
-        if !block.is_prose() && block.kind != BlockKind::Frontmatter {
+        if !block.has_links() {
             continue;
         }
         let mut links = find_links(&note[block.start..block.end]);

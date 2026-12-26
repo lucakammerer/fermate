@@ -45,7 +45,7 @@ use crate::stats::{
 };
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 9;
+const SCHEMA: i64 = 10;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -1198,9 +1198,11 @@ impl Targets {
         }
         let (folder, name) = target.rsplit_once('/').unzip();
         let is_below = |path: &&String| {
-            let full = link_target(path);
-            let place = full.strip_suffix(target);
-            folder.is_none() || place.is_some_and(|place| place.ends_with('/'))
+            let is_end = |full: &str| {
+                let place = full.strip_suffix(target);
+                place.is_some_and(|place| place.ends_with('/'))
+            };
+            folder.is_none() || is_end(&link_target(path))
         };
         let near = from.map_or("", folder_of);
         let distance = |path: &&String| (!path.starts_with(near), path.encode_utf16().count());
