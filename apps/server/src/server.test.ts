@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -45,6 +45,24 @@ it("locks everything but health behind the password and /mcp behind the token", 
   } finally {
     delete process.env.GYRUS_PASSWORD
     delete process.env.GYRUS_TOKEN
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("tells the web app where a link leads and what its anchor is", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-links-"))
+  mkdirSync(join(dir, "Bio"))
+  for (const path of ["README.md", "Bio/README.md", "Bio/a.md", "C# basics.md"]) writeFileSync(join(dir, path), "")
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const resolve = async (target: string, markdown = false) => (await app.request(`/api/resolve?${new URLSearchParams({ target, from: "Bio/a.md", markdown: String(markdown) })}`)).json()
+    expect(await resolve("README.md#Top", true)).toEqual({ path: "Bio/README.md", anchor: "#Top" })
+    expect(await resolve("README.md#Top")).toEqual({ path: "README.md", anchor: "#Top" })
+    expect(await resolve("C# basics#Types")).toEqual({ path: "C# basics.md", anchor: "#Types" })
+    expect(await resolve("C")).toEqual({ path: null, anchor: "" })
+  } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }

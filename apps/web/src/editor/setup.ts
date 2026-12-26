@@ -106,7 +106,7 @@ export function editorExtensions(opts: {
   names: () => { label: string; detail: string }[]
   placeholder: string
   env: EditorEnv
-  onLink: (target: string, side: boolean) => void
+  onLink: (target: string, side: boolean, isMarkdown?: boolean) => void
 }): Extension[] {
   return [
     notePath.of(opts.env.path),

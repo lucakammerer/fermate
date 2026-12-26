@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { chromium } from "playwright-core"
 
@@ -115,6 +115,20 @@ await page.mouse.down()
 await page.mouse.move(from.x + 3, to.y + to.height - 2, { steps: 8 })
 await page.mouse.up()
 check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bullet moves the block")
+
+writeFileSync(join(vault, "README.md"), "# Top\n")
+writeFileSync(join(vault, "C# basics.md"), "# C\n")
+writeFileSync(join(vault, "Linear Algebra/README.md"), "# Folder\n")
+writeFileSync(join(vault, "Linear Algebra/Links.md"), "# Links\n- [up](README.md) and [[C# basics]]\n")
+await page.waitForTimeout(600)
+await fresh("Linear Algebra/Links.md")
+await page.locator(".cm-mdlink").first().click()
+await page.waitForURL(/Linear%20Algebra\/README\.md/)
+check(true, "clicking a markdown link opens the file next to the note")
+await fresh("Linear Algebra/Links.md")
+await page.locator(".cm-wikilink", { hasText: "C" }).first().click()
+await page.waitForURL(/C%23%20basics/)
+check(!existsSync(join(vault, "C.md")), "clicking a link to a name with a # makes no new note")
 
 await page.goto(`${base}/tag/example`, { waitUntil: "networkidle" })
 check((await page.locator("main").innerText()).includes("Vector Spaces"), "tag pages list tagged blocks")

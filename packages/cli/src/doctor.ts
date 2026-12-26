@@ -45,5 +45,5 @@ export function doctor(vault: Vault): Finding[] {
 
 function linksOf(vault: Vault, path: string): string[] {
   const text = readFileSync(join(vault.root, path), "utf8").replace(/```[\s\S]*?```/g, "")
-  return [...text.matchAll(/!?\[\[([^\]|#\n]*)[^\]\n]*\]\]/g)].map((m) => m[1].trim()).filter(Boolean)
+  return [...text.matchAll(/!?\[\[([^\]|\n]*)[^\]\n]*\]\]/g)].map((m) => m[1].trim()).filter(Boolean)
 }

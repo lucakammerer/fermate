@@ -17,8 +17,10 @@ export interface Block {
 }
 
 export interface Link {
+  /** With the anchor. In a wikilink the name of a file may have a `#` as well, so only the vault knows where it ends. */
   target: string
   embed: boolean
+  isMarkdown: boolean
   line: number
 }
 
@@ -246,8 +248,8 @@ const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\
 /** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
 export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
 
-const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
-const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g
+const WIKILINK = /(!?)\[\[([^\]|\n]*)(?:\|[^\]\n]*)?\]\]/g
+const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s#]+\.md(?:#[^)\s]*)?)\)/g
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
 
 interface FoundLink {
@@ -266,38 +268,74 @@ function findLinks(text: string): FoundLink[] {
     const start = m.index + m[1].length + 2
     const end = start + m[2].length
     const target = text.slice(start, end).trim()
-    if (target) out.push({ start, end, target, embed: m[1] === "!", isMarkdown: false })
+    if (target && !target.startsWith("#")) out.push({ start, end, target, embed: m[1] === "!", isMarkdown: false })
   }
   for (const m of code.matchAll(MDLINK)) {
     const start = m.index + m[0].indexOf("](") + 2
     const end = start + m[2].length
-    out.push({ start, end, target: safeDecode(text.slice(start, end)), embed: m[1] === "!", isMarkdown: true })
+    out.push({ start, end, target: decodeTarget(text.slice(start, end)), embed: m[1] === "!", isMarkdown: true })
   }
   return out
 }
 
-export const extractLinks = (text: string, line: number): Link[] => findLinks(text).map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
+export const extractLinks = (text: string, line: number): Link[] =>
+  findLinks(text).map(({ target, embed, isMarkdown, start }) => ({ target, embed, isMarkdown, line: line + countNl(text, start) }))
 
-/** Replaces the targets of the links in a note, also in its properties, by the paths without `.md` that `change` returns. */
-export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
+/** Replaces the names in the links of a note, also in its properties, by those that `change` returns with the anchor that stays. If the properties would then be read as others, their links stay. */
+export function relink(note: string, change: (target: string, isMarkdown: boolean) => { name: string; anchor: string } | undefined): string {
   let out = ""
   let at = 0
   for (const b of parseBlocks(note)) {
-    if (!isProse(b) && b.kind !== "frontmatter") continue
-    const links = findLinks(note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
-    for (const { start, end, target, isMarkdown } of links) {
-      const path = change(target, isMarkdown)
+    const isYaml = b.kind === "frontmatter"
+    if (!isProse(b) && !isYaml) continue
+    const text = note.slice(b.start, b.end)
+    const changes: { start: number; end: number; name: string; quote: string }[] = []
+    for (const { start, end, target, isMarkdown } of findLinks(text).sort((x, y) => x.start - y.start)) {
+      const quote = isYaml ? quoteAt(text, start) : ""
+      const changed = change(unquoted(target, quote), isMarkdown)
       // A link can be in the target of another one.
-      if (path === undefined || b.start + start < at) continue
-      out += note.slice(at, b.start + start) + (isMarkdown ? `${encodePath(path)}.md` : path)
-      at = b.start + end
+      if (!changed || start < (changes.at(-1)?.end ?? 0)) continue
+      const anchors = changed.anchor.split("#").length - 1
+      const old = text.slice(start, end).split("#").slice(0, -anchors || undefined).join("#")
+      changes.push({ start, end: start + old.length, name: isMarkdown ? encodePath(changed.name) : changed.name, quote })
     }
+    const written = (names: string[]) => names.reduce((s, name, i) => s + name + text.slice(changes[i].end, changes[i + 1]?.start), text.slice(0, changes[0]?.start))
+    const changed = written(changes.map(({ name, quote }) => quoted(name, quote)))
+    if (isYaml && changes.length) {
+      const expected = values(written(changes.map((_, i) => `\uE000${i}\uE001`))).replace(/\uE000(\d+)\uE001/g, (_, i) => JSON.stringify(changes[i].name).slice(1, -1))
+      if (values(changed) !== expected) continue
+    }
+    out += note.slice(at, b.start) + changed
+    at = b.end
   }
   return out + note.slice(at)
 }
 
+/** The properties as JSON. For YAML `[[Cell]]` is a list in a list, which no text can be read from, so what is in one does not count. */
+const values = (yaml: string) => JSON.stringify(parseFrontmatter(yaml), (_, v) => (Array.isArray(v) ? v.map((x) => (Array.isArray(x) ? null : x)) : v))
+
+/** The quotation mark of the YAML string around this place, if it began on the same line. */
+function quoteAt(yaml: string, place: number): string {
+  let quote = ""
+  let canBegin = true
+  for (let i = yaml.lastIndexOf("\n", place - 1) + 1; i < place; i++) {
+    const c = yaml[i]
+    if (!quote && canBegin && /['"]/.test(c)) quote = c
+    else if (!quote) canBegin = /[:,[{-]/.test(c) || (canBegin && /[ \t]/.test(c))
+    else if ((c === "\\" && quote === '"') || (c === "'" && quote === "'" && yaml[i + 1] === "'")) i++
+    else if (c === quote) quote = ""
+  }
+  return quote
+}
+
+const quoted = (s: string, quote: string) => (quote === "'" ? s.replaceAll("'", "''") : quote ? s.replace(/["\\]/g, "\\$&") : s)
+const unquoted = (s: string, quote: string) => (quote === "'" ? s.replaceAll("''", "'") : quote ? s.replace(/\\(["\\])/g, "$1") : s)
+
 /** Only what would end the target of a Markdown link or be decoded in it. */
 const encodePath = (path: string) => path.replace(/[\s%]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")
+
+/** An anchor with a broken escape does not keep the name from being decoded. */
+export const decodeTarget = (target: string) => target.split("#").map(safeDecode).join("#")
 
 function safeDecode(s: string): string {
   try {
