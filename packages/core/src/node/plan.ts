@@ -65,8 +65,7 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
   // An invalid path stops the plan before anything is written.
   for (const f of plan.files) vault.canonical(f.path)
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
-  const write = (files: PlannedFile[]) => {
-    const targets: string[] = []
+  const write = (files: PlannedFile[], targets: string[]) => {
     for (const f of files) {
       // Programs that do not know the lock may have taken a place since the plan was shown.
       const { path, target, action } = place(vault, f)
@@ -79,9 +78,21 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
       else result.written.push(path)
       targets.push(target)
     }
-    return targets
   }
-  for (let i = 0; i < plan.files.length; i += FILES_PER_LOCK) vault.changeFiles(() => write(plan.files.slice(i, i + FILES_PER_LOCK)))
+  for (let i = 0; i < plan.files.length; i += FILES_PER_LOCK) {
+    let error: unknown
+    vault.changeFiles(() => {
+      const targets: string[] = []
+      try {
+        write(plan.files.slice(i, i + FILES_PER_LOCK), targets)
+      } catch (e) {
+        // The index still has to learn of the files before.
+        error = e
+      }
+      return targets
+    })
+    if (error) throw error
+  }
   result.reviews = vault.importReviews(plan.reviews)
   return result
 }

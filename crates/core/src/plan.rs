@@ -2,13 +2,12 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 
 use serde::Serialize;
 
 use crate::schedule::Review;
-use crate::vault::{
-    Result, Vault, atomic_write, canonical, file_error, if_present, split_extension,
-};
+use crate::vault::{Error, Result, Vault, atomic_write, canonical, split_extension};
 
 /// Other programs wait while files are written, and give up after a minute.
 const FILES_PER_LOCK: usize = 100;
@@ -69,24 +68,25 @@ pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
     }
     let mut steps = Vec::new();
     for files in plan.files.chunks(FILES_PER_LOCK) {
-        steps.extend(vault.change_files(|vault| write_files(vault, files))?);
+        steps.extend(vault.change_files(|vault| Ok(write_files(vault, files)))??);
     }
     let reviews = vault.import_reviews(&plan.reviews)?;
     Ok(Applied { steps, reviews })
 }
 
-fn write_files(vault: &Vault, files: &[PlannedFile]) -> Result<(Vec<Step>, Vec<String>)> {
-    let (mut steps, mut written) = (Vec::new(), Vec::new());
-    for file in files {
+/// Also returns the files that were written before an error, as the index has to learn of them.
+fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<String>) {
+    let mut written = Vec::new();
+    let steps = files.iter().map(|file| {
         // Programs that do not know the lock may have taken a place since the plan was shown.
         let step = place(vault, file, &HashMap::new())?;
         if step.action != Action::Skip {
             atomic_write(&vault.root().join(&step.target), &file.content)?;
             written.push(step.target.clone());
         }
-        steps.push(step);
-    }
-    Ok((steps, written))
+        Ok(step)
+    });
+    (steps.collect(), written)
 }
 
 /// The first place for a file that is free or has the same content. `planned` are the files that a
@@ -105,8 +105,12 @@ fn place(vault: &Vault, file: &PlannedFile, planned: &HashMap<String, &[u8]>) ->
         let is_same = match planned.get(&target) {
             Some(content) => Some(*content == file.content),
             // What cannot be read, like a folder, is another file.
-            None => if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?
-                .map(|_| fs::read(&full).is_ok_and(|content| content == file.content)),
+            None => match fs::symlink_metadata(&full) {
+                Ok(_) => Some(fs::read(&full).is_ok_and(|content| content == file.content)),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                // Also if a file is where a folder has to be.
+                Err(error) => return Err(Error::File(full, error)),
+            },
         };
         let action = match is_same {
             Some(true) => Action::Skip,
