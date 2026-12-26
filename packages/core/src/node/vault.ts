@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events"
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
-import { dirname, join, relative, sep } from "node:path"
+import { basename as fileName, dirname, join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { FSWatcher } from "chokidar"
+import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
@@ -59,6 +59,12 @@ export class NotFoundError extends Error {}
 
 /** Finds files that chokidar misses. Version 6 would not need this, but loses files for good when the system drops events. */
 class Watcher extends FSWatcher {
+  constructor(root: string, opts: ChokidarOptions) {
+    super(opts)
+    this.on("raw", (event, name, details) => this.onRaw(root, event, name, (details as { watchedPath: string }).watchedPath))
+    this.add(root)
+  }
+
   /** A folder that changes while it is listed is listed again, but chokidar forgets that after a second. */
   override _throttle(...[action, path, timeout]: Parameters<FSWatcher["_throttle"]>) {
     const throttler = super._throttle(action, path, timeout)
@@ -74,7 +80,21 @@ class Watcher extends FSWatcher {
   /** Comes right after a file or folder is watched. Folders were listed before that, so what was added in between is still unknown. */
   override _addPathCloser(path: string, closer: () => void) {
     super._addPathCloser(path, closer)
-    if (this._watched.has(path)) void this._nodeFsHandler._handleRead(path, false, this._getWatchHelpers(path), undefined, path, 0, undefined as never)
+    if (this._watched.has(path)) this.list(path)
+  }
+
+  private list(folder: string): void {
+    void this._nodeFsHandler._handleRead(folder, false, this._getWatchHelpers(folder), undefined, folder, 0, undefined as never)
+  }
+
+  /** The system watches a folder and not its path, so chokidar misses what changes in another one that took its place. */
+  private onRaw(root: string, event: string, name: string, folder: string): void {
+    // A folder that was deleted or moved reports its own name.
+    if (event !== "rename" || folder === root || name !== fileName(folder) || !this._watched.has(folder)) return
+    // Otherwise a folder that was already removed a moment ago would stay.
+    this._throttled.delete("remove")
+    this._remove(dirname(folder), name)
+    this.list(dirname(folder))
   }
 }
 
@@ -232,7 +252,7 @@ export class Vault extends EventEmitter {
       (this.db.prepare("SELECT path, mtime, size FROM files").all() as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]),
     )
     for (const rel of this.walk()) {
-      const st = statSync(join(this.root, rel), { throwIfNoEntry: false })
+      const st = ifPresent(() => statSync(join(this.root, rel)))
       // Node also cannot open files whose names are not valid UTF-8.
       if (!st) continue
       seen.add(rel)
@@ -372,7 +392,7 @@ export class Vault extends EventEmitter {
 
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
-    const st = lstatSync(full, { throwIfNoEntry: false })
+    const st = ifPresent(() => lstatSync(full))
     if (!st?.isFile() || this.isLinked(rel)) {
       this.removeFile(rel)
       return undefined
@@ -392,7 +412,7 @@ export class Vault extends EventEmitter {
   private async startWatching(): Promise<void> {
     // Only the vault itself may be a link.
     const root = realpathSync(this.root)
-    this.watcher = new Watcher({
+    this.watcher = new Watcher(root, {
       ignoreInitial: true,
       followSymlinks: false,
       ignored: (p: string) => {
@@ -401,7 +421,7 @@ export class Vault extends EventEmitter {
         return rel.split("/").some(isIgnored)
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
-    }).add(root)
+    })
     const onFile = (p: string) => {
       const rel = relative(root, p).split(sep).join("/")
       try {

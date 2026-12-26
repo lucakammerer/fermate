@@ -232,6 +232,28 @@ describe("vault", () => {
     expect(v.files().map((f) => f.path)).toEqual(["Bio.md"])
   })
 
+  it("loses the cards of a folder when a file takes its name", async () => {
+    const dir = vaultWith({ "Bio/Sub/a.md": CARD })
+    const v = await open(dir, true)
+    rmSync(join(dir, "Bio"), { recursive: true })
+    writeFileSync(join(dir, "Bio"), "")
+    await waitFor(() => v.cards().length === 0)
+  })
+
+  it("has the cards that are added to a folder after another one took its place", async () => {
+    const dir = vaultWith({ "Bio/Sub/a.md": CARD })
+    const v = await open(dir, true)
+    const paths = () => v.cards().map((c) => c.path)
+    renameSync(join(dir, "Bio"), join(dir, "Old"))
+    cpSync(join(dir, "Old"), join(dir, "Bio"), { recursive: true })
+    writeFileSync(join(dir, "Old/Sub/a.md"), "- old >> card\n")
+    await waitFor(() => paths().includes("Old/Sub/a.md"))
+    // Whatever the change itself still sets off is over by then.
+    await new Promise((r) => setTimeout(r, 300))
+    writeFileSync(join(dir, "Bio/Sub/later.md"), "- later >> card\n")
+    await waitFor(() => paths().includes("Bio/Sub/later.md"))
+  })
+
   it("notices changes in a vault that is opened through a link", async () => {
     const dir = vaultWith({ "Bio/Cell.md": "" })
     const link = join(vaultWith({}), "link")
