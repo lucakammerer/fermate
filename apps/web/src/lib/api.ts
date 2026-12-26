@@ -22,8 +22,9 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+async function req<T>(method: string, url: string, body?: unknown, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    ...init,
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -32,6 +33,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   if (!res.ok) throw new ApiError(res.status, data)
   return data as T
 }
+
+/** For requests that `Drafts` sends one after the other, so that one without an answer does not hold up the rest for ever. */
+const timed = (ms = 20_000): RequestInit => ({ signal: AbortSignal.timeout(ms) })
+/** Browsers send at most 64 KiB for a page that is closed. */
+const outlivesPage = (content: string) => new Blob([JSON.stringify(content)]).size < 60_000
 
 const qs = (o: Record<string, string | number | undefined>) => {
   const p = new URLSearchParams()
@@ -42,16 +48,16 @@ const qs = (o: Record<string, string | number | undefined>) => {
 
 export const api = {
   files: () => req<FileInfo[]>("GET", "/api/files"),
-  file: (path: string) => req<{ content: string; hash: string }>("GET", `/api/file${qs({ path })}`),
-  save: (path: string, content: string, baseHash: string | null) => req<{ hash: string }>("PUT", "/api/file", { path, content, baseHash }),
+  file: (path: string) => req<{ content: string; hash: string }>("GET", `/api/file${qs({ path })}`, undefined, timed()),
+  save: (path: string, content: string, baseHash: string | null) => req<{ hash: string }>("PUT", "/api/file", { path, content, baseHash }, { ...timed(), keepalive: outlivesPage(content) }),
   create: (path: string, content = "") => req<{ path: string; hash: string }>("POST", "/api/file", { path, content }),
   search: (q: string, limit = 20) => req<SearchHit[]>("GET", `/api/search${qs({ q, limit })}`),
   backlinks: (path: string) => req<Backlink[]>("GET", `/api/backlinks${qs({ path })}`),
   resolve: (target: string, from?: string) => req<{ path: string | null }>("GET", `/api/resolve${qs({ target, from })}`),
   cards: (path: string) => req<DueCard[]>("GET", `/api/cards${qs({ path })}`),
   due: (course?: string, path?: string) => req<DueCard[]>("GET", `/api/due${qs({ course, path })}`),
-  rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }),
-  trash: (path: string) => req<{ path: string }>("DELETE", `/api/file${qs({ path })}`),
+  rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }, timed()),
+  trash: (path: string) => req<{ path: string }>("DELETE", `/api/file${qs({ path })}`, undefined, timed()),
   blockref: (path: string, line: number) => req<{ id: string }>("POST", "/api/blockref", { path, line }),
   preview: (target: string, from?: string) => req<{ path: string; title: string; markdown: string }>("GET", `/api/preview${qs({ target, from })}`),
   tag: (tag: string) => req<{ notes: { path: string; title: string }[]; lines: Mention[] }>("GET", `/api/tag${qs({ tag })}`),
@@ -66,7 +72,8 @@ export const api = {
   },
   append: (path: string, markdown: string) => req<{ hash: string }>("POST", "/api/append", { path, markdown }),
   aliases: () => req<Record<string, string>>("GET", "/api/aliases"),
-  renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }),
+  /** Can change links in many notes. */
+  renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
   grade: (key: string, rating: number, ms?: number) => req<DueCard>("POST", "/api/grade", { key, rating, ms }),
   undo: () => req<{ card: DueCard | null }>("POST", "/api/undo"),
