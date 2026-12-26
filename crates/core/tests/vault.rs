@@ -514,6 +514,14 @@ fn a_folder_is_renamed_whole_or_not_at_all() {
         set_mode(0o700);
         assert!(matches!(locked, Err(Error::File(..))), "{locked:?}");
         assert_eq!(snapshot(dir.path()), before);
+
+        // Would only be noticed when the index reads the moved notes.
+        let note = dir.path().join("Bio/Sub/b.md");
+        std::fs::set_permissions(&note, PermissionsExt::from_mode(0o000)).unwrap();
+        let unreadable = vault.rename_folder("Bio", "New");
+        std::fs::set_permissions(&note, PermissionsExt::from_mode(0o600)).unwrap();
+        assert!(matches!(unreadable, Err(Error::File(..))), "{unreadable:?}");
+        assert_eq!(snapshot(dir.path()), before);
     }
     std::fs::create_dir(dir.path().join("Empty")).unwrap();
     for name in ["Bi", "Empty"] {
@@ -1994,6 +2002,26 @@ fn files_behind_links_stay_out_of_the_vault_when_they_change() {
     std::thread::sleep(Duration::from_millis(500));
     watched.write("Bio.md", "");
     watched.expect_events(&["+Bio.md", "-Moved/b.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
+    let outside = tempfile::tempdir().unwrap();
+    let (dir, mut vault) = vault_with(&[("Bio/a.md", CARD), ("Index.md", "[[Bio/a]]\n")]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.path().join("gone.md")).unwrap();
+    let refused = [
+        vault.rename("Bio/a.md", "Link/a").map(|_| ()),
+        vault.rename("Bio/a.md", "gone").map(|_| ()),
+        vault.rename_folder("Bio", "Link").map(|_| ()),
+        vault.rename_folder("Bio", "Link/Bio").map(|_| ()),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    }
+    assert_eq!(content(&vault, "Index.md"), "[[Bio/a]]\n");
+    assert_eq!(card_paths(&vault), ["Bio/a.md"]);
 }
 
 #[cfg(target_os = "linux")]

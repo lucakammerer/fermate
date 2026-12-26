@@ -561,6 +561,12 @@ describe("vault", () => {
     chmodSync(dir, 0o700)
     expect(locked).toMatchObject({ status: "rejected", reason: { code: "EACCES" } })
     expect(snapshot(dir)).toEqual(before)
+    // Would only be noticed when the index reads the moved notes.
+    chmodSync(join(dir, "Bio/Sub/b.md"), 0)
+    const [unreadable] = await Promise.allSettled([v.renameFolder("Bio", "New")])
+    chmodSync(join(dir, "Bio/Sub/b.md"), 0o600)
+    expect(unreadable).toMatchObject({ status: "rejected", reason: { code: "EACCES" } })
+    expect(snapshot(dir)).toEqual(before)
     for (const name of ["Bi", "Empty"]) await expect(v.renameFolder(name, "New")).rejects.toThrow(`Not found: ${name}`)
 
     const events: unknown[] = []
@@ -587,8 +593,13 @@ describe("vault", () => {
   })
 
   it("writes no note where it would be gone after opening", async () => {
-    const v = await open(vaultWith({ "a.md": CARD }))
-    for (const folder of ["node_modules", ".notes", ".."]) await expect(v.rename("a.md", `${folder}/a.md`)).rejects.toThrow("Invalid path")
+    const dir = vaultWith({ "Bio/a.md": CARD, "Index.md": "[[Bio/a]]\n" })
+    symlinkSync(vaultWith({}), join(dir, "Link"))
+    symlinkSync("nowhere", join(dir, "gone.md"))
+    const v = await open(dir)
+    for (const path of ["node_modules/a", ".notes/a", "../a", "Link/a", "gone"]) await expect(v.rename("Bio/a.md", path), path).rejects.toThrow("Invalid path")
+    for (const path of ["Link", "Link/Bio"]) await expect(v.renameFolder("Bio", path), path).rejects.toThrow("Invalid path")
+    expect(v.read("Index.md").content).toBe("[[Bio/a]]\n")
     expect(v.cards()).toHaveLength(1)
   })
 

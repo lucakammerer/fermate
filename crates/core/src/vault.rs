@@ -364,9 +364,7 @@ impl Vault {
             for path in &paths {
                 let full = vault.root.join(path);
                 let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
-                let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
-                let is_linked = folders.any(|folder| vault.root.join(folder).is_symlink());
-                match metadata.filter(|metadata| metadata.is_file() && !is_linked) {
+                match metadata.filter(|metadata| metadata.is_file() && !vault.is_linked(path)) {
                     Some(metadata) => {
                         let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
                         index_file(&vault.db, &vault.root, path, mtime, metadata.len())?;
@@ -408,6 +406,13 @@ impl Vault {
         }
         events.into_iter().for_each(&self.listener);
         Ok(result)
+    }
+
+    /// Whether this path or a folder of it is a link. What is behind one is not in the vault.
+    fn is_linked(&self, path: &str) -> bool {
+        let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+        folders.any(|folder| self.root.join(folder).is_symlink())
+            || self.root.join(path).is_symlink()
     }
 
     /// Reads what other programs may have changed: the reviews and everything at or below these
@@ -909,6 +914,9 @@ impl Vault {
         self.change_files(|vault| {
             let (full, new) = (vault.root.join(from), vault.root.join(to));
             let expect_free = || {
+                if vault.is_linked(to) {
+                    return Err(Error::InvalidPath(format!("{to} is behind a link")));
+                }
                 // An empty folder is not shown anywhere, and another one can take its place.
                 let is_empty = || fs::read_dir(&new).is_ok_and(|mut files| files.next().is_none());
                 if is_folder && is_empty() {
@@ -929,6 +937,11 @@ impl Vault {
                 return Err(Error::NotFound(from.to_owned()));
             }
             expect_free()?;
+            // The index reads them again after the move, which is too late for an error.
+            for path in files.iter().filter(|p| FileKind::of(p) == FileKind::Note) {
+                let note = vault.root.join(path);
+                if_present(File::open(&note).map_err(file_error(&note)))?;
+            }
             let links = LinksAfter {
                 before: vault.targets("", "")?,
                 after: vault.targets(from, to)?,

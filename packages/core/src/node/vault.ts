@@ -365,11 +365,15 @@ export class Vault extends EventEmitter {
     for (const { path, hash, changed, deleted } of this.reindexAll(write)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
   }
 
+  /** Whether this path or a folder of it is a link. What is behind one is not in the vault. */
+  private isLinked(rel: string): boolean {
+    return [...`${rel}/`.matchAll(/\//g)].some((m) => ifPresent(() => lstatSync(join(this.root, rel.slice(0, m.index))))?.isSymbolicLink())
+  }
+
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     const st = lstatSync(full, { throwIfNoEntry: false })
-    const linked = [...rel.matchAll(/\//g)].some((m) => lstatSync(join(this.root, rel.slice(0, m.index)), { throwIfNoEntry: false })?.isSymbolicLink())
-    if (!st?.isFile() || linked) {
+    if (!st?.isFile() || this.isLinked(rel)) {
       this.removeFile(rel)
       return undefined
     }
@@ -638,6 +642,7 @@ export class Vault extends EventEmitter {
     const [src, dest] = [this.abs(from), this.abs(target)]
     const placeOf = (path: string) => placeAfter(path, from, target)
     const expectFree = () => {
+      if (this.isLinked(target)) throw new Error(`Invalid path: ${target} is behind a link`)
       // An empty folder is not shown anywhere, and another one can take its place.
       if (!isFolder || ifPresent(() => readdirSync(dest))?.length !== 0) this.expectFree(target)
     }
@@ -649,6 +654,8 @@ export class Vault extends EventEmitter {
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
       expectFree()
+      // The index reads them again after the move, which is too late for an error.
+      for (const path of files) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
       const { notes, relinked } = this.linksAfter(from, target)
       for (const note of notes) relinked(note)
       try {
