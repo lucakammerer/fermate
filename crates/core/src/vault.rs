@@ -1,6 +1,7 @@
 //! A folder of notes and the index that finds them. The index is a cache in the format of the
 //! TypeScript core, so both can use the one of the other.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
@@ -877,22 +878,62 @@ impl Vault {
         Ok(id)
     }
 
-    /// Moves a file and changes the links that would then lead to another file or nowhere. The file
-    /// moves after the links are changed, so a rename that was killed can be repeated.
+    /// Moves a file and changes the links that would then lead to another file or nowhere.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
         let from = canonical(from)?;
         let to = match FileKind::of(&from) {
             FileKind::Note => canonical(&as_note(to))?,
             _ => canonical(to)?,
         };
-        let updated = self.change_files(|vault| {
-            vault.bytes(&from)?;
-            vault.expect_free(&to)?;
+        let (_, updated) = self.move_and_relink(&from, &to, false)?;
+        Ok(Renamed { path: to, updated })
+    }
+
+    /// Like `rename` for all files in a folder at once. Returns their new paths.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
+        let (from, to) = (canonical(from)?, canonical(to)?);
+        if to.starts_with(&format!("{from}/")) {
+            return Err(Error::InvalidPath(format!("{to} is inside of {from}")));
+        }
+        Ok(self.move_and_relink(&from, &to, true)?.0)
+    }
+
+    /// The file or folder moves in one step after the links are changed, so a rename that was
+    /// killed can be repeated. Returns the new paths of the moved files and of the changed notes.
+    fn move_and_relink(
+        &mut self,
+        from: &str,
+        to: &str,
+        is_folder: bool,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        self.change_files(|vault| {
+            let (full, new) = (vault.root.join(from), vault.root.join(to));
+            let expect_free = || {
+                // An empty folder is not shown anywhere, and another one can take its place.
+                let is_empty = || fs::read_dir(&new).is_ok_and(|mut files| files.next().is_none());
+                if is_folder && is_empty() {
+                    return Ok(());
+                }
+                vault.expect_free(to)
+            };
+            let files: Vec<String> = if is_folder {
+                let files = vault.files()?.into_iter().map(|file| file.path);
+                let folder = format!("{from}/");
+                files.filter(|path| path.starts_with(&folder)).collect()
+            } else {
+                // Fails for a folder before any link is changed.
+                vault.bytes(from)?;
+                vec![from.to_owned()]
+            };
+            if files.is_empty() || !full.exists() {
+                return Err(Error::NotFound(from.to_owned()));
+            }
+            expect_free()?;
             let links = LinksAfter {
                 before: vault.targets("", "")?,
-                after: vault.targets(&from, &to)?,
-                from: &from,
-                to: &to,
+                after: vault.targets(from, to)?,
+                from,
+                to,
             };
             let relinked = |note: &str| -> Result<(String, String)> {
                 let before = vault.source(note)?.unwrap_or_default();
@@ -920,11 +961,15 @@ impl Vault {
             });
             let result = result.and_then(|()| {
                 // Programs that do not know the lock may have taken the name since.
-                vault.expect_free(&to)?;
-                vault.move_file(&from, &to)
+                expect_free()?;
+                if !is_folder {
+                    return vault.move_file(from, to);
+                }
+                fs::create_dir_all(new.parent().unwrap_or(&new)).map_err(file_error(&new))?;
+                fs::rename(&full, &new).map_err(file_error(&full))
             });
             if let Err(error) = result {
-                if vault.root.join(&from).exists() {
+                if full.exists() {
                     for (note, before, after) in written {
                         if vault.source(note).is_ok_and(|text| text == Some(after)) {
                             let _ = atomic_write(&vault.root.join(note), before.as_bytes());
@@ -933,13 +978,13 @@ impl Vault {
                 }
                 return Err(error);
             }
-            let updated: Vec<String> = written.into_iter().map(|(note, ..)| note.clone()).collect();
-            let paths = notes.into_iter().chain([from.clone(), to.clone()]);
-            Ok((updated, paths.collect()))
-        })?;
-        let new_path = |note| if note == from { to.clone() } else { note };
-        let updated = updated.into_iter().map(new_path).collect();
-        Ok(Renamed { path: to, updated })
+            let place = |path: &String| links.moved(path).into_owned();
+            let updated = written.iter().map(|(note, ..)| place(note)).collect();
+            let moved: Vec<String> = files.iter().map(place).collect();
+            let others = notes.into_iter().filter(|note| !is_at(note, from));
+            let paths = others.chain(files).chain(moved.clone()).collect();
+            Ok(((moved, updated), paths))
+        })
     }
 
     /// At no time is the file in neither place.
@@ -953,19 +998,6 @@ impl Vault {
             }
             Error::File(full, error)
         })
-    }
-
-    /// Returns the new paths.
-    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
-        let from = format!("{}/", from.trim_end_matches('/'));
-        let to = to.trim_end_matches('/');
-        let mut moved = Vec::new();
-        for file in self.files()? {
-            if let Some(name) = file.path.strip_prefix(&from) {
-                moved.push(self.rename(&file.path, &format!("{to}/{name}"))?.path);
-            }
-        }
-        Ok(moved)
     }
 
     /// Returns the path in the trash.
@@ -1027,20 +1059,23 @@ impl Vault {
         Ok(targets.resolve(&link_target(link), from).map(str::to_owned))
     }
 
-    /// What links can point to, now or once the file `from` has moved to `to`.
+    /// What links can point to, now or once the file or folder `from` has moved to `to`.
     fn targets(&self, from: &str, to: &str) -> Result<Targets> {
-        const FILES: &str = "SELECT iif(path = ?1, ?2, path) AS place FROM files ORDER BY place";
+        // Like `LinksAfter::moved`.
+        const PLACE: &str = "iif(substr(path || '/', 1, length(?1) + 1) = ?1 || '/',
+            ?2 || substr(path, length(?1) + 1), path) AS place";
+        let files = format!("SELECT {PLACE} FROM files ORDER BY place");
         // An alias of several notes belongs to the first.
-        const ALIASES: &str = "SELECT iif(path = ?1, ?2, path) AS place, fm FROM files
-            WHERE fm LIKE '%alias%' ORDER BY place DESC";
+        let aliases =
+            format!("SELECT {PLACE}, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC");
         let mut targets = Targets::default();
-        for path in self.rows(FILES, [from, to], |row| row.get::<_, String>(0))? {
+        for path in self.rows(&files, [from, to], |row| row.get::<_, String>(0))? {
             let name = link_target(basename(&path));
             let paths = targets.paths.entry(link_target(&path));
             paths.or_insert_with(|| path.clone());
             targets.names.entry(name).or_default().push(path);
         }
-        for (path, frontmatter) in self.rows(ALIASES, [from, to], |row| {
+        for (path, frontmatter) in self.rows(&aliases, [from, to], |row| {
             Ok((row.get::<_, String>(0)?, from_json(row, 1)?))
         })? {
             for alias in note_aliases(&frontmatter) {
@@ -1176,7 +1211,7 @@ impl Targets {
     }
 }
 
-/// What links have to become when the file `from` moves to `to`.
+/// What links have to become when the file or folder `from` moves to `to`.
 struct LinksAfter<'a> {
     before: Targets,
     after: Targets,
@@ -1185,30 +1220,34 @@ struct LinksAfter<'a> {
 }
 
 impl LinksAfter<'_> {
-    fn moved<'a>(&'a self, path: &'a str) -> &'a str {
-        if path == self.from { self.to } else { path }
+    fn moved<'a>(&self, path: &'a str) -> Cow<'a, str> {
+        if !is_at(path, self.from) {
+            return Cow::Borrowed(path);
+        }
+        Cow::Owned(format!("{}{}", self.to, &path[self.from.len()..]))
     }
 
     /// The new path of the file that this link leads to.
-    fn lead<'a>(&'a self, target: &str, note: &'a str) -> Option<&'a str> {
+    fn lead<'a>(&'a self, target: &str, note: &'a str) -> Option<Cow<'a, str>> {
         let file = self.before.resolve(target, Some(note));
         file.map(|file| self.moved(file))
     }
 
     /// The same if the link no longer leads there.
-    fn lost<'a>(&'a self, target: &str, note: &'a str) -> Option<&'a str> {
-        let now = self.after.resolve(target, Some(self.moved(note)));
+    fn lost<'a>(&'a self, target: &str, note: &'a str) -> Option<Cow<'a, str>> {
+        let place = self.moved(note);
+        let now = self.after.resolve(target, Some(&place));
         self.lead(target, note).filter(|lead| now != Some(lead))
     }
 
     fn relinked(&self, note: &str, source: &str) -> Result<String> {
-        let place = self.moved(note);
+        let place = &*self.moved(note);
         let mut leads = Vec::new();
         let relinked = relink(source, |target, is_markdown| {
             let target = link_target(target);
             leads.push(self.lead(&target, note));
             let lead = self.lost(&target, note)?;
-            let path = strip_extension(lead, "md").unwrap_or(lead);
+            let path = strip_extension(&lead, "md").unwrap_or(&lead);
             // Other programs take the path of a Markdown link as relative to its note.
             let folder = folder_of(if is_markdown { place } else { path });
             let short = path.strip_prefix(folder).unwrap_or(path);
@@ -1216,7 +1255,7 @@ impl LinksAfter<'_> {
             // link leads to until then for the right one.
             let target = link_target(short);
             let until_then = self.lead(&target, note);
-            let is_safe = self.after.resolve(&target, Some(place)) == Some(lead)
+            let is_safe = self.after.resolve(&target, Some(place)) == Some(&*lead)
                 && until_then.is_none_or(|file| file == lead);
             Some(if is_safe { short } else { path }.to_owned())
         });
@@ -1228,7 +1267,7 @@ impl LinksAfter<'_> {
         let mut leads = leads.iter().enumerate();
         // A quote in the new name can end a text in the properties, and YAML then reads none.
         let has_properties = |text| !parse_note(note, text).frontmatter.is_empty();
-        if leads.any(|(i, lead)| lead.is_some() && now.get(i) != Some(lead))
+        if leads.any(|(i, lead)| lead.is_some() && now.get(i) != Some(&lead.as_deref()))
             || has_properties(source) && !has_properties(&relinked)
         {
             let error = format!("{} would break a link in {note}", self.to);
@@ -1236,6 +1275,12 @@ impl LinksAfter<'_> {
         }
         Ok(relinked)
     }
+}
+
+/// Whether this is the path of a file or folder or of something in it.
+fn is_at(path: &str, place: &str) -> bool {
+    let rest = path.strip_prefix(place);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// With the `/` at its end, or empty.

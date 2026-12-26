@@ -519,6 +519,47 @@ describe("vault", () => {
     ])
   })
 
+  it("renames a folder whole or not at all", async () => {
+    const dir = vaultWith({
+      "Bio/A.md": "[[course]] and [b](Bio/Sub/b.md)\n",
+      "Bio/Sub/b.md": CARD,
+      "Bio/Z.md": "[[A]]\n",
+      "Bio/course.md": "",
+      "Biology/A.md": "",
+      "Chem/course.md": "[[Bio/course]], [[Biology/A]] and [z](Bio/Z.md)\n",
+    })
+    mkdirSync(join(dir, "Empty"))
+    const v = await open(dir)
+    const before = snapshot(dir)
+    // The first one would only break the link to `course.md`.
+    for (const name of ["a|b", "Chem", "Chem/course.md", "Bio/Sub/Bio", ""]) {
+      await expect(v.renameFolder("Bio", name), name).rejects.toThrow("Invalid path")
+      expect(snapshot(dir)).toEqual(before)
+    }
+    // Fails when the links are already changed.
+    chmodSync(dir, 0o500)
+    const [locked] = await Promise.allSettled([v.renameFolder("Bio", "New")])
+    chmodSync(dir, 0o700)
+    expect(locked).toMatchObject({ status: "rejected", reason: { code: "EACCES" } })
+    expect(snapshot(dir)).toEqual(before)
+    for (const name of ["Bi", "Empty"]) await expect(v.renameFolder(name, "New")).rejects.toThrow(`Not found: ${name}`)
+
+    const events: unknown[] = []
+    v.on("event", (e) => events.push(e))
+    // A folder without files is not shown anywhere, so its name counts as free.
+    expect((await v.renameFolder("Bio/", "Empty")).moved).toEqual(["Empty/A.md", "Empty/Sub/b.md", "Empty/Z.md", "Empty/course.md"])
+    expect([...snapshot(dir)].map(([path, content]) => [path, content.toString()]).toSorted()).toEqual([
+      ["Biology/A.md", ""],
+      ["Chem/course.md", "[[Empty/course]], [[Biology/A]] and [z](Empty/Z.md)\n"],
+      ["Empty/A.md", "[[course]] and [b](Sub/b.md)\n"],
+      ["Empty/Sub/b.md", CARD],
+      ["Empty/Z.md", "[[A]]\n"],
+      ["Empty/course.md", ""],
+    ])
+    expect(events).toHaveLength(9)
+    expect(v.cards().map((c) => c.path)).toEqual(["Empty/Sub/b.md"])
+  })
+
   it("keeps notes with a dot in their name notes, and other files what they are", async () => {
     const v = await open(vaultWith({ "Code/LICENSE": "MIT", "Code/a.md": CARD }))
     expect((await v.create("Chapter 1.2", CARD)).path).toBe("Chapter 1.2.md")

@@ -1663,7 +1663,9 @@ fn generated_step(rng: &mut fastrand::Rng, vault: &Vault) -> Value {
         7 => json!(["ensureBlockAt", path, rng.usize(..8)]),
         8 => {
             let folder = rng.choice(["Bio", "Bio/Äpfel/", "Neu", "b"]).unwrap();
-            let to = rng.choice(["Neu", "Bio/v1.2", "Bio/", ""]).unwrap();
+            let to = rng
+                .choice(["Neu", "Bio/v1.2", "Bio/", "", "Alt/Bio"])
+                .unwrap();
             json!(["renameFolder", folder, to])
         }
         // Both refuse to rename a folder, for different reasons if the new name is taken.
@@ -1961,6 +1963,7 @@ fn leads(vault: &Vault) -> BTreeMap<String, Vec<(String, Option<String>)>> {
 #[test]
 fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
     const FOLDERS: &[&str] = &["Bio", "Bio/Äpfel", "Microbio", "Neu"];
+    const NEW_FOLDERS: &[&str] = &["", "Bio/v1.2", "Alt/Bio", "b 2", "Bio/Cell", "a|b"];
     const NEW_PATHS: &[&str] = &[
         "Neu/Cell",
         "Neu/course.md",
@@ -1986,7 +1989,7 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
                 break;
             };
             let from_to = if rng.u8(..3) == 0 {
-                let to = rng.choice([FOLDERS, &["", "Bio/v1.2"]].concat()).unwrap();
+                let to = rng.choice([FOLDERS, NEW_FOLDERS].concat()).unwrap();
                 ["renameFolder", rng.choice(FOLDERS).unwrap(), to].map(str::to_owned)
             } else {
                 let to = rng.choice([VAULT_PATHS, NEW_PATHS].concat()).unwrap();
@@ -1996,17 +1999,16 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
                 };
                 ["rename".to_owned(), file.path.clone(), to]
             };
-            let before = leads(&vault);
+            let (before, old_files) = (leads(&vault), snapshot(&dir));
             let result = run_step(&dir, &mut vault, &json!(from_to));
-            let is_there = |path: &str| dir.join(path).exists();
+            if result.is_err() {
+                assert_eq!(snapshot(&dir), old_files, "{seed}: {from_to:?}");
+            }
             let place = |path: &str| {
                 let [step, from, to] = &from_to;
                 let below = path.strip_prefix(&format!("{from}/"));
                 match (&result, below) {
-                    // A folder can stop halfway.
-                    (_, Some(name)) if step == "renameFolder" && !is_there(path) => {
-                        format!("{to}/{name}").trim_start_matches('/').to_owned()
-                    }
+                    (Ok(_), Some(name)) if step == "renameFolder" => format!("{to}/{name}"),
                     (Ok(renamed), None) if path == from => {
                         renamed["path"].as_str().unwrap().to_owned()
                     }

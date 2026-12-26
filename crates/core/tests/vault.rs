@@ -449,6 +449,73 @@ fn notes_with_a_dot_in_their_name_stay_notes_and_other_files_what_they_are() {
 }
 
 #[test]
+fn a_folder_is_renamed_whole_or_not_at_all() {
+    let (dir, mut vault) = vault_with(&[
+        ("Bio/A.md", "[[course]] and [b](Bio/Sub/b.md)\n"),
+        ("Bio/Sub/b.md", CARD),
+        ("Bio/Z.md", "[[A]]\n"),
+        ("Bio/course.md", ""),
+        ("Biology/A.md", ""),
+        (
+            "Chem/course.md",
+            "[[Bio/course]], [[Biology/A]] and [z](Bio/Z.md)\n",
+        ),
+    ]);
+    let before = snapshot(dir.path());
+    // The first one would only break the link to `course.md`.
+    for name in ["a|b", "Chem", "Chem/course.md", "Bio/Sub/Bio", ""] {
+        let refused = vault.rename_folder("Bio", name);
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+        assert_eq!(snapshot(dir.path()), before);
+    }
+    // Fails when the links are already changed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let set_mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(dir.path(), permissions).unwrap();
+        };
+        set_mode(0o500);
+        let locked = vault.rename_folder("Bio", "New");
+        set_mode(0o700);
+        assert!(matches!(locked, Err(Error::File(..))), "{locked:?}");
+        assert_eq!(snapshot(dir.path()), before);
+    }
+    std::fs::create_dir(dir.path().join("Empty")).unwrap();
+    for name in ["Bi", "Empty"] {
+        let unknown = vault.rename_folder(name, "New");
+        assert!(matches!(unknown, Err(Error::NotFound(_))), "{unknown:?}");
+    }
+
+    // A folder without files is not shown anywhere, so its name counts as free.
+    let events = listen(&mut vault);
+    let moved = vault.rename_folder("Bio/", "Empty").unwrap();
+    let expected = [
+        ("Empty/A.md", "[[course]] and [b](Sub/b.md)\n"),
+        ("Empty/Sub/b.md", CARD),
+        ("Empty/Z.md", "[[A]]\n"),
+        ("Empty/course.md", ""),
+        ("Biology/A.md", ""),
+        (
+            "Chem/course.md",
+            "[[Empty/course]], [[Biology/A]] and [z](Empty/Z.md)\n",
+        ),
+    ];
+    assert_eq!(
+        moved,
+        expected[..4]
+            .iter()
+            .map(|(path, _)| *path)
+            .collect::<Vec<_>>()
+    );
+    let expected = expected.map(|(path, text)| (dir.path().join(path), text.into()));
+    assert_eq!(snapshot(dir.path()), expected.into());
+    assert_eq!(events.try_iter().count(), 9);
+    assert_eq!(card_paths(&vault), ["Empty/Sub/b.md"]);
+}
+
+#[test]
 fn a_card_never_gets_the_id_of_another_note() {
     let (_dir, mut vault) =
         vault_with(&[("a.md", ""), ("b.md", "- Ribosome >> RNA\n- Membrane\n")]);

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
-import { join, relative, sep } from "node:path"
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { dirname, join, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
@@ -38,6 +38,9 @@ export interface VaultOptions {
 const SCHEMA = 9
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
+/** Where a file is once the file or folder `from` has moved to `to`. */
+const placeAfter = (path: string, from: string, to: string) => (`${path}/`.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
+const PLACE_AFTER = "iif(substr(path || '/', 1, length(?1) + 1) = ?1 || '/', ?2 || substr(path, length(?1) + 1), path)"
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
 /** The own check of the text search is left out, as it takes several times as long as all others. */
@@ -617,15 +620,35 @@ export class Vault extends EventEmitter {
     return id
   }
 
-  /** The note moves after the links are changed, so a rename that was killed can be repeated. */
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
     from = this.canonical(from)
     const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
-    const src = this.abs(from)
+    return { path: target, updated: this.move(from, target, false).updated }
+  }
+
+  async renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
+    from = this.canonical(from)
+    to = this.canonical(to)
+    if (to.startsWith(`${from}/`)) throw new Error(`Invalid path: ${to} is inside of ${from}`)
+    return { moved: this.move(from, to, true).moved }
+  }
+
+  /** The file or folder moves in one step after the links are changed, so a rename that was killed can be repeated. */
+  private move(from: string, target: string, isFolder: boolean): { moved: string[]; updated: string[] } {
+    const [src, dest] = [this.abs(from), this.abs(target)]
+    const placeOf = (path: string) => placeAfter(path, from, target)
+    const expectFree = () => {
+      // An empty folder is not shown anywhere, and another one can take its place.
+      if (!isFolder || ifPresent(() => readdirSync(dest))?.length !== 0) this.expectFree(target)
+    }
+    let files = [from]
     const written: { note: string; before: string; after: string }[] = []
     this.changeFiles(() => {
-      if (!existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-      this.expectFree(target)
+      if (isFolder) files = this.files().map((f) => f.path).filter((path) => path.startsWith(`${from}/`))
+      // Fails for a folder before any link is changed.
+      else this.readRaw(from)
+      if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+      expectFree()
       const { notes, relinked } = this.linksAfter(from, target)
       for (const note of notes) relinked(note)
       try {
@@ -637,15 +660,18 @@ export class Vault extends EventEmitter {
           written.push({ note, before, after })
         }
         // Programs that do not know the lock may have taken the name since.
-        this.expectFree(target)
-        moveFile(src, this.abs(target))
+        expectFree()
+        if (isFolder) {
+          mkdirSync(dirname(dest), { recursive: true })
+          renameSync(src, dest)
+        } else moveFile(src, dest)
       } catch (e) {
         if (existsSync(src)) for (const { note, before, after } of written) this.restore(note, before, after)
         throw e
       }
-      return [...notes.filter((note) => note !== from), from, target]
+      return [...new Set([...notes, ...files, ...files.map(placeOf)])]
     })
-    return { path: target, updated: written.map(({ note }) => (note === from ? target : note)) }
+    return { moved: files.map(placeOf), updated: written.map(({ note }) => placeOf(note)) }
   }
 
   private restore(note: string, before: string, after: string): void {
@@ -659,7 +685,7 @@ export class Vault extends EventEmitter {
   /** The notes with links that would lead to another file or nowhere after this move, and what they have to become. */
   private linksAfter(from: string, to: string) {
     const [before, after] = [this.resolver(), this.resolver(from, to)]
-    const moved = (path: string) => (path === from ? to : path)
+    const moved = (path: string) => placeAfter(path, from, to)
     const leadOf = (link: string, note: string) => {
       const file = before(link, note)
       return file === undefined ? undefined : moved(file)
@@ -841,7 +867,7 @@ export class Vault extends EventEmitter {
   private resolver(from = "", to = ""): (target: string, near?: string) => string | undefined {
     const paths = new Map<string, string>()
     const names = new Map<string, string[]>()
-    for (const { place } of this.db.prepare("SELECT iif(path = ?, ?, path) AS place FROM files ORDER BY place").all(from, to) as { place: string }[]) {
+    for (const { place } of this.db.prepare(`SELECT ${PLACE_AFTER} AS place FROM files ORDER BY place`).all(from, to) as { place: string }[]) {
       const [path, name] = [normTarget(place), normTarget(basename(place))]
       if (!paths.has(path)) paths.set(path, place)
       if (!names.get(name)?.push(place)) names.set(name, [place])
@@ -861,24 +887,13 @@ export class Vault extends EventEmitter {
   /** An alias of several notes belongs to the first. */
   aliases(from = "", to = ""): Map<string, string> {
     const out = new Map<string, string>()
-    const notes = this.db.prepare("SELECT iif(path = ?, ?, path) AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC").all(from, to)
+    const notes = this.db.prepare(`SELECT ${PLACE_AFTER} AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC`).all(from, to)
     for (const { place, fm } of notes as { place: string; fm: string }[]) {
       const properties = JSON.parse(fm) as Record<string, unknown>
       const raw = properties.aliases ?? properties.alias
       for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(normTarget(String(a).trim()), place)
     }
     return out
-  }
-
-  async renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
-    const prefix = `${from.replace(/\/+$/, "")}/`
-    const target = to.replace(/\/+$/, "")
-    const moved: string[] = []
-    for (const f of this.files().filter((x) => x.path.startsWith(prefix))) {
-      const r = await this.rename(f.path, `${target}/${f.path.slice(prefix.length)}`)
-      moved.push(r.path)
-    }
-    return { moved }
   }
 
   backlinks(rel: string): Backlink[] {
