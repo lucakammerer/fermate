@@ -145,7 +145,8 @@ pub fn basename(path: &str) -> &str {
     strip_extension(name, "md").unwrap_or(name)
 }
 
-pub(crate) fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
+/// The path without this extension, in upper or lower case, if it has it.
+pub fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
     let (stem, found) = path.rsplit_once('.')?;
     found.eq_ignore_ascii_case(extension).then_some(stem)
 }
@@ -378,19 +379,19 @@ pub(crate) fn strip_eol(line: &str) -> &str {
 }
 
 /// `\s` in JavaScript, which counts the byte order mark but not U+0085.
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     c == '\u{feff}' || c.is_whitespace() && c != '\u{85}'
 }
 
-pub(crate) fn trim_start(s: &str) -> &str {
+pub fn trim_start(s: &str) -> &str {
     s.trim_start_matches(is_space)
 }
 
-pub(crate) fn trim_end(s: &str) -> &str {
+pub fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
 }
 
-pub(crate) fn trim(s: &str) -> &str {
+pub fn trim(s: &str) -> &str {
     trim_start(trim_end(s))
 }
 

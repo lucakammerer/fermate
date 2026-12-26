@@ -236,7 +236,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
 }
 
 /// The first delimiter outside of clozes, code, math and links, and its offset.
-fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
+pub fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
     let masked = mask(&mask_inline(text), cloze);
     masked.char_indices().find_map(|(at, _)| {
         let starts = |delimiter: &&str| masked[at..].starts_with(delimiter);
