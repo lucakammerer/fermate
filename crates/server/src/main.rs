@@ -23,13 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (vault, _watcher) = watch::open(&root, TimeZone::system(), |_| {})?;
     let now = || Timestamp::now().as_millisecond();
-    let app = gyrus_server::app(
-        vault,
-        web,
-        password.as_deref(),
-        Ai::from_env()?,
-        now,
-    );
+    let app = gyrus_server::app(vault, web, password.as_deref(), Ai::from_env()?, now);
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     println!(
         "{} on http://{} (vault {})",

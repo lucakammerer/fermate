@@ -54,7 +54,10 @@ impl Guard {
                 let mut wrong = lock(&wrong);
                 wrong.retain(|_, (_, until)| *until > now);
                 if let Some((MAX_WRONG.., until)) = wrong.get(&address) {
-                    let wait = [(header::RETRY_AFTER, ((until - now + 999) / 1000).to_string())];
+                    let wait = [(
+                        header::RETRY_AFTER,
+                        ((until - now + 999) / 1000).to_string(),
+                    )];
                     let error = "Too many wrong logins";
                     return (StatusCode::TOO_MANY_REQUESTS, wait, error).into_response();
                 }

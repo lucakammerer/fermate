@@ -36,11 +36,11 @@ async function session(base: string, vault: string): Promise<unknown[]> {
     const res = await fetch(base + url, { method, headers: { ...login, ...(isJson && { "Content-Type": "application/json" }) }, body: isJson ? JSON.stringify(body) : (body as BodyInit) })
     const headers = Object.fromEntries(HEADERS.map((name) => [name, res.headers.get(name)]))
     // The app says in its page what its charset is.
-    if (!url.startsWith("/api/")) headers["content-type"] = /html|javascript/.exec(headers["content-type"]!)![0]
+    if (!url.startsWith("/api/")) headers["content-type"] = /html|javascript/.exec(headers["content-type"] ?? "")?.[0] ?? null
     const text = Buffer.from(await res.arrayBuffer()).toString("latin1")
     const data = headers["content-type"]?.startsWith("application/json") ? JSON.parse(Buffer.from(text, "latin1").toString()) : text
     // Only the words of an error may differ.
-    const answer = res.ok || data.error === "conflict" ? pick(data) : Object.keys(data)
+    const answer = res.ok || data.error === "conflict" ? pick(data) : typeof data === "string" ? "" : Object.keys(data)
     answers.push({ call: `${method} ${url}`, status: res.status, headers, answer })
     return data
   }
