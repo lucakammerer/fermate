@@ -3,7 +3,7 @@ import { renderMarkdown } from "./render"
 
 it("shows formulas and code whole and hides ids in a line of their own", () => {
   const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
-  for (const formula of ["$$\nx ^2\n+ y\n^3\n$$", "Area\n$$ x ^2\n+ y ^3 $$", "The area is $$\nx ^2\n+ y\n^3\n$$", "- The area is $$\n  x ^2\n  + y\n  ^3\n  $$", "- $$\n  x ^2\n  + y\n  ^3\n  $$"]) {
+  for (const formula of ["$$\nx ^2\n+ y\n^3\n$$", "Area\n$$ x ^2\n+ y ^3 $$", "The area is $$\nx ^2\n+ y\n^3\n$$", "- The area is $$\n  x ^2\n  + y\n  ^3\n  $$", "- With `a` and $r$ it is $$\n  x ^2\n  + y\n  ^3\n  $$", "- $$\n  x ^2\n  + y\n  ^3\n  $$"]) {
     expect(text(formula)).toMatch(/x2\+y3$/)
     expect(text(`${formula}\n${formula.startsWith("-") ? "  " : ""}^id-1`)).toBe(text(formula))
   }
