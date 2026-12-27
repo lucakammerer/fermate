@@ -8,13 +8,14 @@ import { Section } from "../components/Section"
 import { detectIndent } from "../editor/outliner"
 import { badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
+import { fromOutside, setText } from "../editor/sync"
 import { ApiError, type Mention, api } from "../lib/api"
+import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
+import { drafts, useDrafts } from "../lib/unsaved"
 import { notePath, pdfPath, useVault } from "../lib/vault"
-
-type Status = "saved" | "saving" | "unsaved" | "conflict"
 
 interface Heading {
   level: number
@@ -42,21 +43,16 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const hash = useRef<string | null>(null)
-  const dirty = useRef(false)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const saving = useRef(Promise.resolve())
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
-  const [status, setStatus] = useState<Status>("saved")
-  const [error, setError] = useState("")
-  const [missing, setMissing] = useState(false)
-  const [conflict, setConflict] = useState<{ current: string; hash: string } | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [notFound, setNotFound] = useState(false)
+  const changes = useDrafts()
+  const missing = notFound || !!draft?.missing
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [mentions, setMentions] = useState<Mention[]>([])
   const [cards, setCards] = useState<DueCard[]>([])
   const [outline, setOutline] = useState<Heading[]>([])
-  const [ready, setReady] = useState(false)
   const [now, setNow] = useState(0)
   useEffect(() => setNow(Date.now()), [cards])
   const side = pane === "side"
@@ -73,47 +69,20 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     api.unlinked(path).then(setMentions, () => setMentions([]))
   }, [path, side])
 
-  /** One save after the other, as each needs the hash of the one before. */
-  const save = useCallback(() => {
-    const v = view.current
-    const write = async () => {
-      if (!v || !dirty.current) return
-      const content = v.state.doc.toString()
-      setStatus("saving")
-      try {
-        const r = await api.save(path, content, hash.current)
-        hash.current = r.hash
-        setError("")
-        if (v.state.doc.toString() === content) {
-          dirty.current = false
-          setStatus("saved")
-        } else setStatus("unsaved")
-        setOutline(outlineOf(content))
-        loadMeta()
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409) {
-          setConflict({ current: String(e.body.current ?? ""), hash: String(e.body.hash ?? "") })
-          setStatus("conflict")
-        } else {
-          setError((e as Error).message)
-          setStatus("unsaved")
-        }
-      }
-    }
-    return (saving.current = saving.current.then(write))
-  }, [path, loadMeta])
+  useEffect(() => {
+    if (!draft || draft.path === path) return
+    // The note was moved, here or by another program.
+    if (view.current?.hasFocus) drafts.keepCursor(draft, view.current.state.selection.main)
+    if (side) setSide(draft.path)
+    else navigate(notePath(draft.path), { replace: true })
+  }, [draft, changes, path, side, setSide, navigate])
 
-  const replaceDoc = (content: string, newHash: string) => {
-    const v = view.current
-    if (!v) return
-    const head = Math.min(v.state.selection.main.head, content.length)
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: content }, selection: EditorSelection.cursor(head) })
-    hash.current = newHash
-    dirty.current = false
-    setOutline(outlineOf(content))
-    setStatus("saved")
-    setError("")
-  }
+  const version = draft?.base.hash
+  useEffect(() => {
+    if (!draft) return
+    setOutline(outlineOf(draft.text))
+    loadMeta()
+  }, [draft, version, loadMeta])
 
   const jump = (line: number, focus = true) => {
     const v = view.current
@@ -148,64 +117,68 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   }, [openLink])
 
   useEffect(() => {
+    let close: (() => void) | undefined
     let cancelled = false
-    api.file(path).then(
-      ({ content, hash: h }) => {
-        if (cancelled || !host.current) return
-        hash.current = h
-        setOutline(outlineOf(content))
-        const v = new EditorView({
-          parent: host.current,
-          state: EditorState.create({
-            doc: content,
-            extensions: [
-              editorExtensions({
-                indent: detectIndent(content),
-                placeholder: t("emptyNote"),
-                env: { path, t: t as (k: string) => string },
-                onLink: (target, inSide) => void openRef.current(target, inSide),
-                names: () => [
-                  ...filesRef.current
-                    .filter((f) => f.kind !== "asset")
-                    .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
-                  ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
-                ],
-              }),
-              EditorView.updateListener.of((u) => {
-                if (!u.docChanged || !u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move") || tr.isUserEvent("indent") || tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return
-                dirty.current = true
-                setStatus("unsaved")
-                clearTimeout(timer.current)
-                timer.current = setTimeout(() => void save(), 700)
-              }),
-            ],
-          }),
-        })
-        view.current = v
-        setReady(true)
-        const anchor = params.get("anchor")
-        const lines = content.split(/\r?\n/)
-        const line = params.has("line")
-          ? Number(params.get("line"))
-          : anchor?.startsWith("^")
-            ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
-            : anchor
-              ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
-              : -1
-        if (!side && line >= 0) jump(line)
-      },
-      () => setMissing(true),
-    )
-    loadMeta()
+    const open = (d: Draft) => {
+      if (cancelled || !host.current) return
+      const content = d.text
+      const show = (text: string, undoable: boolean) => setText(v, text, undoable)
+      const v = new EditorView({
+        parent: host.current,
+        state: EditorState.create({
+          doc: content,
+          extensions: [
+            editorExtensions({
+              indent: detectIndent(content),
+              placeholder: t("emptyNote"),
+              env: { path, t: t as (k: string) => string },
+              onLink: (target, inSide) => void openRef.current(target, inSide),
+              names: () => [
+                ...filesRef.current
+                  .filter((f) => f.kind !== "asset")
+                  .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
+                ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
+              ],
+            }),
+            EditorView.updateListener.of((u) => {
+              if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromOutside))) drafts.change(d, u.state.doc.toString(), show)
+            }),
+          ],
+        }),
+      })
+      view.current = v
+      drafts.attach(d, show)
+      setDraft(d)
+      close = () => {
+        drafts.release(d, show)
+        v.destroy()
+        view.current = null
+      }
+      if (d.cursor) {
+        v.dispatch({ selection: d.cursor, scrollIntoView: true })
+        v.focus()
+        d.cursor = undefined
+      }
+      const anchor = params.get("anchor")
+      const lines = content.split(/\r?\n/)
+      const line = params.has("line")
+        ? Number(params.get("line"))
+        : anchor?.startsWith("^")
+          ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
+          : anchor
+            ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
+            : -1
+      if (!side && line >= 0) jump(line)
+    }
+    const d = drafts.get(path)
+    if (d) open(d)
+    else drafts.load(path).then(open, () => setNotFound(true))
     return () => {
       cancelled = true
-      clearTimeout(timer.current)
-      if (dirty.current) void save()
-      view.current?.destroy()
-      view.current = null
+      close?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path])
+  }, [path, missing])
 
   useEffect(() => {
     const v = view.current
@@ -218,34 +191,15 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       return { line, ...badgeFor(soonest.state, soonest.due, locale, labels) }
     })
     v.dispatch({ effects: setBadges.of(badges) })
-  }, [cards, locale, t, ready])
+  }, [cards, locale, t, draft])
 
   useVaultEvents((e) => {
     if (e.type === "reviews") {
       api.cards(path).then(setCards, () => {})
       return
     }
-    if (e.type !== "file") return
-    if (e.path !== path) {
-      if (!side) api.backlinks(path).then(setBacklinks, () => {})
-      return
-    }
-    if (e.deleted) {
-      setMissing(true)
-      return
-    }
-    // The event of an own save can arrive before its answer.
-    void saving.current.then(() => {
-      if (!e.hash || e.hash === hash.current) return
-      api.file(path).then(
-        ({ content, hash: h }) => {
-          if (dirty.current) setConflict({ current: content, hash: h })
-          else replaceDoc(content, h)
-          loadMeta()
-        },
-        () => {},
-      )
-    })
+    if (e.type === "reconnect") loadMeta()
+    else if (e.path !== path && !side) api.backlinks(path).then(setBacklinks, () => {})
   })
 
   useEffect(() => {
@@ -253,42 +207,23 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const flush = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault()
-        clearTimeout(timer.current)
-        void save()
+        void drafts.saveAll()
       }
     }
     window.addEventListener("keydown", flush)
     return () => window.removeEventListener("keydown", flush)
-  }, [save, side])
-
-  const resolveConflict = async (mine: boolean) => {
-    if (!conflict) return
-    if (mine) {
-      hash.current = conflict.hash
-      setConflict(null)
-      dirty.current = true
-      await save()
-    } else {
-      replaceDoc(conflict.current, conflict.hash)
-      setConflict(null)
-    }
-  }
+  }, [side])
 
   const rename = async () => {
     const to = prompt(t("renamePrompt"), path.replace(/\.md$/i, ""))?.trim()
     if (!to || to === path.replace(/\.md$/i, "")) return
-    await save()
-    const r = await api.rename(path, to).catch((e: Error) => (alert(e.message), null))
-    if (!r) return
-    refresh()
-    if (side) setSide(r.path)
-    else navigate(notePath(r.path), { replace: true })
+    await drafts.rename(path, to).then(refresh, (e: Error) => alert(e.message))
   }
 
   const remove = async () => {
     if (!confirm(t("deleteConfirm"))) return
-    dirty.current = false
-    await api.trash(path)
+    const r = await drafts.trash(path).catch((e: Error) => (alert(e.message), null))
+    if (!r) return
     refresh()
     if (side) setSide(null)
     else navigate("/")
@@ -300,6 +235,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   if (missing) return <p className="p-10 text-muted">{t("notFound")}: {path}</p>
 
+  const status = draft ? statusOf(draft) : "saved"
+  const gone = draft?.theirs?.hash === null
   const action = "text-muted underline decoration-transparent decoration-2 underline-offset-4 hover:text-fg hover:decoration-signal"
   const dueHere = cards.filter((c) => c.state !== 0 && c.due && new Date(c.due).getTime() <= now).length
 
@@ -349,30 +286,31 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     </div>
   )
 
-  const conflictBar = conflict && (
-    <div className="mb-8 flex flex-wrap items-baseline gap-x-6 gap-y-2 border-l-2 border-signal py-1 pl-4 text-[16px]">
-      <span className="flex-1">{t("conflict")}</span>
-      <button className="link" onClick={() => void resolveConflict(true)}>
-        {t("keepMine")}
-      </button>
-      <button className="link" onClick={() => void resolveConflict(false)}>
-        {t("takeTheirs")}
-      </button>
+  const alerts = draft && (draft.theirs || draft.failed) && (
+    <div className="sticky top-0 z-10 mb-8 border-l-2 border-signal bg-bg py-2 pl-4 text-[16px]" role="alert">
+      {draft.theirs ? (
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+          <span className="flex-1">{t(gone ? "deletedMeanwhile" : "conflict")}</span>
+          <button className="link" onClick={() => drafts.keepMine(draft)}>
+            {t("keepMine")}
+          </button>
+          <button className="link" onClick={() => drafts.takeTheirs(draft)}>
+            {t(gone ? "discardMine" : "takeTheirs")}
+          </button>
+        </div>
+      ) : (
+        <>
+          {t(draft.notKept ? "notKept" : "notSaved")} {draft.failed instanceof ApiError && draft.failed.message}
+        </>
+      )}
     </div>
-  )
-
-  const errorBar = error && (
-    <p className="mb-8 border-l-2 border-signal py-1 pl-4 text-[16px]" role="alert">
-      {error}
-    </p>
   )
 
   if (side)
     return (
       <div className="px-8 pb-16 pt-6">
         {header}
-        {conflictBar}
-        {errorBar}
+        {alerts}
         <div ref={host} />
       </div>
     )
@@ -382,8 +320,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       {header}
       <div className="2xl:grid 2xl:grid-cols-[minmax(0,48rem)_1fr] 2xl:gap-x-16">
         <div className="min-w-0 max-w-[48rem]">
-          {conflictBar}
-          {errorBar}
+          {alerts}
           <div ref={host} />
         </div>
         {outline.length > 2 && (

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react"
 import { Route, Switch } from "wouter"
 import { Layout } from "./components/Layout"
 import { Palette } from "./components/Palette"
+import { Unsaved } from "./components/Unsaved"
 import { I18nProvider } from "./lib/i18n"
 import { VaultProvider, decodePath } from "./lib/vault"
 import { Courses } from "./pages/Courses"
@@ -59,6 +60,7 @@ export function App() {
               <p className="p-10 text-muted">404</p>
             </Route>
           </Switch>
+          <Unsaved />
         </Layout>
         {palette && <Palette onClose={() => setPalette(false)} onHelp={() => (setPalette(false), setHelp(true))} />}
         {help && <Shortcuts onClose={() => setHelp(false)} />}

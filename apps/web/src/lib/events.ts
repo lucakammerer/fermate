@@ -1,17 +1,38 @@
 import type { VaultEvent } from "@gyrus/core"
 import { useEffect, useRef } from "react"
 
-type Listener = (e: VaultEvent) => void
+/** After a reconnect anything can have changed, as the events in between are lost. */
+export type LiveEvent = VaultEvent | { type: "reconnect" }
+type Listener = (e: LiveEvent) => void
 const listeners = new Set<Listener>()
 let source: EventSource | undefined
+let lost = false
+
+const emit: Listener = (e) => {
+  for (const l of listeners) l(e)
+}
 
 function connect() {
   if (source || typeof EventSource === "undefined") return
   source = new EventSource("/api/events")
-  source.onmessage = (m) => {
-    const e = JSON.parse(m.data) as VaultEvent
-    for (const l of listeners) l(e)
+  source.onmessage = (m) => emit(JSON.parse(m.data) as VaultEvent)
+  source.onopen = () => {
+    if (lost) emit({ type: "reconnect" })
+    lost = false
   }
+  source.onerror = () => {
+    lost = true
+    // The browser tries again by itself, but not after an answer like 502.
+    if (source?.readyState !== EventSource.CLOSED) return
+    source = undefined
+    setTimeout(connect, 5000)
+  }
+}
+
+export function onVaultEvent(fn: Listener): () => void {
+  connect()
+  listeners.add(fn)
+  return () => void listeners.delete(fn)
 }
 
 export function useVaultEvents(fn: Listener) {
@@ -19,10 +40,5 @@ export function useVaultEvents(fn: Listener) {
   useEffect(() => {
     ref.current = fn
   })
-  useEffect(() => {
-    connect()
-    const l: Listener = (e) => ref.current(e)
-    listeners.add(l)
-    return () => void listeners.delete(l)
-  }, [])
+  useEffect(() => onVaultEvent((e) => ref.current(e)), [])
 }
