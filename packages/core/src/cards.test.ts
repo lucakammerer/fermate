@@ -54,4 +54,31 @@ describe("card syntax", () => {
     expect(cards("- ~~~\n  a >> 2\n\n  [[b]] :: c\n- c >> d")).toEqual([["f", "basic", "c", "d"]])
     expect(cards("- ```a``` >> b\n- c >> d")).toHaveLength(2)
   })
+
+  it("finds the cards after a formula that starts in a line of text", () => {
+    const area = "The area is $$\nx ^2\n+ \\frac{{y}}{2}\n$$"
+    const fronts = (src: string) => cards(src).map((c) => c[2])
+    for (const formula of [area, `${area} and the volume ${area.slice(12)}`, `- ${area.replace("+", "=")}`, `- ${area.replaceAll("\n", "\n  ")}`, "It is $$ x ^2\n- y\n$$ here", "It is $$ x\n+ y $$"]) {
+      expect(fronts(`${formula}\n\nQ >> A`)).toEqual(["Q"])
+      expect(fronts(`${formula}\n\nQ >> A\n\n$$\nx\n$$\n- R >> B\n\n${formula}\n- S >> C`)).toEqual(["Q", "R", "S"])
+    }
+    expect(cards("Area? >> It is $$\nx ^2\n- y\n$$ ^g-a\n- Q >> A").map((c) => c[3])).toEqual(["It is $$\nx ^2\n- y\n$$", "A"])
+  })
+
+  it("loses no cards to a single $$ in a line of text", () => {
+    for (const [src, count] of [
+      ["It costs $$\n- Q >> A\n- {{B}} costs $$", 2],
+      ["It costs $$\nQ >> A\n$$\nx\n$$\n- R >> B", 2],
+      ["It costs $$\n\nQ >> A\n\n$$\nx\n$$\n\nR >> B", 2],
+      ["It costs $$ here\n$$\nx\n\ny\n$$\n\nR >> B", 1],
+      ["It costs $$ here\n$$\nx\n$$\n\nR >> B\n\nIt costs $$", 1],
+      ["It costs $$ here\n```\n$$\n```\nR >> B", 1],
+      ["# Costs $$\n- it\n$$\nx\n$$\nR >> B", 1],
+      ["`$$` is the shell\n$$\nx\n$$\nR >> B\n\n$$", 1],
+    ] as const)
+      expect(cards(src), src).toHaveLength(count)
+    const context = (src: string) => parseCards("n.md", src)[0].context
+    expect(context("Hotels $$\n- Ritz $$\n  - size ;; big")).toBe("n › Ritz $$")
+    expect(context("- Hotels $$\n- Ritz\n  - cost $$\n    - size ;; big")).toBe("n › Ritz › cost $$")
+  })
 })

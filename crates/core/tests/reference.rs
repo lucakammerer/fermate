@@ -123,6 +123,75 @@ fn generated_code_item(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> Stri
     item
 }
 
+/// Text in which a formula starts, or only seems to, and lines that can be in it or not.
+fn generated_formula(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String {
+    const TEXT: &[&str] = &[
+        "It is ",
+        "It is ",
+        "- It is ",
+        "1. ",
+        "Q >> ",
+        "`$$` or ",
+        "# ",
+        "> ",
+        "| ",
+        "$$x$$ or ",
+        "",
+    ];
+    const OPEN: &[&str] = &["$$", "$$", "$$", "$$ ", "$$ x ^2", "$$ >> a", "$", "`$$`"];
+    const LINE: &[&str] = &[
+        "x ^2",
+        "= y",
+        "+ y",
+        "- y",
+        "> 0",
+        "2. x",
+        "\\frac{{a}}{b}",
+        "x_{{a}}",
+        "}ä{{a}}",
+        "{{a}}",
+        "{{a}",
+        "`a >> b`",
+        "- a :: b",
+        "a <> b",
+        "a ;; b",
+        "|x|",
+        "# a",
+        "```",
+        "- ~~~",
+        "",
+        "$$x$$",
+        "- a $$ b",
+        "x $$ or $$ y",
+    ];
+    const CLOSE: &[&str] = &[
+        "$$",
+        "$$",
+        "$$",
+        "$$",
+        "$$ ^g-1a",
+        "$$ ^a_b",
+        "$$\u{a0}^id",
+        "$$^id",
+        "$$ or",
+        "$$ or $$",
+        "+ y $$",
+        "- y $$ a",
+        "y $$",
+        "$$ {{a}}",
+    ];
+    const NEXT: &[&str] = &["", "c >> d", "- c >> d", "  - c ;; d", "^id", "$$", "a"];
+    let start = [TEXT, OPEN].map(|of| *rng.choice(of).unwrap()).concat();
+    let mut lines = vec![format!("{indent}{start}")];
+    let below = if rng.bool() { "  " } else { "" };
+    for _ in 0..rng.usize(..4) {
+        lines.push(format!("{indent}{below}{}", rng.choice(LINE).unwrap()));
+    }
+    lines.push(format!("{indent}{below}{}", rng.choice(CLOSE).unwrap()));
+    lines.push(format!("{indent}{}", rng.choice(NEXT).unwrap()));
+    lines.iter().map(|line| format!("{line}{eol}")).collect()
+}
+
 /// Notes made of the fragments the parser decides on, valid or slightly broken. The seed is the
 /// number of the note, so a difference stays reproducible.
 fn generated_note(seed: u64) -> String {
@@ -196,6 +265,11 @@ fn generated_note(seed: u64) -> String {
         if rng.u8(..16) == 0 {
             let eol = rng.choice(EOL).unwrap();
             note += &generated_code_item(&mut rng, indent, eol);
+            continue;
+        }
+        if rng.u8(..8) == 0 {
+            let eol = rng.choice(EOL).unwrap();
+            note += &generated_formula(&mut rng, indent, eol);
             continue;
         }
         note += indent;
@@ -607,7 +681,7 @@ fn notes_match() {
 
 /// Nested blocks made of the pieces of cards and everything that hides them. Some lines appear
 /// twice, because only their number tells such blocks apart.
-fn generated_cards(seed: u64) -> String {
+fn generated_cards(seed: u64, has_formulas: bool) -> String {
     const INDENT: &[&str] = &["", "", "  ", "  ", "    ", "\t", "\t\t", " \t"];
     const OPENER: &[&str] = &[
         "- ", "- ", "- ", "-\t", "* ", "1. ", "- [ ] ", "-", "# ", "## ", "#", "$$", "", "> ",
@@ -685,6 +759,11 @@ fn generated_cards(seed: u64) -> String {
             lines.push(generated_code_item(&mut rng, indent, eol));
             continue;
         }
+        if has_formulas && rng.u8(..8) == 0 {
+            let (indent, eol) = (rng.choice(INDENT).unwrap(), rng.choice(EOL).unwrap());
+            lines.push(generated_formula(&mut rng, indent, eol));
+            continue;
+        }
         let mut line = [INDENT, OPENER].map(|of| *rng.choice(of).unwrap()).concat();
         for _ in 0..rng.usize(..6) {
             line += rng.choice(PIECES).unwrap();
@@ -700,7 +779,7 @@ fn generated_cards(seed: u64) -> String {
     note
 }
 
-fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
+fn card_notes(has_formulas: bool) -> impl Iterator<Item = (&'static str, String)> {
     const PATHS: &[&str] = &[
         "a/Über 🧠.md",
         "a/Templates/b.md",
@@ -709,7 +788,7 @@ fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
         "TEMPLATES/a.md",
     ];
     let notes = demo_notes().into_iter();
-    let notes = notes.chain((0..100_000).map(generated_cards));
+    let notes = notes.chain((0..100_000).map(move |seed| generated_cards(seed, has_formulas)));
     PATHS.iter().copied().cycle().zip(notes)
 }
 
@@ -719,7 +798,7 @@ fn cards(path: &str, note: &str) -> Vec<Card> {
 
 #[test]
 fn cards_match() {
-    let calls = card_notes().map(|(path, note)| {
+    let calls = card_notes(true).map(|(path, note)| {
         let rust = json!(cards(path, &note));
         ("parseCards", json!([path, note]), rust)
     });
@@ -728,7 +807,7 @@ fn cards_match() {
 
 #[test]
 fn assigned_ids_match_and_keep_every_card_and_byte() {
-    let calls = card_notes().enumerate().map(|(n, (path, note))| {
+    let calls = card_notes(true).enumerate().map(|(n, (path, note))| {
         let before = cards(path, &note);
         let mut temp_ids: Vec<String> = before.iter().map(|card| card.temp_id.clone()).collect();
         if n % 2 == 0 {
@@ -780,7 +859,7 @@ const TEXTS: &[&str] = &[
 
 #[test]
 fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
-    let calls = card_notes()
+    let calls = card_notes(false)
         .zip(TEXTS.iter().cycle())
         .flat_map(|((_, note), text)| {
             let blocks = parse_blocks(&note);
@@ -1323,6 +1402,7 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "{{date}} {{ time }} {{{title}}} {{ date }",
         "$$\ncell ^2\n^2\n$$\n^cell",
         "- cell >> #a $$ x ^2\n  $$ ^g-a",
+        "The cell is $$\nx ^2\n+ cell ^2\n$$ ^cell",
         "- cell >>\n  $$\n  x ^2\n  $$\n  ^g-b",
         "- ```js ^g-b\n  cell ^2\n  ```",
         "> cell ^2\n> #b ^cell ",
@@ -1353,7 +1433,7 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
     }
     note += &match rng.u8(..4) {
         0 => generated_note(rng.u64(..)),
-        1 => generated_cards(rng.u64(..)),
+        1 => generated_cards(rng.u64(..), true),
         2 => generated_text(rng.u64(..)),
         _ => String::new(),
     };

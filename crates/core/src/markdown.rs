@@ -162,6 +162,7 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
         lines.push(strip_eol(line));
     }
 
+    let formula_ends = formula_ends(&lines);
     let mut blocks = Vec::new();
     let mut line = 0;
     while line < lines.len() {
@@ -170,7 +171,7 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
         {
             Block::new(BlockKind::Frontmatter, count)
         } else {
-            first_block(&lines[line..])
+            first_block(&lines, line, &formula_ends)
         };
         block.line = line;
         block.start = offsets[line];
@@ -191,8 +192,11 @@ pub(crate) fn frontmatter_lines(lines: &[&str]) -> Option<usize> {
     Some(close + 2)
 }
 
-fn first_block(lines: &[&str]) -> Block {
+fn first_block(note: &[&str], start: usize, formula_ends: &[usize]) -> Block {
+    let lines = &note[start..];
     let first = lines[0];
+    // The number of lines up to the end of the formulas that start in the text of line `i`.
+    let after_formulas = |i: usize| formula_ends[start + i] + 1 - start;
     let run = |continues: &dyn Fn(&str) -> bool| {
         1 + lines[1..].iter().take_while(|l| continues(l)).count()
     };
@@ -204,7 +208,7 @@ fn first_block(lines: &[&str]) -> Block {
         let count = if is_one_line_math(first) {
             1
         } else {
-            (run(&|l| !trim_end(l).ends_with("$$")) + 1).min(lines.len())
+            (run(&|l| !ends_math(l)) + 1).min(lines.len())
         };
         return Block::new(BlockKind::Math, count);
     }
@@ -224,12 +228,19 @@ fn first_block(lines: &[&str]) -> Block {
         let fence_of_item = fence(text);
         let count = match fence_of_item {
             Some(fence) => fenced_lines(lines, fence, marker),
-            None => run(&|l| {
-                !is_blank(l)
-                    && item_text(l).is_none()
-                    && fence(l).is_none()
-                    && indent_width(l) > indent
-            }),
+            None => {
+                let continues = |l: &str| {
+                    !is_blank(l)
+                        && item_text(l).is_none()
+                        && fence(l).is_none()
+                        && indent_width(l) > indent
+                };
+                let mut count = after_formulas(0);
+                while lines.get(count).is_some_and(|l| continues(l)) {
+                    count = after_formulas(count);
+                }
+                count
+            }
         };
         let mut block = Block::new(BlockKind::Item, count);
         block.indent = indent;
@@ -260,14 +271,24 @@ fn first_block(lines: &[&str]) -> Block {
     let (kind, count) = if is_row(first) {
         (BlockKind::Table, run(&is_row))
     } else {
-        let count = run(&|l| {
+        let continues = |l: &str| {
             !is_blank(l)
                 && fence(l).is_none()
                 && heading(l).is_none()
                 && item_text(l).is_none()
                 && quote_text(l).is_none()
                 && !opens_math(l)
-        });
+        };
+        // The next line is a new block, as after a formula that is a block of its own.
+        let is_closed = |i: usize, end: usize| {
+            end > i + 1
+                && ends_math(lines[end - 1])
+                && trim_start(lines[end - 1]).rfind("$$") == Some(0)
+        };
+        let (mut last, mut count) = (0, after_formulas(0));
+        while !is_closed(last, count) && lines.get(count).is_some_and(|l| continues(l)) {
+            (last, count) = (count, after_formulas(count));
+        }
         (BlockKind::Paragraph, count)
     };
     let mut block = Block::new(kind, count);
@@ -290,6 +311,106 @@ fn fenced_lines(lines: &[&str], fence: &str, marker: &str) -> usize {
     end.map_or(lines.len(), |i| i + usize::from(!is_outside(lines[i])))
 }
 
+/// Whether it has what no formula has: cards and ids. Double braces after a command, `^`, `_` or
+/// another brace are LaTeX, and short ids exponents.
+fn is_text_only(text: &str) -> bool {
+    let masked = mask_inline(text);
+    let is_cloze = |at: usize| {
+        let is_letter = |c: char| c.is_ascii_alphabetic();
+        let latex = ['\\', '^', '_', '}'];
+        masked[at..].starts_with("{{")
+            && masked[at + 2..].contains("}}")
+            && !masked[..at].trim_end_matches(is_letter).ends_with(latex)
+    };
+    [">>", "<<", "<>", "::", ";;"]
+        .iter()
+        .any(|d| masked.contains(d))
+        || trailing_id(&masked).is_some_and(|id| id.len() >= 4)
+        || masked.char_indices().any(|(at, _)| is_cloze(at))
+}
+
+/// The line that closes the formula that `text`, the end of the line `from`, leaves open.
+fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<usize> {
+    let line = lines[from];
+    let open = mask_inline(text).find("$$")?;
+    if heading(line).is_some()
+        || quote_text(line).is_some()
+        || trim_start(line).starts_with('|')
+        || is_text_only(&text[open + 2..])
+    {
+        return None;
+    }
+    let margin = indent_width(line) + usize::from(item_text(line).is_some());
+    for (i, l) in lines.iter().enumerate().skip(from + 1) {
+        let item = item_text(l);
+        let close = l.find("$$");
+        if is_blank(l)
+            || heading(l).is_some()
+            || fence(item.unwrap_or(l)).is_some()
+            || item.is_some() && indent_width(l) < margin
+            || is_text_only(&l[..close.unwrap_or(l.len())])
+        {
+            return None;
+        }
+        if close.is_some() {
+            // `- y $$` ends a formula, but `- Hotel $$` with more in it is an item.
+            let below = lines.get(i + 1).map_or(0, |l| indent_width(l));
+            let has_more = !ends_math(l) || below > indent_width(l);
+            return (item.is_none() || !has_more).then_some(i);
+        }
+    }
+    None
+}
+
+/// For each line the one that closes the last formula that starts in its text, or the line itself.
+/// A line with `$$` can close such a formula or open a block. Going up from the end of the note,
+/// the reading is chosen that hides fewer cards and ids in blocks and leaves none of them open.
+fn formula_ends(lines: &[&str]) -> Vec<usize> {
+    let mut ends: Vec<usize> = (0..lines.len()).collect();
+    let has_formula = |(i, line): (usize, &&str)| {
+        line.contains("$$") && !opens_math(line) && formula_close(lines, i, line).is_some()
+    };
+    if !lines.iter().enumerate().any(has_formula) {
+        return ends;
+    }
+    let mut hidden = vec![0; lines.len() + 1];
+    let mut text_from = hidden.clone();
+    // What is hidden after the first `$$` of a line and where the formulas after it end.
+    let mut rests = vec![(0, 0); lines.len()];
+    let mut close = None;
+    for (i, line) in lines.iter().enumerate().rev() {
+        let read = |text: &str, rests: &[(usize, usize)]| {
+            let single = (hidden[i + 1], i);
+            let formula = formula_close(lines, i, text).map(|close| rests[close]);
+            formula.filter(|rest| rest.0 <= single.0).unwrap_or(single)
+        };
+        text_from[i] = text_from[i + 1] + usize::from(is_text_only(line));
+        let hide = |end: usize| text_from[i] - text_from[end] + hidden[end];
+        let text = item_text(line).unwrap_or(line);
+        let marker = &line[..line.len() - text.len()];
+        let (lost, end) = if let Some(fence) = fence(text) {
+            (hide(i + fenced_lines(&lines[i..], fence, marker)), i)
+        } else if opens_math(line) {
+            let lost = match close {
+                _ if is_one_line_math(line) => hidden[i + 1],
+                Some(close) => hide(close + 1),
+                None => hide(lines.len()) + 1,
+            };
+            (lost, i)
+        } else {
+            read(line, &rests)
+        };
+        if let Some((_, rest)) = line.split_once("$$") {
+            rests[i] = read(rest, &rests);
+        }
+        (hidden[i], ends[i]) = (lost, end);
+        if ends_math(line) {
+            close = Some(i);
+        }
+    }
+    ends
+}
+
 /// The marker with spaces for everything but tabs, to indent the lines below it.
 pub(crate) fn blank(marker: &str) -> String {
     let blank = |c| if c == '\t' { '\t' } else { ' ' };
@@ -309,13 +430,10 @@ fn split_ids(blocks: &mut [Block]) {
             _ => block.text.len(),
         };
         let line = block.text[..end].trim_end_matches(INDENT);
-        let Some((before, id)) = line.rsplit_once('^') else {
-            continue;
-        };
-        let text = before.trim_end_matches(INDENT).len();
-        if text < before.len() && !id.is_empty() && id.chars().all(is_id_char) {
-            block.id = Some(id.to_owned());
-            block.text.replace_range(text..end, "");
+        if let Some(id) = trailing_id(line).map(str::to_owned) {
+            let text = line[..line.len() - id.len() - 1].trim_end_matches(INDENT);
+            block.text.replace_range(text.len()..end, "");
+            block.id = Some(id);
         }
     }
 }
@@ -457,6 +575,22 @@ fn is_one_line_math(line: &str) -> bool {
         .strip_prefix("$$")
         .and_then(|rest| rest.strip_suffix("$$"))
         .is_some_and(|math| !math.is_empty() && !math.contains(LINE_TERMINATORS))
+}
+
+/// A line that ends in `$$`, also with an id after it, so that writing one changes no formula.
+fn ends_math(line: &str) -> bool {
+    let line = trim_end(line);
+    let before = trailing_id(line).map_or(line, |id| {
+        line[..line.len() - id.len() - 1].trim_end_matches(INDENT)
+    });
+    before.ends_with("$$")
+}
+
+/// The name of an id at the end of a line.
+fn trailing_id(line: &str) -> Option<&str> {
+    let (before, id) = line.trim_end_matches(INDENT).rsplit_once('^')?;
+    let is_id = before.ends_with(INDENT) && !id.is_empty() && id.chars().all(is_id_char);
+    is_id.then_some(id)
 }
 
 /// Level and text.

@@ -33,7 +33,12 @@ export interface ParsedNote {
 const FENCE = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)/
 const ITEM = /^([ \t]*)([-*+]|\d+[.)])([ \t]+\[.\])?(?:[ \t]+|$)/
+const isOneLineMath = (line: string) => /^\s*\$\$.*\$\$\s*$/.test(line) && line.trim().length > 4
 const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s*\S/.test(line)
+/** Also with an id after it, so that writing one changes no formula. */
+const MATH_END = /\$\$([ \t]+\^[A-Za-z0-9-]+)?\s*$/
+/** What no formula has: cards and ids. Double braces after a command, `^`, `_` or another brace are LaTeX, and short ids exponents. */
+const TEXT_ONLY = />>|<<|<>|::|;;|\{\{(?<![\\^_}][A-Za-z]*\{\{)[^]*?\}\}|[ \t]\^[A-Za-z0-9-]{4,}[ \t]*$/
 const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
 
 export function splitLines(text: string): string[] {
@@ -76,6 +81,66 @@ function fenceEnd(lines: string[], from: number, fence: string, marker = ""): nu
   return lines.length
 }
 
+const isTextOnly = (text: string) => TEXT_ONLY.test(maskInline(text))
+
+/** The line that closes the formula that `text`, the end of the line `from`, leaves open. */
+function formulaClose(lines: string[], from: number, text: string): number | undefined {
+  const line = lines[from]
+  const open = maskInline(text).indexOf("$$")
+  if (open < 0 || HEADING.test(line) || /^( {0,3}>|\s*\|)/.test(line) || isTextOnly(text.slice(open + 2))) return undefined
+  const margin = indentWidth(line) + (ITEM.test(line) ? 1 : 0)
+  for (let i = from + 1; i < lines.length; i++) {
+    const l = lines[i]
+    const isItem = ITEM.test(l)
+    const close = l.indexOf("$$")
+    if (l.trim() === "" || HEADING.test(l) || FENCE.test(l.replace(ITEM, "")) || (isItem && indentWidth(l) < margin)) return undefined
+    if (isTextOnly(close < 0 ? l : l.slice(0, close))) return undefined
+    if (close < 0) continue
+    // `- y $$` ends a formula, but `- Hotel $$` with more in it is an item.
+    const hasMore = !MATH_END.test(l) || indentWidth(lines[i + 1] ?? "") > indentWidth(l)
+    return isItem && hasMore ? undefined : i
+  }
+  return undefined
+}
+
+/**
+ * For each line the one that closes the last formula that starts in its text, or the line itself.
+ * A line with `$$` can close such a formula or open a block. Going up from the end of the note, the
+ * reading is chosen that hides fewer cards and ids in blocks and leaves none of them open.
+ */
+function formulaEnds(lines: string[]): number[] {
+  const ends = lines.map((_, i) => i)
+  if (!lines.some((l, i) => l.includes("$$") && !MATH_OPEN(l) && formulaClose(lines, i, l))) return ends
+  const hidden: number[] = Array(lines.length + 1).fill(0)
+  const textFrom = [...hidden]
+  const rests: { hidden: number; end: number }[] = []
+  let close = lines.length
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    const read = (text: string) => {
+      const rest = rests[formulaClose(lines, i, text) ?? -1]
+      return rest && rest.hidden <= hidden[i + 1] ? rest : { hidden: hidden[i + 1], end: i }
+    }
+    textFrom[i] = textFrom[i + 1] + (isTextOnly(line) ? 1 : 0)
+    const marker = ITEM.exec(line)?.[0] ?? ""
+    const fence = FENCE.exec(line.slice(marker.length))
+    const hide = (end: number) => textFrom[i] - textFrom[end] + hidden[end]
+    if (fence) hidden[i] = hide(fenceEnd(lines, i, fence[1], marker))
+    else if (MATH_OPEN(line)) {
+      if (isOneLineMath(line)) hidden[i] = hidden[i + 1]
+      else hidden[i] = close < lines.length ? hide(close + 1) : hide(close) + 1
+    } else {
+      const text = read(line)
+      hidden[i] = text.hidden
+      ends[i] = text.end
+    }
+    const at = line.indexOf("$$")
+    if (at >= 0) rests[i] = read(line.slice(at + 2))
+    if (MATH_END.test(line)) close = i
+  }
+  return ends
+}
+
 function dedent(lines: string[]): string[] {
   const margin = lines.reduce((min, l) => (l.trim() === "" ? min : Math.min(min, indentWidth(l))), Infinity)
   return lines.map((l) => " ".repeat(Math.max(0, indentWidth(l) - margin)) + l.replace(/^[ \t]+/, ""))
@@ -105,6 +170,7 @@ export function parseBlocks(text: string): Block[] {
     off += l.length
   }
   offsets.push(off)
+  const ends = formulaEnds(lines.map(stripEol))
 
   const push = (kind: BlockKind, from: number, to: number, extra: Partial<Block> = {}) => {
     blocks.push({ kind, start: offsets[from], end: offsets[to], line: from, lineCount: to - from, indent: 0, level: 0, marker: "", text: "", parent: -1, ...extra })
@@ -123,10 +189,9 @@ export function parseBlocks(text: string): Block[] {
       continue
     }
     if (MATH_OPEN(line)) {
-      const single = /^\s*\$\$.*\$\$\s*$/.test(line) && line.trim().length > 4
       i++
-      if (!single) {
-        while (i < lines.length && !/\$\$\s*$/.test(stripEol(lines[i]))) i++
+      if (!isOneLineMath(line)) {
+        while (i < lines.length && !MATH_END.test(lines[i])) i++
         i = Math.min(i + 1, lines.length)
       }
       push("math", from, i)
@@ -153,11 +218,11 @@ export function parseBlocks(text: string): Block[] {
         push("item", from, i, { indent, marker: item[0], text: [text, ...dedent(lines.slice(from + 1, i).map(stripEol))].join("\n") })
         continue
       }
-      i++
+      i = ends[i] + 1
       while (i < lines.length) {
         const l = stripEol(lines[i])
         if (l.trim() === "" || ITEM.test(l) || FENCE.test(l) || indentWidth(l) <= indent) break
-        i++
+        i = ends[i] + 1
       }
       push("item", from, i, { indent, marker: item[0], text: [text, ...lines.slice(from + 1, i).map((l) => l.trim())].join("\n") })
       continue
@@ -172,11 +237,13 @@ export function parseBlocks(text: string): Block[] {
       push("table", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
       continue
     }
-    i++
-    while (i < lines.length) {
-      const l = stripEol(lines[i])
-      if (l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || MATH_OPEN(l)) break
-      i++
+    for (;;) {
+      const end = ends[i]
+      // The next line is a new block, as after a formula that is a block of its own.
+      const isClosed = end > i && lines[end].trim().search(MATH_END) === 0
+      i = end + 1
+      const l = stripEol(lines[i] ?? "")
+      if (isClosed || l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || MATH_OPEN(l)) break
     }
     push("paragraph", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
   }

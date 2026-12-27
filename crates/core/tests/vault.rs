@@ -1071,7 +1071,8 @@ fn previews_hide_the_ids_of_blocks_but_not_the_exponents_of_formulas() {
     let formula = "$$\nx ^2\n= y\n^2\n$$";
     let nested = formula.replace('\n', "\n  ");
     let shown = format!(
-        "{formula}\n\n- What? >>\n  {nested}\n- ```js\n  a ^b\n  ```\n\nE = mc^2\n\n> quote\n\nr ^2\nis it"
+        "{formula}\n\n- What? >>\n  {nested}\n- ```js\n  a ^b\n  ```\n\nThe area is {}\n\nE = mc^2\n\n> quote\n\nr ^2\nis it",
+        formula.replace('=', "+")
     );
     let note = shown.replace("  $$\n-", "  $$ ^i\n-");
     let note = note.replace("js", "js ^c").replace("quote", "quote ^q") + " ^p \n\n^m\n";
@@ -1252,7 +1253,7 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
             std::fs::remove_file(index).unwrap();
         } else {
             let index = Connection::open(index).unwrap();
-            index.pragma_update(None, "user_version", 10).unwrap();
+            index.pragma_update(None, "user_version", 11).unwrap();
         }
         std::thread::scope(|scope| {
             for _ in 0..4 {
