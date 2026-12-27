@@ -1,12 +1,14 @@
 import type { Course, CourseStats } from "@gyrus/core"
 import { useEffect, useState } from "react"
-import { Link, useLocation } from "wouter"
+import { Link } from "wouter"
 import { Page } from "../components/Section"
 import { api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { notePath, useVault } from "../lib/vault"
-import { examLabel } from "./Dashboard"
+import { tell } from "../lib/dialog"
+import { useActions } from "../lib/actions"
+import { examLabel } from "../lib/exam"
 
 const field = "border-b border-line bg-transparent py-0.5 tabular-nums outline-none focus:border-signal"
 
@@ -14,7 +16,7 @@ function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
   const { t, locale } = useI18n()
   const [retention, setRetention] = useState(String(Math.round(course.retention * 100)))
   useEffect(() => setRetention(String(Math.round(course.retention * 100))), [course.retention])
-  const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch).catch((e: Error) => alert(e.message))
+  const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch).catch(tell)
   const date = course.exam ? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(new Date(`${course.exam}T12:00:00`)) : "–"
   const ready = stats?.readiness ?? null
 
@@ -79,27 +81,18 @@ function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
 
 export function Courses() {
   const { t } = useI18n()
-  const { courses, refresh } = useVault()
-  const [, navigate] = useLocation()
+  const { courses } = useVault()
+  const actions = useActions()
   const [stats, setStats] = useState<CourseStats[]>([])
   const load = () => void api.stats().then((s) => setStats(s.courses), () => {})
   useEffect(load, [])
   useVaultEvents(load)
 
-  const create = async () => {
-    const name = prompt(t("newCourse"))?.trim()
-    if (!name) return
-    const r = await api.create(`${name}/course.md`, `---\ntitle: ${name}\nexam_mode: true\n---\n# ${name}\n\n`).catch((e: Error) => (alert(e.message), null))
-    if (!r) return
-    refresh()
-    navigate(notePath(r.path))
-  }
-
   return (
     <Page
       title={t("courses")}
       aside={
-        <button onClick={() => void create()} className="link mb-3 text-[17px]">
+        <button onClick={() => void actions.newCourse()} className="btn">
           {t("newCourse")}
         </button>
       }

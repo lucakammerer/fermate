@@ -1,5 +1,5 @@
 import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@gyrus/core"
-import { ROOT } from "./root"
+import { base } from "./base"
 
 export interface Mention {
   path: string
@@ -24,7 +24,7 @@ export class ApiError extends Error {
 }
 
 async function req<T>(method: string, url: string, body?: unknown, init?: RequestInit): Promise<T> {
-  const res = await fetch(ROOT + url, {
+  const res = await fetch(base + url, {
     ...init,
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
@@ -67,7 +67,7 @@ export const api = {
   daily: (date?: string) => req<{ path: string }>("POST", "/api/daily", { date }),
   templates: () => req<{ path: string; title: string }[]>("GET", "/api/templates"),
   upload: async (file: File) => {
-    const res = await fetch(`${ROOT}/api/upload${qs({ name: file.name })}`, { method: "POST", body: file })
+    const res = await fetch(`${base}/api/upload${qs({ name: file.name })}`, { method: "POST", body: file })
     if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})))
     return (await res.json()) as { path: string }
   },
@@ -87,5 +87,5 @@ export const api = {
   aiAvailable: () => req<{ available: boolean }>("GET", "/api/ai"),
   generate: (path: string) => req<GeneratedCard[]>("POST", "/api/ai/cards", { path }),
   addCards: (path: string, cards: GeneratedCard[]) => req<{ ok: true }>("POST", "/api/cards", { path, cards }),
-  raw: (path: string) => `${ROOT}/api/raw${qs({ path })}`,
+  raw: (path: string) => `${base}/api/raw${qs({ path })}`,
 }

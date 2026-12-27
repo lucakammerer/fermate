@@ -11,7 +11,7 @@ import { blockWidgets } from "./blocks"
 import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteImages, slashCompletion } from "./commands"
 import { linkPreview } from "./hover"
 import { frontmatter, linkCompletion, outliner } from "./outliner"
-import { badgeField, linkHandler, livePreview, notePath } from "./preview"
+import { type LinkHandler, badgeField, linkHandler, livePreview, notePath } from "./preview"
 
 const highlight = HighlightStyle.define([
   { tag: tags.heading, fontWeight: "760", fontStretch: "112%" },
@@ -106,7 +106,7 @@ export function editorExtensions(opts: {
   names: () => { label: string; detail: string }[]
   placeholder: string
   env: EditorEnv
-  onLink: (target: string, side: boolean, isMarkdown?: boolean) => void
+  onLink: LinkHandler
 }): Extension[] {
   return [
     notePath.of(opts.env.path),

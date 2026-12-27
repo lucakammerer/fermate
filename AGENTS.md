@@ -26,7 +26,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - `crates/importers`: the Rust port of `packages/importers`, compared with it in the same way.
 - `crates/cli`: the Rust port of `packages/cli`, so far `init`, `doctor`, `review` and `cards generate`. Its `tests/reference.rs` runs the same commands with both CLIs.
 - `crates/mcp`: the Rust port of `packages/mcp`, compared with it in the same way. `answer` handles one message, `stdio.rs` is the only transport so far.
-- `apps/web/site`: the website, built into `apps/web/dist/site`. With `GYRUS_SITE=1` both servers show it on `/` and the app on `/app/`. Its files are the only ones that need no password. Addresses in the code of the app start with `ROOT` from `lib/root.ts`, links of wouter do not.
+- `apps/web/site`: the website, built into `apps/web/dist/site`. With `GYRUS_SITE=1` both servers show it on `/` and the app on `/app/`. Its files are the only ones that need no password. Addresses in the code of the app start with `base` from `lib/base.ts`, links of wouter do not.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 
