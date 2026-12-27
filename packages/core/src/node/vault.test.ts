@@ -149,7 +149,7 @@ describe("vault", () => {
     const v = await open(dir)
     const before = snapshot(dir)
     const card = v.cards().find((c) => c.path === "Alt.md" && !c.blockId)!
-    const error = /Alt\.md is not valid UTF-8/
+    const error = /^Alt\.md is not valid UTF-8, so it cannot be changed\. Save it as UTF-8 first\.$/
     await expect(v.grade(card.key, 3)).rejects.toThrow(error)
     await expect(v.updateBlock("g-latin1", "neu >> alt")).rejects.toThrow(error)
     await expect(v.append("Alt.md", "- neu")).rejects.toThrow(error)

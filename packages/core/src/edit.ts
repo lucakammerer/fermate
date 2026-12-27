@@ -3,7 +3,7 @@ import { type Block, isCodeItem, parseBlocks, splitLines, stripEol } from "./mar
 
 export class EncodingError extends Error {
   constructor(path: string) {
-    super(`${path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first.`)
+    super(`${path} is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first.`)
   }
 }
 

@@ -83,6 +83,7 @@ async fn start(mut command: Command, vault: &Path, api: &str, key: &str) -> (Chi
     let mut line = String::new();
     let mut output = BufReader::new(server.stdout.as_mut().unwrap());
     output.read_line(&mut line).await.unwrap();
+    assert!(line.starts_with(gyrus_core::app_name()), "{line:?}");
     let url = line.split(' ').find(|word| word.starts_with("http"));
     let url = url.unwrap_or_else(|| panic!("no address in {line:?}"));
     (server, url.to_owned())

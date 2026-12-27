@@ -125,7 +125,7 @@ impl Shared {
     ) -> Result<T, Response> {
         let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).map_err(failure));
         // The words of the panic are in the log.
-        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
+        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "The server has a bug");
         answer.await.unwrap_or(Err(panicked))
     }
 }

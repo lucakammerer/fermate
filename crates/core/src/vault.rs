@@ -87,7 +87,7 @@ impl std::fmt::Display for Error {
             Self::NotFound(what) => write!(f, "Not found: {what}"),
             Self::Encoding(path) => write!(
                 f,
-                "{path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first."
+                "{path} is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first."
             ),
             Self::Conflict { path, .. } => write!(f, "Conflict: {path} changed on disk"),
         }
