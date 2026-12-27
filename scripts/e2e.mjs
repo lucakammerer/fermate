@@ -130,7 +130,7 @@ await page.keyboard.press("Delete")
 await page.waitForURL(/02%20Linear%20Maps/)
 await shown.focus()
 await page.keyboard.press("Delete")
-await page.waitForURL((u) => u.pathname === `${new URL(base).pathname.replace(/\/$/, "")}/`)
+await page.waitForURL(`${base}/`)
 check((await names()) === "Today", "the last tab leaves the start page")
 
 await fresh("Inbox.md")
