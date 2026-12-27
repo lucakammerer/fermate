@@ -37,7 +37,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **`quiz` hides the answer.** The agent asks the user, then calls `grade_card`. `reveal: true` returns the answer when the agent should judge a free-form reply.
 - **Trimmed `stats` for agents.** The MCP `stats` tool returns 30 days of activity and a 14 day forecast instead of the full year, to save tokens.
 - **Optional bearer token.** `GYRUS_TOKEN` protects `/mcp` when the server is exposed beyond localhost. The default bind address is 127.0.0.1.
-- **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.parse` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
+- **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.create` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason before it parses the answer. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
 - **CLI commands arrive with their milestone.** `import`, `export apkg` and `anki sync` are added in milestones 4 and 5 together with the code they call.
 
 ## Milestone 4: Anki
