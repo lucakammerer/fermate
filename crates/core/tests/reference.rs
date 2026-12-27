@@ -871,6 +871,7 @@ const TEXTS: &[&str] = &[
     "It is $$\n+ y\n$$",
     "It is $$\n+ y\nz $$",
     "It is $$ x\n$$",
+    "It is\n$$\nx\n\ny\n$$",
 ];
 
 #[test]

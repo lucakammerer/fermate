@@ -76,6 +76,31 @@ describe("card syntax", () => {
     expect(cards("$$\nx\n\ny $$\nthe\narea >> A").map((c) => c[2])).toEqual(["the\narea"])
   })
 
+  it("reads a formula with an empty line in a list item whole", () => {
+    const area = "$$\nx ^2\n\n+ y\n$$"
+    const nested = area.replace(/\n(?!\n)/g, "\n  ")
+    for (const [end, back] of [["", ""], [" ^g-1abc", ""], [" where x is the side", " where x is the side"], ["\n  or so", "\nor so"]]) {
+      for (const [start, front] of [["- Q >>\n  ", "Q"], ["- Q >> ", "Q"], ["- P\n\n  - S\n- Q >>\n  ", "Q"]]) {
+        const src = `${start}${nested}${end}`
+        expect(cards(`${src}\n- R >> B\n\n${src}\n\n$$\nz\n$$\n\nT >> C`).map((c) => c.slice(2)), src).toEqual([[front, area + back], ["R", "B"], [front, area + back], ["T", "C"]])
+      }
+    }
+    expect(cards(`- ${nested} >> area`).map((c) => c[2])).toEqual([area])
+    for (const [src, back] of [
+      ["- Q >>\n  $$\n  x\n\n  y\n  $$\n- it costs $$", "$$\nx\n\ny\n$$"],
+      ["- Q >>\n  $$\n  x\n  $$\n\n  $$ or", "$$\nx\n$$"],
+      ["- Q >> It is $$\n  + y\n  $$\n\n  $$ or", "It is $$\n+ y\n$$"],
+      ["- Q >>\n  $$\n  x\n  $$\nIt is $$\nx\n$$\n\n$$ is the shell", "$$\nx\n$$"],
+      ["- P\n  - Q >>\n    $$\n\n  $$", "$$"],
+      ["Q >> It costs $$\n\n  $$", "It costs $$"],
+    ])
+      expect(cards(src).map((c) => c[3]), src).toEqual([back])
+    expect(cards("- Q >> It is $$\n  + y\n  $$\n- R >> $$\n  + z\n  $$\n\n  $$ or").map((c) => c[3])).toEqual(["It is $$\n+ y\n$$", "$$\n+ z\n$$"])
+    const src = "- Q >> It is $$\nIt costs $$\n- It costs $$\n$$\n\n    $$"
+    expect(cards(src.replace("$$\n$$", () => "$$ ^g-1abc\n$$"))).toEqual(cards(src))
+    expect(cards(`- P\n  - Q >>\n    ${nested.replaceAll("\n  ", "\n    ")}\n  - R >> B`).map((c) => c[3])).toEqual([area, "B"])
+  })
+
   it("loses no cards to a single $$ at the start of a line", () => {
     for (const [src, front] of [
       ["$$ is the shell\nQ >> A", "Q"],
@@ -87,6 +112,13 @@ describe("card syntax", () => {
       ["It costs $$\n$$\nx\n$$ >> A", "$$\nx\n$$"],
       ["- It costs\n  $$ or\n  - Q >> A\n  - x $$", "Q"],
       ["$$\nx\n```\na >> b\n```\nQ >> A", "Q"],
+      ["- It costs\n  $$\n\n  Q >> A\n\n  $$", "Q"],
+      ["- It costs\n  $$\n\nor\n$$\nx\n$$ >> A", "$$\nx\n$$"],
+      ["- It costs\n  $$\n\n  $$x$$ >> A", "$$x$$"],
+      ["- It costs $$\n\n  $$\n  x\n  $$ >> A", "$$\n  x\n  $$"],
+      ["- $$ is the shell\n\n  $$\n  x\n  $$ >> A", "$$\n  x\n  $$"],
+      ["- $$x$$ costs $$\n\n  $$\n  x\n  $$ >> A", "$$\n  x\n  $$"],
+      ["- It\n  - costs\n    $$\n\n  or\n  $$\n  x\n  $$ >> A", "$$\n  x\n  $$"],
     ])
       expect(cards(src).map((c) => c[2]), src).toEqual([front])
     expect(parseCards("n.md", "$$ is the shell\n# Shells\nQ >> A")[0].context).toBe("Shells")

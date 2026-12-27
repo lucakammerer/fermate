@@ -322,6 +322,18 @@ fn has_card(text: &str) -> bool {
         || masked.char_indices().any(|(at, _)| is_cloze(at))
 }
 
+/// Whether a formula starts here, unlike `$$ is the shell`, which is text.
+fn starts_formula(line: &str) -> bool {
+    let after = trim_start(line).strip_prefix("$$");
+    after.is_some_and(|after| is_blank(after) || !after.starts_with(is_space))
+}
+
+/// Whether it starts with `$$` and has no other one, as `$$x$$` has.
+fn has_only_first(line: &str) -> bool {
+    let after = trim_start(line).strip_prefix("$$");
+    after.is_some_and(|after| !after.contains("$$"))
+}
+
 /// Whether it has only the `$$` that closes a formula and maybe an id.
 fn is_closing_line(line: &str) -> bool {
     ends_math(line) && trim_start(line).rfind("$$") == Some(0)
@@ -332,34 +344,53 @@ fn has_long_id(text: &str) -> bool {
     ends_in_one(text) && ends_in_one(&mask_inline(text))
 }
 
+#[derive(Clone, Copy)]
+struct Close {
+    line: usize,
+    /// The indent of what follows an empty line in the formula, which then has to be in a list item.
+    indent: Option<usize>,
+    /// Whether a card or an id is in between, so that it is none.
+    hides_text: bool,
+}
+
 /// The line that closes the formula that `text`, the end of the line `from`, leaves open.
-fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<usize> {
+fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<Close> {
     let line = lines[from];
     let open = mask_inline(text).find("$$")?;
-    if heading(line).is_some()
-        || quote_text(line).is_some()
-        || trim_start(line).starts_with('|')
-        || is_text_only(&text[open + 2..])
-    {
+    if heading(line).is_some() || quote_text(line).is_some() || trim_start(line).starts_with('|') {
         return None;
     }
+    let mut hides_text = is_text_only(&text[open + 2..]);
+    let mut indent = None;
     let margin = indent_width(line) + usize::from(item_text(line).is_some());
     for (i, l) in lines.iter().enumerate().skip(from + 1) {
+        if is_blank(l) {
+            indent = indent.or(Some(NO_ITEM));
+            continue;
+        }
+        indent = indent.map(|indent: usize| indent.min(indent_width(l)));
         let item = item_text(l);
         let close = l.find("$$");
-        if is_blank(l)
-            || heading(l).is_some()
+        if heading(l).is_some()
             || fence(item.unwrap_or(l)).is_some()
             || item.is_some() && indent_width(l) < margin
-            || is_text_only(&l[..close.unwrap_or(l.len())])
         {
             return None;
         }
+        hides_text = hides_text || is_text_only(&l[..close.unwrap_or(l.len())]);
         if close.is_some() {
+            let close = Close {
+                line: i,
+                indent,
+                hides_text,
+            };
+            if indent.is_some() {
+                return has_only_first(l).then_some(close);
+            }
             // `- y $$` ends a formula, but `- Hotel $$` with more in it is an item.
             let below = lines.get(i + 1).map_or(0, |l| indent_width(l));
             let has_more = !ends_math(l) || below > indent_width(l);
-            return (item.is_none() || !has_more).then_some(i);
+            return (item.is_none() || !has_more).then_some(close);
         }
     }
     None
@@ -374,6 +405,8 @@ struct Formula {
     cost: usize,
     /// Whether it is a block of its own, without text after it.
     is_block: bool,
+    /// Whether the first of these formulas has an empty line.
+    is_apart: bool,
 }
 
 /// By the indent of the list item that the line with `$$` is in.
@@ -406,11 +439,14 @@ fn is_in_item(line: &str, indent: usize) -> bool {
 /// For each line with `$$` the indents of the list items that it can be in.
 fn items_of(lines: &[&str]) -> Vec<Vec<usize>> {
     let mut indents = vec![NO_ITEM];
+    let mut is_below_blank = false;
     let items = lines.iter().map(|line| {
-        if is_blank(line) {
-            indents.truncate(1);
-        }
         let indent = indent_width(line);
+        // Below an empty line only a formula can go on with an item, if it is indented more.
+        if is_below_blank && !is_blank(line) {
+            indents.retain(|item| *item == NO_ITEM || *item < indent);
+        }
+        is_below_blank = is_blank(line);
         if item_text(line).is_some() && !indents.contains(&indent) {
             indents.push(indent);
         }
@@ -436,6 +472,7 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         end,
         cost,
         is_block,
+        is_apart: false,
     };
     let items = items_of(lines);
     // More than all formulas together that have what looks like a card, as `x ::= y` does.
@@ -445,6 +482,8 @@ fn find_formulas(lines: &[&str]) -> Formulas {
     let id_cost = 2 * count * card_cost;
     let mut cost = vec![0; count + 1];
     let mut text_from = cost.clone();
+    // Whether the first formula from this line on has an empty line.
+    let mut apart = vec![false; count + 1];
     // What follows the first `$$` of a line.
     let mut rests = in_text.clone();
     // The next lines with `$$`, with `$$` at the end, without text and with a code fence.
@@ -468,27 +507,50 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         let marker = &line[..line.len() - text.len()];
         let indent = item_text(line).map_or(NO_ITEM, |_| indent_width(line));
         let hide = |from: usize, end: usize| text_from[from] - text_from[end] + cost[end];
-        let cost_in = |indent: usize, in_text: &[ByItem]| {
+        // The cost from the next line on, and whether the first formula there has an empty line.
+        let read_in = |indent: usize, in_text: &[ByItem]| {
             let inside = (i + 1..count).take_while(|&i| is_in_item(lines[i], indent));
             for i in inside.clone() {
                 if let Some(formula) = in_text[i].get(&indent) {
-                    return formula.cost;
+                    return (formula.cost, formula.is_apart);
                 }
             }
-            cost[i + 1 + inside.count()]
+            let end = i + 1 + inside.count();
+            (cost[end], apart[end])
         };
+        let mut closed = None;
         if let Some((_, after)) = line.split_once("$$") {
-            let read = |text: &str| -> ByItem {
-                let closed = formula_close(lines, i, text).map(|close| &rests[close]);
+            let read = |text: &str, closed: Option<Close>| -> ByItem {
+                let below = closed.and_then(|close| close.indent);
+                // Over an empty line `It costs $$` is as likely to be text above a formula.
+                let start = item_text(text).unwrap_or(text);
+                let is_sure = below.is_none() || starts_formula(start) && has_only_first(start);
                 let by_item = items[i].iter().map(|item| {
-                    let single = formula(i, cost_in(*item, &in_text), false);
-                    let rest = closed.and_then(|rests| rests.get(item));
-                    let rest = rest.filter(|rest| rest.cost <= single.cost);
-                    (*item, *rest.unwrap_or(&single))
+                    let (next_cost, is_next_apart) = read_in(*item, &in_text);
+                    // Otherwise this `$$` would stay open for a formula with an empty line that
+                    // starts with its end.
+                    let is_torn =
+                        *item != NO_ITEM && closed.is_some() && below.is_none() && is_next_apart;
+                    let single_cost = next_cost + if is_torn { card_cost } else { 0 };
+                    let rest = closed
+                        .filter(|close| {
+                            !close.hides_text && below.is_none_or(|below| *item < below)
+                        })
+                        .and_then(|close| rests[close.line].get(item))
+                        .filter(|rest| {
+                            rest.cost < single_cost || is_sure && rest.cost == single_cost
+                        });
+                    let best = rest.map_or(formula(i, single_cost, false), |rest| Formula {
+                        is_apart: below.is_some(),
+                        ..*rest
+                    });
+                    (*item, best)
                 });
                 by_item.collect()
             };
-            let (whole, rest) = (read(line), read(after));
+            closed = formula_close(lines, i, line);
+            let whole = read(line, closed);
+            let rest = read(after, formula_close(lines, i, after));
             (in_text[i], rests[i]) = (whole, rest);
         }
         if is_one_line_math(line) && opens_math(line) {
@@ -503,7 +565,7 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             // With text after it, which can be a card. Over an empty line only `$$` at the start
             // of a line closes it.
             let rest = next.filter(|&next| {
-                let is_closed = formula_close(lines, i, line).is_some()
+                let is_closed = closed.is_some_and(|close| !close.hides_text)
                     || next < code
                         && text_here == text_from[next]
                         && trim_start(lines[next]).starts_with("$$");
@@ -516,14 +578,13 @@ fn find_formulas(lines: &[&str]) -> Formulas {
                 let is_formula = is_end && text_here == text_from[close + 1];
                 close < code && (empty > close || is_formula)
             });
-            // As in `$$ is the shell`, which is no formula.
-            let after = &trim_start(line)[2..];
-            let starts_with_text = after.starts_with(is_space) && !is_blank(after);
             let ways = [
                 rest.map(|next| rests[next][&NO_ITEM]),
                 closed.map(|close| {
                     let hidden = text_here - text_from[close + 1];
-                    let is_formula = !starts_with_text && hidden < id_cost;
+                    // `- Q >> It is $$` starts one, but `v ::= z $$` ends a grammar.
+                    let ends_in_item = item_text(lines[close]).is_some() && has_card(lines[close]);
+                    let is_formula = starts_formula(line) && hidden < id_cost && !ends_in_item;
                     let hidden = if is_formula { hidden.min(1) } else { hidden };
                     formula(close, hidden + cost[close + 1], true)
                 }),
@@ -533,14 +594,22 @@ fn find_formulas(lines: &[&str]) -> Formulas {
                     true,
                 )),
             ];
-            own[i] = ways.into_iter().flatten().min_by_key(|way| way.cost);
+            let way = ways.into_iter().flatten().min_by_key(|way| way.cost);
+            own[i] = way.map(|way| Formula {
+                is_apart: next.is_some_and(|next| empty < next && next <= way.end),
+                ..way
+            });
         }
-        cost[i] = if let Some(fence) = fence(text) {
+        (cost[i], apart[i]) = if let Some(fence) = fence(text) {
             // The id of code in a list item is on the line of the fence and stays visible.
-            hide(i + 1, i + fenced_lines(&lines[i..], fence, marker))
+            let end = i + fenced_lines(&lines[i..], fence, marker);
+            (hide(i + 1, end), false)
         } else {
             let formula = own[i].or(in_text[i].get(&indent).copied());
-            formula.map_or_else(|| cost_in(indent, &in_text), |formula| formula.cost)
+            formula.map_or_else(
+                || read_in(indent, &in_text),
+                |formula| (formula.cost, formula.is_apart),
+            )
         };
         if ends_math(line) {
             close = Some(i);
