@@ -750,8 +750,8 @@ fn assigned_ids_match_and_keep_every_card_and_byte() {
             let id = ids.get(&before.temp_id).or(before.block_id.as_ref());
             assert_eq!(after.block_id.as_ref(), id, "{note:?}");
             assert_eq!(
-                (&after.front, &after.back),
-                (&before.front, &before.back),
+                (&after.front, &after.back, &after.temp_id),
+                (&before.front, &before.back, &before.temp_id),
                 "{note:?}"
             );
         }

@@ -661,6 +661,54 @@ fn grading_every_new_card_only_adds_ids_to_the_notes() {
 }
 
 #[test]
+fn every_review_of_a_queue_counts_for_the_card_that_was_shown() {
+    let facts = "  - {{Shape}} and {{size}}\r\n  - Location ;; cytoplasm\r\n";
+    let note = format!("# Cell\r\n- Ribosome\r\n{facts}- Vesicle\r\n{facts}");
+    let (dir, mut server) = vault_with(&[("Cell.md", note)]);
+    // Neither sees what the other writes, and the last one starts after the queue was loaded.
+    let mut agent = open(dir.path());
+    let queue = server.due(0, None, None, 10).unwrap();
+    assert_eq!(queue.len(), 6);
+    for (i, shown) in queue.iter().map(|due| &due.row.card).enumerate() {
+        let mut started;
+        let vault = match i {
+            4 => {
+                started = open(dir.path());
+                &mut started
+            }
+            _ if i % 2 == 0 => &mut server,
+            _ => &mut agent,
+        };
+        let counted = vault.grade(&shown.key, Rating::Good, 0, None, "").unwrap();
+        let counted = counted.row.card;
+        assert_eq!(
+            (counted.line, counted.variant),
+            (shown.line, shown.variant.clone())
+        );
+    }
+    let vault = open(dir.path());
+    let mut cards = vault.cards().unwrap().iter().map(|row| &row.card.key);
+    assert!(cards.all(|key| history(&vault, key).len() == 1));
+}
+
+#[test]
+fn a_review_counts_for_the_card_that_was_shown_when_its_text_has_changed_since() {
+    let line = "- {{Shape}} and {{size}}\n";
+    let (_dir, mut vault) = vault_with(&[("Cell.md", line.repeat(2))]);
+    let queue = vault.due(0, None, None, 10).unwrap();
+    for due in [&queue[0], &queue[2]] {
+        vault
+            .grade(&due.row.card.key, Rating::Good, 0, None, "")
+            .unwrap();
+    }
+    let changed = content(&vault, "Cell.md").replacen("Shape", "Form", 1);
+    vault.write("Cell.md", &changed, Base::Any).unwrap();
+    let key = &queue[1].row.card.key;
+    let counted = vault.grade(key, Rating::Good, 0, None, "").unwrap();
+    assert_eq!(counted.row.card.line, 0);
+}
+
+#[test]
 fn undo_takes_back_one_review_after_the_other() {
     let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
     for (n, rating) in [Rating::Easy, Rating::Again].into_iter().enumerate() {
@@ -1187,7 +1235,7 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
             std::fs::remove_file(index).unwrap();
         } else {
             let index = Connection::open(index).unwrap();
-            index.pragma_update(None, "user_version", 9).unwrap();
+            index.pragma_update(None, "user_version", 10).unwrap();
         }
         std::thread::scope(|scope| {
             for _ in 0..4 {

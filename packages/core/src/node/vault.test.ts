@@ -95,6 +95,33 @@ describe("vault", () => {
     expect(v.state(graded.key)?.history).toHaveLength(1)
   })
 
+  it("counts every review of a queue for the card that was shown, also with the same text twice", async () => {
+    const facts = "  - {{Shape}} and {{size}}\r\n  - Location ;; cytoplasm\r\n"
+    const dir = vaultWith({ "Cell.md": `# Cell\r\n- Ribosome\r\n${facts}- Vesicle\r\n${facts}` })
+    // Neither sees what the other writes, and the last one starts after the queue was loaded.
+    const [server, agent] = [await open(dir), await open(dir)]
+    const queue = server.due()
+    expect(queue).toHaveLength(6)
+    const shown = queue.map((c) => [c.line, c.variant])
+    const counted = []
+    for (const [i, { key }] of queue.entries()) {
+      const v = i === 4 ? await open(dir) : [server, agent][i % 2]
+      const card = await v.grade(key, 3)
+      counted.push([card.line, card.variant])
+    }
+    expect(counted).toEqual(shown)
+    const v = await open(dir)
+    expect(v.cards().map((c) => v.state(c.key)?.history.length)).toEqual(Array(6).fill(1))
+  })
+
+  it("counts a review for the card that was shown when its text has changed since", async () => {
+    const v = await open(vaultWith({ "Cell.md": "- {{Shape}} and {{size}}\n- {{Shape}} and {{size}}\n" }))
+    const queue = v.due()
+    for (const { key } of [queue[0], queue[2]]) await v.grade(key, 3)
+    await v.edit("Cell.md", (source) => source.replace("Shape", "Form"))
+    expect((await v.grade(queue[1].key, 3)).line).toBe(0)
+  })
+
   it("applies concurrent block updates to one file without losing any", async () => {
     const dir = copyDemo()
     const path = "Inbox.md"
@@ -888,7 +915,7 @@ describe("vault", () => {
   it("updates an old index in place, as another program may have it open", async () => {
     const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
     const other = new DatabaseSync(join(dir, ".gyrus/index.db"))
-    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 9")
+    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 10")
     await open(dir)
     expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
     other.close()

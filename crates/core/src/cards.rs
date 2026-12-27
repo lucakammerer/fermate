@@ -96,18 +96,22 @@ fn is_template(path: &str) -> bool {
         .is_some_and(|(folder, _)| folder.eq_ignore_ascii_case("templates"))
 }
 
-/// Ids for blocks without one. Equal blocks are numbered.
+/// Equal blocks are numbered. The ids stay the same when a block gets a permanent one, so a queue
+/// from before still finds every card.
 pub(crate) fn block_temp_ids(path: &str, source: &str, blocks: &[Block]) -> Vec<String> {
     let mut seen = HashMap::new();
     let temp_id = |block: &Block| {
-        let slice = &source[block.start..block.end];
-        let count = seen.entry(slice).or_insert(0);
+        let mut text = source[block.start..block.end].to_owned();
+        if let Some(id) = &block.id {
+            text = text.replacen(&format!(" ^{id}"), "", 1);
+        }
+        let count = seen.entry(text.clone()).or_insert(0);
         let number = match *count {
             0 => String::new(),
             n => format!("\n{n}"),
         };
         *count += 1;
-        format!("h-{}", hash(&format!("{path}\n{slice}{number}")))
+        format!("h-{}", hash(&format!("{path}\n{text}{number}")))
     };
     blocks.iter().map(temp_id).collect()
 }

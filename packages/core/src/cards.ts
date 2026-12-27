@@ -47,10 +47,12 @@ function clozes(text: string): Cloze[] {
   })
 }
 
+/** Equal blocks are numbered. The ids stay the same when a block gets a permanent one, so a queue from before still finds every card. */
 export function blockTempIds(path: string, source: string, blocks: Block[]): string[] {
   const seen = new Map<string, number>()
   return blocks.map((b) => {
-    const slice = source.slice(b.start, b.end)
+    const text = source.slice(b.start, b.end)
+    const slice = b.id ? text.replace(` ^${b.id}`, "") : text
     const n = seen.get(slice) ?? 0
     seen.set(slice, n + 1)
     return `h-${hashString(`${path}\n${slice}${n ? `\n${n}` : ""}`)}`

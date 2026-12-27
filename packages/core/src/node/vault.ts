@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 10
+const SCHEMA = 11
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -791,7 +791,8 @@ export class Vault extends EventEmitter {
     if (hit || !key.startsWith("h-")) return hit
     const [temp, variant] = key.split(":")
     const id = this.assigned.get(temp)
-    return id ? this.cardMap!.get(`${id}:${variant}`) : undefined
+    // The text may have changed since this vault gave the id, and another program may have given it.
+    return (id && this.cardMap!.get(`${id}:${variant}`)) || this.cards().find((c) => c.tempId === temp && c.variant === variant)
   }
 
   state(key: string): CardState | undefined {
@@ -823,17 +824,14 @@ export class Vault extends EventEmitter {
   async grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date } = {}): Promise<DueCard> {
     let card = this.cardByKey(key)
     if (!card) throw new NotFoundError(`Card not found: ${key}`)
-    key = card.key
     if (!card.blockId) {
-      const ids = await this.ensureIds(card.path, [card.tempId])
-      const id = ids.get(card.tempId)
-      if (!id) throw new ConflictError(card.path, "", "")
-      key = `${id}:${card.variant}`
+      const { path, tempId } = card
+      await this.ensureIds(path, [tempId])
       card = this.cardByKey(key)
-      if (!card) throw new NotFoundError(`Card not found: ${key}`)
+      if (!card?.blockId) throw new ConflictError(path, "", "")
     }
     const now = opts.now ?? this.now()
-    const review: Review = { id: newId(), key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
+    const review: Review = { id: newId(), key: card.key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
     this.appendEntries([review])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return this.toDue(card, now)

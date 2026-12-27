@@ -45,7 +45,7 @@ use crate::stats::{
 };
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 10;
+const SCHEMA: i64 = 11;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -535,11 +535,18 @@ impl Vault {
         if let Some(row) = cards.iter().find(|row| row.card.key == key) {
             return Ok(Some(row));
         }
-        let new_key = key.split_once(':').and_then(|(temp_id, variant)| {
-            let id = self.assigned.get(temp_id)?;
-            Some(format!("{id}:{variant}"))
-        });
-        Ok(new_key.and_then(|key| cards.iter().find(|row| row.card.key == key)))
+        let Some((temp_id, variant)) = key.split_once(':') else {
+            return Ok(None);
+        };
+        // The text may have changed since this vault gave the id, and another program may have
+        // given it.
+        let id = self.assigned.get(temp_id);
+        let new_key = id.map(|id| format!("{id}:{variant}"));
+        let given = new_key.and_then(|key| cards.iter().find(|row| row.card.key == key));
+        Ok(given.or_else(|| {
+            let mut cards = cards.iter();
+            cards.find(|row| row.card.temp_id == temp_id && row.card.variant == variant)
+        }))
     }
 
     pub fn to_due(&self, row: &CardRow, now: i64) -> DueCard {
@@ -592,17 +599,14 @@ impl Vault {
         let mut row = self.card(key)?.ok_or_else(not_found)?.clone();
         if row.card.block_id.is_none() {
             let Card { path, temp_id, .. } = &row.card;
-            let ids = self.ensure_ids(path, std::slice::from_ref(temp_id))?;
-            let Some(id) = ids.get(temp_id) else {
-                return Err(Error::Conflict {
-                    path: path.clone(),
-                    current: String::new(),
-                    hash: String::new(),
-                });
+            self.ensure_ids(path, std::slice::from_ref(temp_id))?;
+            let with_id = self.card(key)?.filter(|row| row.card.block_id.is_some());
+            let conflict = || Error::Conflict {
+                path: path.clone(),
+                current: String::new(),
+                hash: String::new(),
             };
-            // The old key may now mean another card with the same text.
-            let new_key = format!("{id}:{}", row.card.variant);
-            row = self.card(&new_key)?.ok_or_else(not_found)?.clone();
+            row = with_id.ok_or_else(conflict)?.clone();
         }
         self.log(&review_line(&Review {
             id: new_id('r', now),
