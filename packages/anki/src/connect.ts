@@ -1,7 +1,6 @@
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
 import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
-import { type Vault, atomicWrite, sha1 } from "@gyrus/core/node"
+import { type Vault, atomicWrite, ownFile, sha1 } from "@gyrus/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
 const MODEL = "Gyrus"
@@ -71,8 +70,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const anki = opts.client ?? new AnkiConnect(opts.url)
   const root = opts.deck ?? "Gyrus"
   const inbox = opts.inbox ?? "Anki Inbox.md"
-  const file = join(vault.dir, "anki.json")
-  const state: SyncState = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { notes: {}, reviews: {} }
+  const file = ownFile(vault.dir, "anki.json")
+  const state: SyncState = JSON.parse(readFileSync(file, "utf8") || '{ "notes": {}, "reviews": {} }')
   const before = JSON.stringify(state)
   const report: SyncReport = { added: 0, updated: 0, deleted: 0, pulledEdits: 0, pulledNotes: 0, pulledReviews: 0, dueUpdates: 0, conflicts: [], skipped: [] }
 

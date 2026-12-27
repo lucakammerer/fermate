@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Vault } from "@gyrus/core/node"
@@ -40,6 +40,9 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
   expect(first.pulledNotes).toBe(2)
   expect(readFileSync(join(dir, "Anki Inbox.md"), "utf8")).toContain("- Made in **Anki** >> on the phone ^g-")
   expect(vault.cards().every((c) => c.blockId)).toBe(true)
+
+  // It has the text of every card, also of those in private notes.
+  expect(statSync(join(dir, ".gyrus/anki.json")).mode & 0o077).toBe(0)
 
   const quiet = new AnkiConnect(url)
   const snapshot = files(dir)
