@@ -110,7 +110,7 @@ pub(crate) fn timestamp(time: i64) -> Timestamp {
     Timestamp::from_millisecond(time).unwrap_or(Timestamp::MAX)
 }
 
-fn format_time(time: i64) -> String {
+pub(crate) fn format_time(time: i64) -> String {
     format!("{:.3}", timestamp(time))
 }
 

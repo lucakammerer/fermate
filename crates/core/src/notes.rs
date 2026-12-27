@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::edit::new_block_id;
 use crate::markdown::{
     Block, BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline,
     masked_tags, parse_blocks, strip_eol, strip_extension, subtree_end, trim, unlinkable,
@@ -307,15 +308,10 @@ fn fill_template(template: &str, day: &str, time: &str) -> String {
 /// Returns the path that the file got.
 pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<String> {
     let name = name.replace(|c| r#"\/:*?"<>|#^[]"#.contains(c), "-");
-    let words: Vec<&str> = name
-        .split(is_space)
-        .filter(|word| !word.is_empty())
-        .collect();
-    let name = if words.is_empty() {
-        "file".to_owned()
-    } else {
-        words.join(" ")
-    };
+    let mut name = single_spaced(&name);
+    if name.is_empty() {
+        name = "file".to_owned();
+    }
     let (stem, extension) = split_extension(&name);
     let mut path = format!("Attachments/{name}");
     let mut n = 2;
@@ -325,4 +321,114 @@ pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<
     }
     vault.write_binary(&path, content)?;
     Ok(path)
+}
+
+fn single_spaced(text: &str) -> String {
+    let words = text.split(is_space).filter(|word| !word.is_empty());
+    words.collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NewCardKind {
+    Basic,
+    Reverse,
+    Concept,
+    Descriptor,
+    Cloze,
+    /// The back has an item on each line.
+    Multiline,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct NewCard {
+    pub front: String,
+    #[serde(default)]
+    pub back: String,
+    /// Basic, or cloze if the back is empty.
+    #[serde(rename = "type")]
+    pub kind: Option<NewCardKind>,
+}
+
+/// The list item of a card with a new id.
+pub fn card_markdown(card: &NewCard) -> String {
+    let id = new_block_id();
+    let lines = |text| {
+        let lines = str::split(text, '\n').map(trim);
+        lines.filter(|line| !line.is_empty()).collect::<Vec<_>>()
+    };
+    let front = lines(&card.front).join(" ");
+    let default = if card.back.is_empty() {
+        NewCardKind::Cloze
+    } else {
+        NewCardKind::Basic
+    };
+    let delimiter = match card.kind.unwrap_or(default) {
+        NewCardKind::Basic => ">>",
+        NewCardKind::Reverse => "<>",
+        NewCardKind::Concept => "::",
+        NewCardKind::Descriptor => ";;",
+        NewCardKind::Cloze => return format!("- {front} ^{id}"),
+        NewCardKind::Multiline => {
+            let mut markdown = format!("- {front} >>> ^{id}");
+            for line in lines(&card.back) {
+                let item = line.strip_prefix(['-', '*']);
+                let item = item.filter(|item| item.is_empty() || item.starts_with(is_space));
+                let item = trim(item.unwrap_or(line));
+                if !item.is_empty() {
+                    markdown += &format!("\n  - {item}");
+                }
+            }
+            return markdown;
+        }
+    };
+    let back = lines(&card.back).join(" ");
+    format!("- {front} {delimiter} {back} ^{id}")
+}
+
+/// What was marked in a PDF, as it is or as a card.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Highlight {
+    pub pdf: String,
+    pub page: u32,
+    pub text: String,
+    /// Where it goes if not to the note with the highlights of the PDF.
+    pub note: Option<String>,
+    pub card: Option<HighlightCard>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HighlightCard {
+    pub front: String,
+    pub back: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlighted {
+    pub path: String,
+    pub block_id: String,
+}
+
+pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlighted> {
+    let pdf = &highlight.pdf;
+    let stem = strip_extension(pdf, "pdf").unwrap_or(pdf);
+    let default = || format!("{stem} highlights.md");
+    let note = highlight.note.clone().unwrap_or_else(default);
+    let name = pdf.rsplit('/').next().unwrap_or(pdf);
+    let link = format!("[[{name}#page={}]]", highlight.page);
+    let id = new_block_id();
+    let mut markdown = match &highlight.card {
+        Some(HighlightCard { front, back }) => {
+            let [front, back] = [front, back].map(|text| single_spaced(text));
+            format!("- {front} >> {back} ^{id}\n  - {link}")
+        }
+        None => format!("- {} {link} ^{id}", single_spaced(&highlight.text)),
+    };
+    if !vault.root().join(&note).exists() {
+        let title = basename(stem);
+        markdown = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n{markdown}");
+    }
+    let path = vault.append(&note, &markdown)?.path;
+    Ok(Highlighted { path, block_id: id })
 }

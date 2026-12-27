@@ -16,7 +16,7 @@ use rusqlite::{
     ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
 };
 use serde::{
-    Serialize,
+    Serialize, Serializer,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value, json};
@@ -37,8 +37,8 @@ use crate::markdown::{
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
-    CardState, LogEntry, Review, ScheduleOpts, counting_reviews, last_review, new_id, preview,
-    replay, review_line, undo_line,
+    CardState, LogEntry, Review, ScheduleOpts, counting_reviews, format_time, last_review, new_id,
+    preview, replay, review_line, undo_line,
 };
 use crate::stats::{
     CardRef, Stats, StudyPlan, compute_stats, day_of, days_left, due_queue, is_in_course,
@@ -174,15 +174,37 @@ pub struct CardRow {
 }
 
 /// A card with its schedule. Times are milliseconds since 1970.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct DueCard {
+    #[serde(flatten)]
     pub row: CardRow,
+    #[serde(serialize_with = "as_number")]
     pub state: State,
     /// None for a new card.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "as_time")]
     pub due: Option<i64>,
     pub reps: u32,
     /// When it is due after each rating.
+    #[serde(serialize_with = "by_rating")]
     pub intervals: [i64; 4],
+}
+
+fn as_number<S: Serializer>(state: &State, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_u8(*state as u8)
+}
+
+fn as_time<S: Serializer>(
+    time: &Option<i64>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    time.map(format_time).serialize(serializer)
+}
+
+fn by_rating<S: Serializer>(
+    times: &[i64; 4],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_map((1..).zip(times.map(format_time)))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -254,6 +276,7 @@ pub enum Event {
         /// Only notes have one.
         #[serde(skip_serializing_if = "Option::is_none")]
         hash: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         deleted: bool,
     },
     Reviews,
@@ -732,10 +755,14 @@ impl Vault {
 
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
-        let bytes = self.bytes(&canonical(path)?)?;
+        let bytes = self.read_raw(path)?;
         let content = String::from_utf8_lossy(&bytes).into_owned();
         let hash = hash(&content);
         Ok(Content { content, hash })
+    }
+
+    pub fn read_raw(&self, path: &str) -> Result<Vec<u8>> {
+        self.bytes(&canonical(path)?)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -1178,6 +1205,11 @@ impl Vault {
             }
         }
         Ok(targets)
+    }
+
+    /// The path of the note that each alias stands for.
+    pub fn aliases(&self) -> Result<HashMap<String, String>> {
+        Ok(self.targets("", "")?.aliases)
     }
 
     /// The links in other notes that point to this file.

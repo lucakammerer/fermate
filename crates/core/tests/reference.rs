@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
 use gyrus_core::cards::{Card, cards_from_note};
-use gyrus_core::course::{Course, course_from_note, schedule_opts};
+use gyrus_core::course::{course_from_note, schedule_opts};
 use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
 use gyrus_core::fsrs::Rating;
 use gyrus_core::markdown::{
@@ -19,9 +19,7 @@ use gyrus_core::notes::{
 };
 use gyrus_core::plan::{Action, ImportPlan, PlannedFile, apply_plan, resolve_plan};
 use gyrus_core::schedule::{Review, counting_reviews, last_review, parse_log, preview, replay};
-use gyrus_core::stats::{
-    CardRef, DayCount, Stats, StudyPlan, compute_stats, due_queue, study_plan,
-};
+use gyrus_core::stats::{CardRef, DayCount, Stats, compute_stats, due_queue, study_plan};
 use gyrus_core::vault::{Base, DueCard, Error, FileInfo, FileKind, Vault, Written};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
@@ -1240,11 +1238,11 @@ fn schedules_queues_and_statistics_match() {
             (key.clone(), json)
         });
         let mut rust = json!({
-            "courses": courses.iter().map(reference_course).collect::<Value>(),
+            "courses": courses,
             "states": scheduled.collect::<serde_json::Map<_, _>>(),
             "queue": queue.iter().map(|card| card.key).collect::<Value>(),
             "stats": reference_stats(&compute_stats(&cards, &states, &courses, now, &tz)),
-            "plan": reference_plan(&study_plan(&cards, &states, &courses, now, &tz, horizon)),
+            "plan": study_plan(&cards, &states, &courses, now, &tz, horizon),
         });
         if let Some(review) = last_review(&entries) {
             rust["undo"] = json!(review.id);
@@ -1270,94 +1268,17 @@ fn schedules_queues_and_statistics_match() {
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
-/// The course as TypeScript has it, which leaves out what is not set.
-fn reference_course(course: &Course) -> Value {
-    let mut json = json!({
-        "id": course.id,
-        "path": course.path,
-        "title": course.title,
-        "examMode": course.exam_mode,
-        "retention": course.retention,
-    });
-    if let Some(exam) = course.exam {
-        json["exam"] = json!(exam.to_string());
-    }
-    if let Some(new_per_day) = course.new_per_day {
-        json["newPerDay"] = json!(new_per_day);
-    }
-    json
-}
-
 /// Like `daysWithReviews` in `reference.ts`.
 fn days_with_reviews(days: &[DayCount]) -> Value {
     let counted = days.iter().filter(|day| day.count > 0);
-    let counted = counted.map(|d| json!({ "day": d.day.to_string(), "count": d.count }));
-    json!([
-        days[0].day.to_string(),
-        days.len(),
-        counted.collect::<Value>()
-    ])
+    json!([days[0].day, days.len(), counted.collect::<Vec<_>>()])
 }
 
 fn reference_stats(stats: &Stats) -> Value {
-    let courses = stats.courses.iter().map(|stats| {
-        let mut json = json!({
-            "id": stats.course.id,
-            "title": stats.course.title,
-            "examMode": stats.course.exam_mode,
-            "total": stats.total,
-            "new": stats.new,
-            "due": stats.due,
-            "readiness": stats.readiness,
-        });
-        add_exam(&mut json, stats.course, stats.days_left);
-        json
-    });
-    json!({
-        "total": stats.total,
-        "new": stats.new,
-        "due": stats.due,
-        "reviewsToday": stats.reviews_today,
-        "streak": stats.streak,
-        "retention": stats.retention,
-        "heatmap": days_with_reviews(&stats.heatmap),
-        "forecast": days_with_reviews(&stats.forecast),
-        "courses": courses.collect::<Value>(),
-    })
-}
-
-fn reference_plan(plan: &StudyPlan) -> Value {
-    let courses = plan.courses.iter().map(|plan| {
-        let mut json = json!({
-            "id": plan.course.id,
-            "title": plan.course.title,
-            "newRemaining": plan.new_remaining,
-            "newPerDay": plan.new_per_day,
-        });
-        add_exam(&mut json, plan.course, plan.days_left);
-        json
-    });
-    let days = plan.days.iter().map(|day| {
-        let items = day.items.iter().map(|item| {
-            json!({
-                "course": item.course.id,
-                "title": item.course.title,
-                "reviews": item.reviews,
-                "new": item.new,
-            })
-        });
-        json!({ "day": day.day.to_string(), "items": items.collect::<Value>() })
-    });
-    json!({ "courses": courses.collect::<Value>(), "days": days.collect::<Value>() })
-}
-
-fn add_exam(json: &mut Value, course: &Course, days_left: Option<i32>) {
-    if let Some(exam) = course.exam {
-        json["exam"] = json!(exam.to_string());
-    }
-    if let Some(days_left) = days_left {
-        json["daysLeft"] = json!(days_left);
-    }
+    let mut json = json!(stats);
+    json["heatmap"] = days_with_reviews(&stats.heatmap);
+    json["forecast"] = days_with_reviews(&stats.forecast);
+    json
 }
 
 /// Paths that differ in case, folder, accents and extension only, or in how they sort.
@@ -1599,7 +1520,7 @@ fn vault_schedule(vault: &Vault, now: i64) -> Value {
         "undo": last_review(vault.review_entries()).map(|review| &review.id),
         "queues": queues,
         "stats": folders.map(|course| reference_stats(&vault.stats(course, now).unwrap())),
-        "plan": reference_plan(&vault.plan(now).unwrap()),
+        "plan": vault.plan(now).unwrap(),
     })
 }
 
@@ -1632,7 +1553,7 @@ fn vault_answers(vault: &Vault, now: i64) -> Value {
     let origins = std::iter::once(None).chain(notes.iter().copied().map(Some));
     json!({
         "files": files,
-        "courses": vault.courses.iter().map(reference_course).collect::<Value>(),
+        "courses": vault.courses,
         "cards": vault.cards().unwrap(),
         "tags": vault.tags().unwrap(),
         "noteTags": notes.iter().map(tags_of).collect::<Value>(),

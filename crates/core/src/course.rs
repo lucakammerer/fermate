@@ -1,19 +1,23 @@
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::fsrs::DAY;
 use crate::markdown::trim;
 use crate::schedule::ScheduleOpts;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Course {
     /// The folder of the course.
     pub id: String,
     pub path: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub exam: Option<Date>,
     pub exam_mode: bool,
     pub retention: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub new_per_day: Option<f64>,
 }
 

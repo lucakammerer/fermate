@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use serde::Serialize;
 
 use crate::course::{Course, day_start};
 use crate::fsrs::{DAY, Rating, State};
@@ -14,13 +15,14 @@ pub struct CardRef<'a> {
     pub course: Option<&'a str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct DayCount {
     pub day: Date,
     pub count: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Stats<'a> {
     pub total: usize,
     pub new: usize,
@@ -37,9 +39,15 @@ pub struct Stats<'a> {
     pub courses: Vec<CourseStats<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CourseStats<'a> {
-    pub course: &'a Course,
+    pub id: &'a str,
+    pub title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exam: Option<Date>,
+    pub exam_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub days_left: Option<i32>,
     pub total: usize,
     pub new: usize,
@@ -48,29 +56,36 @@ pub struct CourseStats<'a> {
     pub readiness: Option<f64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct StudyPlan<'a> {
     pub courses: Vec<PlanCourse<'a>>,
     pub days: Vec<PlanDay<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanCourse<'a> {
-    pub course: &'a Course,
+    pub id: &'a str,
+    pub title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exam: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub days_left: Option<i32>,
     pub new_remaining: usize,
     pub new_per_day: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PlanDay<'a> {
     pub day: Date,
     pub items: Vec<PlanItem<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PlanItem<'a> {
-    pub course: &'a Course,
+    /// The id of the course.
+    pub course: &'a str,
+    pub title: &'a str,
     pub reviews: usize,
     pub new: usize,
 }
@@ -119,7 +134,10 @@ pub fn compute_stats<'a>(
         });
         let recall: f64 = recall.sum();
         CourseStats {
-            course,
+            id: &course.id,
+            title: &course.title,
+            exam: course.exam,
+            exam_mode: course.exam_mode,
             days_left: days_left(course, today),
             total: cards.len(),
             new: count_new(&cards, states),
@@ -180,14 +198,17 @@ pub fn study_plan<'a>(
             let reviews = due.get(day).copied().unwrap_or(0);
             if reviews > 0 || new > 0 {
                 items.push(PlanItem {
-                    course,
+                    course: &course.id,
+                    title: &course.title,
                     reviews,
                     new,
                 });
             }
         }
         PlanCourse {
-            course,
+            id: &course.id,
+            title: &course.title,
+            exam: course.exam,
             days_left: days_left(course, today),
             new_remaining,
             new_per_day: per_day.min(new_remaining),
