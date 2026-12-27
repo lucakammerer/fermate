@@ -45,7 +45,7 @@ use crate::stats::{
 };
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 20;
+const SCHEMA: i64 = 21;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -1210,6 +1210,10 @@ impl Targets {
         if target.is_empty() {
             return from;
         }
+        if target.split('/').any(|part| part == "..") {
+            let path = join(from.map_or("", folder_of), target)?;
+            return self.paths.get(&path.to_lowercase()).map(String::as_str);
+        }
         if let Some(path) = self.paths.get(target) {
             return Some(path);
         }
@@ -1266,29 +1270,35 @@ impl LinksAfter<'_> {
             let target = link_target(target);
             leads.push(self.lead(&target, note));
             let lead = self.lost(&target, note)?;
-            let path = strip_extension(&lead, "md").unwrap_or(&lead);
-            // Other programs take the path of a Markdown link as relative to its note.
-            let folder = folder_of(if is_markdown { place } else { path });
-            let short = path.strip_prefix(folder).unwrap_or(path);
+            let (path, short) = if is_markdown {
+                // Other programs take the path as relative to the note.
+                (&*lead, relative(&lead, place))
+            } else {
+                let path = strip_extension(&lead, "md").unwrap_or(&lead);
+                (path, path[folder_of(path).len()..].to_owned())
+            };
             // If the rename is killed before the file moves, the next one takes the file that the
             // link leads to until then for the right one.
-            let target = link_target(short);
+            let target = link_target(&short);
             let until_then = self.lead(&target, note);
             let is_safe = self.after.resolve(&target, Some(place)) == Some(&*lead)
                 && until_then.is_none_or(|file| file == lead);
-            Some(if is_safe { short } else { path }.to_owned())
+            Some(if is_safe { short } else { path.to_owned() })
         });
         let mut now = Vec::new();
         relink(&relinked, |target, _| {
             now.push(self.after.resolve(&link_target(target), Some(place)));
             None
         });
-        let mut leads = leads.iter().enumerate();
+        // A link that is gone would move the ones after it.
+        let is_kept = now.len() == leads.len()
+            && leads
+                .iter()
+                .zip(&now)
+                .all(|(lead, now)| lead.is_none() || lead.as_deref() == *now);
         // A quote in the new name can end a text in the properties, and YAML then reads none.
         let has_properties = |text| !parse_note(note, text).frontmatter.is_empty();
-        if leads.any(|(i, lead)| lead.is_some() && now.get(i) != Some(&lead.as_deref()))
-            || has_properties(source) && !has_properties(&relinked)
-        {
+        if !is_kept || has_properties(source) && !has_properties(&relinked) {
             let error = format!("{} would break a link in {note}", self.to);
             return Err(Error::InvalidPath(error));
         }
@@ -1305,6 +1315,29 @@ fn is_at(path: &str, place: &str) -> bool {
 /// With the `/` at its end, or empty.
 fn folder_of(path: &str) -> &str {
     &path[..path.rfind('/').map_or(0, |at| at + 1)]
+}
+
+/// The path to a file as seen from the folder of a note.
+fn relative(path: &str, note: &str) -> String {
+    let folder = folder_of(note);
+    let parts = folder.split_inclusive('/').zip(path.split_inclusive('/'));
+    let same = parts.take_while(|(a, b)| a == b).map(|(a, _)| a.len());
+    let same: usize = same.sum();
+    "../".repeat(folder[same..].matches('/').count()) + &path[same..]
+}
+
+/// The file that a relative path leads to from a folder, unless that is outside of the vault.
+fn join(folder: &str, path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in folder.split('/').chain(path.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            _ => parts.push(part),
+        }
+    }
+    let is_file = !parts.is_empty() && !path.ends_with('/');
+    is_file.then(|| parts.join("/"))
 }
 
 /// How links and files are compared: without anchor, extension and case.

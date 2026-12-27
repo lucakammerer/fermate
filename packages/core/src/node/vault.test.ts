@@ -562,10 +562,42 @@ describe("vault", () => {
     expect(snapshot(dir).has("Gone.md")).toBe(false)
     expect(updated).toEqual(["Chem/100% (new) cell.md", "Bio/Guard.md", "Chem/Acid.md"])
     expect(updated.map((path) => v.read(path).content)).toEqual([
-      "[[Bio/course]], [a](Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
-      "---\nup: '[[100% (new) cell]]'\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+      "[[Bio/course]], [a](../Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+      "---\nup: '[[100% (new) cell]]'\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
       "[a](100%25%20%28new%29%20cell.md#README.md) ![[100% (new) cell|b]]\n",
     ])
+  })
+
+  it("finds and keeps links as other programs write them", async () => {
+    const links = [
+      "[a](../Bio/Cell.md#Core)",
+      "| [[Cell\\|b]] | ![[Cell#Core\\|c]] |",
+      "[d](<../Bio/My cell.md>)",
+      `- [e](../Bio/Cell.md "The 'cell' (1)") and [f]( <Bio/Cell.md#a b> 'x' )`,
+      "([g](../Bio/Cell.pdf#page=2)) ![h](../Bio/My%20cell%20(1).pdf (x))",
+      "[web](https://example.com/Cell.pdf) $P[X](t)$",
+    ]
+    const dir = vaultWith({ "Bio/Cell.md": "", "Bio/Cell.pdf": "", "Bio/My cell.md": "", "Bio/My cell (1).pdf": "", "Chem/Cell.md": "", "t.md": "", "Notes/a.md": links.join("\n") })
+    const v = await open(dir)
+    const lines = (...paths: string[]) => paths.map((path) => v.backlinks(path).map((l) => l.line))
+    expect(lines("Bio/Cell.md", "Bio/My cell.md", "Bio/Cell.pdf", "Bio/My cell (1).pdf")).toEqual([[0, 1, 1, 3, 3], [2], [4], [4]])
+    expect(lines("Chem/Cell.md", "t.md")).toEqual([[], []])
+
+    await v.rename("Notes/a.md", "Bio/Notes/a.md")
+    await v.rename("Bio/Cell.md", "Bio/Notes/<b> cell.md")
+    await v.rename("t.md", "time.md")
+    await v.renameFolder("Bio", "Life")
+    await v.rename("Life/Cell.pdf", "Cell.pdf")
+    await v.rename("Life/My cell.md", "Chem/My cell.md")
+    expect(v.read("Life/Notes/a.md").content.split("\n")).toEqual([
+      "[a](%3Cb%3E%20cell.md#Core)",
+      "| [[<b> cell\\|b]] | ![[<b> cell#Core\\|c]] |",
+      "[d](<../../Chem/My%20cell.md>)",
+      `- [e](%3Cb%3E%20cell.md "The 'cell' (1)") and [f]( <%3Cb%3E%20cell.md#a b> 'x' )`,
+      "([g](../../Cell.pdf#page=2)) ![h](../My%20cell%20%281%29.pdf (x))",
+      "[web](https://example.com/Cell.pdf) $P[X](t)$",
+    ])
+    expect(lines("Life/Notes/<b> cell.md", "Chem/My cell.md", "Cell.pdf", "Life/My cell (1).pdf")).toEqual([[0, 1, 1, 3, 3], [2], [4], [4]])
   })
 
   it("keeps links in notes that have them only in their properties", async () => {
@@ -624,7 +656,7 @@ describe("vault", () => {
     expect((await v.renameFolder("Bio/", "Empty")).moved).toEqual(["Empty/A.md", "Empty/Sub/b.md", "Empty/Z.md", "Empty/course.md"])
     expect([...snapshot(dir)].map(([path, content]) => [path, content.toString()]).toSorted()).toEqual([
       ["Biology/A.md", ""],
-      ["Chem/course.md", "[[Empty/course]], [[Biology/A]] and [z](Empty/Z.md)\n"],
+      ["Chem/course.md", "[[Empty/course]], [[Biology/A]] and [z](../Empty/Z.md)\n"],
       ["Empty/A.md", "[[course]] and [b](Sub/b.md)\n"],
       ["Empty/Sub/b.md", CARD],
       ["Empty/Z.md", "[[A]]\n"],

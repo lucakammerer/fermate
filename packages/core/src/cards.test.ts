@@ -21,6 +21,7 @@ describe("card syntax", () => {
   it("ignores delimiters inside code, math, links and code blocks", () => {
     expect(cards("- `a >> b` is a shift")).toEqual([])
     expect(cards("- $a << b$ and [[x::y]] and https://a.b/c::d")).toEqual([])
+    expect(cards('- [a](<b >> c.md>) and [a](b.pdf "c >> d")')).toEqual([])
     expect(cards("```\na >> b\n```")).toEqual([])
     expect(cards("- `std::vector` :: a dynamic array")).toEqual([["f", "concept", "`std::vector`", "a dynamic array"], ["b", "concept", "a dynamic array", "`std::vector`"]])
   })

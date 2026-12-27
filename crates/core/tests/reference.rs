@@ -425,6 +425,15 @@ fn generated_text(seed: u64) -> String {
         ".md#",
         ".md#a)",
         ".MD)",
+        "](a.pdf",
+        "<../a.b>",
+        " \"",
+        "\")",
+        " (",
+        " '",
+        "' )",
+        "\\|",
+        "://",
         "%20",
         "%C3%A4",
         "%F0%9F%A7%A0",
@@ -1393,6 +1402,11 @@ const LINKS: &[&str] = &[
     "C",
     "",
     "Nowhere",
+    "../Cell.md",
+    "../Bio/Cell.pdf",
+    "../bio/äpfel/../cell",
+    "../../Bio/Cell",
+    "../Cell/",
 ];
 
 fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
@@ -1452,12 +1466,16 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
     }
     for _ in 0..rng.usize(..5) {
         note += &match rng.u8(..6) {
-            0 => format!("see [[{}|x]]", rng.choice(LINKS).unwrap()),
+            0 => {
+                let line = rng.choice(["see [[|x]]", "| [[\\|x]] |"]).unwrap();
+                line.replace("[[", &format!("[[{}", rng.choice(LINKS).unwrap()))
+            }
             1 => format!("![[{}]] cell", rng.choice(LINKS).unwrap()),
             2 => {
-                let target = rng.choice(LINKS).unwrap().replace(' ', "%20");
-                let target = target.strip_suffix(".md").unwrap_or(&target);
-                format!("a [cell]({target}.md) and [x]({target}.md#Cell)")
+                let target = rng.choice(LINKS).unwrap();
+                let bare = target.replace(' ', "%20");
+                let bare = bare.strip_suffix(".md").unwrap_or(&bare);
+                format!("a [cell]({bare}.md 'x') and [x](<{target}#Cell>) [x]({bare}.pdf)")
             }
             _ => rng.choice(LINES).unwrap().to_string(),
         };

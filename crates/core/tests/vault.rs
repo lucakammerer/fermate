@@ -389,11 +389,11 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     let expected = [
         (
             "Chem/100% (new) cell.md",
-            "[[Bio/course]], [a](Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
+            "[[Bio/course]], [a](../Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
         ),
         (
             "Bio/Guard.md",
-            "---\nup: '[[100% (new) cell]]'\n---\n[a](Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+            "---\nup: '[[100% (new) cell]]'\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
         ),
         (
             "Chem/Acid.md",
@@ -404,6 +404,55 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     for (path, text) in expected {
         assert_eq!(content(&vault, path), text);
     }
+}
+
+#[test]
+fn links_as_other_programs_write_them_are_found_and_kept() {
+    let links = r#"[a](../Bio/Cell.md#Core)
+| [[Cell\|b]] | ![[Cell#Core\|c]] |
+[d](<../Bio/My cell.md>)
+- [e](../Bio/Cell.md "The 'cell' (1)") and [f]( <Bio/Cell.md#a b> 'x' )
+([g](../Bio/Cell.pdf#page=2)) ![h](../Bio/My%20cell%20(1).pdf (x))
+[web](https://example.com/Cell.pdf) $P[X](t)$"#;
+    let (_dir, mut vault) = vault_with(&[
+        ("Bio/Cell.md", ""),
+        ("Bio/Cell.pdf", ""),
+        ("Bio/My cell.md", ""),
+        ("Bio/My cell (1).pdf", ""),
+        ("Chem/Cell.md", ""),
+        ("t.md", ""),
+        ("Notes/a.md", links),
+    ]);
+    let lines = |vault: &Vault, path: &str| -> Vec<usize> {
+        let links = vault.backlinks(path).unwrap().into_iter();
+        links.map(|link| link.line).collect()
+    };
+    assert_eq!(lines(&vault, "Bio/Cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Bio/My cell.md"), [2]);
+    assert_eq!(lines(&vault, "Bio/Cell.pdf"), [4]);
+    assert_eq!(lines(&vault, "Bio/My cell (1).pdf"), [4]);
+    assert_eq!(lines(&vault, "Chem/Cell.md"), [] as [usize; 0]);
+    assert_eq!(lines(&vault, "t.md"), [] as [usize; 0]);
+
+    vault.rename("Notes/a.md", "Bio/Notes/a.md").unwrap();
+    vault
+        .rename("Bio/Cell.md", "Bio/Notes/<b> cell.md")
+        .unwrap();
+    vault.rename("t.md", "time.md").unwrap();
+    vault.rename_folder("Bio", "Life").unwrap();
+    vault.rename("Life/Cell.pdf", "Cell.pdf").unwrap();
+    vault.rename("Life/My cell.md", "Chem/My cell.md").unwrap();
+    let expected = r#"[a](%3Cb%3E%20cell.md#Core)
+| [[<b> cell\|b]] | ![[<b> cell#Core\|c]] |
+[d](<../../Chem/My%20cell.md>)
+- [e](%3Cb%3E%20cell.md "The 'cell' (1)") and [f]( <%3Cb%3E%20cell.md#a b> 'x' )
+([g](../../Cell.pdf#page=2)) ![h](../My%20cell%20%281%29.pdf (x))
+[web](https://example.com/Cell.pdf) $P[X](t)$"#;
+    assert_eq!(content(&vault, "Life/Notes/a.md"), expected);
+    assert_eq!(lines(&vault, "Life/Notes/<b> cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Chem/My cell.md"), [2]);
+    assert_eq!(lines(&vault, "Cell.pdf"), [4]);
+    assert_eq!(lines(&vault, "Life/My cell (1).pdf"), [4]);
 }
 
 #[test]
@@ -540,7 +589,7 @@ fn a_folder_is_renamed_whole_or_not_at_all() {
         ("Biology/A.md", ""),
         (
             "Chem/course.md",
-            "[[Empty/course]], [[Biology/A]] and [z](Empty/Z.md)\n",
+            "[[Empty/course]], [[Biology/A]] and [z](../Empty/Z.md)\n",
         ),
     ];
     assert_eq!(

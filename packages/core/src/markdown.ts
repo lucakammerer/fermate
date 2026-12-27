@@ -444,6 +444,8 @@ const MASK = "\u0001"
 const maskWith = (s: string, re: RegExp) => s.replace(re, (m) => MASK.repeat(m.length))
 
 const MATH = /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g
+/** What follows the label of a Markdown link: the target, in `<>` or with brackets in pairs, and maybe a title. */
+const MDTARGET = /\]\([ \t]*(<[^<>\n]*>|(?![ \t<])(?:(?:\([^()\s]*\)|[^()\s])*|[^)\s]*))(?:[ \t]+(?:"[^\n]*?"|'[^\n]*?'|\([^\n]*?\)))?[ \t]*\)/g
 const maskCode = (text: string) => maskWith(maskWith(text, /<!--[\s\S]*?-->|%%[\s\S]*?%%/g), /(`+)[\s\S]*?\1/g)
 
 /** The formulas in `$$` that are closed and not empty, but none in quotes and tables. */
@@ -465,7 +467,7 @@ export function maskInline(text: string): string {
   let s = maskCode(text)
   s = maskWith(s, MATH)
   s = maskWith(s, /!?\[\[[^\]\n]*\]\]/g)
-  s = maskWith(s, /\]\([^)\s]*\)/g)
+  s = maskWith(s, MDTARGET)
   s = maskWith(s, /<https?:[^>\s]*>|https?:\/\/[^\s)>\]]+/g)
   s = maskWith(s, /<\/?[a-zA-Z][^<>\n]*>/g)
   return s
@@ -476,8 +478,11 @@ const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\
 /** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
 export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
 
-const WIKILINK = /(!?)\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g
-const MDLINK = /(!?)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#[^)\s]*)?\)/g
+/** In a table, a backslash keeps the `|` from starting a new cell. */
+const WIKILINK = /(!?)\[\[([^\]|#\n]*?)(#[^\]|\n]*)?(?:\\?\|[^\]\n]*)?\]\]/g
+const MDLINK = new RegExp(`(!?)\\[[^\\]\\n]*${MDTARGET.source}`, "g")
+/** Without an extension it can also be `P[X](t)` in a formula. */
+const isFile = (target: string) => /[^/]\.\w+$/.test(target) && !target.includes("://")
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu
 
 interface FoundLink {
@@ -499,8 +504,11 @@ function findLinks(text: string): FoundLink[] {
     if (target) out.push({ start, end, target, embed: m[1] === "!", isMarkdown: false })
   }
   for (const m of code.matchAll(MDLINK)) {
-    const start = m.index + m[0].indexOf("](") + 2
-    const end = start + m[2].length
+    const isQuoted = m[2].startsWith("<")
+    const [target] = (isQuoted ? m[2].slice(1, -1) : m[2]).split("#")
+    if (!isFile(target)) continue
+    const start = m.index + m[0].indexOf(m[2], m[0].indexOf("](") + 2) + Number(isQuoted)
+    const end = start + target.length
     out.push({ start, end, target: safeDecode(text.slice(start, end)), embed: m[1] === "!", isMarkdown: true })
   }
   return out
@@ -508,7 +516,7 @@ function findLinks(text: string): FoundLink[] {
 
 export const extractLinks = (text: string, line: number): Link[] => findLinks(text).map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
 
-/** Replaces the targets of the links in a note, also in its properties, by the paths without `.md` that `change` returns. */
+/** Replaces the targets of the links in a note, also in its properties, by the paths that `change` returns. */
 export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
   let out = ""
   let at = 0
@@ -518,7 +526,7 @@ export function relink(note: string, change: (target: string, isMarkdown: boolea
       const path = change(target, isMarkdown)
       // A link can be in the target of another one.
       if (path === undefined || b.start + start < at) continue
-      out += note.slice(at, b.start + start) + (isMarkdown ? `${encodePath(path)}.md` : path)
+      out += note.slice(at, b.start + start) + (isMarkdown ? encodePath(path) : path)
       at = b.start + end
     }
   }
@@ -526,7 +534,7 @@ export function relink(note: string, change: (target: string, isMarkdown: boolea
 }
 
 /** Only what would end the target of a Markdown link or be decoded in it. */
-const encodePath = (path: string) => path.replace(/[\s%]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")
+const encodePath = (path: string) => path.replace(/[\s%<>]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")
 
 function safeDecode(s: string): string {
   try {

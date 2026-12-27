@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events"
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
-import { basename as fileName, dirname, join, relative, sep } from "node:path"
+import { basename as fileName, dirname, join, posix, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 20
+const SCHEMA = 21
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -730,11 +730,9 @@ export class Vault extends EventEmitter {
         const lead = leadOf(link, note)
         leads.push(lead)
         if (lead === undefined || isKept(link, note, lead)) return undefined
-        const path = lead.replace(/\.md$/i, "")
+        const path = isMarkdown ? lead : lead.replace(/\.md$/i, "")
         // Other programs take the path of a Markdown link as relative to its note.
-        const near = isMarkdown ? place : path
-        const folder = near.slice(0, near.lastIndexOf("/") + 1)
-        const short = path.startsWith(folder) ? path.slice(folder.length) : path
+        const short = isMarkdown ? posix.relative(posix.dirname(place), lead) : fileName(path)
         // If the rename is killed before the file moves, the next one takes the file that the link leads to until then for the right one.
         const isSafe = after(normTarget(short), place) === lead && [undefined, lead].includes(leadOf(normTarget(short), note))
         return isSafe ? short : path
@@ -743,7 +741,7 @@ export class Vault extends EventEmitter {
       relink(changed, (target) => void now.push(after(normTarget(target), place)))
       // A quote in the new name can end a text in the properties, and YAML then reads none.
       const hasProperties = (text: string) => Object.keys(parseNote(note, text).frontmatter).length > 0
-      if (leads.some((lead, i) => lead !== undefined && lead !== now[i]) || (hasProperties(source) && !hasProperties(changed))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
+      if (now.length !== leads.length || leads.some((lead, i) => lead !== undefined && lead !== now[i]) || (hasProperties(source) && !hasProperties(changed))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
       return { before: source, after: changed }
     }
     return { notes, relinked }
@@ -903,6 +901,7 @@ export class Vault extends EventEmitter {
       const direct = paths.get(target)
       if (direct) return direct
       const dir = near?.includes("/") ? near.slice(0, near.lastIndexOf("/") + 1) : ""
+      if (target.split("/").includes("..")) return paths.get(posix.join(dir, target).toLowerCase())
       const hits = (names.get(target.split("/").pop()!) ?? []).filter((p) => !target.includes("/") || normTarget(p).endsWith(`/${target}`))
       hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
       return hits[0] ?? (aliases ??= this.aliases(from, to)).get(target)

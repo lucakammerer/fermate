@@ -902,7 +902,7 @@ pub fn mask_inline(text: &str) -> String {
         code_span,
         math,
         wikilink,
-        link_target,
+        |s: &str| link_target(s).map(|(_, len)| len),
         url,
         html_tag,
     ];
@@ -944,7 +944,7 @@ struct FoundLink {
     is_markdown: bool,
 }
 
-/// The wikilinks and then the Markdown links to notes.
+/// The wikilinks and then the Markdown links to files.
 fn find_links(text: &str) -> Vec<FoundLink> {
     let code = mask(&mask(text, code_span), html_comment);
     let is_embed = |start: usize| code[start..].starts_with('!');
@@ -952,7 +952,10 @@ fn find_links(text: &str) -> Vec<FoundLink> {
     for link in find_all(&code, wikilink) {
         let start = link.start + if is_embed(link.start) { 3 } else { 2 };
         let inside = &code[start..link.end - 2];
-        let end = start + inside.find(['|', '#']).unwrap_or(inside.len());
+        let (name, rest) = inside.split_at(inside.find(['|', '#']).unwrap_or(inside.len()));
+        // In a table, a backslash keeps the `|` from starting a new cell.
+        let escaped = name.strip_suffix('\\').filter(|_| rest.starts_with('|'));
+        let end = start + escaped.unwrap_or(name).len();
         let target = trim(&text[start..end]);
         if !target.is_empty() {
             links.push(FoundLink {
@@ -964,7 +967,10 @@ fn find_links(text: &str) -> Vec<FoundLink> {
         }
     }
     for link in find_all(&code, |s| markdown_link(s).map(|(_, len)| len)) {
-        if let Some((target, _)) = markdown_link(&code[link.clone()]) {
+        let found = &code[link.clone()];
+        if let Some((target, _)) = markdown_link(found)
+            && is_file(&found[target.clone()])
+        {
             let place = link.start + target.start..link.start + target.end;
             links.push(FoundLink {
                 target: decode_uri(&text[place.clone()]),
@@ -977,8 +983,8 @@ fn find_links(text: &str) -> Vec<FoundLink> {
     links
 }
 
-/// Replaces the targets of the links in a note, also in its properties, by the paths without `.md`
-/// that `change` returns. It is told the target and whether the link is a Markdown link.
+/// Replaces the targets of the links in a note, also in its properties, by the paths that
+/// `change` returns. It is told the target and whether the link is a Markdown link.
 pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<String>) -> String {
     let mut relinked = String::new();
     let mut at = 0;
@@ -997,7 +1003,7 @@ pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<St
             };
             relinked += &note[at..start];
             relinked += &if link.is_markdown {
-                format!("{}.md", encode_path(&path))
+                encode_path(&path)
             } else {
                 path
             };
@@ -1011,7 +1017,7 @@ pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<St
 fn encode_path(path: &str) -> String {
     let mut encoded = String::new();
     for c in path.chars() {
-        if is_space(c) || matches!(c, '%' | '(' | ')') {
+        if is_space(c) || matches!(c, '%' | '(' | ')' | '<' | '>') {
             let bytes = c.to_string().into_bytes();
             encoded.extend(bytes.iter().map(|byte| format!("%{byte:02X}")));
         } else {
@@ -1124,18 +1130,79 @@ fn wikilink(s: &str) -> Option<usize> {
     closed(s, rest, |c| matches!(c, ']' | '\n'), "]]")
 }
 
-fn link_target(s: &str) -> Option<usize> {
-    closed(s, s.strip_prefix("](")?, |c| c == ')' || is_space(c), ")")
+/// The target and the length of what follows the label of a Markdown link: the target, in `<>` or
+/// with brackets in pairs, and maybe a title.
+fn link_target(s: &str) -> Option<(Range<usize>, usize)> {
+    let inside = skip_blanks(s.strip_prefix("](")?);
+    let start = s.len() - inside.len();
+    let len = |rest: &str| s.len() - rest.len();
+    if let Some(quoted) = inside.strip_prefix('<') {
+        let end = quoted.find(['<', '>', '\n'])?;
+        let rest = after_title(quoted[end..].strip_prefix('>')?)?;
+        return Some((start + 1..start + 1 + end, len(rest)));
+    }
+    let plain = inside.find(|c| c == ')' || is_space(c))?;
+    [len_in_pairs(inside), plain].into_iter().find_map(|end| {
+        let rest = after_title(&inside[end..])?;
+        Some((start..start + end, len(rest)))
+    })
 }
 
-/// The target and the length of a link to a note.
+fn skip_blanks(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t'])
+}
+
+/// The length up to a space or a bracket that is not one of a pair.
+fn len_in_pairs(s: &str) -> usize {
+    fn skip(s: &str) -> &str {
+        s.trim_start_matches(|c| !matches!(c, '(' | ')') && !is_space(c))
+    }
+    let mut rest = skip(s);
+    while let Some(pair) = rest.strip_prefix('(')
+        && let Some(after) = skip(pair).strip_prefix(')')
+    {
+        rest = skip(after);
+    }
+    s.len() - rest.len()
+}
+
+/// What follows the title, if there is one, and the bracket that closes a link.
+fn after_title(s: &str) -> Option<&str> {
+    let rest = skip_blanks(s);
+    let close = match rest.chars().next()? {
+        '(' => ')',
+        quote @ ('"' | '\'') => quote,
+        _ => return rest.strip_prefix(')'),
+    };
+    if rest.len() == s.len() {
+        return None;
+    }
+    let title = rest[1..].split('\n').next()?;
+    let mut ends = title.match_indices(close);
+    ends.find_map(|(at, _)| skip_blanks(&rest[at + 2..]).strip_prefix(')'))
+}
+
+/// The target without its anchor and the length of a Markdown link.
 fn markdown_link(s: &str) -> Option<(Range<usize>, usize)> {
     let label = s.strip_prefix('!').unwrap_or(s).strip_prefix('[')?;
-    let start = closed(s, label, |c| matches!(c, ']' | '\n'), "](")?;
-    let len = start - 2 + link_target(&s[start - 2..])?;
-    let target = s[start..len - 1].split('#').next()?;
-    let is_note = target.len() > 3 && target.ends_with(".md");
-    is_note.then(|| (start..start + target.len(), len))
+    let at = closed(s, label, |c| matches!(c, ']' | '\n'), "](")? - 2;
+    let (place, len) = link_target(&s[at..])?;
+    let start = at + place.start;
+    let target = s[start..at + place.end].split('#').next()?;
+    Some((start..start + target.len(), at + len))
+}
+
+/// Without an extension it can also be `P[X](t)` in a formula.
+fn is_file(target: &str) -> bool {
+    let Some((name, extension)) = target.rsplit_once('.') else {
+        return false;
+    };
+    let is_word = |c: char| c == '_' || c.is_ascii_alphanumeric();
+    !name.is_empty()
+        && !name.ends_with('/')
+        && !extension.is_empty()
+        && extension.chars().all(is_word)
+        && !target.contains("://")
 }
 
 fn url(s: &str) -> Option<usize> {
