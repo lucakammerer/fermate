@@ -692,3 +692,18 @@ test("a note with both line endings gets the one that most of its lines have", a
   await pass(1000)
   expect(server.files.get("a.md")).toBe("one\ntwo\nthree\nfour")
 })
+
+test("the title in a note follows its new name, and only the title", async () => {
+  server.files.set("a.md", '---\ntitle: "Old"\n---\n# Old\n\n---\ntitle: Old\n---\n\n# Old\n')
+  server.files.set("b.md", "# Something else\n\nOld\n")
+  const page = start()
+  const editor = await open(page, "a.md")
+  for (const path of ["a.md", "b.md"]) {
+    const done = page.retitle(path, "Old", "New: one")
+    await pass(3000)
+    await done
+  }
+  expect(server.files.get("a.md")).toBe('---\ntitle: "New: one"\n---\n# New: one\n\n---\ntitle: Old\n---\n\n# Old\n')
+  expect(editor.text).toBe(server.files.get("a.md"))
+  expect(server.files.get("b.md")).toBe("# Something else\n\nOld\n")
+})

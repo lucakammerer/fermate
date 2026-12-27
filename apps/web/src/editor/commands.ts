@@ -2,6 +2,7 @@ import type { Completion, CompletionContext, CompletionResult } from "@codemirro
 import { EditorSelection, type EditorState, StateField } from "@codemirror/state"
 import { type Command, EditorView, type Tooltip, keymap, showTooltip } from "@codemirror/view"
 import { api } from "../lib/api"
+import { tell } from "../lib/dialog"
 
 export interface EditorEnv {
   path: string
@@ -58,7 +59,7 @@ async function uploadFiles(view: EditorView, files: File[], at: number) {
   try {
     for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
   } catch (e) {
-    alert((e as Error).message)
+    tell(e as Error)
   }
   if (links.length) insert(view, at, at, links.join("\n"))
 }

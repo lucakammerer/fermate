@@ -56,7 +56,7 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
     <div class="foot"><a class="nav"><svg class="icon"/>Einstellungen</a></div>
   </aside>
   <div class="main">
-    <div class="tabs"><div class="tab on"><a><svg class="icon"/>Heute</a><button class="shut"/></div><button class="tab-new"/></div>
+    <div class="tabs"><button class="menu-open"/><div class="tab-list"><div class="tab on"><a><svg class="icon"/>Heute</a><button class="shut"/></div></div><button class="tab-new"/></div>
     <div class="panels"><main class="panel"> a view </main></div>
   </div>
 </div>
@@ -94,7 +94,7 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
 <dialog class="find">search window</dialog> <dialog class="sheet">sidebar on the phone</dialog>
 ```
 
-In React the parts with behaviour are `components/Dialog.tsx` (`Modal`, focus goes in and comes back, Escape, Tab stays inside, a click beside it closes), `lib/dialog.ts` (`ask`, `sure`, `tell`), `lib/menu.ts` (`openMenu`) and `lib/tabs.ts`.
+In React the parts with behaviour are `components/Dialog.tsx` (`Modal`, focus goes in and comes back, Escape, Tab stays inside, a click beside it closes), `lib/dialog.ts` (`ask`, `sure`, `tell`, `openMenu`, `say`) and `lib/tabs.ts`.
 
 ## Name, mark, icon
 

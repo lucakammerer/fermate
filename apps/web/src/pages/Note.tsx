@@ -6,14 +6,18 @@ import { Link, useLocation, useSearchParams } from "wouter"
 import { Generate } from "../components/Generate"
 import { Section } from "../components/Section"
 import { detectIndent } from "../editor/outliner"
-import { badgeFor, setBadges } from "../editor/preview"
+import { type Place, badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
 import { fromOutside, setText } from "../editor/sync"
+import { takeFresh, useActions } from "../lib/actions"
 import { ApiError, type Mention, api } from "../lib/api"
+import { base } from "../lib/base"
+import { tell } from "../lib/dialog"
 import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
+import { tabs } from "../lib/tabs"
 import { drafts, useDrafts } from "../lib/unsaved"
 import { notePath, pdfPath, useVault } from "../lib/vault"
 
@@ -38,11 +42,16 @@ const snippet = (s: string) => renderInline(s.replace(/^[-*+]\s+(\[.\]\s+)?/, ""
 
 export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
-  const { files, aliases, pins, togglePin, setSide, refresh } = useVault()
+  const { files, aliases, pins, togglePin, setSide } = useVault()
+  const actions = useActions()
   const [, navigate] = useLocation()
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
+  /** What the editor was like when its tab was left: cursor, folds and what can be undone. */
+  const kept = useRef<{ state: EditorState; focus: boolean } | null>(null)
+  const owner = useRef<Draft | null>(null)
+  const seen = useRef("#")
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -92,9 +101,12 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     if (focus) v.focus()
   }
 
+  const show = useCallback((text: string, undoable: boolean) => view.current && setText(view.current, text, undoable), [])
+
   const openLink = useCallback(
-    async (target: string, inSide: boolean, isMarkdown = false) => {
-      if (target.startsWith("#")) return navigate(`/tag/${encodeURIComponent(target.slice(1))}`)
+    async (target: string, place: Place, isMarkdown = false) => {
+      const show = (href: string) => (place === "tab" ? tabs.open(base + href, { background: true }) : navigate(href))
+      if (target.startsWith("#")) return show(`/tag/${encodeURIComponent(target.slice(1))}`)
       if (/^[a-z]+:/i.test(target)) return void window.open(target, "_blank", "noopener")
       const link = decodeTarget(target)
       const found = await api.resolve(link, path, isMarkdown)
@@ -102,9 +114,9 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       const anchor = found.path ? (found.anchor.split("#")[1] ?? "") : first
       let p = found.path
       if (!p) p = (await api.create(name, `# ${name.split("/").pop()}\n\n`)).path
-      if (/\.pdf$/i.test(p)) return navigate(`${pdfPath(p)}${anchor.startsWith("page=") ? `?${anchor}` : ""}`)
-      if (inSide) return setSide(p)
-      navigate(`${notePath(p)}${anchor ? `?anchor=${encodeURIComponent(anchor)}` : ""}`)
+      if (/\.pdf$/i.test(p)) return show(`${pdfPath(p)}${anchor.startsWith("page=") ? `?${anchor}` : ""}`)
+      if (place === "side") return setSide(p)
+      show(`${notePath(p)}${anchor ? `?anchor=${encodeURIComponent(anchor)}` : ""}`)
     },
     [path, navigate, setSide],
   )
@@ -119,17 +131,17 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const open = (d: Draft) => {
       if (cancelled || !host.current) return
       const content = d.text
-      const show = (text: string, undoable: boolean) => setText(v, text, undoable)
+      const old = kept.current
       const v = new EditorView({
         parent: host.current,
-        state: EditorState.create({
+        state: old?.state ?? EditorState.create({
           doc: content,
           extensions: [
             editorExtensions({
               indent: detectIndent(content),
               placeholder: t("emptyNote"),
               env: { path, t: t as (k: string) => string },
-              onLink: (target, inSide, isMarkdown) => void openRef.current(target, inSide, isMarkdown),
+              onLink: (...link) => void openRef.current(...link),
               names: () => [
                 ...filesRef.current
                   .filter((f) => f.kind !== "asset")
@@ -138,16 +150,19 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
               ],
             }),
             EditorView.updateListener.of((u) => {
-              if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromOutside))) drafts.change(d, u.state.doc.toString(), show)
+              if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromOutside))) drafts.change(owner.current!, u.state.doc.toString(), show)
             }),
           ],
         }),
       })
       view.current = v
+      owner.current = d
+      if (old) show(content, false)
       drafts.attach(d, show)
       setDraft(d)
       close = () => {
         drafts.release(d, show)
+        kept.current = { state: v.state, focus: v.hasFocus }
         v.destroy()
         view.current = null
       }
@@ -155,17 +170,12 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         v.dispatch({ selection: d.cursor, scrollIntoView: true })
         v.focus()
         d.cursor = undefined
+      } else if (old) {
+        if (old.focus) v.focus()
+      } else if (takeFresh(path)) {
+        v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })
+        v.focus()
       }
-      const anchor = params.get("anchor")
-      const lines = content.split(/\r?\n/)
-      const line = params.has("line")
-        ? Number(params.get("line"))
-        : anchor?.startsWith("^")
-          ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
-          : anchor
-            ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
-            : -1
-      if (!side && line >= 0) jump(line)
     }
     const d = drafts.get(path)
     if (d) open(d)
@@ -176,6 +186,24 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, missing])
+
+  // Not again when the tab is only shown again.
+  const spot = `${params.get("line") ?? ""}#${params.get("anchor") ?? ""}`
+  useEffect(() => {
+    if (!draft || side || spot === seen.current) return
+    seen.current = spot
+    const [row, anchor] = [params.get("line"), params.get("anchor")]
+    const lines = draft.text.split("\n")
+    const line = row
+      ? Number(row)
+      : anchor?.startsWith("^")
+        ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
+        : anchor
+          ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
+          : -1
+    if (line >= 0) jump(line)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, side, spot])
 
   useEffect(() => {
     const v = view.current
@@ -211,21 +239,6 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     return () => window.removeEventListener("keydown", flush)
   }, [side])
 
-  const rename = async () => {
-    const to = prompt(t("renamePrompt"), path.replace(/\.md$/i, ""))?.trim()
-    if (!to || to === path.replace(/\.md$/i, "")) return
-    await drafts.rename(path, to).then(refresh, (e: Error) => alert(e.message))
-  }
-
-  const remove = async () => {
-    if (!confirm(t("deleteConfirm"))) return
-    const r = await drafts.trash(path).catch((e: Error) => (alert(e.message), null))
-    if (!r) return
-    refresh()
-    if (side) setSide(null)
-    else navigate("/")
-  }
-
   const crumbs = path.replace(/\.md$/i, "").split("/")
   const states = t("states").split(",")
   const pinned = pins.includes(path)
@@ -251,10 +264,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
           {status === "saved" ? "" : status === "saving" ? t("saving") : status === "unsaved" ? t("unsaved") : t("conflictShort")}
         </span>
       </span>
-      <span className="flex shrink-0 flex-wrap items-baseline gap-x-5">
+      <span className="flex flex-wrap items-baseline gap-x-5">
         {side ? (
           <>
-            <button className={action} onClick={() => (setSide(null), navigate(notePath(path)))}>
+            <button className={action} onClick={() => navigate(notePath(path))}>
               {t("openFull")}
             </button>
             <button className={action} onClick={() => setSide(null)} aria-label={t("close")}>
@@ -271,10 +284,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
             <button className={action} onClick={() => togglePin(path)}>
               {pinned ? t("unpin") : t("pin")}
             </button>
-            <button className={action} onClick={() => void rename()} aria-label={t("rename")}>
+            <button className={action} onClick={() => void actions.rename(path)} aria-label={t("rename")}>
               {t("renameShort")}
             </button>
-            <button className={action} onClick={() => void remove()}>
+            <button className={action} onClick={() => void actions.remove(path)}>
               {t("delete")}
             </button>
           </>
@@ -364,7 +377,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
                     <Link href={`${notePath(m.path)}?line=${m.line}`} className="heading text-[19px] underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
                       {m.title}
                     </Link>
-                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta).catch((e: Error) => alert(e.message))} className="text-[13px] text-muted hover:text-signal">
+                    <button onClick={() => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} className="text-[13px] text-muted hover:text-signal">
                       {t("linkIt")}
                     </button>
                   </span>

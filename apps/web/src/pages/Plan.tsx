@@ -4,7 +4,7 @@ import { Page, Section } from "../components/Section"
 import { api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
-import { examLabel } from "./Dashboard"
+import { examLabel } from "../lib/exam"
 
 export function Plan() {
   const { t, locale } = useI18n()

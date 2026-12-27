@@ -44,6 +44,9 @@ const count = (text: string, part: string) => text.split(part).length - 1
 const lineEnding = (content: string) => (count(content, "\r\n") * 2 > count(content, "\n") ? "\r\n" : "\n")
 const version = (content: string, hash: string): Version => ({ text: content.replace(/\r\n?/g, "\n"), hash, eol: lineEnding(content) })
 const unsaved = (d: Draft) => d.text !== d.base.text || d.sent !== undefined
+const plain = (value: string) => value.trim().replace(/^(["'])(.*)\1$/, "$2")
+/** A name as a value of YAML, with quotes only where it needs them. */
+export const yaml = (name: string) => (/^\p{L}[\p{L}\p{N} ()-]*$/u.test(name) && !/^(true|false|null|yes|no|on|off)$/i.test(name) ? name : JSON.stringify(name))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const statusOf = (d: Draft) => (d.theirs ? "conflict" : d.saving ? "saving" : unsaved(d) ? "unsaved" : "saved")
@@ -97,7 +100,7 @@ export class Drafts {
     d.cursor = { anchor, head }
   }
 
-  change(d: Draft, text: string, from: Show): void {
+  change(d: Draft, text: string, from?: Show): void {
     const before = unsaved(d)
     d.text = text
     for (const show of d.editors) if (show !== from) show(text, false)
@@ -131,6 +134,16 @@ export class Drafts {
       }
       return r
     })
+  }
+
+  /** The title inside of a note follows a new name, if it was the same as the old one. */
+  async retitle(path: string, from: string, to: string): Promise<void> {
+    const d = await this.load(path)
+    if (d.theirs) return
+    const text = d.text
+      .replace(/^---\n[^]*?\n---(?=\n|$)/, (properties) => properties.replace(/^title: *(.*)$/m, (line, title: string) => (plain(title) === from ? `title: ${yaml(to)}` : line)))
+      .replace(/^# +(.*?) *$/m, (line, title: string) => (title === from ? `# ${to}` : line))
+    if (text !== d.text) this.change(d, text)
   }
 
   trash(path: string) {

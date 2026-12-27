@@ -42,9 +42,7 @@ export function Search() {
         />
       </form>
       {hits && (
-        <p className="mt-3 text-[14px] tabular-nums text-muted">
-          {hits.length} {t("results").toLowerCase()}
-        </p>
+        <p className="mt-3 text-[14px] tabular-nums text-muted">{t("hits", { n: hits.length })}</p>
       )}
       <div className="mt-8 space-y-8">
         {[...groups].map(([path, list]) => (

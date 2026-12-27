@@ -8,7 +8,9 @@ import { MathWidget, readNote } from "./blocks"
 import { bulletDown } from "./outliner"
 
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "" })
-type LinkHandler = (target: string, side: boolean, isMarkdown?: boolean) => void
+/** Where a link opens: in its tab, beside the note or in a tab of its own. */
+export type Place = "here" | "side" | "tab"
+export type LinkHandler = (target: string, place: Place, isMarkdown?: boolean) => void
 export const linkHandler = Facet.define<LinkHandler, LinkHandler>({ combine: (v) => v[0] ?? (() => {}) })
 
 class EmbedWidget extends WidgetType {
@@ -410,22 +412,24 @@ export const livePreview = ViewPlugin.fromClass(
         const el = e.target as HTMLElement
         const go = view.state.facet(linkHandler)
         const mod = e.metaKey || e.ctrlKey
+        if (e.button === 2) return false
+        const place = mod || e.button === 1 ? "tab" : e.shiftKey ? "side" : "here"
         const link = el.closest<HTMLElement>(".cm-wikilink")
         if (link?.dataset.target) {
           e.preventDefault()
-          go(link.dataset.target, e.shiftKey)
+          go(link.dataset.target, place)
           return true
         }
         const md = el.closest<HTMLElement>(".cm-mdlink")
         if (md?.dataset.href) {
           e.preventDefault()
-          go(md.dataset.href, e.shiftKey, true)
+          go(md.dataset.href, place, true)
           return true
         }
         const tag = el.closest<HTMLElement>(".cm-tag")
         if (tag?.dataset.tag && (mod || !activeLines(view.state, view.hasFocus).has(view.state.doc.lineAt(view.posAtDOM(tag)).number))) {
           e.preventDefault()
-          go(`#${tag.dataset.tag}`, e.shiftKey)
+          go(`#${tag.dataset.tag}`, place)
           return true
         }
         if (mod && el.closest(".cm-wikilink-src")) {
@@ -435,7 +439,7 @@ export const livePreview = ViewPlugin.fromClass(
             for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+?)(?:\\?\|[^\]\n]+)?\]\]/g)) {
               if (pos - line.from >= m.index! && pos - line.from <= m.index! + m[0].length) {
                 e.preventDefault()
-                go(m[1], e.shiftKey)
+                go(m[1], place)
                 return true
               }
             }
