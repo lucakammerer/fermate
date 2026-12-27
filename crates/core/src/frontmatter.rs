@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, StrInput, Tag};
+use saphyr_parser::{Event, Marker, Parser, ScalarStyle, ScanError, StrInput, Tag};
 use serde_json::{Map, Value};
 
 use crate::markdown::trim_start;
@@ -21,20 +21,11 @@ impl From<ScanError> for Invalid {
 
 /// The properties between the `---` lines of `raw`, none if they are not a valid YAML mapping.
 pub fn parse_frontmatter(raw: &str) -> Map<String, Value> {
-    let raw = join_surrogates(&raw.replace(['\r', '\0', '\u{feff}'], ""));
-    let mut lines: Vec<&str> = raw.lines().skip(1).collect();
-    lines.pop();
-    let mut body = String::new();
-    for line in lines {
-        match (line.chars().next(), trim_start(line).chars().next()) {
-            (Some('\t' | '#'), None | Some('#')) => {}
-            (Some('\t'), _) => return Map::new(),
-            _ => body += line,
-        }
-        body.push('\n');
-    }
+    let Some(yaml) = yaml_of(raw, "") else {
+        return Map::new();
+    };
     let mut composer = Composer {
-        parser: Parser::new_from_str(&body),
+        parser: Parser::new_from_str(&yaml),
         anchors: HashMap::new(),
         depth: 0,
     };
@@ -44,8 +35,129 @@ pub fn parse_frontmatter(raw: &str) -> Map<String, Value> {
     }
 }
 
+/// The YAML between the `---` lines without what the parsers stumble over, or with `fill` in place
+/// of each such character in a line that is not empty then. None if a tab makes it invalid.
+fn yaml_of(raw: &str, fill: &str) -> Option<String> {
+    let raw = join_surrogates(&raw.replace(['\r', '\0', '\u{feff}'], fill), fill);
+    let mut lines: Vec<&str> = raw.lines().skip(1).collect();
+    lines.pop();
+    let mut yaml = String::new();
+    for line in lines {
+        match (line.chars().next(), trim_start(line).chars().next()) {
+            (Some('\t' | '#'), None | Some('#')) => {}
+            (Some('\t'), _) => return None,
+            _ => yaml += line,
+        }
+        yaml.push('\n');
+    }
+    Some(yaml)
+}
+
+/// Where the texts in quotes start, none if YAML cannot read the properties.
+pub(crate) fn quoted_texts(raw: &str) -> Vec<usize> {
+    let mut quoted = Vec::new();
+    if parse_frontmatter(raw).is_empty() {
+        return quoted;
+    }
+    let yaml = yaml_of(raw, " ").unwrap_or_default();
+    // The index of a marker counts some characters in comments as more than one.
+    let place = |marker: Marker| {
+        let lines = raw.split_inclusive('\n').take(marker.line());
+        let start = lines.map(str::len).sum();
+        let before = raw[start..].chars().take(marker.col());
+        start + before.map(char::len_utf8).sum::<usize>()
+    };
+    // The parser repeats an error forever.
+    for (event, at) in Parser::new_from_str(&yaml).map_while(Result::ok) {
+        let quote = match event {
+            Event::Scalar(_, ScalarStyle::SingleQuoted, ..) => '\'',
+            Event::Scalar(_, ScalarStyle::DoubleQuoted, ..) => '"',
+            _ => continue,
+        };
+        let start = place(at.start);
+        // A tag or an anchor in front of the text counts as a part of it, and so does a comment
+        // after it.
+        let is_start = |at: &usize| *at == start || raw[..*at].ends_with([' ', '\t', '\n']);
+        let mut quotes = raw[start..].match_indices(quote).map(|(at, _)| start + at);
+        quoted.extend(quotes.find(is_start));
+    }
+    quoted
+}
+
+/// What the text in quotes that `source` starts with stands for, and where each byte of it and the
+/// quote after it come from.
+pub(crate) fn unquote(source: &str) -> (String, Vec<usize>) {
+    let (quote, inside) = source.split_at(1);
+    let mut text = String::new();
+    let mut places = Vec::new();
+    let mut at = 0;
+    while let Some(c) = inside[at..].chars().next() {
+        let token = token(&inside[at..], quote);
+        if token == quote {
+            break;
+        }
+        if token.len() > c.len_utf8() {
+            text += &unquoted_token(&format!("{quote}{token}{quote}"));
+        } else {
+            text.push(c);
+        }
+        places.resize(text.len(), at + 1);
+        at += token.len();
+    }
+    places.push(at + 1);
+    (text, places)
+}
+
+/// The line break, escape or character that this text in quotes starts with.
+fn token<'a>(text: &'a str, quote: &str) -> &'a str {
+    let blank = |s: &str| s.len() - s.trim_start_matches([' ', '\t', '\r', '\n']).len();
+    let gap = blank(text);
+    if text[..gap].contains('\n') {
+        return &text[..gap];
+    }
+    let escape = text.strip_prefix('\\').filter(|_| quote == "\"");
+    let Some(escape) = escape else {
+        let len = if quote == "'" && text.starts_with("''") {
+            2
+        } else {
+            1
+        };
+        return first_chars(text, len);
+    };
+    if escape.starts_with(['\n', '\r']) {
+        return &text[..1 + blank(escape)];
+    }
+    let pair = first_chars(text, 12);
+    first_chars(
+        text,
+        match escape.chars().next() {
+            Some('u') if join_surrogates(pair, "") != pair => 12,
+            Some('x') => 4,
+            Some('u') => 6,
+            Some('U') => 10,
+            _ => 2,
+        },
+    )
+}
+
+fn first_chars(text: &str, count: usize) -> &str {
+    let len = text.chars().take(count).map(char::len_utf8).sum();
+    &text[..len]
+}
+
+fn unquoted_token(quoted: &str) -> String {
+    let yaml = join_surrogates(quoted, "");
+    let mut events = Parser::new_from_str(&yaml).map_while(Result::ok);
+    let text = events.find_map(|(event, _)| match event {
+        Event::Scalar(text, ..) => Some(text.into_owned()),
+        _ => None,
+    });
+    text.unwrap_or_default()
+}
+
 /// JSON writes characters beyond U+FFFF as two escapes, `\ud83e\udde0`, the YAML parser wants one.
-fn join_surrogates(yaml: &str) -> String {
+/// That one is two characters shorter.
+fn join_surrogates(yaml: &str, fill: &str) -> String {
     let mut joined = String::new();
     let mut rest = yaml;
     while let Some(at) = rest.find('\\') {
@@ -56,7 +168,7 @@ fn join_surrogates(yaml: &str) -> String {
         if let Some(Ok(c)) = pair.and_then(|pair| char::decode_utf16(pair).next())
             && c.len_utf16() == 2
         {
-            joined += &format!("\\U{:08x}", u32::from(c));
+            joined += &format!("\\U{:08x}{fill}{fill}", u32::from(c));
             rest = &rest[12..];
         } else {
             let escaped = rest.chars().take(2).map(char::len_utf8).sum();

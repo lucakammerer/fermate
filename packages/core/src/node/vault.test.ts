@@ -545,15 +545,15 @@ describe("vault", () => {
       "Bio/course.md": "",
       "Chem/course.md": "",
       "Bio/Cell.md": "[[course]], [a](course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
-      "Bio/Guard.md": "---\nup: '[[Cell]]'\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
+      "Bio/Guard.md": "---\nup: '[[Cell]]'\nsee: the [[Cell]]\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
       "Chem/Acid.md": "[a](./Bio/Cell.md#README.md) ![[Bio/Cell|b]]\n",
       "Gone.md": "[[Cell]]\n",
     })
     const v = await open(dir)
     rmSync(join(dir, "Gone.md"))
     const before = snapshot(dir)
-    // The second one would end the text in the properties, and YAML could read none of them.
-    for (const name of ["Chem/a|b", "Chem/Crohn's cell"]) {
+    // The second one would make the text without quotes a mapping, and YAML could read none of the properties.
+    for (const name of ["Chem/a|b", "Chem/the: cell"]) {
       await expect(v.rename("Bio/Cell.md", name)).rejects.toThrow(`Invalid path: ${name}.md would break a link in Bio/Guard.md`)
       expect(snapshot(dir)).toEqual(before)
     }
@@ -563,7 +563,7 @@ describe("vault", () => {
     expect(updated).toEqual(["Chem/100% (new) cell.md", "Bio/Guard.md", "Chem/Acid.md"])
     expect(updated.map((path) => v.read(path).content)).toEqual([
       "[[Bio/course]], [a](../Bio/course.md#Exam), [b](Bio/Guard.md) and `[[course]]`\n",
-      "---\nup: '[[100% (new) cell]]'\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+      "---\nup: '[[100% (new) cell]]'\nsee: the [[100% (new) cell]]\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
       "[a](100%25%20%28new%29%20cell.md#README.md) ![[100% (new) cell|b]]\n",
     ])
   })
@@ -617,6 +617,57 @@ describe("vault", () => {
       ["Index.md", 2, '- "[[Zelle|the cell]]"'],
       ["Index.md", 3, '- "[x](Chem/Zelle.md)"'],
     ])
+  })
+
+  it("reads and keeps links in properties like YAML does", async () => {
+    const before = String.raw`---
+title: Crohn's ${"`"}a
+up: '[[Crohn''s disease]]'
+see: ['it''s [[Cell]]', "[[Cell|\"b\"]]", [[Cell]]] # it's
+more: "\xC4 🧠 [[Cell]] \
+  [[Crohn's disease#a]]"
+aliases: ['${"`"}', DNA]
+---
+`
+    const folded = String.raw`---
+up:
+  - "[[\xC4pfel
+    und Zellen]]"
+  - '[x](<Bio/Crohn''s disease.md>)'
+---
+`
+    const dir = vaultWith({
+      "Bio/Crohn's disease.md": "",
+      "Bio/Äpfel und Zellen.md": "",
+      "Cell.md": "",
+      "a.md": before.replaceAll("\n", "\r\n"),
+      "b.md": folded,
+    })
+    const v = await open(dir)
+    const lines = (path: string) => v.backlinks(path).map((l) => `${l.path}:${l.line}`)
+    expect(lines("Bio/Crohn's disease.md")).toEqual(["a.md:2", "a.md:5", "b.md:4"])
+    expect(lines("Bio/Äpfel und Zellen.md")).toEqual(["b.md:2"])
+    expect(lines("Cell.md")).toEqual(["a.md:3", "a.md:3", "a.md:3", "a.md:4"])
+
+    await v.rename("Cell.md", `The "cell's" core`)
+    await v.rename("Bio/Crohn's disease.md", "Bio/Crohn")
+    await v.rename("Bio/Äpfel und Zellen.md", "Bio/Äpfel")
+    const after = String.raw`---
+title: Crohn's ${"`"}a
+up: '[[Crohn]]'
+see: ['it''s [[The "cell''s" core]]', "[[The \"cell's\" core|\"b\"]]", [[The "cell's" core]]] # it's
+more: "\xC4 🧠 [[The \"cell's\" core]] \
+  [[Crohn#a]]"
+aliases: ['${"`"}', DNA]
+---
+`
+    expect(v.read("a.md").content).toBe(after.replaceAll("\n", "\r\n"))
+    expect(v.read("b.md").content).toBe(`---\nup:\n  - "[[Äpfel]]"\n  - '[x](<Bio/Crohn.md>)'\n---\n`)
+    expect(v.resolve("DNA")).toBe("a.md")
+
+    await v.rename("Bio/Crohn.md", "Bio/Crohn's")
+    expect(v.read("a.md").content.split("\r\n")[2]).toBe("up: '[[Crohn''s]]'")
+    expect(lines("Bio/Crohn's.md")).toEqual(["a.md:2", "a.md:5", "b.md:3"])
   })
 
   it("renames a folder whole or not at all", async () => {

@@ -367,7 +367,7 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
         ),
         (
             "Bio/Guard.md",
-            "---\nup: '[[Cell]]'\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
+            "---\nup: '[[Cell]]'\nsee: the [[Cell]]\n---\n[a](Cell.md#Core) `[b](Cell.md)`\n",
         ),
         (
             "Chem/Acid.md",
@@ -377,8 +377,9 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     ]);
     std::fs::remove_file(dir.path().join("Gone.md")).unwrap();
     let before = snapshot(dir.path());
-    // The second one would end the text in the properties, and YAML could read none of them.
-    for name in ["Chem/a|b", "Chem/Crohn's cell"] {
+    // The second one would make the text without quotes a mapping, and YAML could read none of the
+    // properties.
+    for name in ["Chem/a|b", "Chem/the: cell"] {
         let refused = vault.rename("Bio/Cell.md", name);
         assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
         assert_eq!(snapshot(dir.path()), before);
@@ -393,7 +394,7 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
         ),
         (
             "Bio/Guard.md",
-            "---\nup: '[[100% (new) cell]]'\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
+            "---\nup: '[[100% (new) cell]]'\nsee: the [[100% (new) cell]]\n---\n[a](../Chem/100%25%20%28new%29%20cell.md#Core) `[b](Cell.md)`\n",
         ),
         (
             "Chem/Acid.md",
@@ -485,6 +486,74 @@ fn links_are_kept_in_notes_that_have_them_only_in_their_properties() {
             index(2, "- \"[[Zelle|the cell]]\""),
             index(3, "- \"[x](Chem/Zelle.md)\""),
         ]
+    );
+}
+
+#[test]
+fn links_in_properties_are_read_and_kept_like_yaml_does() {
+    let before = r##"---
+title: Crohn's `a
+up: '[[Crohn''s disease]]'
+see: ['it''s [[Cell]]', "[[Cell|\"b\"]]", [[Cell]]] # it's
+more: "\xC4 🧠 [[Cell]] \
+  [[Crohn's disease#a]]"
+aliases: ['`', DNA]
+---
+"##;
+    let folded = r#"---
+up:
+  - "[[\xC4pfel
+    und Zellen]]"
+  - '[x](<Bio/Crohn''s disease.md>)'
+---
+"#;
+    let (_dir, mut vault) = vault_with(&[
+        ("Bio/Crohn's disease.md", ""),
+        ("Bio/Äpfel und Zellen.md", ""),
+        ("Cell.md", ""),
+        ("a.md", &before.replace('\n', "\r\n")),
+        ("b.md", folded),
+    ]);
+    let lines = |vault: &Vault, path: &str| -> Vec<String> {
+        let links = vault.backlinks(path).unwrap().into_iter();
+        links.map(|l| format!("{}:{}", l.path, l.line)).collect()
+    };
+    assert_eq!(
+        lines(&vault, "Bio/Crohn's disease.md"),
+        ["a.md:2", "a.md:5", "b.md:4"]
+    );
+    assert_eq!(lines(&vault, "Bio/Äpfel und Zellen.md"), ["b.md:2"]);
+    assert_eq!(
+        lines(&vault, "Cell.md"),
+        ["a.md:3", "a.md:3", "a.md:3", "a.md:4"]
+    );
+
+    vault.rename("Cell.md", r#"The "cell's" core"#).unwrap();
+    vault.rename("Bio/Crohn's disease.md", "Bio/Crohn").unwrap();
+    vault
+        .rename("Bio/Äpfel und Zellen.md", "Bio/Äpfel")
+        .unwrap();
+    let after = r##"---
+title: Crohn's `a
+up: '[[Crohn]]'
+see: ['it''s [[The "cell''s" core]]', "[[The \"cell's\" core|\"b\"]]", [[The "cell's" core]]] # it's
+more: "\xC4 🧠 [[The \"cell's\" core]] \
+  [[Crohn#a]]"
+aliases: ['`', DNA]
+---
+"##;
+    assert_eq!(content(&vault, "a.md"), after.replace('\n', "\r\n"));
+    assert_eq!(
+        content(&vault, "b.md"),
+        "---\nup:\n  - \"[[Äpfel]]\"\n  - '[x](<Bio/Crohn.md>)'\n---\n"
+    );
+    assert_eq!(vault.resolve("DNA", None).unwrap().as_deref(), Some("a.md"));
+
+    vault.rename("Bio/Crohn.md", "Bio/Crohn's").unwrap();
+    assert!(content(&vault, "a.md").contains("\nup: '[[Crohn''s]]'\r\n"));
+    assert_eq!(
+        lines(&vault, "Bio/Crohn's.md"),
+        ["a.md:2", "a.md:5", "b.md:3"]
     );
 }
 

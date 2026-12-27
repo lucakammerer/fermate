@@ -4,7 +4,7 @@ use std::ops::Range;
 use serde_json::{Map, Value};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::frontmatter::{parse_frontmatter, to_js_string};
+use crate::frontmatter::{parse_frontmatter, quoted_texts, to_js_string, unquote};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
@@ -96,7 +96,8 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let mut links = Vec::new();
     let mut tags = frontmatter_tags(&frontmatter);
     for block in blocks.iter().filter(|block| block.has_links()) {
-        links.extend(extract_links(&note[block.start..block.end], block.line));
+        let text = &note[block.start..block.end];
+        links.extend(with_line(links_of(block, text), text, block.line));
         tags.extend(extract_tags(&block.text));
     }
     let mut seen = HashSet::new();
@@ -928,12 +929,15 @@ pub(crate) fn unlinkable(s: &str) -> Option<usize> {
 
 /// `line` is the line of the note that `text` starts on.
 pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
-    let links = find_links(text).into_iter().map(|link| Link {
+    with_line(find_links(text, &mask_spans(text)), text, line).collect()
+}
+
+fn with_line(links: Vec<FoundLink>, text: &str, line: usize) -> impl Iterator<Item = Link> {
+    links.into_iter().map(move |link| Link {
         target: link.target,
         embed: link.embed,
         line: line + text[..link.place.start].matches('\n').count(),
-    });
-    links.collect()
+    })
 }
 
 struct FoundLink {
@@ -942,14 +946,50 @@ struct FoundLink {
     target: String,
     embed: bool,
     is_markdown: bool,
+    /// Of the text in the properties that it is in.
+    quote: Option<char>,
 }
 
-/// The wikilinks and then the Markdown links to files.
-fn find_links(text: &str) -> Vec<FoundLink> {
-    let code = mask(&mask(text, code_span), html_comment);
+fn links_of(block: &Block, text: &str) -> Vec<FoundLink> {
+    match block.kind {
+        BlockKind::Frontmatter => property_links(text),
+        _ => find_links(text, &mask_spans(text)),
+    }
+}
+
+/// The links in the properties as YAML reads them, which knows no code.
+fn property_links(raw: &str) -> Vec<FoundLink> {
+    if !raw.contains("[[") && !raw.contains("](") {
+        return Vec::new();
+    }
+    let mut unquoted = raw.to_owned();
+    let mut links = Vec::new();
+    for start in quoted_texts(raw) {
+        let (text, places) = unquote(&raw[start..]);
+        let place = |at: usize| start + places[at];
+        links.extend(find_links(&text, &text).into_iter().map(|link| FoundLink {
+            place: place(link.place.start)..place(link.place.end),
+            quote: raw[start..].chars().next(),
+            ..link
+        }));
+        let end = place(text.len()) + 1;
+        unquoted.replace_range(start..end, &"\u{1}".repeat(end - start));
+    }
+    let mut found = find_links(raw, &unquoted);
+    found.extend(links);
+    found
+}
+
+fn mask_spans(text: &str) -> String {
+    mask(&mask(text, code_span), html_comment)
+}
+
+/// The wikilinks and then the Markdown links to files in `text` where `code`, the same with a mask
+/// over some of it, has them.
+fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
     let is_embed = |start: usize| code[start..].starts_with('!');
     let mut links = Vec::new();
-    for link in find_all(&code, wikilink) {
+    for link in find_all(code, wikilink) {
         let start = link.start + if is_embed(link.start) { 3 } else { 2 };
         let inside = &code[start..link.end - 2];
         let (name, rest) = inside.split_at(inside.find(['|', '#']).unwrap_or(inside.len()));
@@ -963,10 +1003,11 @@ fn find_links(text: &str) -> Vec<FoundLink> {
                 target: target.to_owned(),
                 embed: is_embed(link.start),
                 is_markdown: false,
+                quote: None,
             });
         }
     }
-    for link in find_all(&code, |s| markdown_link(s).map(|(_, len)| len)) {
+    for link in find_all(code, |s| markdown_link(s).map(|(_, len)| len)) {
         let found = &code[link.clone()];
         if let Some((target, _)) = markdown_link(found)
             && is_file(&found[target.clone()])
@@ -977,6 +1018,7 @@ fn find_links(text: &str) -> Vec<FoundLink> {
                 place,
                 embed: is_embed(link.start),
                 is_markdown: true,
+                quote: None,
             });
         }
     }
@@ -992,7 +1034,7 @@ pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<St
         if !block.has_links() {
             continue;
         }
-        let mut links = find_links(&note[block.start..block.end]);
+        let mut links = links_of(&block, &note[block.start..block.end]);
         links.sort_by_key(|link| link.place.start);
         for link in links {
             let path = change(&link.target, link.is_markdown);
@@ -1002,10 +1044,15 @@ pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<St
                 continue;
             };
             relinked += &note[at..start];
-            relinked += &if link.is_markdown {
+            let path = if link.is_markdown {
                 encode_path(&path)
             } else {
                 path
+            };
+            relinked += &match link.quote {
+                Some('\'') => path.replace('\'', "''"),
+                Some(_) => path.replace('\\', r"\\").replace('"', "\\\""),
+                None => path,
             };
             at = block.start + link.place.end;
         }

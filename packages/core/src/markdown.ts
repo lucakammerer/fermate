@@ -1,4 +1,4 @@
-import { parse as parseYaml } from "yaml"
+import { parse as parseYaml, parseDocument, visit } from "yaml"
 
 export type BlockKind = "frontmatter" | "heading" | "item" | "paragraph" | "code" | "math" | "table" | "quote" | "blank"
 
@@ -492,11 +492,15 @@ interface FoundLink {
   target: string
   embed: boolean
   isMarkdown: boolean
+  /** Of the text in the properties that it is in. */
+  quote?: string
 }
 
-function findLinks(text: string): FoundLink[] {
+const maskSpans = (text: string) => maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), /<!--[\s\S]*?-->/g)
+
+/** The links in `text` where `code`, the same with a mask over some of it, has them. */
+function findLinks(text: string, code = maskSpans(text)): FoundLink[] {
   const out: FoundLink[] = []
-  const code = maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), /<!--[\s\S]*?-->/g)
   for (const m of code.matchAll(WIKILINK)) {
     const start = m.index + m[1].length + 2
     const end = start + m[2].length
@@ -514,19 +518,37 @@ function findLinks(text: string): FoundLink[] {
   return out
 }
 
-export const extractLinks = (text: string, line: number): Link[] => findLinks(text).map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
+/** The links in the properties as YAML reads them, which knows no code. */
+function propertyLinks(raw: string): FoundLink[] {
+  if (!/\[\[|\]\(/.test(raw)) return []
+  const out: FoundLink[] = []
+  let unquoted = raw
+  for (const [start, end] of quotedTexts(raw)) {
+    const { text, places } = unquote(raw.slice(start, end))
+    const place = (at: number) => start + places[at]
+    out.push(...findLinks(text, text).map((l) => ({ ...l, start: place(l.start), end: place(l.end), quote: raw[start] })))
+    unquoted = unquoted.slice(0, start) + MASK.repeat(end - start) + unquoted.slice(end)
+  }
+  return [...findLinks(raw, unquoted), ...out]
+}
+
+const linksOf = (b: Block, text: string) => (b.kind === "frontmatter" ? propertyLinks(text) : findLinks(text))
+const withLine = (links: FoundLink[], text: string, line: number): Link[] => links.map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
+
+export const extractLinks = (text: string, line: number): Link[] => withLine(findLinks(text), text, line)
 
 /** Replaces the targets of the links in a note, also in its properties, by the paths that `change` returns. */
 export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
   let out = ""
   let at = 0
   for (const b of parseBlocks(note).filter(hasLinks)) {
-    const links = findLinks(note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
-    for (const { start, end, target, isMarkdown } of links) {
+    const links = linksOf(b, note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
+    for (const { start, end, target, isMarkdown, quote } of links) {
       const path = change(target, isMarkdown)
       // A link can be in the target of another one.
       if (path === undefined || b.start + start < at) continue
-      out += note.slice(at, b.start + start) + (isMarkdown ? encodePath(path) : path)
+      const written = isMarkdown ? encodePath(path) : path
+      out += note.slice(at, b.start + start) + (quote === "'" ? written.replaceAll("'", "''") : quote ? written.replace(/["\\]/g, "\\$&") : written)
       at = b.start + end
     }
   }
@@ -559,12 +581,44 @@ export function maskedTags(masked: string): string[] {
   return out
 }
 
+/** The YAML between the `---` lines without what the parsers stumble over, or with `fill` in place of each such character. */
+function yamlOf(raw: string, fill = ""): string {
+  const lines = splitLines(raw.replace(/[\r\0\uFEFF]/g, fill)).slice(1, -1)
+  return lines.map((l) => (/^(\t\s*)?(#|$)/.test(l) ? `${fill.repeat(l.length - 1)}\n` : l)).join("")
+}
+
+/** Where the texts in quotes are, none if YAML cannot read the properties. */
+function quotedTexts(raw: string): [start: number, end: number][] {
+  const out: [number, number][] = []
+  if (!Object.keys(parseFrontmatter(raw)).length) return out
+  const offset = raw.indexOf("\n") + 1
+  visit(parseDocument(yamlOf(raw, " "), { logLevel: "error" }), {
+    Scalar(_, { type, range }) {
+      if (range && (type === "QUOTE_SINGLE" || type === "QUOTE_DOUBLE")) out.push([offset + range[0], offset + range[1]])
+    },
+  })
+  return out
+}
+
+/** What a text in quotes stands for, and where each character of it comes from. */
+function unquote(quoted: string): { text: string; places: number[] } {
+  const quote = quoted[0]
+  const token = quote === "'" ? /[ \t\r]*\n[ \t\r\n]*|''|[^]/g : /[ \t\r]*\n[ \t\r\n]*|\\(?:x..|u.{4}|U.{8}|\r?\n[ \t\r\n]*|[^])|[^]/g
+  let text = ""
+  const places: number[] = []
+  for (const m of quoted.slice(1, -1).matchAll(token)) {
+    const part = m[0].length > 1 ? String(parseYaml(quote + m[0] + quote)) : m[0]
+    text += part
+    places.push(...Array<number>(part.length).fill(m.index + 1))
+  }
+  return { text, places: [...places, quoted.length - 1] }
+}
+
 export function parseFrontmatter(raw: string): Record<string, unknown> {
-  const lines = splitLines(raw.replace(/[\r\0\uFEFF]/g, "")).slice(1, -1)
-  if (lines.some((l) => /^\t\s*[^\s#]/.test(l))) return {}
-  const body = lines.map((l) => (/^[\t#]/.test(l) ? "\n" : l)).join("")
+  const yaml = yamlOf(raw)
+  if (/(^|\n)\t/.test(yaml)) return {}
   try {
-    const v = toJson(parseYaml(body, { schema: "core", merge: false, resolveKnownTags: false, mapAsMap: true, logLevel: "error" }))
+    const v = toJson(parseYaml(yaml, { schema: "core", merge: false, resolveKnownTags: false, mapAsMap: true, logLevel: "error" }))
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
   } catch {
     return {}
@@ -597,7 +651,8 @@ export function parseNote(path: string, text: string): ParsedNote {
     if (t && typeof t !== "object") tags.add(String(t).replace(/^#/, ""))
   }
   for (const b of blocks.filter(hasLinks)) {
-    links.push(...extractLinks(text.slice(b.start, b.end), b.line))
+    const source = text.slice(b.start, b.end)
+    links.push(...withLine(linksOf(b, source), source, b.line))
     for (const t of extractTags(b.text)) tags.add(t)
   }
   const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1)

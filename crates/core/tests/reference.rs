@@ -571,6 +571,13 @@ fn generated_frontmatter(seed: u64) -> String {
         "{{title}}",
         "[[Note]]",
         "[[Note|x]]",
+        "'[[It''s]] `'",
+        "'a [x](It''s%20\u{feff}ä.md) ''[[b]]'''",
+        r#""[[\xC4 \ud83e\udde0\\\"|x]] [[b\_c]]""#,
+        "\"[[a\\/b\\\n      c \\\r\n        d]] ` [[e\\n]]\"",
+        "\"ä [[a \r\n      b]]\\t[[c\n\n      d]]\" # ä [[e]]",
+        "[\"\\ud83e\\udde0\", '\0🧠\u{2028}', \"[[a\\u0027]]\", [[b]], '[[c''d]]']",
+        "a [[b]] `",
         "[a,\n  b]",
         "[\n  a, # c\n  \tb,\n]",
         "{\n    a: b\n  }",
@@ -1427,6 +1434,7 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "up: '[[course|x]]'",
         "up: [[Bio/Cell]]",
         "see:\n  - \"[[DNA]]\"\n  - \"![x](Bio/Cell.md#Core)\"",
+        r#"more: ['[[Cell]] `it''s`', "[x](Bio/C\x65ll.md) \"[[dna 2]]\"", [[Crohn's]]]"#,
     ];
     const LINES: &[&str] = &[
         "# Cell",
@@ -2111,6 +2119,8 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
         "Bio/dna 2",
         "100% (a).md",
         "Crohn's",
+        "the \"cell\"",
+        "a: b",
         "a]].md",
         "a|b",
     ];
