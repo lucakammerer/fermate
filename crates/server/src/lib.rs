@@ -1,6 +1,7 @@
 //! The API of a vault for the web app, and the app itself.
 
 mod access;
+pub mod ai;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -26,16 +27,18 @@ use tokio::task::spawn_blocking;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::access::Guard;
+use crate::ai::Ai;
 
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the web app in the folder `web`. Everything but `/api/health` needs the
-/// password. Without one only requests to this computer by its own name are answered. `now` is the
-/// clock, in milliseconds since 1970.
+/// password. Without one only requests to this computer by its own name are answered. Without `ai`
+/// there are no card suggestions. `now` is the clock, in milliseconds since 1970.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
     web: Option<&Path>,
     password: Option<&str>,
+    ai: Option<Ai>,
     now: fn() -> i64,
 ) -> Router {
     let clients = Clients::default();
@@ -43,7 +46,7 @@ pub fn app(
     lock(&vault).on_event(move |event| {
         lock(&listeners).retain(|client| client.send(event.clone()).is_ok());
     });
-    let mut app = api().with_state(Shared { vault, now }).route(
+    let mut app = api().with_state(Shared { vault, ai, now }).route(
         "/api/events",
         get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
     );
@@ -94,6 +97,7 @@ fn events(clients: &Clients) -> impl Stream<Item = Result<sse::Event, axum::Erro
 #[derive(Clone)]
 struct Shared {
     vault: Arc<Mutex<Vault>>,
+    ai: Option<Ai>,
     now: fn() -> i64,
 }
 
@@ -112,10 +116,17 @@ impl Shared {
         self,
         ask: impl FnOnce(&mut Vault) -> Result<Response, Error> + Send + 'static,
     ) -> Response {
-        let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).unwrap_or_else(failure));
+        self.ask(ask).await.unwrap_or_else(|failure| failure)
+    }
+
+    async fn ask<T: Send + 'static>(
+        self,
+        ask: impl FnOnce(&mut Vault) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Response> {
+        let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).map_err(failure));
         // The words of the panic are in the log.
-        let panicked = |_| failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
-        answer.await.unwrap_or_else(panicked)
+        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
+        answer.await.unwrap_or(Err(panicked))
     }
 }
 
@@ -290,7 +301,8 @@ fn api() -> Router<Shared> {
         .route("/api/courses", get(courses).patch(update_course))
         .route("/api/plan", get(plan))
         .route("/api/highlight", post(highlight))
-        .route("/api/ai", get(async || Json(json!({ "available": false }))))
+        .route("/api/ai", get(ai_available))
+        .route("/api/ai/cards", post(suggest_cards))
 }
 
 async fn read(State(api): Api, Query(of): Query<OfPath>) -> Response {
@@ -519,4 +531,26 @@ async fn plan(State(api): Api) -> Response {
 async fn highlight(State(api): Api, Json(new): Json<Highlight>) -> Response {
     api.json(move |vault| notes::add_highlight(vault, &new))
         .await
+}
+
+async fn ai_available(State(api): Api) -> Response {
+    Json(json!({ "available": api.ai.is_some() })).into_response()
+}
+
+async fn suggest_cards(State(api): Api, Json(of): Json<OfPath>) -> Response {
+    let Some(ai) = api.ai.clone() else {
+        let error = "Set ANTHROPIC_API_KEY to enable card generation";
+        return failed(StatusCode::BAD_REQUEST, error);
+    };
+    let note = match api.ask(move |vault| vault.read(&of.path)).await {
+        Ok(note) => note,
+        Err(failure) => return failure,
+    };
+    match ai.cards(&note.content).await {
+        Ok(cards) => Json(cards).into_response(),
+        Err(error) => {
+            eprintln!("{error}");
+            failed(StatusCode::INTERNAL_SERVER_ERROR, &error)
+        }
+    }
 }

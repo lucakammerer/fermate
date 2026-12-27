@@ -4,6 +4,7 @@ use std::env;
 use std::path::PathBuf;
 
 use gyrus_core::watch;
+use gyrus_server::ai::Ai;
 use jiff::{Timestamp, tz::TimeZone};
 use tokio::net::TcpListener;
 
@@ -18,10 +19,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (vault, _watcher) = watch::open(&root, TimeZone::system(), |_| {})?;
     let now = || Timestamp::now().as_millisecond();
-    let app = gyrus_server::app(vault, web.as_deref(), password.as_deref(), now);
+    let app = gyrus_server::app(
+        vault,
+        web.as_deref(),
+        password.as_deref(),
+        Ai::from_env()?,
+        now,
+    );
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     println!(
-        "Gyrus on http://127.0.0.1:{port} (vault {})",
+        "Gyrus on http://{} (vault {})",
+        listener.local_addr()?,
         root.display()
     );
     axum::serve(listener, app).await?;

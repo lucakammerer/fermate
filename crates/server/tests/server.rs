@@ -53,7 +53,7 @@ async fn answers_events_and_notes_match_the_reference() {
     }
 
     let (vault, _watcher) = open(&ours);
-    let app = gyrus_server::app(vault, Some(&web), None, || NOW);
+    let app = gyrus_server::app(vault, Some(&web), None, None, || NOW);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async { axum::serve(listener, app).await });
@@ -75,7 +75,7 @@ fn guarded(password: Option<&str>) -> (TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     let vault = Arc::new(Mutex::new(vault));
-    (dir, gyrus_server::app(vault, None, password, || NOW))
+    (dir, gyrus_server::app(vault, None, password, None, || NOW))
 }
 
 async fn status(app: &Router, path: &str, headers: &[(&str, &str)]) -> StatusCode {

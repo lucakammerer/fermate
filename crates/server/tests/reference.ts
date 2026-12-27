@@ -90,6 +90,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await post("blockref", { path: caches, line: 9999 })
   await post("daily")
   await post("daily")
+  await post("ai/cards", { path: maps })
 
   // Larger than what web servers take by default.
   const pdf = new Uint8Array(3_000_000).fill(37)
