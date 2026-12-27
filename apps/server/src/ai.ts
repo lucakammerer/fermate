@@ -24,15 +24,20 @@ export function aiAvailable(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)
 }
 
-export async function generateCards(notes: string, opts: { max?: number; client?: Anthropic } = {}): Promise<GeneratedCard[]> {
-  const client = opts.client ?? new Anthropic()
-  const response = await client.messages.parse({
+export async function generateCards(notes: string, opts: { max?: number } = {}): Promise<GeneratedCard[]> {
+  // The error of the SDK would show the key.
+  const keys = [process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN]
+  if (keys.some((key) => /[^ -~]/.test(key?.trim() ?? ""))) throw new Error("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is not a valid key")
+  const format = zodOutputFormat(Cards)
+  const response = await new Anthropic().messages.create({
     model: AI_MODEL,
     max_tokens: 16000,
     system: SYSTEM,
-    output_config: { effort: "medium", format: zodOutputFormat(Cards) },
+    output_config: { effort: "medium", format },
     messages: [{ role: "user", content: `Write at most ${opts.max ?? 12} flashcards for these notes:\n\n${notes}` }],
   })
+  // Checked before the text is parsed, as the model may stop in the middle of it.
   if (response.stop_reason === "refusal") throw new Error("The model declined to generate cards for this note.")
-  return response.parsed_output?.cards ?? []
+  const text = response.content.find((block) => block.type === "text")?.text
+  return text === undefined ? [] : format.parse(text).cards
 }
