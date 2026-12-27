@@ -2,7 +2,9 @@
 
 mod access;
 pub mod ai;
+mod website;
 
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +13,7 @@ use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{Stream, stream};
@@ -24,19 +26,29 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 
 use crate::access::Guard;
 use crate::ai::Ai;
 
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
-/// Serves the vault, and the web app in the folder `web`. Everything but `/api/health` needs the
-/// password. Without one only requests to this computer by its own name are answered. Without `ai`
-/// there are no card suggestions. `now` is the clock, in milliseconds since 1970.
+/// The built web app.
+pub struct Web<'a> {
+    pub dir: &'a Path,
+    /// Shows the website in the folder `site` of `dir` on `/`, and the app with its API on `/app/`.
+    pub site: bool,
+}
+
+/// Serves the vault and the app. Everything but `/api/health` and the website needs the password.
+/// Without one only requests to this computer by its own name are answered. Without `ai` there are
+/// no card suggestions. `now` is the clock, in milliseconds since 1970.
+///
+/// # Panics
+/// If the website cannot be read.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
-    web: Option<&Path>,
+    web: Option<Web>,
     password: Option<&str>,
     ai: Option<Ai>,
     now: fn() -> i64,
@@ -50,20 +62,40 @@ pub fn app(
         "/api/events",
         get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
     );
-    if let Some(web) = web {
-        // Every other address is a page of the app.
-        let files = ServeDir::new(web).fallback(ServeFile::new(web.join("index.html")));
-        let files = Router::new().fallback_service(files);
-        app = app.merge(files.layer(from_fn(cache)));
+    if let Some(web) = &web {
+        app = app.merge(files(web));
     }
-    let guard = Guard::new(password);
-    app.layer(from_fn(move |request, next| {
-        guard.clone().check(request, next)
-    }))
-    .route("/api/health", get(async || Json(json!({ "ok": true }))))
-    .layer(from_fn(access::protect))
-    // A PDF may be larger than the 2 MB that axum allows.
-    .layer(DefaultBodyLimit::disable())
+    let guard = Guard::new(password, now);
+    let guard = from_fn(move |request, next| guard.clone().check(request, next));
+    app = app.layer(guard.clone());
+    if let Some(Web { dir, site: true }) = web {
+        let to_app = get(async || Redirect::temporary("/app/"));
+        app = website::pages(&dir.join("site"))
+            .expect("the website can be read")
+            .route("/app", to_app.layer(guard))
+            .nest_service("/app/", app);
+    }
+    app.route("/api/health", get(async || Json(json!({ "ok": true }))))
+        .layer(from_fn(access::protect))
+        // A PDF may be larger than the 2 MB that axum allows.
+        .layer(DefaultBodyLimit::disable())
+}
+
+/// The files of the app. Every other address is a page of it.
+fn files(web: &Web) -> Router {
+    let index = web.dir.join("index.html");
+    let base = if web.site { "=\"/app/" } else { "=\"/" };
+    let page = get(async move || match fs::read_to_string(index) {
+        Ok(page) => Html(page.replace("=\"/", base)).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    });
+    let files = ServeDir::new(web.dir)
+        .append_index_html_on_directories(false)
+        .fallback(page.clone());
+    Router::new()
+        .route("/index.html", page)
+        .fallback_service(files)
+        .layer(from_fn(cache))
 }
 
 /// The names of the files in `assets` change with their content.
@@ -74,7 +106,7 @@ async fn cache(request: Request, next: Next) -> Response {
     let is_page = response
         .headers()
         .get(header::CONTENT_TYPE)
-        .is_some_and(|mime| mime == "text/html");
+        .is_some_and(|mime| mime.as_bytes().starts_with(b"text/html"));
     let value = if is_asset && !is_page && response.status().is_success() {
         "public, max-age=31536000, immutable"
     } else {
@@ -347,18 +379,21 @@ async fn embed(State(api): Api, Query(link): Query<Link>) -> Response {
 
 fn file(vault: &Vault, path: &str) -> Result<Response, Error> {
     let content = vault.read_raw(path)?;
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let mime = match mime.type_() {
-        mime_guess::mime::TEXT => format!("{mime}; charset=utf-8"),
-        _ => mime.to_string(),
-    };
     let headers = [
-        (header::CONTENT_TYPE, mime.as_str()),
+        (header::CONTENT_TYPE, &*content_type(Path::new(path))),
         // Or an SVG or HTML file could run scripts that use the API.
         (header::CONTENT_SECURITY_POLICY, "sandbox"),
         (header::CACHE_CONTROL, "no-cache"),
     ];
     Ok((headers, content).into_response())
+}
+
+fn content_type(path: &Path) -> String {
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    match mime.type_() {
+        mime_guess::mime::TEXT => format!("{mime}; charset=utf-8"),
+        _ => mime.to_string(),
+    }
 }
 
 async fn search(State(api): Api, Query(words): Query<Words>) -> Response {

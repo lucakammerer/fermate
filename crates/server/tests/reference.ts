@@ -5,7 +5,10 @@ import type { DueCard, VaultEvent } from "../../../packages/core/src/index"
 import { Vault } from "../../../packages/core/src/node/vault"
 import { startServer } from "../../../apps/server/src/index"
 
-const [rustUrl, rustDir, dir, webDir, now] = process.argv.slice(2)
+const [rustUrl, rustDir, dir, webDir, now, withSite] = process.argv.slice(2)
+const site = withSite === "site"
+if (site) process.env.GYRUS_PASSWORD = "pw"
+const login: Record<string, string> = site ? { Authorization: `Basic ${btoa("gyrus:pw")}` } : {}
 const HEADERS = ["cache-control", "content-security-policy", "content-type", "cross-origin-opener-policy", "cross-origin-resource-policy", "referrer-policy", "x-content-type-options", "x-frame-options"]
 
 /** Reads the events of a server until one is about this path. */
@@ -30,7 +33,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   const answers: unknown[] = []
   const call = async (method: string, url: string, body?: unknown, pick = (data: unknown) => data) => {
     const isJson = body !== undefined && !(body instanceof Uint8Array)
-    const res = await fetch(base + url, { method, headers: isJson ? { "Content-Type": "application/json" } : {}, body: isJson ? JSON.stringify(body) : (body as BodyInit) })
+    const res = await fetch(base + url, { method, headers: { ...login, ...(isJson && { "Content-Type": "application/json" }) }, body: isJson ? JSON.stringify(body) : (body as BodyInit) })
     const headers = Object.fromEntries(HEADERS.map((name) => [name, res.headers.get(name)]))
     // The app says in its page what its charset is.
     if (!url.startsWith("/api/")) headers["content-type"] = /html|javascript/.exec(headers["content-type"]!)![0]
@@ -45,7 +48,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   const post = (path: string, body?: unknown) => call("POST", `/api/${path}`, body)
   const onlyHash = (data: unknown) => (data as { hash: string }).hash
 
-  const live = await fetch(`${base}/api/events`)
+  const live = await fetch(`${base}/api/events`, { headers: login })
   const [maps, caches] = ["Linear Algebra/02 Linear Maps.md", "Rechnerarchitektur/03 Caches.md"]
   for (const path of ["health", "files", "tags", "cards", "due", "stats", "courses", "plan", "aliases", "templates", "ai"]) await get(path)
   for (const path of [maps, "Inbox.md"]) {
@@ -145,6 +148,31 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   return answers
 }
 
+/** What everyone sees who has no password or guesses it. */
+async function outside(base: string): Promise<unknown[]> {
+  const answers: unknown[] = []
+  const get = async (url: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(base + url, { headers, redirect: "manual" })
+    const names = res.ok ? HEADERS : ["location", "www-authenticate"]
+    const seen = names.map((name) => res.headers.get(name)?.replace("text/css; charset=utf-8", "text/css"))
+    answers.push({ call: `GET ${url} ${Object.values(headers)}`, status: res.status, headers: seen, text: res.ok && (await res.text()) })
+  }
+  for (const url of ["/", "/robots.txt", "/assets/site-1.css", "/api/health", "/index.html", "/robots.txt/", "/assets/app-1.js", "/note/a.md", "/api/files", "/mcp", "/app", "/app/", "/app/api/files", "/app/api/health", "/app/api/events", "/%61pp/api/files", "/App/api/files", "/..%2fsecret.txt"]) await get(url)
+  await get("/app", login)
+  const from = (address: string) => ({ "X-Forwarded-For": address })
+  for (let i = 0; i < 11; i++) await get("/app/api/files", { ...from("203.0.113.1"), Authorization: `Basic guess${i}` })
+  await get("/app/api/files", { ...from("1.2.3.4, 203.0.113.1"), ...login })
+  await get("/", from("203.0.113.1"))
+  await get("/app/api/tags", { ...from("203.0.113.2"), ...login })
+  return answers
+}
+
+/** Everything of one server. */
+async function all(origin: string, vault: string): Promise<unknown[]> {
+  const answers = await session(site ? `${origin}/app` : origin, vault)
+  return named(site ? [...answers, ...(await outside(origin))] : answers)
+}
+
 /** New ids and the hashes of notes that have them are named in the order in which they appear. */
 function named(answers: unknown[]): unknown[] {
   const names = new Map<string, string>()
@@ -164,9 +192,9 @@ function differences(reference: unknown, rust: unknown, place: string): unknown[
 }
 
 const vault = await Vault.open(dir, { watch: true, now: () => new Date(Number(now)) })
-const server = await startServer({ vault, webDir, port: 0 })
-const reference = named(await session(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, dir))
-const rust = named(await session(rustUrl, rustDir))
+const server = await startServer({ vault, webDir, site, port: 0 })
+const reference = await all(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, dir)
+const rust = await all(rustUrl, rustDir)
 const found = reference.flatMap((answer, i) => differences(answer, rust[i], (answer as { call: string }).call))
 
 const notes = (root: string) => {
