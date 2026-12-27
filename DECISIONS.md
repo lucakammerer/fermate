@@ -443,3 +443,15 @@
 - **Left as it was: undo after a sync.** It takes back the last review in reading order. If a sync has just replaced the log or an import has added to it, that need not be the one graded last on this device.
 - **The generated logs have more odd times.** Byte order marks, the years 1, 1970, 2099 and 9999, and two more zones, one with a day that has two midnights (the Azores) and one whose clocks change by half an hour.
 - **Left as it was: the cores take their time zone rules from different places.** Rust reads those of the system, Node brings its own. Havana was the first choice for the day with two midnights, but Cuba did not set its clocks back in November 2026. The system knew that (2026f) and Node 24 did not (2026c), so in that winter a day began an hour apart in the two cores. A newer Node ends that, so nothing was built for it. The other zones of the test were compared from 1970 to 2030 and agree.
+
+## New design: the frame (28 December)
+
+- **One stylesheet for two apps.** `apps/web/src/design.css` holds all colours, sizes and parts, `docs/DESIGN.md` explains them. The other app copies the file as it is and only sets another `data-app`. A test checks the contrast of every pair of text and ground in both themes.
+- **The name stands only in `brand.json`.** It is provisional. A test finds every other place that shows it. Packages, commands, `.gyrus`, storage keys and ids keep "gyrus", so that a new name breaks no vault.
+- **Tabs belong to the app.** They are kept for the browser tab and for the next visit. The address is always that of the active tab, and each entry of the history knows its tab, so back and forward work across tabs. An address that is typed in gets a tab of its own.
+- **A hidden tab stays in the page, its effects do not.** React's `Activity` keeps the state and what was scrolled, and stops timers, keys and events. The editor is made anew with its old state, so undo, folds and the cursor are still there.
+- **No keys that the browser has.** Cmd+T, Cmd+W and Ctrl+Tab never reach a page for certain. The tabs have the keys of a tab list in place of them: arrows, Shift and arrows to move, Delete to close.
+- **The browser's own `<dialog>` for questions, menus, search and the menu on the phone.** It keeps the page behind it still and gives the focus back, without a package.
+- **The sidebar shows titles, not file names.** Renaming changes both, and the title in the note only if it was the same as the old name.
+- **The side note is in the address (`?side=`).** It belongs to its tab and survives a reload.
+- **Heute instead of the dashboard.** The columns per day, the retention of 30 days and the streak go to the study plan. The bar at an exam is the expected recall if nothing more is learned, and the sentence below says so.
