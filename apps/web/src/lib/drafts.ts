@@ -1,4 +1,5 @@
 import type { VaultEvent } from "@gyrus/core"
+import { keepLineBreaks } from "../editor/lines"
 import { ApiError, type api } from "./api"
 import type { Pages } from "./pages"
 
@@ -15,7 +16,8 @@ interface Version {
   text?: string
   /** Null if there is no such file. */
   hash: string | null
-  eol: string
+  /** With the line breaks it has on disk. */
+  content: string
 }
 
 export interface Draft {
@@ -39,10 +41,7 @@ export interface Draft {
   notKept?: boolean
 }
 
-const count = (text: string, part: string) => text.split(part).length - 1
-/** The editor has one line ending for the whole note, so a note with both kinds gets the more frequent one. */
-const lineEnding = (content: string) => (count(content, "\r\n") * 2 > count(content, "\n") ? "\r\n" : "\n")
-const version = (content: string, hash: string): Version => ({ text: content.replace(/\r\n?/g, "\n"), hash, eol: lineEnding(content) })
+const version = (content: string, hash: string): Version => ({ text: content.replace(/\r\n?/g, "\n"), hash, content })
 const unsaved = (d: Draft) => d.text !== d.base.text || d.sent !== undefined
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -110,8 +109,11 @@ export class Drafts {
     return this.whenSaved(async () => {})
   }
 
+  /** Does nothing if the note cannot be saved. The page says why. */
   rename(from: string, to: string) {
     return this.whenSaved(async () => {
+      const kept = this.drafts.get(from)
+      if (kept?.theirs || kept?.failed) return
       const r = await this.disk.rename(from, to)
       const d = this.drafts.get(from)
       if (d) await this.follow(d, r.path)
@@ -144,7 +146,7 @@ export class Drafts {
 
   keepMine(d: Draft): void {
     if (!d.theirs) return
-    d.base = { ...d.theirs, eol: d.theirs.hash === null ? d.base.eol : d.theirs.eol }
+    d.base = { ...d.theirs, content: (d.theirs.hash === null ? d.base : d.theirs).content }
     d.theirs = undefined
     void this.run(() => this.save(d))
   }
@@ -199,10 +201,10 @@ export class Drafts {
     const open = await this.pages.open()
     for (const { key, page } of kept()) {
       if (open.has(page)) continue
-      const { path, text, sent, hash, eol } = JSON.parse(this.storage.getItem(key)!) as { path: string; text: string; sent?: string; hash: string | null; eol: string }
+      const { path, text, sent, hash, content } = JSON.parse(this.storage.getItem(key)!) as { path: string; text: string; sent?: string; hash: string | null; content: string }
       // Two pages kept their own text of this note. The second one waits for the next time.
       if (this.drafts.has(path)) continue
-      const d = this.add(path, { hash, eol })
+      const d = this.add(path, { hash, content })
       d.text = text
       d.sent = sent
       this.storage.removeItem(key)
@@ -266,10 +268,10 @@ export class Drafts {
   }
 
   private async send(d: Draft, text: string): Promise<void> {
-    const { hash, eol } = d.base
+    const content = keepLineBreaks(d.base.content, text)
     try {
-      const r = await this.disk.save(d.path, text.replaceAll("\n", eol), hash)
-      d.base = { text, hash: r.hash, eol }
+      const r = await this.disk.save(d.path, content, d.base.hash)
+      d.base = { text, hash: r.hash, content }
       d.sent = undefined
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) throw e
@@ -308,7 +310,7 @@ export class Drafts {
       const { content, hash } = await this.disk.file(path)
       return version(content, hash)
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) return { text: "", hash: null, eol: "\n" }
+      if (e instanceof ApiError && e.status === 404) return { text: "", hash: null, content: "" }
       throw e
     }
   }
@@ -361,8 +363,9 @@ export class Drafts {
   }
 
   private store(d: Draft): boolean {
+    const { hash, content } = d.base
     try {
-      this.storage.setItem(d.key, JSON.stringify({ path: d.path, text: d.text, sent: d.sent, hash: d.base.hash, eol: d.base.eol }))
+      this.storage.setItem(d.key, JSON.stringify({ path: d.path, text: d.text, sent: d.sent, hash, content: content.includes("\r") ? content : "" }))
       d.notKept = false
     } catch {
       d.notKept = true
