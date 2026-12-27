@@ -22,6 +22,7 @@ use serde::{
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 
+use crate::access::{create_folder_like, create_like, is_own, is_shared_alike, openness, own_file};
 use crate::cards::{Card, cards_from_note};
 use crate::course::{Course, course_from_note, course_of, schedule_opts};
 use crate::edit::{
@@ -116,6 +117,19 @@ pub(crate) fn if_present<T>(result: Result<T>) -> Result<Option<T>> {
             Ok(None)
         }
         result => result.map(Some),
+    }
+}
+
+/// Also None if another user keeps the file or folder private.
+fn if_shared<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Err(Error::File(path, error))
+            if error.kind() == ErrorKind::PermissionDenied
+                && fs::metadata(&path).is_ok_and(|file| !is_own(&file)) =>
+        {
+            Ok(None)
+        }
+        result => if_present(result),
     }
 }
 
@@ -410,9 +424,8 @@ impl Vault {
 
     /// Whether this path or a folder of it is a link. What is behind one is not in the vault.
     fn is_linked(&self, path: &str) -> bool {
-        let mut folders = path.match_indices('/').map(|(end, _)| &path[..end]);
-        folders.any(|folder| self.root.join(folder).is_symlink())
-            || self.root.join(path).is_symlink()
+        let mut places = folders_above(path).chain([path]);
+        places.any(|place| self.root.join(place).is_symlink())
     }
 
     /// Reads what other programs may have changed: the reviews and everything at or below these
@@ -453,7 +466,7 @@ impl Vault {
         let mut found = vec![(path.to_owned(), 0.0, 0)];
         // Without the folder of the vault this fails, or all of its files would count as deleted.
         if path.is_empty() || fs::symlink_metadata(&full).is_ok_and(|metadata| metadata.is_dir()) {
-            walk(&full, &folder, &mut found)?;
+            walk(&full, &folder, &mut found, if_shared)?;
         }
         let mut files = self.rows(BELOW, [&folder, &end], |row| row.get(0))?;
         files.extend(found.into_iter().map(|(path, ..)| path));
@@ -942,7 +955,14 @@ impl Vault {
             }
             expect_free()?;
             // The index reads them again after the move, which is too late for an error.
-            for path in files.iter().filter(|p| FileKind::of(p) == FileKind::Note) {
+            let mut found = Vec::new();
+            if is_folder {
+                walk(&full, &format!("{from}/"), &mut found, if_present)?;
+            }
+            for (path, ..) in found {
+                if FileKind::of(&path) != FileKind::Note {
+                    continue;
+                }
                 let note = vault.root.join(path);
                 if_present(File::open(&note).map_err(file_error(&note)))?;
             }
@@ -979,10 +999,10 @@ impl Vault {
             let result = result.and_then(|()| {
                 // Programs that do not know the lock may have taken the name since.
                 expect_free()?;
+                vault.create_folders(from, to)?;
                 if !is_folder {
                     return vault.move_file(from, to);
                 }
-                fs::create_dir_all(new.parent().unwrap_or(&new)).map_err(file_error(&new))?;
                 fs::rename(&full, &new).map_err(file_error(&full))
             });
             if let Err(error) = result {
@@ -1004,6 +1024,28 @@ impl Vault {
         })
     }
 
+    /// Who could not list a folder that the file or folder comes from cannot list the new ones
+    /// either.
+    fn create_folders(&self, from: &str, to: &str) -> Result<()> {
+        let metadata = |folder: &str| {
+            let folder = self.root.join(folder);
+            fs::metadata(&folder).map_err(file_error(&folder))
+        };
+        let above: Vec<_> = folders_above(from).map(metadata).collect::<Result<_>>()?;
+        let most_private = above.iter().min_by_key(|folder| openness(folder));
+        for folder in folders_above(to).map(|folder| self.root.join(folder)) {
+            if folder.exists() {
+                continue;
+            }
+            let created = match most_private {
+                Some(like) => create_folder_like(&folder, like),
+                None => fs::create_dir(&folder),
+            };
+            created.map_err(file_error(&folder))?;
+        }
+        Ok(())
+    }
+
     /// At no time is the file in neither place.
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
@@ -1020,17 +1062,48 @@ impl Vault {
     /// Returns the path in the trash.
     pub fn trash(&mut self, path: &str) -> Result<String> {
         let path = canonical(path)?;
-        let (stem, extension) = split_extension(&path);
+        let (stem, extension) = split_extension(basename_of(&path));
         self.change_file(&path, |vault| {
-            let mut trashed = format!(".trash/{path}");
+            if !vault.root.join(&path).exists() {
+                return Err(Error::NotFound(path.clone()));
+            }
+            let mut trash = ".trash".to_owned();
+            let full = vault.root.join(&trash);
+            fs::create_dir_all(&full).map_err(file_error(&full))?;
+            for folder in folders_above(&path) {
+                trash = vault.trash_folder(&trash, folder)?;
+            }
+            let mut trashed = format!("{trash}/{stem}{extension}");
             let mut n = 2;
             while vault.root.join(&trashed).exists() {
-                trashed = format!(".trash/{stem} {n}{extension}");
+                trashed = format!("{trash}/{stem} {n}{extension}");
                 n += 1;
             }
             vault.move_file(&path, &trashed)?;
             Ok(trashed)
         })
+    }
+
+    /// A folder in the trash for this one that the same users may use.
+    fn trash_folder(&self, parent: &str, path: &str) -> Result<String> {
+        let full = self.root.join(path);
+        let original = fs::metadata(&full).map_err(file_error(&full))?;
+        let name = basename_of(path);
+        let mut folder = format!("{parent}/{name}");
+        let mut n = 2;
+        loop {
+            let full = self.root.join(&folder);
+            match if_present(fs::metadata(&full).map_err(file_error(&full)))? {
+                None => create_folder_like(&full, &original).map_err(file_error(&full))?,
+                Some(found) if found.is_dir() && is_shared_alike(&found, &original) => {}
+                Some(_) => {
+                    folder = format!("{parent}/{name} {n}");
+                    n += 1;
+                    continue;
+                }
+            }
+            return Ok(folder);
+        }
     }
 
     /// Of several copies of a note the same one counts as in `cards`.
@@ -1275,7 +1348,7 @@ impl LinksAfter<'_> {
                 (&*lead, relative(&lead, place))
             } else {
                 let path = strip_extension(&lead, "md").unwrap_or(&lead);
-                (path, path[folder_of(path).len()..].to_owned())
+                (path, basename_of(path).to_owned())
             };
             // If the rename is killed before the file moves, the next one takes the file that the
             // link leads to until then for the right one.
@@ -1315,6 +1388,15 @@ fn is_at(path: &str, place: &str) -> bool {
 /// With the `/` at its end, or empty.
 fn folder_of(path: &str) -> &str {
     &path[..path.rfind('/').map_or(0, |at| at + 1)]
+}
+
+fn basename_of(path: &str) -> &str {
+    &path[folder_of(path).len()..]
+}
+
+/// From the outermost to the one that the file is in.
+fn folders_above(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(|(end, _)| &path[..end])
 }
 
 /// The path to a file as seen from the folder of a note.
@@ -1391,16 +1473,19 @@ impl WriteLock {
 /// Also reads the files that changed since the last time. Without the lock, a damaged index could
 /// be replaced by another program right before it is deleted here.
 fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
-    let path = root.join(".gyrus/index.db");
+    let dir = root.join(".gyrus");
     let mut is_rebuilt = false;
     loop {
+        let path = own_file(&dir, "index.db").map_err(file_error(&dir))?;
         match read_index(&path, root) {
             Ok(Some(index)) => return Ok(index),
             Ok(None) => {}
             Err(Error::Index(error)) if !is_rebuilt && is_damage(&error) => {
                 is_rebuilt = true;
                 for end in ["-wal", "-shm", ""] {
-                    let file = path.with_file_name(format!("index.db{end}"));
+                    let mut file = path.clone().into_os_string();
+                    file.push(end);
+                    let file = PathBuf::from(file);
                     if_present(fs::remove_file(&file).map_err(file_error(&file)))?;
                 }
             }
@@ -1473,7 +1558,7 @@ fn expect_readable(index: &Connection) -> rusqlite::Result<()> {
 
 fn read_changes(index: &Connection, root: &Path) -> Result<HashMap<String, Seen>> {
     let mut found = Vec::new();
-    walk(root, "", &mut found)?;
+    walk(root, "", &mut found, if_shared)?;
     let mut known: HashMap<String, (f64, u64)> = index
         .prepare("SELECT path, mtime, size FROM files")?
         .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
@@ -1563,37 +1648,14 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
     })
 }
 
-#[cfg(unix)]
-fn create_like(path: &Path, old: Option<&fs::Metadata>) -> io::Result<File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
-    let Some(old) = old else {
-        return File::create(path);
-    };
-    let mut options = File::options();
-    let file = options
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    // Some file systems have no permissions, and only root can give a file to another user or to a
-    // group that the writer is not in.
-    let mut mode = old.mode();
-    if fchown(&file, None, Some(old.gid())).is_err() {
-        // The group is now one of the writer, to which the note was as to all others.
-        mode = mode & !0o070 | (mode & 0o007) << 3;
-    }
-    let _ = fchown(&file, Some(old.uid()), None);
-    let _ = file.set_permissions(PermissionsExt::from_mode(mode));
-    Ok(file)
-}
-
-#[cfg(not(unix))]
-fn create_like(path: &Path, _: Option<&fs::Metadata>) -> io::Result<File> {
-    File::create(path)
-}
-
-/// The path, modification time and size of every file. Names that are not valid UTF-8 are left out.
-fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, f64, u64)>) -> Result<()> {
+/// The path, modification time and size of every file. Names that are not valid UTF-8 are left out,
+/// and private folders of other users, which are an error with `if_present`.
+fn walk(
+    dir: &Path,
+    prefix: &str,
+    files: &mut Vec<(String, f64, u64)>,
+    attempt: fn(Result<()>) -> Result<Option<()>>,
+) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(file_error(dir))? {
         let entry = entry.map_err(file_error(dir))?;
         let Ok(name) = entry.file_name().into_string() else {
@@ -1605,7 +1667,7 @@ fn walk(dir: &Path, prefix: &str, files: &mut Vec<(String, f64, u64)>) -> Result
         let (full, path) = (entry.path(), format!("{prefix}{name}"));
         let kind = entry.file_type().map_err(file_error(&full))?;
         if kind.is_dir() {
-            if_present(walk(&full, &format!("{path}/"), files))?;
+            attempt(walk(&full, &format!("{path}/"), files, attempt))?;
         } else if kind.is_file() {
             let Some(metadata) = if_present(entry.metadata().map_err(file_error(&full)))? else {
                 continue;
@@ -1647,7 +1709,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         VALUES (?1 << 32 | ?5, ?2, ?3, ?4, ?5, ?6)";
     let kind = FileKind::of(path);
     let source = match kind {
-        FileKind::Note => if_present(read_text(&root.join(path)))?,
+        FileKind::Note => if_shared(read_text(&root.join(path)))?,
         _ => None,
     };
     let hash = source.as_deref().map(hash);

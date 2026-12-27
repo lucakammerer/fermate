@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, atomicWrite, ifPresent, moveFile, sha1 } from "./fs"
+import { ConflictError, atomicWrite, ifPresent, ifShared, isSharedAlike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -41,6 +41,8 @@ const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /
 /** Where a file is once the file or folder `from` has moved to `to`. */
 const placeAfter = (path: string, from: string, to: string) => (`${path}/`.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
 const PLACE_AFTER = "iif(substr(path || '/', 1, length(?1) + 1) = ?1 || '/', ?2 || substr(path, length(?1) + 1), path)"
+/** From the outermost to the one that the file is in. */
+const foldersOf = (path: string) => [...path.matchAll(/\//g)].map((m) => path.slice(0, m.index))
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
 /** The own check of the text search is left out, as it takes several times as long as all others. */
@@ -156,7 +158,7 @@ export class Vault extends EventEmitter {
 
   /** Without the lock, a damaged index could be replaced by another program right before it is deleted here. */
   private openIndex(rebuild = true): void {
-    const path = join(this.dir, "index.db")
+    const path = ownFile(this.dir, "index.db")
     try {
       this.readIndex(path)
     } catch (e) {
@@ -231,11 +233,12 @@ export class Vault extends EventEmitter {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
 
-  private walk(dir = this.root, out: string[] = []): string[] {
+  /** Private folders of other users are left out, or an error with `ifPresent`. */
+  private walk(dir = this.root, attempt = ifShared, out: string[] = []): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (isIgnored(e.name)) continue
       const full = join(dir, e.name)
-      if (e.isDirectory()) ifPresent(() => this.walk(full, out))
+      if (e.isDirectory()) attempt(() => this.walk(full, attempt, out))
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
     }
     return out
@@ -328,7 +331,7 @@ export class Vault extends EventEmitter {
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
       return
     }
-    const text = content ?? ifPresent(() => readFileSync(join(this.root, rel), "utf8"))
+    const text = content ?? ifShared(() => readFileSync(join(this.root, rel), "utf8"))
     if (text === undefined) return
     const note = parseNote(rel, text)
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
@@ -387,7 +390,7 @@ export class Vault extends EventEmitter {
 
   /** Whether this path or a folder of it is a link. What is behind one is not in the vault. */
   private isLinked(rel: string): boolean {
-    return [...`${rel}/`.matchAll(/\//g)].some((m) => ifPresent(() => lstatSync(join(this.root, rel.slice(0, m.index))))?.isSymbolicLink())
+    return [...foldersOf(rel), rel].some((path) => ifPresent(() => lstatSync(join(this.root, path)))?.isSymbolicLink())
   }
 
   private updateIndex(rel: string): string | undefined {
@@ -399,7 +402,11 @@ export class Vault extends EventEmitter {
     }
     const prev = this.db.prepare("SELECT hash, mtime, size FROM files WHERE path = ?").get(rel) as { hash: string; mtime: number; size: number } | undefined
     if (noteKind(rel) === "note") {
-      const text = readFileSync(full, "utf8")
+      const text = ifShared(() => readFileSync(full, "utf8"))
+      if (text === undefined) {
+        this.removeFile(rel)
+        return undefined
+      }
       const hash = sha1(text)
       if (prev?.hash === hash) this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
       else this.indexFile(rel, st.mtimeMs, st.size, text)
@@ -675,7 +682,7 @@ export class Vault extends EventEmitter {
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
       expectFree()
       // The index reads them again after the move, which is too late for an error.
-      for (const path of files) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
+      if (isFolder) for (const path of this.walk(src, ifPresent)) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
       const { notes, relinked } = this.linksAfter(from, target)
       for (const note of notes) relinked(note)
       try {
@@ -688,10 +695,9 @@ export class Vault extends EventEmitter {
         }
         // Programs that do not know the lock may have taken the name since.
         expectFree()
-        if (isFolder) {
-          mkdirSync(dirname(dest), { recursive: true })
-          renameSync(src, dest)
-        } else moveFile(src, dest)
+        this.makeFolders(from, target)
+        if (isFolder) renameSync(src, dest)
+        else moveFile(src, dest)
       } catch (e) {
         if (existsSync(src)) for (const { note, before, after } of written) this.restore(note, before, after)
         throw e
@@ -699,6 +705,17 @@ export class Vault extends EventEmitter {
       return [...new Set([...notes, ...files, ...files.map(placeOf)])]
     })
     return { moved: files.map(placeOf), updated: written.map(({ note }) => placeOf(note)) }
+  }
+
+  /** Who could not list a folder that the file or folder comes from cannot list the new ones either. */
+  private makeFolders(from: string, target: string): void {
+    const stats = foldersOf(from).map((folder) => statSync(join(this.root, folder)))
+    const mostPrivate = stats.sort((a, b) => (a.mode & 0o77) - (b.mode & 0o77))[0]
+    for (const folder of foldersOf(target).map((folder) => join(this.root, folder))) {
+      if (existsSync(folder)) continue
+      if (mostPrivate) makeFolderLike(folder, mostPrivate)
+      else mkdirSync(folder)
+    }
   }
 
   private restore(note: string, before: string, after: string): void {
@@ -751,13 +768,30 @@ export class Vault extends EventEmitter {
     rel = this.canonical(rel)
     const src = this.abs(rel)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
-    let dest = join(this.root, ".trash", rel)
+    let dest = ""
     this.reindex(rel, () => {
-      for (let i = 2; existsSync(dest); i++) dest = join(this.root, ".trash", rel.replace(/(\.[^./]+)?$/, ` ${i}$1`))
+      let folder = join(this.root, ".trash")
+      mkdirSync(folder, { recursive: true })
+      for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)
+      const name = fileName(rel)
+      dest = join(folder, name)
+      for (let i = 2; existsSync(dest); i++) dest = join(folder, name.replace(/(\.[^.]+)?$/, ` ${i}$1`))
       moveFile(src, dest)
     })
     this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
     return { path: relative(this.root, dest).split(sep).join("/") }
+  }
+
+  /** A folder in the trash for this one that the same users may use. */
+  private trashFolder(parent: string, path: string): string {
+    const original = statSync(join(this.root, path))
+    for (let i = 1; ; i++) {
+      const folder = join(parent, i === 1 ? fileName(path) : `${fileName(path)} ${i}`)
+      const found = ifPresent(() => statSync(folder))
+      if (!found) makeFolderLike(folder, original)
+      else if (!found.isDirectory() || !isSharedAlike(found, original)) continue
+      return folder
+    }
   }
 
   cards(): CardRow[] {

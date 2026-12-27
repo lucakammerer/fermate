@@ -1888,6 +1888,120 @@ fn a_note_whose_permissions_cannot_be_kept_is_written_but_not_for_more_readers()
 
 #[cfg(unix)]
 #[test]
+fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_folders() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (dir, vault) = vault_with(&[
+        ("Secret.md", CARD),
+        ("Private/Sub/a.md", ""),
+        ("Private/Sub/b.md", ""),
+        ("Private/Sub/c.md", ""),
+        ("Bio/a.md", ""),
+        (".trash/Private/old.md", ""),
+    ]);
+    drop(vault);
+    let path = |path| dir.path().join(path);
+    let set_mode = |place, mode| {
+        std::fs::set_permissions(path(place), PermissionsExt::from_mode(mode)).unwrap();
+    };
+    let mode = |place| std::fs::metadata(path(place)).unwrap().mode() & 0o777;
+    const INDEX: &str = ".gyrus/index.db";
+    for (place, mode) in [
+        ("Secret.md", 0o600),
+        ("Private", 0o700),
+        ("Private/Sub", 0o755),
+        ("Bio", 0o750),
+        (".trash/Private", 0o755),
+        (INDEX, 0o644),
+    ] {
+        set_mode(place, mode);
+    }
+    let mut vault = open(dir.path());
+    assert_eq!(mode(INDEX), 0o600);
+    // A sync may give its copy other permissions.
+    std::fs::copy(path(INDEX), path(".gyrus/synced")).unwrap();
+    set_mode(".gyrus/synced", 0o644);
+    std::fs::rename(path(".gyrus/synced"), path(INDEX)).unwrap();
+    vault.append("Secret.md", "- a >> b").unwrap();
+    assert_eq!(mode(INDEX), 0o600);
+    std::fs::remove_file(path(INDEX)).unwrap();
+    vault.append("Secret.md", "- c >> d").unwrap();
+    assert_eq!(mode(INDEX), 0o600);
+
+    // The old folder in the trash shows its names to everyone.
+    for (place, trashed) in [
+        ("Private/Sub/a.md", ".trash/Private 2/Sub/a.md"),
+        ("Private/Sub/b.md", ".trash/Private 2/Sub/b.md"),
+        ("Bio/a.md", ".trash/Bio/a.md"),
+    ] {
+        assert_eq!(vault.trash(place).unwrap(), trashed);
+    }
+    let modes = [".trash/Private 2", ".trash/Private 2/Sub", ".trash/Bio"].map(mode);
+    assert_eq!(modes, [0o700, 0o755, 0o750]);
+
+    vault.rename_folder("Private/Sub", "New/Deep/Sub").unwrap();
+    vault.rename("New/Deep/Sub/c.md", "Newer/c.md").unwrap();
+    let modes = ["New", "New/Deep", "New/Deep/Sub", "Newer"].map(mode);
+    assert_eq!(modes, [0o700, 0o700, 0o755, 0o700]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    const NAME: &str =
+        "a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read";
+    const SECRETS: [&str; 2] = ["Shared/Secret.md", "Group/Private"];
+    let set_mode = |dir: &Path, path, mode| {
+        std::fs::set_permissions(dir.join(path), PermissionsExt::from_mode(mode)).unwrap();
+    };
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let dir = Path::new(&dir);
+        let mut other = open(dir);
+        let files = other.files().unwrap().into_iter().map(|file| file.path);
+        assert!(files.eq(["Bio.md", "Group/a.md"]));
+        assert!(other.search("Secret", 9).unwrap().is_empty());
+        let index = std::fs::metadata(dir.join(".gyrus/index-12345.db")).unwrap();
+        assert_eq!(index.mode() & 0o777, 0o600);
+        other.append("Bio.md", "- a >> b").unwrap();
+        let taken = other.create("Shared/Secret.md", "");
+        assert!(matches!(taken, Err(Error::File(..))), "{taken:?}");
+        // They could have links that would have to change.
+        other.append("Shared/Bio.md", "[[Bio]]").unwrap();
+        for folder in ["Shared", "Group"] {
+            let refused = other.rename_folder(folder, "New");
+            assert!(matches!(refused, Err(Error::File(..))), "{refused:?}");
+        }
+        return;
+    }
+    let (dir, mut vault) = vault_with(&[
+        ("Bio.md", CARD),
+        ("Shared/Secret.md", "- Secret >> Plan\n"),
+        ("Group/a.md", ""),
+        ("Group/Private/b.md", "- Hidden >> Card\n"),
+    ]);
+    // The other user is this one under another number, who may no longer read the notes either.
+    for path in SECRETS {
+        set_mode(dir.path(), path, 0);
+    }
+    let (source, library) = (dir.path().join(".user.c"), dir.path().join(".user.so"));
+    std::fs::write(&source, "unsigned geteuid(void) { return 12345; }").unwrap();
+    let mut compiler = std::process::Command::new("cc");
+    let compiler = compiler.args(["-shared", "-fPIC", "-o"]);
+    let compiled = compiler.arg(&library).arg(source).status().unwrap();
+    assert!(compiled.success());
+    let setup = format!("export LD_PRELOAD='{}';", library.display());
+    let status = run_with_file_limit(NAME, dir.path(), &setup);
+    for path in SECRETS {
+        set_mode(dir.path(), path, 0o700);
+    }
+    assert!(status.success());
+    vault.sync().unwrap();
+    let paths = ["Bio.md", "Bio.md", "Group/Private/b.md", "Shared/Secret.md"];
+    assert_eq!(card_paths(&vault), paths);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() {
     use std::os::unix::process::ExitStatusExt;
     const NAME: &str = "a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing";

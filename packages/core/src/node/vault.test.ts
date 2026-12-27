@@ -1209,6 +1209,66 @@ aliases: ['${"`"}', DNA]
     expect(modes(".trash/Bio/Zelle.md")).toEqual(["600"])
   })
 
+  it("keeps what only the owner may read private in the index, the trash and new folders", async () => {
+    const dir = vaultWith({ "Secret.md": CARD, "Private/Sub/a.md": "", "Private/Sub/b.md": "", "Private/Sub/c.md": "", "Bio/a.md": "", ".gyrus/index.db": "", ".trash/Private/old.md": "" })
+    const mode = (path: string) => (statSync(join(dir, path)).mode & 0o777).toString(8)
+    const index = join(dir, ".gyrus/index.db")
+    chmodSync(join(dir, "Secret.md"), 0o600)
+    for (const [path, mode] of [["Private", 0o700], ["Private/Sub", 0o755], ["Bio", 0o750], [".trash/Private", 0o755], [".gyrus/index.db", 0o644]] as const) chmodSync(join(dir, path), mode)
+    const v = await open(dir)
+    expect(mode(".gyrus/index.db")).toBe("600")
+    // A sync may give its copy other permissions.
+    cpSync(index, `${index}.synced`)
+    chmodSync(`${index}.synced`, 0o644)
+    renameSync(`${index}.synced`, index)
+    await v.append("Secret.md", "- a >> b")
+    expect(mode(".gyrus/index.db")).toBe("600")
+    rmSync(index)
+    await v.append("Secret.md", "- c >> d")
+    expect(mode(".gyrus/index.db")).toBe("600")
+
+    // The old folder in the trash shows its names to everyone.
+    expect(await v.trash("Private/Sub/a.md")).toEqual({ path: ".trash/Private 2/Sub/a.md" })
+    expect(await v.trash("Private/Sub/b.md")).toEqual({ path: ".trash/Private 2/Sub/b.md" })
+    expect(await v.trash("Bio/a.md")).toEqual({ path: ".trash/Bio/a.md" })
+    expect([".trash/Private 2", ".trash/Private 2/Sub", ".trash/Bio"].map(mode)).toEqual(["700", "755", "750"])
+
+    await v.renameFolder("Private/Sub", "New/Deep/Sub")
+    await v.rename("New/Deep/Sub/c.md", "Newer/c.md")
+    expect(["New", "New/Deep", "New/Deep/Sub", "Newer"].map(mode)).toEqual(["700", "700", "755", "700"])
+  })
+
+  it("opens for several users of whom each has notes that no other may read", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, "Shared/Secret.md": "- Secret >> Plan\n", "Group/a.md": "", "Group/Private/b.md": "- Hidden >> Card\n" })
+    const v = await open(dir)
+    const secrets = [join(dir, "Shared/Secret.md"), join(dir, "Group/Private")]
+    const uid = process.geteuid!()
+    // The other user is this one under another number, who may no longer read the notes either.
+    for (const path of secrets) chmodSync(path, 0)
+    const user = vi.spyOn(process, "geteuid").mockReturnValue(uid + 1)
+    try {
+      const other = await open(dir)
+      expect(other.files().map((f) => f.path)).toEqual(["Bio.md", "Group/a.md"])
+      expect(other.search("Secret")).toEqual([])
+      const index = `.gyrus/index-${uid + 1}.db`
+      expect(statSync(join(dir, index)).mode & 0o777).toBe(0o600)
+      await other.append("Bio.md", "- a >> b")
+      await expect(other.create("Shared/Secret.md", "")).rejects.toThrow("EACCES")
+      // They could have links that would have to change.
+      await other.append("Shared/Bio.md", "[[Bio]]")
+      for (const folder of ["Shared", "Group"]) await expect(other.renameFolder(folder, "New")).rejects.toThrow("EACCES")
+      // A note can also become private while the vault is open.
+      chmodSync(join(dir, "Bio.md"), 0)
+      other.changeFiles(() => ["Bio.md"])
+      expect(other.cards()).toEqual([])
+    } finally {
+      user.mockRestore()
+      for (const path of [...secrets, join(dir, "Bio.md")]) chmodSync(path, 0o700)
+    }
+    v.sync()
+    expect(v.cards().map((c) => c.path)).toEqual(["Bio.md", "Bio.md", "Group/Private/b.md", "Shared/Secret.md"])
+  })
+
   it("changes only the lines of the given keys in the frontmatter", () => {
     const note = "---\r\nexam: 2026-10-19\r\ntags: a\n...\r\n# Bio\nCell\r\n"
     expect(setFrontmatter(note, { exam: "2026-10-20", exam_mode: true })).toBe(
