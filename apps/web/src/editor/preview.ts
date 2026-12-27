@@ -1,4 +1,4 @@
-import { findDelimiter, hasCloze, maskInline } from "@gyrus/core"
+import { findDelimiter, hasCloze, isCodeItem, maskInline, parseBlocks, withoutId } from "@gyrus/core"
 import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
 import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
@@ -224,7 +224,14 @@ function frontmatterEnd(state: EditorState): number {
   return 0
 }
 
-function build(view: EditorView): DecorationSet {
+/** The numbers of the lines that end in the id of a block and not in an exponent. */
+export function idLines(state: EditorState): Set<number> {
+  const source = state.doc.toString()
+  const blocks = parseBlocks(source).filter((b) => withoutId(source, b).length < b.end - b.start)
+  return new Set(blocks.map((b) => b.line + (isCodeItem(b) ? 1 : b.lineCount)))
+}
+
+function build(view: EditorView, ids: Set<number>): DecorationSet {
   const { state } = view
   const out: Range<Decoration>[] = []
   const active = activeLines(state, view.hasFocus)
@@ -298,7 +305,7 @@ function build(view: EditorView): DecorationSet {
       const content = text.slice(body)
       const masked = maskInline(content)
 
-      const idm = /\s\^([A-Za-z0-9-]+)\s*$/.exec(content)
+      const idm = ids.has(n) && /\s\^([A-Za-z0-9-]+)\s*$/.exec(content)
       if (idm) {
         if (isActive) out.push(idMark.range(line.from + body + idm.index, line.to))
         else replace(body + idm.index, text.length, hide)
@@ -392,13 +399,16 @@ function build(view: EditorView): DecorationSet {
 
 export const livePreview = ViewPlugin.fromClass(
   class {
+    ids: Set<number>
     decorations: DecorationSet
     constructor(view: EditorView) {
-      this.decorations = build(view)
+      this.ids = idLines(view.state)
+      this.decorations = build(view, this.ids)
     }
     update(u: ViewUpdate) {
+      if (u.docChanged) this.ids = idLines(u.state)
       const badges = u.transactions.some((t) => t.effects.some((e) => e.is(setBadges) || e.is(foldEffect) || e.is(unfoldEffect)))
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.decorations = build(u.view)
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.decorations = build(u.view, this.ids)
     }
   },
   {

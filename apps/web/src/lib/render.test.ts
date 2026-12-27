@@ -1,0 +1,13 @@
+import { expect, it } from "vitest"
+import { renderMarkdown } from "./render"
+
+it("shows formulas and code whole and hides ids in a line of their own", () => {
+  const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
+  for (const formula of ["$$\nx ^2\n+ y\n^3\n$$", "Area\n$$ x ^2\n+ y ^3 $$", "- $$\n  x ^2\n  + y\n  ^3\n  $$"]) {
+    expect(text(formula)).toMatch(/x2\+y3$/)
+    expect(text(`${formula}\n${formula.startsWith("-") ? "  " : ""}^id-1`)).toBe(text(formula))
+  }
+  expect(text("```\na ^b\n^c\n```")).toBe("a^b^c")
+  expect(text("r ^2")).toBe("r^2")
+  expect(text("- one\n  ^id-1\n- two\n\n^id-2\n\nthree\n^id-3")).toBe("onetwothree")
+})

@@ -24,6 +24,17 @@ const marked = new Marked({
       renderer: (t) => math(t.text, true),
     },
     {
+      // An id that another program wrote in a line of its own. Those of cards and previews are already removed.
+      name: "blockId",
+      level: "block",
+      start: (src) => src.search(/\n[ \t]*\^[A-Za-z0-9-]+[ \t]*(\n|$)/),
+      tokenizer(src) {
+        const m = /^\n?[ \t]*\^[A-Za-z0-9-]+[ \t]*(\n|$)/.exec(src)
+        if (m) return { type: "blockId", raw: m[0] }
+      },
+      renderer: () => "",
+    },
+    {
       name: "mathInline",
       level: "inline",
       start: (src) => src.indexOf("$"),
@@ -63,8 +74,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 const sanitize = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
 
 export function renderMarkdown(md: string): string {
-  const clean = md.replace(/\s\^[A-Za-z0-9-]+$/gm, "")
-  return sanitize(marked.parse(clean, { async: false }))
+  return sanitize(marked.parse(md, { async: false }))
 }
 
 export function renderInline(md: string): string {

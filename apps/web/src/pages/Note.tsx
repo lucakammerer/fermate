@@ -33,7 +33,7 @@ const outlineOf = (doc: string): Heading[] => {
   return out
 }
 
-const snippet = (s: string) => renderInline(s.replace(/^[-*+]\s+(\[.\]\s+)?/, "").replace(/\s\^[\w-]+$/, ""))
+const snippet = (s: string) => renderInline(s.replace(/^[-*+]\s+(\[.\]\s+)?/, ""))
 
 export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
@@ -405,7 +405,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
                       {t("openSideShort")}
                     </button>
                   </span>
-                  <p className="mt-1 text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: snippet(b.text) }} />
+                  <p className="mt-1 text-muted [&_.katex]:text-[1em]" dangerouslySetInnerHTML={{ __html: snippet(b.text.replace(/\s\^[\w-]+$/, "")) }} />
                 </li>
               ))}
             </ul>
