@@ -24,6 +24,19 @@ const marked = new Marked({
       renderer: (t) => math(t.text, true),
     },
     {
+      // marked cuts a paragraph before a formula, but not the text of a list item.
+      name: "mathInItem",
+      level: "block",
+      tokenizer(src) {
+        const m = /^((?![ \t]*(?:[-*+>#|]|\d+[.)]|```|~~~))[^\n$`]*[^\s$`][ \t]*)\$\$((?:(?!\n[ \t]*\n)[^])+?)\$\$/.exec(src)
+        if (this.lexer.state.top || !m || /\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*$/.test(m[2])) return
+        return { type: "mathInItem", raw: m[0], text: m[2].trim(), tokens: this.lexer.inlineTokens(m[1]) }
+      },
+      renderer(t) {
+        return this.parser.parseInline(t.tokens ?? []) + math(t.text, true)
+      },
+    },
+    {
       // An id that another program wrote in a line of its own. Those of cards and previews are already removed.
       name: "blockId",
       level: "block",
