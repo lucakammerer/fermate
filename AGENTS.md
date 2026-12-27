@@ -25,6 +25,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - `crates/server`: the Rust port of `apps/server`, not the default yet. `tests/reference.ts` asks both servers the same. Run it with `GYRUS_VAULT=.run/demo-vault GYRUS_WEB_DIR=apps/web/dist PORT=4747 cargo run -p gyrus-server`.
 - `crates/importers`: the Rust port of `packages/importers`, compared with it in the same way.
 - `crates/cli`: the Rust port of `packages/cli`, so far `init`, `doctor`, `review` and `cards generate`. Its `tests/reference.rs` runs the same commands with both CLIs.
+- `crates/mcp`: the Rust port of `packages/mcp`, compared with it in the same way. `answer` handles one message, `stdio.rs` is the only transport so far.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 

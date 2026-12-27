@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Vault } from "@gyrus/core/node"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createMcpServer } from "./index"
@@ -21,9 +22,11 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "gyrus-mcp-"))
   cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
   vault = await Vault.open(dir)
+  client = new Client({ name: "test", version: "1" })
+  // `crates/mcp/tests/reference.rs` runs these tests with the server in Rust.
+  if (process.env.GYRUS_MCP) return client.connect(new StdioClientTransport({ command: process.env.GYRUS_MCP, args: ["--vault", dir] }))
   const [a, b] = InMemoryTransport.createLinkedPair()
   await createMcpServer(vault).connect(a)
-  client = new Client({ name: "test", version: "1" })
   await client.connect(b)
 })
 
@@ -80,6 +83,7 @@ describe("mcp tools", () => {
     expect(q.card.back).toBeUndefined()
     const g = await call("grade_card", { key: q.card.key, rating: "easy" })
     expect(g.state).not.toBe("new")
+    vault.loadReviews()
     expect(vault.state(g.key)?.history).toHaveLength(1)
     const due = await call("get_due_cards", { limit: 500 })
     expect(due.some((c: { key: string }) => c.key === g.key)).toBe(false)

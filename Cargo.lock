@@ -472,6 +472,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gyrus-mcp"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "gyrus-core",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "gyrus-server"
 version = "0.1.0"
 dependencies = [
