@@ -111,7 +111,7 @@ function formulaClose(lines: string[], from: number, text: string): number | und
 interface Formula {
   /** The line that closes it. */
   end: number
-  /** How many ids and cards are hidden from its line to the end of the note, and how many formulas stay open. */
+  /** What the ids and cards that are hidden from its line to the end of the note and the formulas that stay open cost. */
   cost: number
   /** Whether it is a block of its own, without text after it. */
   isBlock?: boolean
@@ -138,8 +138,10 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     if (markers[i] !== undefined && !indents.includes(indentWidth(l))) indents = [...indents, indentWidth(l)]
     return indents
   })
+  // More than all formulas together that have what looks like a card, as `x ::= y` does.
+  const cardCost = lines.length
   // More than all cards and open formulas together. Text that is replaced can lose cards, but keeps its id.
-  const idCost = 2 * lines.length
+  const idCost = 2 * lines.length * cardCost
   const cost: number[] = Array(lines.length + 1).fill(0)
   const textFrom = [...cost]
   // What follows the first `$$` of a line.
@@ -153,16 +155,17 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     }
     return cost[i]
   }
-  // The next lines with `$$`, with `$$` at the end and without text.
+  // The next lines with `$$`, with `$$` at the end, without text and with a code fence.
   let next = lines.length
   let close = lines.length
   let empty = lines.length
+  let code = lines.length
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
     const at = line.indexOf("$$")
     // The id after a formula does not count, so that writing one changes no reading.
     const text = at < 0 ? line : line.replace(MATH_END, () => "$$")
-    textFrom[i] = textFrom[i + 1] + (hasLongId(text) ? idCost : isTextOnly(text) ? 1 : 0)
+    textFrom[i] = textFrom[i + 1] + (hasLongId(text) ? idCost : isTextOnly(text) ? cardCost : 0)
     const marker = markers[i]
     const indent = marker === undefined ? NO_ITEM : indentWidth(line)
     const hide = (end: number, from = i) => textFrom[from] - textFrom[end] + cost[end]
@@ -185,11 +188,15 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
       // One that is never closed ends with its paragraph, at the latest in front of a card.
       let stop = i + 1
       while (stop < next && !isNewBlock(lines[stop]) && !isTextOnly(lines[stop])) stop++
-      const ways: Formula[] = [{ end: stop - 1, cost: hide(stop) + 1, isBlock: true }]
-      // One with both a card and an empty line in it is two single `$$`.
-      if (close < lines.length && (empty > close || textFrom[i] === textFrom[close + 1])) ways.unshift({ end: close, cost: hide(close + 1), isBlock: true })
+      const ways: Formula[] = [{ end: stop - 1, cost: hide(stop) + cardCost, isBlock: true }]
+      // One with both a card and an empty line in it is two single `$$`, and none goes over code.
+      if (close < code && (empty > close || textFrom[i] === textFrom[close + 1])) {
+        // Unlike `$$ is the shell`, which is text.
+        const isFormula = /^\s*\$\$(?!\s+\S)/.test(line) && textFrom[i] - textFrom[close + 1] < idCost
+        ways.unshift({ end: close, cost: isFormula ? Math.min(hide(close + 1), cost[close + 1] + 1) : hide(close + 1), isBlock: true })
+      }
       // With text after it, which can be a card. Over an empty line only `$$` at the start of a line closes it.
-      const isClosed = formulaClose(lines, i, line) || (textFrom[i] === textFrom[next] && /^\s*\$\$/.test(lines[next] ?? ""))
+      const isClosed = formulaClose(lines, i, line) || (next < code && textFrom[i] === textFrom[next] && /^\s*\$\$/.test(lines[next]))
       const rest = isClosed && rests[next].get(NO_ITEM)
       if (rest && (next < close || rest.end > next)) ways.unshift({ end: rest.end, cost: rest.cost })
       own[i] = ways.reduce((a, b) => (b.cost < a.cost ? b : a))
@@ -201,6 +208,7 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     if (at >= 0) next = i
     if (at >= 0 && MATH_END.test(line)) close = i
     if (line.trim() === "") empty = i
+    if (fence) code = i
   }
   return { inText, own }
 }

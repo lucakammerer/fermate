@@ -91,6 +91,28 @@ describe("card syntax", () => {
     expect(parseCards("n.md", "$$ is the shell\n# Shells\nQ >> A")[0].context).toBe("Shells")
   })
 
+  it("reads no code as a part of a formula", () => {
+    const area = "$$\nx\n$$"
+    for (const src of [
+      `${area}\n\n\`\`\`md\n${area}\n\nA block ^my-block\n\`\`\``,
+      `${area}\n\n- \`\`\`sh\n  echo $$\n  a >> b\n  a >> b\n  a >> b\n  \`\`\``,
+      "$$ is the shell\n\n~~~\nkill $$\n~~~",
+      "$$\nx\n\n~~~\n$$ and\n~~~",
+    ])
+      expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
+  })
+
+  it("finds no cards in a grammar that is a formula", () => {
+    const grammar = "$$\\begin{aligned}\ne &::= x\nt &::= y\nv &::= z\n\\end{aligned}\n$$"
+    for (const src of [grammar, grammar.replace("$$", () => "$$\n"), `${grammar}\n\n${grammar}\n\n${grammar}`]) expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
+    for (const [src, fronts] of [
+      ["$$ is the shell\n- Q >> A\n- R >> B\n- S >> C\nIt costs $$", ["Q", "R", "S"]],
+      ["$$\nQ >> A\n$$\nx\n$$", ["Q"]],
+      ["$$\nQ >> A ^g-1abc\n$$", ["Q"]],
+    ] as const)
+      expect(cards(src).map((c) => c[2]), src).toEqual(fronts)
+  })
+
   it("loses no cards to a single $$ in a line of text", () => {
     for (const [src, count] of [
       ["It costs $$\n- Q >> A\n- {{B}} costs $$", 2],

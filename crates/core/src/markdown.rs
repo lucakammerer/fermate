@@ -360,8 +360,8 @@ fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<usize> {
 struct Formula {
     /// The line that closes it.
     end: usize,
-    /// How many ids and cards are hidden from its line to the end of the note, and how many
-    /// formulas stay open.
+    /// What the ids and cards that are hidden from its line to the end of the note and the formulas
+    /// that stay open cost.
     cost: usize,
     /// Whether it is a block of its own, without text after it.
     is_block: bool,
@@ -429,22 +429,27 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         is_block,
     };
     let items = items_of(lines);
+    // More than all formulas together that have what looks like a card, as `x ::= y` does.
+    let card_cost = count;
     // More than all cards and open formulas together. Text that is replaced can lose cards, but
     // keeps its id.
-    let id_cost = 2 * count;
+    let id_cost = 2 * count * card_cost;
     let mut cost = vec![0; count + 1];
     let mut text_from = cost.clone();
     // What follows the first `$$` of a line.
     let mut rests = in_text.clone();
-    // The next lines with `$$`, with `$$` at the end and without text.
-    let (mut next, mut close, mut empty) = (None::<usize>, None::<usize>, count);
+    // The next lines with `$$`, with `$$` at the end, without text and with a code fence.
+    let (mut next, mut close) = (None::<usize>, None::<usize>);
+    let (mut empty, mut code) = (count, count);
     for (i, line) in lines.iter().enumerate().rev() {
         // The id after a formula does not count, so that writing one changes no reading.
         let shown = math_end(line).unwrap_or(line);
         let text_cost = if has_long_id(shown) && has_long_id(&mask_inline(shown)) {
             id_cost
+        } else if is_text_only(shown) {
+            card_cost
         } else {
-            usize::from(is_text_only(shown))
+            0
         };
         text_from[i] = text_from[i + 1] + text_cost;
         let text = item_text(line).unwrap_or(line);
@@ -485,16 +490,28 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             // of a line closes it.
             let rest = next.filter(|&next| {
                 let is_closed = formula_close(lines, i, line).is_some()
-                    || text_from[i] == text_from[next] && trim_start(lines[next]).starts_with("$$");
+                    || next < code
+                        && text_from[i] == text_from[next]
+                        && trim_start(lines[next]).starts_with("$$");
                 is_closed && (close != Some(next) || rests[next][&NO_ITEM].end > next)
             });
-            // One with both a card and an empty line in it is two single `$$`.
-            let closed =
-                close.filter(|&close| empty > close || text_from[i] == text_from[close + 1]);
+            // One with both a card and an empty line in it is two single `$$`, and none goes over
+            // code.
+            let closed = close.filter(|&close| {
+                close < code && (empty > close || text_from[i] == text_from[close + 1])
+            });
+            // As in `$$ is the shell`, which is no formula.
+            let after = &trim_start(line)[2..];
+            let starts_with_text = after.starts_with(is_space) && !is_blank(after);
             let ways = [
                 rest.map(|next| rests[next][&NO_ITEM]),
-                closed.map(|close| formula(close, hide(i, close + 1), true)),
-                Some(formula(stop - 1, hide(i, stop) + 1, true)),
+                closed.map(|close| {
+                    let hidden = text_from[i] - text_from[close + 1];
+                    let is_formula = !starts_with_text && hidden < id_cost;
+                    let hidden = if is_formula { hidden.min(1) } else { hidden };
+                    formula(close, hidden + cost[close + 1], true)
+                }),
+                Some(formula(stop - 1, hide(i, stop) + card_cost, true)),
             ];
             own[i] = ways.into_iter().flatten().min_by_key(|way| way.cost);
         }
@@ -513,6 +530,9 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         }
         if is_blank(line) {
             empty = i;
+        }
+        if fence(text).is_some() {
+            code = i;
         }
     }
     Formulas { in_text, own }
