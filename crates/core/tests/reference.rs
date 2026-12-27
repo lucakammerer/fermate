@@ -1321,6 +1321,11 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "cell ^ä",
         "```",
         "{{date}} {{ time }} {{{title}}} {{ date }",
+        "$$\ncell ^2\n^2\n$$\n^cell",
+        "- cell >> #a $$ x ^2\n  $$ ^g-a",
+        "- cell >>\n  $$\n  x ^2\n  $$\n  ^g-b",
+        "- ```js ^g-b\n  cell ^2\n  ```",
+        "> cell ^2\n> #b ^cell ",
         "",
     ];
     let mut note = String::new();

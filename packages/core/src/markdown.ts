@@ -85,6 +85,14 @@ export const isCodeItem = (b: Block) => b.kind === "item" && FENCE.test(b.text)
 
 /** Whether links and tags in it count. */
 export const isProse = (b: Block) => !["code", "frontmatter", "blank", "math"].includes(b.kind) && !isCodeItem(b)
+
+/** The block in the note without its id, which other programs can also write in a line of its own. */
+export function withoutId(source: string, b: Block): string {
+  const block = source.slice(b.start, b.end)
+  const text = isCodeItem(b) ? splitLines(block)[0] : isProse(b) ? block : ""
+  return text.replace(/[ \t]*(?<!\S)\^[A-Za-z0-9-]+[ \t]*(?=(\r?\n)?$)/, "") + block.slice(text.length)
+}
+
 const hasLinks = (b: Block) => isProse(b) || b.kind === "frontmatter"
 
 export function parseBlocks(text: string): Block[] {

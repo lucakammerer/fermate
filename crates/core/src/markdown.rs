@@ -313,11 +313,35 @@ fn split_ids(blocks: &mut [Block]) {
             continue;
         };
         let text = before.trim_end_matches(INDENT).len();
-        let is_id = |c: char| c.is_ascii_alphanumeric() || c == '-';
-        if text < before.len() && !id.is_empty() && id.chars().all(is_id) {
+        if text < before.len() && !id.is_empty() && id.chars().all(is_id_char) {
             block.id = Some(id.to_owned());
             block.text.replace_range(text..end, "");
         }
+    }
+}
+
+fn is_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-'
+}
+
+/// The block in the note without its id, which other programs can also write in a line of its own.
+pub(crate) fn without_id(note: &str, block: &Block) -> String {
+    let source = &note[block.start..block.end];
+    let first = if block.is_code_item() {
+        source.split_inclusive('\n').next().unwrap_or_default()
+    } else if block.is_prose() {
+        source
+    } else {
+        return source.to_owned();
+    };
+    let line = strip_eol(first);
+    let text = line.trim_end_matches(INDENT);
+    let before = text.trim_end_matches(is_id_char);
+    match before.strip_suffix('^') {
+        Some(shown) if before.len() < text.len() && !shown.ends_with(|c| !is_space(c)) => {
+            shown.trim_end_matches(INDENT).to_owned() + &source[line.len()..]
+        }
+        _ => source.to_owned(),
     }
 }
 
@@ -514,7 +538,7 @@ pub(crate) fn unlinkable(s: &str) -> Option<usize> {
         return (rest.len() < tag.len()).then(|| s.len() - rest.len());
     }
     let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
-    let rest = id.trim_start_matches(|c: char| c == '-' || c.is_ascii_alphanumeric());
+    let rest = id.trim_start_matches(is_id_char);
     (rest.len() < id.len() && trim(rest).is_empty()).then_some(s.len())
 }
 

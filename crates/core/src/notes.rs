@@ -6,8 +6,9 @@ use std::ops::Range;
 use serde::Serialize;
 
 use crate::markdown::{
-    BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline, masked_tags,
-    parse_blocks, strip_eol, strip_extension, subtree_end, trim, trim_end, unlinkable,
+    Block, BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline,
+    masked_tags, parse_blocks, strip_eol, strip_extension, subtree_end, trim, unlinkable,
+    without_id,
 };
 use crate::schedule::timestamp;
 use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
@@ -60,10 +61,13 @@ pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Previe
         }
     }
 
-    let lines = source[shown].split_inclusive('\n').map(|line| {
+    let is_shown = |block: &&Block| shown.start <= block.start && block.end <= shown.end;
+    let text = blocks.iter().filter(is_shown);
+    let text: String = text.map(|block| without_id(&source, block)).collect();
+    let lines = text.split_inclusive('\n').map(|line| {
         let margin = line.chars().take(indent).take_while(|c| is_space(*c));
         let margin: usize = margin.map(char::len_utf8).sum();
-        without_id(strip_eol(line.get(margin..).unwrap_or_default()))
+        strip_eol(line.get(margin..).unwrap_or_default())
     });
     let text = lines.collect::<Vec<_>>().join("\n");
     let lines: Vec<&str> = trim(&text).split('\n').collect();
@@ -85,19 +89,6 @@ fn title_of(vault: &Vault, path: &str) -> Result<Option<String>> {
     Ok(files.find(|file| file.path == path).map(|file| file.title))
 }
 
-fn without_id(line: &str) -> &str {
-    let is_id = |c: char| matches!(c, '-' | '_') || c.is_ascii_alphanumeric();
-    let before = line.trim_end_matches(is_id);
-    match before.strip_suffix('^') {
-        Some(text)
-            if before.len() < line.len() && (text.is_empty() || text.ends_with(is_space)) =>
-        {
-            trim_end(text)
-        }
-        _ => line,
-    }
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct Tagged {
     /// The notes that have the tag only in their frontmatter.
@@ -117,6 +108,8 @@ struct ProseLine<'a> {
     line: usize,
     start: usize,
     text: &'a str,
+    /// The same without the id of the block.
+    shown: String,
     /// The same with a mask on what hides links and tags.
     masked: String,
 }
@@ -127,7 +120,7 @@ impl ProseLine<'_> {
             path: path.to_owned(),
             title: title.to_owned(),
             line: self.line,
-            text: without_id(trim(self.text)).to_owned(),
+            text: trim(&self.shown).to_owned(),
         }
     }
 }
@@ -137,6 +130,8 @@ fn prose_lines(source: &str) -> Vec<ProseLine<'_>> {
     for block in parse_blocks(source).iter().filter(|block| block.is_prose()) {
         let text = &source[block.start..block.end];
         let masked = mask_inline(text);
+        let shown = without_id(source, block);
+        let mut shown = shown.split_inclusive('\n');
         let mut at = 0;
         for (i, text) in text.split_inclusive('\n').enumerate() {
             lines.push(ProseLine {
@@ -144,6 +139,7 @@ fn prose_lines(source: &str) -> Vec<ProseLine<'_>> {
                 line: block.line + i,
                 start: block.start + at,
                 text,
+                shown: shown.next().unwrap_or_default().to_owned(),
                 masked: masked[at..at + text.len()].to_owned(),
             });
             at += text.len();

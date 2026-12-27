@@ -1214,6 +1214,29 @@ describe("vault", () => {
     expect(markdown("Title")).toBe("")
   })
 
+  it("hides the ids of blocks but not the exponents of formulas", async () => {
+    const formula = "$$\nx ^2\n= y\n^2\n$$"
+    const nested = formula.replaceAll("\n", "\n  ")
+    const note = (id: (id: string) => string) =>
+      [
+        `## Area${id(" ^h")}\nr ^2\r\nis it${id(" ^p ")}\r\n`,
+        `${formula}\n${id("^m")}\n`,
+        `- What? >>\n  ${nested}${id(" ^i")}`,
+        `- \`\`\`js${id(" ^c")}\n  a ^b\n  \`\`\``,
+        `- #sum $$ x ^2\n  $$${id("\n  ^o")}\n`,
+        `E = mc^2\n`,
+        `> quote\n> x${id(" ^q")}\n`,
+        `~~~\na ^b\n~~~\nend${id("\n^e")}\n`,
+      ].join("\n")
+    const v = await open(vaultWith({ "a.md": note((id) => id), "open.md": "$$\nx ^2" }))
+    const lines = (s: string) => s.split(/\r?\n/).filter((l) => l.trim())
+    expect(lines(preview(v, "a").markdown)).toEqual(lines(note(() => "")))
+    expect(preview(v, "a#^i").markdown).toBe(`- What? >>\n  ${nested}`)
+    expect(preview(v, "open").markdown).toBe("$$\nx ^2")
+    expect(v.cards().map((c) => c.back)).toEqual([formula])
+    expect(tagged(v, "sum").lines.map((l) => l.text)).toEqual(["- #sum $$ x ^2"])
+  })
+
   it("keeps the ids, tags and links on a line when a mention is linked", async () => {
     const line = "- [the cell](a.pdf) #cell/wall >> a cell ^cell-wall\n"
     const v = await open(vaultWith({ "Cell.md": "", "a.md": line, "b.md": "- #cell >> [cell](a.pdf) ^cell\n" }))

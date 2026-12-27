@@ -1067,6 +1067,23 @@ fn all_of_a_note_that_is_short_enough_is_previewed() {
 }
 
 #[test]
+fn previews_hide_the_ids_of_blocks_but_not_the_exponents_of_formulas() {
+    let formula = "$$\nx ^2\n= y\n^2\n$$";
+    let nested = formula.replace('\n', "\n  ");
+    let shown = format!(
+        "{formula}\n\n- What? >>\n  {nested}\n- ```js\n  a ^b\n  ```\n\nE = mc^2\n\n> quote\n\nr ^2\nis it"
+    );
+    let note = shown.replace("  $$\n-", "  $$ ^i\n-");
+    let note = note.replace("js", "js ^c").replace("quote", "quote ^q") + " ^p \n\n^m\n";
+    let (_dir, vault) = vault_with(&[("a.md", note), ("open.md", "$$\nx ^2".into())]);
+    let markdown = |name| preview(&vault, name, None).unwrap().markdown;
+    assert_eq!(markdown("a"), shown);
+    assert_eq!(markdown("open"), "$$\nx ^2");
+    assert_eq!(markdown("a#^i"), format!("- What? >>\n  {nested}"));
+    assert_eq!(vault.cards().unwrap()[0].card.back, formula);
+}
+
+#[test]
 fn a_second_attachment_of_the_same_name_gets_its_own_place() {
     let (_dir, mut vault) = vault_with::<&str>(&[]);
     for (name, path) in [

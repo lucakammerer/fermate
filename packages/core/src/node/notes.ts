@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { type BlockKind, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd } from "../markdown"
+import { type BlockKind, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
 import { dayKey } from "../stats"
 import { NotFoundError, type Vault } from "./vault"
 
@@ -12,7 +12,6 @@ export interface Preview {
 
 const PREVIEW_LINES = 40
 const wordRe = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
-const withoutId = (line: string) => line.replace(/(^|\s+)\^[\w-]+$/, "")
 
 export function preview(vault: Vault, target: string, from?: string): Preview {
   const [name, anchor = ""] = target.split("#")
@@ -40,7 +39,8 @@ export function preview(vault: Vault, target: string, from?: string): Preview {
     const first = blocks.find((b) => b.kind !== "frontmatter" && b.kind !== "blank")
     if (first?.kind === "heading" && first.level === 1) start = first.end
   }
-  const text = source.slice(start, end).split(/\r?\n/).map((l) => withoutId(l.slice(Math.min(indent, /^\s*/.exec(l)![0].length))))
+  const shown = blocks.filter((b) => b.start >= start && b.end <= end).map((b) => withoutId(source, b))
+  const text = shown.join("").split(/\r?\n/).map((l) => l.slice(Math.min(indent, /^\s*/.exec(l)![0].length)))
   const lines = text.join("\n").trim().split("\n")
   return { path, title, markdown: lines.slice(0, PREVIEW_LINES).join("\n").trim() + (lines.length > PREVIEW_LINES ? "\n…" : "") }
 }
@@ -56,14 +56,16 @@ export interface TaggedLine {
 function proseLines(source: string): { kind: BlockKind; line: number; start: number; text: string; masked: string }[] {
   return parseBlocks(source)
     .filter(isProse)
-    .flatMap(({ kind, line, start, end }) => {
+    .flatMap((b) => {
+      const { kind, line, start, end } = b
+      const shown = splitLines(withoutId(source, b))
       const block = source.slice(start, end)
       const masked = maskInline(block)
       let at = 0
       return splitLines(block).map((text, i) => {
         const from = at
         at += text.length
-        return { kind, line: line + i, start: start + from, text: withoutId(text.trim()), masked: masked.slice(from, at) }
+        return { kind, line: line + i, start: start + from, text: (shown[i] ?? "").trim(), masked: masked.slice(from, at) }
       })
     })
 }
