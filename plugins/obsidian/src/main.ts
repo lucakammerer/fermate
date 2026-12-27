@@ -1,4 +1,5 @@
 import {
+  APP_NAME,
   type Card,
   type CardRow,
   type CardState,
@@ -103,7 +104,7 @@ export default class GyrusPlugin extends Plugin {
     const n = this.queue().length
     this.status.setText(`${n} due`)
     this.status.toggleClass("gyrus-has-due", n > 0)
-    this.status.setAttr("aria-label", "Gyrus: review due cards")
+    this.status.setAttr("aria-label", `${APP_NAME}: review due cards`)
   }
 
   openReview(course?: string): void {
@@ -201,7 +202,7 @@ class ReviewModal extends Modal {
     const el = this.contentEl
     el.empty()
     const head = el.createDiv({ cls: "gyrus-head" })
-    head.createSpan({ text: this.course ? `Gyrus · ${this.course}` : "Gyrus" })
+    head.createSpan({ text: this.course ? `${APP_NAME} · ${this.course}` : APP_NAME })
     head.createSpan({ cls: "gyrus-muted", text: `${left} left${this.count ? ` · ${this.count} reviewed` : ""}` })
     const card = this.card
     if (!card) {

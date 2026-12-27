@@ -63,7 +63,8 @@ impl Guard {
                     if given.is_some() {
                         wrong.entry(address).or_insert((0, now + WAIT_MS)).0 += 1;
                     }
-                    let realm = [(header::WWW_AUTHENTICATE, r#"Basic realm="Gyrus""#)];
+                    let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
+                    let realm = [(header::WWW_AUTHENTICATE, realm)];
                     return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
                 }
             }

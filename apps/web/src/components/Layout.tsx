@@ -1,10 +1,10 @@
-import type { FileInfo } from "@gyrus/core"
+import { APP_NAME, type FileInfo } from "@gyrus/core"
 import { Menu, Search, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react"
 import { Link, useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
-import { useTheme } from "../lib/theme"
+import { setTheme, shown, useTheme } from "../lib/theme"
 import { drafts } from "../lib/unsaved"
 import { fileHref, notePath, useVault } from "../lib/vault"
 
@@ -147,7 +147,9 @@ function NavLink({ href, children, count, onNavigate }: { href: string; children
 
 export function Layout({ children, onSearch }: { children: ReactNode; onSearch: () => void }) {
   const { t, toggle } = useI18n()
-  const [theme, toggleTheme] = useTheme()
+  useTheme()
+  const theme = shown()
+  const toggleTheme = () => setTheme(theme === "dark" ? "light" : "dark")
   const { files, due, refresh, pins, side } = useVault()
   const [, navigate] = useLocation()
   const move = useMove()
@@ -182,7 +184,7 @@ export function Layout({ children, onSearch }: { children: ReactNode; onSearch: 
     <div className="flex h-full flex-col">
       <div className="flex items-start justify-between px-5 pb-6 pt-6">
         <Link href="/" onClick={close} className="display text-[30px]">
-          Gyrus
+          {APP_NAME}
         </Link>
         <button className="md:hidden" onClick={close} aria-label={t("close")}>
           <X size={20} />
@@ -272,7 +274,7 @@ export function Layout({ children, onSearch }: { children: ReactNode; onSearch: 
             <Menu size={20} />
           </button>
           <Link href="/" className="display text-[24px]">
-            Gyrus
+            {APP_NAME}
           </Link>
           <button onClick={onSearch} aria-label={t("search")}>
             <Search size={20} />

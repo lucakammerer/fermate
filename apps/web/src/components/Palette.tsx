@@ -4,7 +4,7 @@ import { useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
 import { renderSnippet } from "../lib/render"
-import { useTheme } from "../lib/theme"
+import { setTheme, shown } from "../lib/theme"
 import { fileHref, notePath, useVault } from "../lib/vault"
 
 interface Item {
@@ -28,7 +28,6 @@ function score(q: string, s: string): number {
 
 export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () => void }) {
   const { t, toggle } = useI18n()
-  const [, toggleTheme] = useTheme()
   const { files, refresh } = useVault()
   const [, navigate] = useLocation()
   const [q, setQ] = useState("")
@@ -66,7 +65,7 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
         run: () => void api.daily().then((r) => (refresh(), navigate(notePath(r.path)), onClose())),
       },
       { id: "c-help", group: t("commands"), title: t("shortcuts"), run: onHelp },
-      { id: "c-theme", group: t("commands"), title: t("toggleTheme"), run: () => (toggleTheme(), onClose()) },
+      { id: "c-theme", group: t("commands"), title: t("toggleTheme"), run: () => (setTheme(shown() === "dark" ? "light" : "dark"), onClose()) },
       { id: "c-lang", group: t("commands"), title: t("toggleLanguage"), run: () => (toggle(), onClose()) },
     ]
     const pages: Item[] = files
@@ -93,7 +92,7 @@ export function Palette({ onClose, onHelp }: { onClose: () => void; onHelp: () =
         ]
       : []
     return [...pages, ...results, ...cmds, ...query]
-  }, [files, hits, q, t, navigate, onClose, onHelp, refresh, toggle, toggleTheme])
+  }, [files, hits, q, t, navigate, onClose, onHelp, refresh, toggle])
 
   useEffect(() => setSel(0), [q])
   useEffect(() => {

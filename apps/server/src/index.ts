@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
-import { EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
+import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
 import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
 import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
@@ -77,7 +77,7 @@ export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono 
   if (password || token) app.use("*", brake())
   if (token) app.use("/mcp", bearerAuth({ token }))
   if (password) {
-    const auth = basicAuth({ username: "gyrus", password, realm: "Gyrus" })
+    const auth = basicAuth({ username: "gyrus", password, realm: APP_NAME })
     app.use("*", (c, next) => (c.req.path === `${base}/mcp` && token ? next() : auth(c, next)))
   } else {
     // Without a password the server only listens on loopback; checking Host blocks DNS rebinding from websites.

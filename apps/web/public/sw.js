@@ -1,4 +1,4 @@
-const CACHE = "gyrus-v1"
+const CACHE = "gyrus-v2"
 // "/" or "/app/"
 const ROOT = new URL("./", location).pathname
 

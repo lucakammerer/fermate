@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { APP_NAME } from "@gyrus/core"
 import { Vault } from "@gyrus/core/node"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -39,7 +40,8 @@ it("locks everything but health behind the password and /mcp behind the token", 
     const app = createApp({ vault })
     const basic = { authorization: `Basic ${btoa("gyrus:pw")}` }
     expect((await app.request("/api/health")).status).toBe(200)
-    expect((await app.request("/api/files")).status).toBe(401)
+    const refused = await app.request("/api/files")
+    expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, `Basic realm="${APP_NAME}"`])
     expect((await app.request("/api/files", { headers: basic })).status).toBe(200)
     expect((await app.request("/mcp", { method: "POST" })).status).toBe(401)
   } finally {

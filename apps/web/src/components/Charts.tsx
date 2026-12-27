@@ -49,7 +49,7 @@ export function Skyline({ heatmap, forecast, reviewsToday, courses }: { heatmap:
           const v = value(i)
           const h = v ? Math.max(3, (v / max) * (H - 4)) : 0
           const x = i * STEP
-          if (i < todayIdx) return h ? <rect key={i} x={x} y={H - h} width={STEP - 2} height={h} className="bar" /> : null
+          if (i < todayIdx) return h ? <rect key={i} x={x} y={H - h} width={STEP - 2} height={h} className="fill-line" /> : null
           if (i === todayIdx) return <rect key={i} x={x} y={H - Math.max(h, 3)} width={STEP - 2} height={Math.max(h, 3)} className="fill-signal" />
           return h ? <rect key={i} x={x + 0.5} y={H - h + 0.5} width={STEP - 3} height={h - 1} fill="none" className="stroke-muted" strokeWidth={1} vectorEffect="non-scaling-stroke" /> : null
         })}

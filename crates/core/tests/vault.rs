@@ -249,7 +249,10 @@ fn a_note_that_is_not_valid_utf_8_is_never_written() {
     ];
     for result in results {
         let error = result.unwrap_err().to_string();
-        assert!(error.starts_with("Alt.md is not valid UTF-8"), "{error}");
+        assert_eq!(
+            error,
+            "Alt.md is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first."
+        );
     }
     assert_eq!(snapshot(dir.path()), before);
     assert!(vault.review_entries().is_empty());

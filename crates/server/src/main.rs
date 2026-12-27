@@ -32,7 +32,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     println!(
-        "Gyrus on http://{} (vault {})",
+        "{} on http://{} (vault {})",
+        gyrus_core::app_name(),
         listener.local_addr()?,
         root.display()
     );
