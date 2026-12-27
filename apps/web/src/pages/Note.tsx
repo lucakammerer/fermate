@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { Generate } from "../components/Generate"
 import { Section } from "../components/Section"
+import { keepLineBreaks } from "../editor/lines"
 import { detectIndent } from "../editor/outliner"
 import { badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
@@ -42,7 +43,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  const hash = useRef<string | null>(null)
+  /** The note as it was last read or saved. */
+  const disk = useRef<{ content: string; hash: string | null }>({ content: "", hash: null })
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   /** Saves and reads one after the other, as each needs the hash of the one before. */
@@ -78,13 +80,14 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const v = view.current
     const write = async () => {
       if (!v || !dirty.current) return
-      const content = v.state.doc.toString()
+      const doc = v.state.doc
+      const content = keepLineBreaks(disk.current.content, doc.toString())
       setStatus("saving")
       try {
-        const r = await api.save(path, content, hash.current)
-        hash.current = r.hash
+        const r = await api.save(path, content, disk.current.hash)
+        disk.current = { content, hash: r.hash }
         setError("")
-        if (v.state.doc.toString() === content) {
+        if (v.state.doc.eq(doc)) {
           dirty.current = false
           setStatus("saved")
         } else setStatus("unsaved")
@@ -103,12 +106,13 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     return (queue.current = queue.current.then(write))
   }, [path, loadMeta])
 
-  const replaceDoc = (content: string, newHash: string) => {
+  const replaceDoc = (content: string, hash: string) => {
     const v = view.current
     if (!v) return
-    const head = Math.min(v.state.selection.main.head, content.length)
-    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: content }, selection: EditorSelection.cursor(head) })
-    hash.current = newHash
+    const doc = v.state.toText(content)
+    const head = Math.min(v.state.selection.main.head, doc.length)
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: EditorSelection.cursor(head) })
+    disk.current = { content, hash }
     dirty.current = false
     setOutline(outlineOf(content))
     setStatus("saved")
@@ -150,9 +154,9 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   useEffect(() => {
     let cancelled = false
     api.file(path).then(
-      ({ content, hash: h }) => {
+      ({ content, hash }) => {
         if (cancelled || !host.current) return
-        hash.current = h
+        disk.current = { content, hash }
         setOutline(outlineOf(content))
         const v = new EditorView({
           parent: host.current,
@@ -236,9 +240,9 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     }
     // The event of an own save can arrive before its answer, or after a later save.
     const read = async () => {
-      if (!e.hash || e.hash === hash.current) return
+      if (!e.hash || e.hash === disk.current.hash) return
       const file = await api.file(path).catch(() => null)
-      if (!file || file.hash === hash.current) return
+      if (!file || file.hash === disk.current.hash) return
       if (dirty.current) setConflict({ current: file.content, hash: file.hash })
       else replaceDoc(file.content, file.hash)
       loadMeta()
@@ -262,7 +266,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const resolveConflict = async (mine: boolean) => {
     if (!conflict) return
     if (mine) {
-      hash.current = conflict.hash
+      disk.current = { content: conflict.current, hash: conflict.hash }
       setConflict(null)
       dirty.current = true
       await save()
