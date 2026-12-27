@@ -300,7 +300,7 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         else replace(body + idm.index, text.length, hide)
       }
 
-      for (const m of content.matchAll(/(!?)\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g)) {
+      for (const m of content.matchAll(/(!?)\[\[([^\]|\n]+?)(?:\\?\|([^\]\n]+))?\]\]/g)) {
         const a = body + m.index!
         const b = a + m[0].length
         if (isActive) {
@@ -369,7 +369,7 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
               if (marks.length >= 2) {
                 replace(a, marks[0].to - line.from, hide)
                 replace(marks[1].from - line.from, b, hide)
-                if (url) out.push(Decoration.mark({ class: "cm-mdlink", attributes: { "data-href": state.sliceDoc(url.from, url.to) } }).range(marks[0].to, marks[1].from))
+                if (url) out.push(Decoration.mark({ class: "cm-mdlink", attributes: { "data-href": state.sliceDoc(url.from, url.to).replace(/^<|>$/g, "") } }).range(marks[0].to, marks[1].from))
               }
               return false
             }
@@ -431,7 +431,7 @@ export const livePreview = ViewPlugin.fromClass(
           const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
           const line = pos === null ? null : view.state.doc.lineAt(pos)
           if (line && pos !== null) {
-            for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+)(?:\|[^\]\n]+)?\]\]/g)) {
+            for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+?)(?:\\?\|[^\]\n]+)?\]\]/g)) {
               if (pos - line.from >= m.index! && pos - line.from <= m.index! + m[0].length) {
                 e.preventDefault()
                 go(m[1], e.shiftKey)

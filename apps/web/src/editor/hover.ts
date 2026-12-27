@@ -6,7 +6,7 @@ import { notePath } from "./preview"
 export const linkPreview = hoverTooltip(
   (view, pos) => {
     const line = view.state.doc.lineAt(pos)
-    for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+)(?:\|[^\]\n]+)?\]\]/g)) {
+    for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+?)(?:\\?\|[^\]\n]+)?\]\]/g)) {
       const from = line.from + m.index!
       const to = from + m[0].length
       if (pos < from || pos > to || /\.(png|jpe?g|gif|webp|svg|avif|pdf)$/i.test(m[1].split("#")[0])) continue
