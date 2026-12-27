@@ -113,6 +113,8 @@ describe("card syntax", () => {
       ["$$\nx\n\n$$ is the shell >> A", "$$ is the shell"],
       ["$$ x\n= y $$\n$$ is the shell ^g-1abc\nQ >> A", "Q"],
       ["$$ is the shell\n\n$$x$$ is the area >> A", "$$x$$ is the area"],
+      ["$$ is the shell\nQ >> $$x$$ ^g-1abc", "Q"],
+      ["$$\n- Q >>\n  $$ x\n  = y $$ ^g-1abc", "Q"],
       ["It costs $$\n$$\nx\n$$ >> A", "$$\nx\n$$"],
       ["- It costs\n  $$ or\n  - Q >> A\n  - x $$", "Q"],
       ["$$\nx\n```\na >> b\n```\nQ >> A", "Q"],

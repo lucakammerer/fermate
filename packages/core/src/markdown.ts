@@ -95,6 +95,9 @@ const startsFormula = (l: string) => /^\s*\$\$(?!\s+\S)/.test(l)
 /** Whether it starts with `$$` and has no other one, as `$$x$$` has. */
 const hasOnlyFirst = (l: string) => /^\s*\$\$(?![^]*\$\$)/.test(l)
 
+/** Whether it has a single `$$`, unlike `Q >> $$x$$`. */
+const hasOne = (l: string) => !/\$\$[^]*\$\$/.test(l)
+
 const isNewBlock = (l: string) => l.trim() === "" || HEADING.test(l) || FENCE.test(l) || ITEM.test(l)
 /** Whether a paragraph goes on with this line. */
 const goesOn = (l: string) => !isNewBlock(l) && !/^ {0,3}>/.test(l) && !MATH_OPEN(l)
@@ -240,9 +243,9 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
       const hidden = isText ? (hasCard(line) ? cardCost : 0) : textHere - textFrom[stop]
       const ways: Formula[] = [{ end: stop - 1, cost: hidden + cost[stop] + cardCost, isBlock: !isText, isText }]
       // One with both a card and an empty line in it is two single `$$`, as is one that ends in a text
-      // with an id or more lines, and none goes over code.
-      const isFormulaEnd = !closesText || (next === close && isClosingLine(lines[close]))
-      if (close < code && (empty > close || (isFormulaEnd && textHere === textFrom[close + 1]))) {
+      // with an id or more lines, and none goes over code or another `$$`.
+      const isFormulaEnd = !closesText || isClosingLine(lines[close])
+      if (close < code && close === next && hasOne(lines[close]) && (empty > close || (isFormulaEnd && textHere === textFrom[close + 1]))) {
         const hidden = textHere - textFrom[close + 1]
         // `- Q >> It is $$` starts one, but `v ::= z $$` ends a grammar.
         const isFormula = startsFormula(line) && hidden < idCost && !(ITEM.test(lines[close]) && hasCard(lines[close]))

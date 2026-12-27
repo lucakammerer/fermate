@@ -337,6 +337,11 @@ fn has_only_first(line: &str) -> bool {
     after.is_some_and(|after| !after.contains("$$"))
 }
 
+/// Whether it has a single `$$`, unlike `Q >> $$x$$`.
+fn has_one(line: &str) -> bool {
+    line.matches("$$").count() == 1
+}
+
 /// Whether it has only the `$$` that closes a formula and maybe an id.
 fn is_closing_line(line: &str) -> bool {
     ends_math(line) && trim_start(line).rfind("$$") == Some(0)
@@ -593,11 +598,12 @@ fn find_formulas(lines: &[&str]) -> Formulas {
                     && (close != Some(next) || rests[next][&NO_ITEM].end > next)
             });
             // One with both a card and an empty line in it is two single `$$`, as is one that ends
-            // in a text with an id or more lines, and none goes over code.
+            // in a text with an id or more lines, and none goes over code or another `$$`.
             let closed = close.filter(|&close| {
-                let is_end = !closes_text || next == Some(close) && is_closing_line(lines[close]);
+                let is_end = !closes_text || is_closing_line(lines[close]);
                 let is_formula = is_end && text_here == text_from[close + 1];
-                close < code && (empty > close || is_formula)
+                let is_first = next == Some(close) && has_one(lines[close]);
+                close < code && is_first && (empty > close || is_formula)
             });
             let ways = [
                 rest.map(|next| rests[next][&NO_ITEM]),
