@@ -4,6 +4,7 @@ import { type EditorState, Facet, type Range, StateEffect, StateField } from "@c
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
 import { renderMarkdown } from "../lib/render"
+import { ROOT } from "../lib/root"
 import { MathWidget, readNote } from "./blocks"
 import { bulletDown } from "./outliner"
 
@@ -90,7 +91,7 @@ class ImageWidget extends WidgetType {
     const img = document.createElement("img")
     img.className = "cm-image"
     img.alt = this.target
-    img.src = `/api/embed?target=${encodeURIComponent(this.target)}`
+    img.src = `${ROOT}/api/embed?target=${encodeURIComponent(this.target)}`
     return img
   }
 }
