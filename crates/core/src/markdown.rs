@@ -785,6 +785,7 @@ pub fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
 }
 
+/// Trims what JavaScript trims.
 pub fn trim(s: &str) -> &str {
     trim_start(trim_end(s))
 }

@@ -353,7 +353,7 @@ impl Vault {
         self.listener = Box::new(listener);
     }
 
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
@@ -755,7 +755,10 @@ impl Vault {
 
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
-        let bytes = self.read_raw(path)?;
+        let bytes = self.read_raw(path).map_err(|error| match error {
+            Error::NotFound(_) => Error::NotFound(path.to_owned()),
+            error => error,
+        })?;
         let content = String::from_utf8_lossy(&bytes).into_owned();
         let hash = hash(&content);
         Ok(Content { content, hash })

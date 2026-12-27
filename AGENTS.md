@@ -24,6 +24,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - `crates/core`: the Rust port of `packages/core`, see `SPEC.md` and `PLAN.md`. The TypeScript core stays the reference; `tests/reference.rs` runs both on the same input and needs `pnpm install`.
 - `crates/server`: the Rust port of `apps/server`, not the default yet. `tests/reference.ts` asks both servers the same. Run it with `GYRUS_VAULT=.run/demo-vault GYRUS_WEB_DIR=apps/web/dist PORT=4747 cargo run -p gyrus-server`.
 - `crates/importers`: the Rust port of `packages/importers`, compared with it in the same way.
+- `crates/cli`: the Rust port of `packages/cli`, so far `init`, `doctor`, `review` and `cards generate`. Its `tests/reference.rs` runs the same commands with both CLIs.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 
