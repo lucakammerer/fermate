@@ -1,9 +1,32 @@
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { type Plugin, defineConfig } from "vite"
+import brand from "../../brand.json"
+
+process.env.VITE_APP_NAME = brand.name
+
+const file = "manifest.webmanifest"
+const manifest = JSON.stringify({
+  name: brand.name,
+  short_name: brand.name,
+  start_url: ".",
+  display: "standalone",
+  background_color: "#efe6da",
+  theme_color: "#efe6da",
+  icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+})
+
+/** The manifest has the name of the app in it, so it is made and no file in `public`. */
+const webmanifest: Plugin = {
+  name: "webmanifest",
+  configureServer: (server) => void server.middlewares.use(`/${file}`, (_, res) => res.setHeader("Content-Type", "application/manifest+json").end(manifest)),
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: file, source: manifest })
+  },
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), webmanifest],
   server: { port: 5173, proxy: { "/api": "http://127.0.0.1:4748", "/mcp": "http://127.0.0.1:4748" } },
   build: { chunkSizeWarningLimit: 1500 },
 })

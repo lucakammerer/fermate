@@ -1,98 +1,45 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@import "./design.css" layer(components);
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-@theme {
-  --font-sans: "Archivo Variable", "Helvetica Neue", Arial, sans-serif;
-  --color-alu: #e4e7e5;
-  --color-ink: #1d2326;
-  --color-steel: #5b676c;
-  --color-rule: #c4caca;
-  --color-signal: #f25c05;
-  --color-bg: var(--g-bg);
-  --color-fg: var(--g-fg);
-  --color-muted: var(--g-muted);
-  --color-line: var(--g-line);
-  --color-wash: var(--g-wash);
-  --color-bar: var(--g-bar);
-  --radius-*: initial;
-  --shadow-*: initial;
-}
-
-:root {
-  --g-bg: #e4e7e5;
-  --g-fg: #1d2326;
-  --g-muted: #5b676c;
-  --g-line: #c4caca;
-  --g-wash: #d9dddb;
-  --g-bar: #cfd5d4;
-  color-scheme: light;
-}
-
-.dark {
-  --g-bg: #1d2326;
-  --g-fg: #e4e7e5;
-  --g-muted: #95a0a4;
-  --g-line: #3b4549;
-  --g-wash: #252d30;
-  --g-bar: #3b4549;
-  color-scheme: dark;
-}
-
+[data-app="gyrus"] { --photo: url(./gyrus.jpg); }
 html, body, #root { height: 100%; }
+body { font-variant-numeric: tabular-nums; }
 
-body {
-  background: var(--g-bg);
-  color: var(--g-fg);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
-  font-variant-numeric: tabular-nums;
+/* Old names on the new colours, for views that still have the classes of Tailwind. A view that is rebuilt uses only design.css.
+   When the last one is done, this part goes, and Tailwind with it. */
+@theme {
+  --font-sans: var(--sans);
+  --color-ink: var(--ink);
+  --color-signal: var(--accent);
+  --color-bg: var(--panel);
+  --color-fg: var(--ink);
+  --color-muted: var(--mute);
+  --color-line: var(--line);
+  --color-wash: var(--soft);
+  --color-bar: var(--line);
 }
-
-@layer base {
-  :focus-visible {
-    outline: 2px solid var(--color-signal);
-    outline-offset: 2px;
-  }
+[data-app] {
+  --g-bg: var(--panel);
+  --g-fg: var(--ink);
+  --g-muted: var(--mute);
+  --g-line: var(--line);
+  --g-wash: var(--soft);
+  --g-bar: var(--line);
+  --color-signal: var(--accent);
 }
+.display { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
+.heading { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
+.label { color: var(--mute); font-size: 13px; }
 
-::selection { background: color-mix(in srgb, var(--color-signal) 28%, transparent); }
-
-.display {
-  font-weight: 820;
-  font-stretch: 125%;
-  letter-spacing: -0.035em;
-  line-height: 0.88;
-}
-
-.heading {
-  font-weight: 750;
-  font-stretch: 112%;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-.label {
-  font-size: 15px;
-  font-weight: 650;
-  font-stretch: 112%;
-  color: var(--g-muted);
-}
-
-.link {
-  text-decoration: underline;
-  text-decoration-color: var(--g-line);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 4px;
-  transition: text-decoration-color 0.15s, color 0.15s;
-}
-.link:hover { text-decoration-color: var(--color-signal); }
+/* What notes and cards show */
 
 mark.cloze {
-  background: transparent;
-  color: var(--color-signal);
-  font-weight: 650;
+  background: var(--tint);
+  color: inherit;
+  border-radius: 5px;
+  padding: 0 4px;
+  font-weight: 500;
 }
 
 .card-body > * + * { margin-top: 0.6em; }
@@ -109,7 +56,6 @@ mark.cloze {
 .card-body a:hover { text-decoration-color: var(--color-signal); }
 .card-body .katex-display { margin: 0.4em 0; }
 
-.bar { fill: var(--g-bar); }
 .bar-fill { background: var(--g-bar); }
 
 .cm-drop-marker { position: fixed; height: 2px; background: var(--color-signal); pointer-events: none; z-index: 60; }
@@ -118,7 +64,7 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
 mark.hl { background: color-mix(in srgb, var(--color-signal) 15%, transparent); color: inherit; }
 .cm-embed-body p, .cm-embed-body li p { margin: 0; }
 .cm-embed-body > * + * { margin-top: 0.3em; }
-.dark img[src*=".svg"] { filter: invert(0.88) hue-rotate(180deg); }
+[data-theme="dark"] img[src*=".svg"] { filter: invert(0.88) hue-rotate(180deg); }
 .cm-table table { font-size: 1em; }
 .cm-table th, .cm-table td { padding: 0.35em 0.9em; }
 .cm-table th { font-weight: 650; font-stretch: 108%; }
