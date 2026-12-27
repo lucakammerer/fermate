@@ -42,6 +42,19 @@ await page.keyboard.type("\nTyped in the browser >> it saves")
 await page.waitForTimeout(1500)
 check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed in the browser >> it saves"), "editor autosaves to disk")
 
+await page.route("**/api/file", async (route) => {
+  const response = await route.fetch()
+  await page.waitForTimeout(1200)
+  await route.fulfill({ response })
+})
+await page.keyboard.type("\nTyped before")
+await page.waitForTimeout(900)
+await page.keyboard.type(" and during a slow save")
+await page.waitForTimeout(3500)
+await page.unroute("**/api/file")
+check((await page.locator("text=This note changed on disk").count()) === 0, "a slow save is not taken for an edit by another program")
+check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed before and during a slow save"), "what is typed during a slow save is saved")
+
 const disk = readFileSync(join(vault, "Inbox.md"), "utf8")
 writeFileSync(join(vault, "Inbox.md"), `${disk}- Edited outside the app\n`)
 await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("Edited outside the app"), null, { timeout: 5000 })
@@ -65,6 +78,12 @@ const fresh = async (path) => {
   await page.waitForSelector(".cm-content")
 }
 
+// The editor takes no key for the menu in the first 75 ms, so that nobody picks what they have not seen.
+const completions = async () => {
+  await page.waitForSelector(".cm-tooltip-autocomplete li")
+  await page.waitForTimeout(150)
+}
+
 await fresh("Linear Algebra/02 Linear Maps.md")
 check((await page.locator(".cm-table table").count()) === 1, "markdown tables render")
 await page.waitForSelector(".cm-embed-block .card-body li")
@@ -85,11 +104,11 @@ await page.locator(".cm-content").click()
 await page.keyboard.press("Control+End")
 await page.keyboard.type("\n- Gravity")
 await page.keyboard.type(" /flashc")
-await page.waitForSelector(".cm-tooltip-autocomplete li")
+await completions()
 await page.keyboard.press("Enter")
 await page.keyboard.type("9.81")
 await page.keyboard.type("\n- see ((rank nullity")
-await page.waitForSelector(".cm-tooltip-autocomplete li")
+await completions()
 await page.keyboard.press("Enter")
 check(await until(() => read("Inbox.md").includes("- Gravity >> 9.81")), "slash menu inserts a card delimiter")
 check(await until(() => /- see \[\[02 Linear Maps#\^g-[a-z0-9]{6}\]\]/.test(read("Inbox.md"))), "(( inserts a block reference")

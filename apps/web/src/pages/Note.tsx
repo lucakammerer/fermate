@@ -45,6 +45,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const hash = useRef<string | null>(null)
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const saving = useRef(Promise.resolve())
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [status, setStatus] = useState<Status>("saved")
@@ -72,30 +73,34 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     api.unlinked(path).then(setMentions, () => setMentions([]))
   }, [path, side])
 
-  const save = useCallback(async () => {
+  /** One save after the other, as each needs the hash of the one before. */
+  const save = useCallback(() => {
     const v = view.current
-    if (!v || !dirty.current) return
-    const content = v.state.doc.toString()
-    setStatus("saving")
-    try {
-      const r = await api.save(path, content, hash.current)
-      hash.current = r.hash
-      setError("")
-      if (v.state.doc.toString() === content) {
-        dirty.current = false
-        setStatus("saved")
-      } else setStatus("unsaved")
-      setOutline(outlineOf(content))
-      loadMeta()
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        setConflict({ current: String(e.body.current ?? ""), hash: String(e.body.hash ?? "") })
-        setStatus("conflict")
-      } else {
-        setError((e as Error).message)
-        setStatus("unsaved")
+    const write = async () => {
+      if (!v || !dirty.current) return
+      const content = v.state.doc.toString()
+      setStatus("saving")
+      try {
+        const r = await api.save(path, content, hash.current)
+        hash.current = r.hash
+        setError("")
+        if (v.state.doc.toString() === content) {
+          dirty.current = false
+          setStatus("saved")
+        } else setStatus("unsaved")
+        setOutline(outlineOf(content))
+        loadMeta()
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          setConflict({ current: String(e.body.current ?? ""), hash: String(e.body.hash ?? "") })
+          setStatus("conflict")
+        } else {
+          setError((e as Error).message)
+          setStatus("unsaved")
+        }
       }
     }
+    return (saving.current = saving.current.then(write))
   }, [path, loadMeta])
 
   const replaceDoc = (content: string, newHash: string) => {
@@ -229,15 +234,18 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       setMissing(true)
       return
     }
-    if (!e.hash || e.hash === hash.current) return
-    api.file(path).then(
-      ({ content, hash: h }) => {
-        if (dirty.current) setConflict({ current: content, hash: h })
-        else replaceDoc(content, h)
-        loadMeta()
-      },
-      () => {},
-    )
+    // The event of an own save can arrive before its answer.
+    void saving.current.then(() => {
+      if (!e.hash || e.hash === hash.current) return
+      api.file(path).then(
+        ({ content, hash: h }) => {
+          if (dirty.current) setConflict({ current: content, hash: h })
+          else replaceDoc(content, h)
+          loadMeta()
+        },
+        () => {},
+      )
+    })
   })
 
   useEffect(() => {
