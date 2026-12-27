@@ -54,7 +54,8 @@ export function replaceBlockText(source: string, b: Block, text: string): string
     replaced = head + above + block + below + tail
     const start = head.length + above.length
     const end = replaced.length - (source.length - b.end)
-    if (parseBlocks(replaced).some((h) => h.id === b.id && h.start >= start && h.end <= end)) break
+    const isHolder = (h: Block) => h.id === b.id && h.end <= end && (holder ? h.start === start + holder.start - 1 : h.start >= start)
+    if (parseBlocks(replaced).some(isHolder)) break
   }
   return replaced
 }

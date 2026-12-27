@@ -37,7 +37,8 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
         use BlockKind::{Heading, Item, Paragraph};
         matches!(new.kind, Heading | Item | Paragraph)
     };
-    new = match parse_blocks(&new).iter().find(|new| can_hold_id(new)) {
+    let holder = parse_blocks(&new).into_iter().find(can_hold_id);
+    new = match &holder {
         Some(holder) => insert_block_id(&new, holder, id),
         None if text.is_empty() => format!("{new} ^{id}"),
         None => format!("{new}{eol} ^{id}"),
@@ -53,7 +54,11 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
         let replaced = place(above, below);
         let start = head.len() + above.len();
         let end = replaced.len() - (source.len() - block.end);
-        let holds_id = |b: &Block| b.id.as_ref() == Some(id) && b.start >= start && b.end <= end;
+        let is_place = |b: &Block| match &holder {
+            Some(holder) => b.start == start + holder.start - 1,
+            None => b.start >= start,
+        };
+        let holds_id = |b: &Block| b.id.as_ref() == Some(id) && is_place(b) && b.end <= end;
         parse_blocks(&replaced).iter().any(holds_id)
     };
     let mut places = [("", ""), ("", eol), (eol, "")].into_iter();
