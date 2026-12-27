@@ -81,10 +81,11 @@ function fenceEnd(lines: string[], from: number, fence: string, marker = ""): nu
   return lines.length
 }
 
-const isTextOnly = (text: string) => TEXT_ONLY.test(maskInline(text))
+const isTextOnly = (text: string) => TEXT_ONLY.test(text) && TEXT_ONLY.test(maskInline(text))
 
 /** The line that closes the formula that `text`, the end of the line `from`, leaves open. */
 function formulaClose(lines: string[], from: number, text: string): number | undefined {
+  if (!text.includes("$$")) return undefined
   const line = lines[from]
   const open = maskInline(text).indexOf("$$")
   if (open < 0 || HEADING.test(line) || /^( {0,3}>|\s*\|)/.test(line) || isTextOnly(text.slice(open + 2))) return undefined
@@ -122,14 +123,15 @@ function formulaEnds(lines: string[]): number[] {
       return rest && rest.hidden <= hidden[i + 1] ? rest : { hidden: hidden[i + 1], end: i }
     }
     textFrom[i] = textFrom[i + 1] + (isTextOnly(line) ? 1 : 0)
+    hidden[i] = hidden[i + 1]
+    if (!/\$\$|```|~~~/.test(line)) continue
     const marker = ITEM.exec(line)?.[0] ?? ""
     const fence = FENCE.exec(line.slice(marker.length))
     const hide = (end: number, from = i) => textFrom[from] - textFrom[end] + hidden[end]
     // The id of code in a list item is on the line of the fence and stays visible.
     if (fence) hidden[i] = hide(fenceEnd(lines, i, fence[1], marker), i + 1)
     else if (MATH_OPEN(line)) {
-      if (isOneLineMath(line)) hidden[i] = hidden[i + 1]
-      else hidden[i] = close < lines.length ? hide(close + 1) : hide(close) + 1
+      if (!isOneLineMath(line)) hidden[i] = close < lines.length ? hide(close + 1) : hide(close) + 1
     } else {
       const text = read(line)
       hidden[i] = text.hidden
@@ -162,16 +164,17 @@ export function withoutId(source: string, b: Block): string {
 const hasLinks = (b: Block) => isProse(b) || b.kind === "frontmatter"
 
 export function parseBlocks(text: string): Block[] {
-  const lines = splitLines(text)
+  const raw = splitLines(text)
+  const lines = raw.map(stripEol)
   const blocks: Block[] = []
   const offsets: number[] = []
   let off = 0
-  for (const l of lines) {
+  for (const l of raw) {
     offsets.push(off)
     off += l.length
   }
   offsets.push(off)
-  const ends = formulaEnds(lines.map(stripEol))
+  const ends = formulaEnds(lines)
 
   const push = (kind: BlockKind, from: number, to: number, extra: Partial<Block> = {}) => {
     blocks.push({ kind, start: offsets[from], end: offsets[to], line: from, lineCount: to - from, indent: 0, level: 0, marker: "", text: "", parent: -1, ...extra })
@@ -181,7 +184,7 @@ export function parseBlocks(text: string): Block[] {
   if (i > 0) push("frontmatter", 0, i)
 
   while (i < lines.length) {
-    const line = stripEol(lines[i])
+    const line = lines[i]
     const from = i
     const fence = FENCE.exec(line)
     if (fence) {
@@ -199,7 +202,7 @@ export function parseBlocks(text: string): Block[] {
       continue
     }
     if (line.trim() === "") {
-      while (i < lines.length && stripEol(lines[i]).trim() === "") i++
+      while (i < lines.length && lines[i].trim() === "") i++
       push("blank", from, i)
       continue
     }
@@ -216,12 +219,12 @@ export function parseBlocks(text: string): Block[] {
       const code = FENCE.exec(text)
       if (code) {
         i = fenceEnd(lines, from, code[1], item[0])
-        push("item", from, i, { indent, marker: item[0], text: [text, ...dedent(lines.slice(from + 1, i).map(stripEol))].join("\n") })
+        push("item", from, i, { indent, marker: item[0], text: [text, ...dedent(lines.slice(from + 1, i))].join("\n") })
         continue
       }
       i = ends[i] + 1
       while (i < lines.length) {
-        const l = stripEol(lines[i])
+        const l = lines[i]
         if (l.trim() === "" || ITEM.test(l) || FENCE.test(l) || indentWidth(l) <= indent) break
         i = ends[i] + 1
       }
@@ -229,13 +232,13 @@ export function parseBlocks(text: string): Block[] {
       continue
     }
     if (/^ {0,3}>/.test(line)) {
-      while (i < lines.length && /^ {0,3}>/.test(stripEol(lines[i]))) i++
-      push("quote", from, i, { text: lines.slice(from, i).map((l) => stripEol(l).replace(/^ {0,3}> ?/, "")).join("\n") })
+      while (i < lines.length && /^ {0,3}>/.test(lines[i])) i++
+      push("quote", from, i, { text: lines.slice(from, i).map((l) => l.replace(/^ {0,3}> ?/, "")).join("\n") })
       continue
     }
     if (/^\s*\|/.test(line)) {
-      while (i < lines.length && /^\s*\|/.test(stripEol(lines[i]))) i++
-      push("table", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
+      while (i < lines.length && /^\s*\|/.test(lines[i])) i++
+      push("table", from, i, { text: lines.slice(from, i).join("\n") })
       continue
     }
     for (;;) {
@@ -243,10 +246,10 @@ export function parseBlocks(text: string): Block[] {
       // The next line is a new block, as after a formula that is a block of its own.
       const isClosed = end > i && lines[end].trim().search(MATH_END) === 0
       i = end + 1
-      const l = stripEol(lines[i] ?? "")
+      const l = lines[i] ?? ""
       if (isClosed || l.trim() === "" || FENCE.test(l) || HEADING.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || MATH_OPEN(l)) break
     }
-    push("paragraph", from, i, { text: lines.slice(from, i).map(stripEol).join("\n") })
+    push("paragraph", from, i, { text: lines.slice(from, i).join("\n") })
   }
 
   const stack: number[] = []
@@ -306,11 +309,27 @@ export function subtreeEnd(blocks: Block[], idx: number): number {
 const MASK = "\u0001"
 const maskWith = (s: string, re: RegExp) => s.replace(re, (m) => MASK.repeat(m.length))
 
+const MATH = /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g
+const maskCode = (text: string) => maskWith(maskWith(text, /<!--[\s\S]*?-->|%%[\s\S]*?%%/g), /(`+)[\s\S]*?\1/g)
+
+/** The formulas in `$$` that are closed and not empty, but none in quotes and tables. */
+export function displayMath(source: string, blocks: Block[]): { start: number; end: number }[] {
+  return blocks.flatMap((b) => {
+    const text = source.slice(b.start, b.end)
+    const isMath = b.kind === "math"
+    if (!text.includes("$$") || !(isMath || isProse(b)) || b.kind === "quote" || b.kind === "table") return []
+    const found = [...(isMath ? text : maskCode(text)).matchAll(MATH)]
+    // What follows the `$$` that closes a block of its own can be text.
+    return (isMath ? found.slice(0, 1) : found)
+      .filter(([m]) => m.startsWith("$$") && m.slice(2, -2).trim())
+      .map((m) => ({ start: b.start + m.index, end: b.start + m.index + m[0].length }))
+  })
+}
+
 export function maskInline(text: string): string {
-  let s = text
-  s = maskWith(s, /<!--[\s\S]*?-->|%%[\s\S]*?%%/g)
-  s = maskWith(s, /(`+)[\s\S]*?\1/g)
-  s = maskWith(s, /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g)
+  if (!/[`$%<\]]|http/.test(text)) return text
+  let s = maskCode(text)
+  s = maskWith(s, MATH)
   s = maskWith(s, /!?\[\[[^\]\n]*\]\]/g)
   s = maskWith(s, /\]\([^)\s]*\)/g)
   s = maskWith(s, /<https?:[^>\s]*>|https?:\/\/[^\s)>\]]+/g)
