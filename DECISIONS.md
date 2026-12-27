@@ -357,3 +357,4 @@
 - **Reference bug: a broken key was in the log and in the browser.** With a line break in `ANTHROPIC_API_KEY`, as when two keys were pasted, the error of Node has the whole key in it. Both servers now only say that the key is not valid.
 - **Left out on purpose.** `/api/ai/cards` took a text in place of a path and `generateCards` a client, and nothing ever sent one. The first is only left out in Rust, the second is deleted. The TypeScript SDK also reads `ANTHROPIC_CUSTOM_HEADERS`, which Gyrus never mentioned.
 - **Rust does not follow redirects of the API.** `fetch` and `reqwest` take `x-api-key` along to any other server. The API itself does not redirect.
+- **Dependencies are built without debug info.** With the crates for TLS the build folder had grown to about 800 MB, and next to another build that filled the disk of the machine that builds this. Now it has 660 MB. Our own code keeps its debug info.
