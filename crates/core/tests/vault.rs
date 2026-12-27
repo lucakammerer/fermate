@@ -1253,7 +1253,7 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
             std::fs::remove_file(index).unwrap();
         } else {
             let index = Connection::open(index).unwrap();
-            index.pragma_update(None, "user_version", 11).unwrap();
+            index.pragma_update(None, "user_version", 12).unwrap();
         }
         std::thread::scope(|scope| {
             for _ in 0..4 {

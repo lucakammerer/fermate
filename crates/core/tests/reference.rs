@@ -681,7 +681,7 @@ fn notes_match() {
 
 /// Nested blocks made of the pieces of cards and everything that hides them. Some lines appear
 /// twice, because only their number tells such blocks apart.
-fn generated_cards(seed: u64, has_formulas: bool) -> String {
+fn generated_cards(seed: u64) -> String {
     const INDENT: &[&str] = &["", "", "  ", "  ", "    ", "\t", "\t\t", " \t"];
     const OPENER: &[&str] = &[
         "- ", "- ", "- ", "-\t", "* ", "1. ", "- [ ] ", "-", "# ", "## ", "#", "$$", "", "> ",
@@ -759,7 +759,7 @@ fn generated_cards(seed: u64, has_formulas: bool) -> String {
             lines.push(generated_code_item(&mut rng, indent, eol));
             continue;
         }
-        if has_formulas && rng.u8(..8) == 0 {
+        if rng.u8(..8) == 0 {
             let (indent, eol) = (rng.choice(INDENT).unwrap(), rng.choice(EOL).unwrap());
             lines.push(generated_formula(&mut rng, indent, eol));
             continue;
@@ -779,7 +779,7 @@ fn generated_cards(seed: u64, has_formulas: bool) -> String {
     note
 }
 
-fn card_notes(has_formulas: bool) -> impl Iterator<Item = (&'static str, String)> {
+fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
     const PATHS: &[&str] = &[
         "a/Über 🧠.md",
         "a/Templates/b.md",
@@ -788,7 +788,7 @@ fn card_notes(has_formulas: bool) -> impl Iterator<Item = (&'static str, String)
         "TEMPLATES/a.md",
     ];
     let notes = demo_notes().into_iter();
-    let notes = notes.chain((0..100_000).map(move |seed| generated_cards(seed, has_formulas)));
+    let notes = notes.chain((0..100_000).map(generated_cards));
     PATHS.iter().copied().cycle().zip(notes)
 }
 
@@ -798,7 +798,7 @@ fn cards(path: &str, note: &str) -> Vec<Card> {
 
 #[test]
 fn cards_match() {
-    let calls = card_notes(true).map(|(path, note)| {
+    let calls = card_notes().map(|(path, note)| {
         let rust = json!(cards(path, &note));
         ("parseCards", json!([path, note]), rust)
     });
@@ -807,7 +807,7 @@ fn cards_match() {
 
 #[test]
 fn assigned_ids_match_and_keep_every_card_and_byte() {
-    let calls = card_notes(true).enumerate().map(|(n, (path, note))| {
+    let calls = card_notes().enumerate().map(|(n, (path, note))| {
         let before = cards(path, &note);
         let mut temp_ids: Vec<String> = before.iter().map(|card| card.temp_id.clone()).collect();
         if n % 2 == 0 {
@@ -855,11 +855,12 @@ const TEXTS: &[&str] = &[
     "a >>>\n- b\n- c",
     "a\n\nb",
     "```\na\n```",
+    "a $$ b",
 ];
 
 #[test]
 fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
-    let calls = card_notes(false)
+    let calls = card_notes()
         .zip(TEXTS.iter().cycle())
         .flat_map(|((_, note), text)| {
             let blocks = parse_blocks(&note);
@@ -871,12 +872,22 @@ fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
                     && let Some(first_line) = text.lines().next()
                     && find_block_by_id(&note, id).unwrap().start == block.start
                 {
-                    let found = find_block_by_id(&replaced, id);
-                    let found = found.unwrap_or_else(|| panic!("{note:?} {text:?}"));
-                    if block.kind != BlockKind::Paragraph || !text.starts_with("```") {
-                        let kept = (found.start, found.kind, found.indent, found.level);
-                        let expected = (block.start, block.kind, block.indent, block.level);
+                    // The new text can show a block above that a formula hid, with the same id.
+                    let mut found = parse_blocks(&replaced).into_iter();
+                    let found = found.find(|b| b.start >= block.start && b.id.as_ref() == Some(id));
+                    // A formula can hide a short id, which looks like an exponent.
+                    let may_hide = note.contains("$$") && id.len() < 4;
+                    assert!(found.is_some() || may_hide, "{note:?} {text:?}");
+                    if let Some(found) = found
+                        && (block.kind != BlockKind::Paragraph || !text.starts_with("```"))
+                    {
+                        let kept = (found.kind, found.indent, found.level);
+                        let expected = (block.kind, block.indent, block.level);
                         assert_eq!(kept, expected, "{note:?} {text:?}");
+                        // Only a formula above can take in the new text without an empty line.
+                        let above = &replaced[block.start..found.start];
+                        let is_apart = note.contains("$$") && ["\n", "\r\n"].contains(&above);
+                        assert!(above.is_empty() || is_apart, "{note:?} {text:?}");
                         // Before a line feed, a lone carriage return becomes part of the line ending.
                         let first = found.text.split('\n').next().unwrap();
                         assert_eq!(
@@ -1433,7 +1444,7 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
     }
     note += &match rng.u8(..4) {
         0 => generated_note(rng.u64(..)),
-        1 => generated_cards(rng.u64(..), true),
+        1 => generated_cards(rng.u64(..)),
         2 => generated_text(rng.u64(..)),
         _ => String::new(),
     };

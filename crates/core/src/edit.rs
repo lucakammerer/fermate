@@ -27,33 +27,39 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
     let eol = line_ending(source);
     let text = strip_eol(text).replace("\r\n", "\n");
     let text = text.replace('\n', &format!("{eol}{pad}"));
-    let mut replaced = source.to_owned();
-    replaced.replace_range(
-        block.start..text_end(source, block),
-        &format!("{marker}{text}"),
-    );
+    let (head, tail) = (&source[..block.start], &source[text_end(source, block)..]);
+    // Below an empty line, as only the first line of a note starts its properties.
+    let mut new = format!("\n{marker}{text}");
     let Some(id) = &block.id else {
-        return replaced;
+        return format!("{head}{}{tail}", &new[1..]);
     };
-    let end = block.start + marker.len() + text.len();
-    let holds_id = |new: &Block| {
+    let can_hold_id = |new: &Block| {
         use BlockKind::{Heading, Item, Paragraph};
-        (block.start..end).contains(&new.start) && matches!(new.kind, Heading | Item | Paragraph)
+        matches!(new.kind, Heading | Item | Paragraph)
     };
-    let find_holder = |replaced: &str| parse_blocks(replaced).into_iter().find(holds_id);
-    let mut holder = find_holder(&replaced);
-    let below = replaced.len() - (source.len() - block.end);
-    if holder.as_ref().is_some_and(|holder| holder.end > below) {
-        // The next line continues the new block, an empty line keeps it apart.
-        replaced.insert_str(end, eol);
-        holder = find_holder(&replaced);
+    new = match parse_blocks(&new).iter().find(|new| can_hold_id(new)) {
+        Some(holder) => insert_block_id(&new, holder, id),
+        None if text.is_empty() => format!("{new} ^{id}"),
+        None => format!("{new}{eol} ^{id}"),
+    };
+    let new = &new[1..];
+    let place = |above: &str, below: &str| format!("{head}{above}{new}{below}{tail}");
+    if text.is_empty() {
+        return place("", "");
     }
-    match &holder {
-        Some(holder) => return insert_block_id(&replaced, holder, id),
-        None if text.is_empty() => replaced.insert_str(end, &format!(" ^{id}")),
-        None => replaced.insert_str(end, &format!("{eol} ^{id}")),
-    }
-    replaced
+    // The new block can continue the one above, and the next line the new block. An empty line
+    // keeps them apart.
+    let is_apart = |above: &str, below: &str| {
+        let replaced = place(above, below);
+        let start = head.len() + above.len();
+        let end = replaced.len() - (source.len() - block.end);
+        let holds_id = |b: &Block| b.id.as_ref() == Some(id) && b.start >= start && b.end <= end;
+        parse_blocks(&replaced).iter().any(holds_id)
+    };
+    let mut places = [("", ""), ("", eol), (eol, "")].into_iter();
+    let apart = places.find(|(above, below)| is_apart(above, below));
+    let (above, below) = apart.unwrap_or((eol, eol));
+    place(above, below)
 }
 
 /// Gives the blocks with these temporary ids a permanent one. Returns the note and the new ids by

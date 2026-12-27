@@ -915,7 +915,7 @@ describe("vault", () => {
   it("updates an old index in place, as another program may have it open", async () => {
     const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
     const other = new DatabaseSync(join(dir, ".gyrus/index.db"))
-    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 11")
+    other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 12")
     await open(dir)
     expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
     other.close()

@@ -385,16 +385,18 @@ fn formula_ends(lines: &[&str]) -> Vec<usize> {
             formula.filter(|rest| rest.0 <= single.0).unwrap_or(single)
         };
         text_from[i] = text_from[i + 1] + usize::from(is_text_only(line));
-        let hide = |end: usize| text_from[i] - text_from[end] + hidden[end];
+        let hide = |from: usize, end: usize| text_from[from] - text_from[end] + hidden[end];
         let text = item_text(line).unwrap_or(line);
         let marker = &line[..line.len() - text.len()];
         let (lost, end) = if let Some(fence) = fence(text) {
-            (hide(i + fenced_lines(&lines[i..], fence, marker)), i)
+            // The id of code in a list item is on the line of the fence and stays visible.
+            let end = i + fenced_lines(&lines[i..], fence, marker);
+            (hide(i + 1, end), i)
         } else if opens_math(line) {
             let lost = match close {
                 _ if is_one_line_math(line) => hidden[i + 1],
-                Some(close) => hide(close + 1),
-                None => hide(lines.len()) + 1,
+                Some(close) => hide(i, close + 1),
+                None => hide(i, lines.len()) + 1,
             };
             (lost, i)
         } else {

@@ -124,8 +124,9 @@ function formulaEnds(lines: string[]): number[] {
     textFrom[i] = textFrom[i + 1] + (isTextOnly(line) ? 1 : 0)
     const marker = ITEM.exec(line)?.[0] ?? ""
     const fence = FENCE.exec(line.slice(marker.length))
-    const hide = (end: number) => textFrom[i] - textFrom[end] + hidden[end]
-    if (fence) hidden[i] = hide(fenceEnd(lines, i, fence[1], marker))
+    const hide = (end: number, from = i) => textFrom[from] - textFrom[end] + hidden[end]
+    // The id of code in a list item is on the line of the fence and stays visible.
+    if (fence) hidden[i] = hide(fenceEnd(lines, i, fence[1], marker), i + 1)
     else if (MATH_OPEN(line)) {
       if (isOneLineMath(line)) hidden[i] = hidden[i + 1]
       else hidden[i] = close < lines.length ? hide(close + 1) : hide(close) + 1

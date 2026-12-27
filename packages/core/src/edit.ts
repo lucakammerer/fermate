@@ -33,25 +33,30 @@ export function findBlockById(source: string, id: string): Block | undefined {
 
 export function replaceBlockText(source: string, b: Block, text: string): string {
   const marker = b.marker.replace(/\S$/, "$& ")
+  const eol = lineEnding(source)
   const pad = b.kind === "item" ? marker.replace(/[^\t]/g, " ") : ""
   const body = text
     .replace(/\r?\n$/, "")
     .split(/\r?\n/)
     .map((l, i) => (i === 0 ? l : `${pad}${l}`))
-    .join(lineEnding(source))
-  const head = `${source.slice(0, b.start)}${marker}${body}`
+    .join(eol)
+  const head = source.slice(0, b.start)
   const tail = source.slice(b.start + stripEol(source.slice(b.start, b.end)).length)
-  if (!b.id) return head + tail
-  const findHolder = (s: string) => parseBlocks(s).find((h) => h.start >= b.start && h.start < head.length && (h.kind === "item" || h.kind === "paragraph" || h.kind === "heading"))
-  let replaced = head + tail
-  let holder = findHolder(replaced)
-  if (holder && holder.end > replaced.length - (source.length - b.end)) {
-    // The next line continues the new block, an empty line keeps it apart.
-    replaced = head + lineEnding(source) + tail
-    holder = findHolder(replaced)
+  // Below an empty line, as only the first line of a note starts its properties.
+  let block = `\n${marker}${body}`
+  if (!b.id) return head + block.slice(1) + tail
+  const holder = parseBlocks(block).find((h) => h.kind === "item" || h.kind === "paragraph" || h.kind === "heading")
+  block = (holder ? insertBlockId(block, holder, b.id) : `${block}${body && eol} ^${b.id}`).slice(1)
+  let replaced = head + block + tail
+  if (!body) return replaced
+  // The new block can continue the one above, and the next line the new block. An empty line keeps them apart.
+  for (const [above, below] of [["", ""], ["", eol], [eol, ""], [eol, eol]]) {
+    replaced = head + above + block + below + tail
+    const start = head.length + above.length
+    const end = replaced.length - (source.length - b.end)
+    if (parseBlocks(replaced).some((h) => h.id === b.id && h.start >= start && h.end <= end)) break
   }
-  if (holder) return insertBlockId(replaced, holder, b.id)
-  return `${head}${body && lineEnding(source)} ^${b.id}${tail}`
+  return replaced
 }
 
 export function lineEnding(source: string): string {
