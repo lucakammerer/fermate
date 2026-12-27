@@ -45,7 +45,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const hash = useRef<string | null>(null)
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const saving = useRef(Promise.resolve())
+  /** Saves and reads one after the other, as each needs the hash of the one before. */
+  const queue = useRef(Promise.resolve())
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [status, setStatus] = useState<Status>("saved")
@@ -73,7 +74,6 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     api.unlinked(path).then(setMentions, () => setMentions([]))
   }, [path, side])
 
-  /** One save after the other, as each needs the hash of the one before. */
   const save = useCallback(() => {
     const v = view.current
     const write = async () => {
@@ -100,7 +100,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         }
       }
     }
-    return (saving.current = saving.current.then(write))
+    return (queue.current = queue.current.then(write))
   }, [path, loadMeta])
 
   const replaceDoc = (content: string, newHash: string) => {
@@ -234,18 +234,16 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       setMissing(true)
       return
     }
-    // The event of an own save can arrive before its answer.
-    void saving.current.then(() => {
+    // The event of an own save can arrive before its answer, or after a later save.
+    const read = async () => {
       if (!e.hash || e.hash === hash.current) return
-      api.file(path).then(
-        ({ content, hash: h }) => {
-          if (dirty.current) setConflict({ current: content, hash: h })
-          else replaceDoc(content, h)
-          loadMeta()
-        },
-        () => {},
-      )
-    })
+      const file = await api.file(path).catch(() => null)
+      if (!file || file.hash === hash.current) return
+      if (dirty.current) setConflict({ current: file.content, hash: file.hash })
+      else replaceDoc(file.content, file.hash)
+      loadMeta()
+    }
+    queue.current = queue.current.then(read)
   })
 
   useEffect(() => {
@@ -278,6 +276,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const to = prompt(t("renamePrompt"), path.replace(/\.md$/i, ""))?.trim()
     if (!to || to === path.replace(/\.md$/i, "")) return
     await save()
+    // The page of the old path would take what could not be saved with it.
+    if (dirty.current) return
     const r = await api.rename(path, to).catch((e: Error) => (alert(e.message), null))
     if (!r) return
     refresh()
