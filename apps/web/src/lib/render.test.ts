@@ -13,5 +13,6 @@ it("shows formulas and code whole and hides ids in a line of their own", () => {
   expect(renderMarkdown("- Hotels $$\n  - Ritz $$")).toMatch(/Hotels \$\$[^]*<li>Ritz \$\$/)
   expect(renderMarkdown("- `$$` or `$$`")).toContain("<code>$$</code> or <code>$$</code>")
   expect(renderMarkdown("- It costs $$\n\n  or $$")).toContain("<p>It costs $$</p>")
+  expect(renderMarkdown("- It costs $$\n\n  The area:\n\n  - of a\n\n  $$\n  x\n  $$")).toMatch(/<p>It costs \$\$<\/p>\s*<p>The area:<\/p>\s*<ul>\s*<li>of a<\/li>[^$]*katex[^$]*$/)
   expect(renderMarkdown("- It costs $$\n\n  $$\n  x\n  $$")).toMatch(/<p>It costs \$\$<\/p>[^$]*$/)
 })

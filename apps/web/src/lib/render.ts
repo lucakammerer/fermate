@@ -1,3 +1,4 @@
+import { parseBlocks } from "@gyrus/core"
 import katex from "katex"
 import { Marked } from "marked"
 
@@ -30,6 +31,8 @@ const marked = new Marked({
       tokenizer(src) {
         const m = /^((?![ \t]*(?:\$\$|[-*+>#|]|\d+[.)]|```|~~~))(?:[^\n$`]|`[^`\n]+`|\$(?=[^\s$])(?:\\[^\n]|[^$\n\\])*(?<!\s)\$)+)\$\$((?:(?!\n[ \t]*\n)[^])+?|(?:(?!\$\$)[^])+?\n[ \t]*)\$\$/.exec(src)
         if (this.lexer.state.top || !m?.[2].trim() || /\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*$/.test(m[2])) return
+        // Over an empty line, `$$` can also be text above a formula. Only the item with the formula goes on there.
+        if (/\n[ \t]*\n/.test(m[2]) && parseBlocks(`- ${src.replace(/\n/g, "\n  ")}`)[0].lineCount < m[0].split("\n").length) return
         return { type: "mathInItem", raw: m[0], text: m[2].trim(), tokens: this.lexer.inlineTokens(m[1]) }
       },
       renderer(t) {
