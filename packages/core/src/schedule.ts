@@ -115,14 +115,14 @@ export function preview(prev: FsrsCard | undefined, at: Date, opts: ScheduleOpts
   return out
 }
 
-export function undoneIds(entries: LogEntry[]): Set<string> {
+export function undoneIds(entries: readonly LogEntry[]): Set<string> {
   const s = new Set<string>()
   for (const e of entries) if (isUndo(e)) s.add(e.undo)
   return s
 }
 
 /** The review that undo takes back. */
-export function lastReview(entries: LogEntry[]): Review | undefined {
+export function lastReview(entries: readonly LogEntry[]): Review | undefined {
   const undone = undoneIds(entries)
   return entries.findLast((e): e is Review => !isUndo(e) && !undone.has(e.id))
 }

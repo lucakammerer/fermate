@@ -12,7 +12,7 @@ Gyrus reads flashcards straight out of your Markdown, using RemNote's syntax. A 
 | `Term :: Definition` | 2 | a concept, tested in both directions |
 | `Property ;; Value` | 1 | a descriptor; the front shows the parent item, as in `Mitochondria › Function` |
 
-Spaces around the delimiter are optional.
+Spaces around the delimiter are optional. Lines without an empty line between them are one paragraph and so one card, so write several cards as list items.
 
 ## Multi-line answers
 

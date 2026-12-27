@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
 import { IMPORTERS, readSource } from "@gyrus/importers"
-import { cardMarkdown, serveStdio } from "@gyrus/mcp"
+import { addCards, cardMarkdown, serveStdio } from "@gyrus/mcp"
 import { AI_MODEL, aiAvailable, generateCards, startServer } from "@gyrus/server"
 import { Command } from "commander"
 import { doctor } from "./doctor"
@@ -15,11 +15,10 @@ const here = dirname(fileURLToPath(import.meta.url))
 const program = new Command("gyrus").description("Local-first notes, flashcards and study planning on plain Markdown").version("0.1.0")
 const vaultOpt = (cmd: Command) => cmd.option("-v, --vault <dir>", "vault directory (default: $GYRUS_VAULT or cwd)")
 
-program
-  .command("init [dir]")
+vaultOpt(program.command("init [dir]"))
   .description("create a new vault")
-  .action((dir = ".") => {
-    const root = vaultPath(dir)
+  .action((dir: string | undefined, o: { vault?: string }) => {
+    const root = vaultPath(dir ?? o.vault)
     mkdirSync(join(root, ".gyrus"), { recursive: true })
     const welcome = join(root, "Welcome.md")
     if (!existsSync(welcome)) {
@@ -28,7 +27,7 @@ program
         [
           "# Welcome",
           "",
-          "Notes are plain Markdown files in this folder. Any line with card syntax becomes a flashcard:",
+          "Notes are plain Markdown files in this folder. Any list item with card syntax becomes a flashcard:",
           "",
           "```markdown",
           "- Question >> Answer",
@@ -58,7 +57,7 @@ vaultOpt(program.command("serve"))
   .option("-H, --host <host>", "host", "127.0.0.1")
   .action(async (o: { vault?: string; port: string; host: string }) => {
     if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !process.env.GYRUS_PASSWORD) throw new Error(`Set GYRUS_PASSWORD before serving on ${o.host}`)
-    const vault = await openVault(o.vault, true)
+    const vault = await openVault(o.vault, { watch: true })
     const webDir = process.env.GYRUS_WEB_DIR ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
     const server = await startServer({ vault, webDir, port: Number(o.port), hostname: o.host })
     const stop = async () => {
@@ -84,7 +83,7 @@ vaultOpt(program.command("doctor"))
 vaultOpt(program.command("mcp"))
   .description("run the MCP server on stdio for Claude Code, Codex or Claude Desktop")
   .action(async (o: { vault?: string }) => {
-    const vault = await openVault(o.vault, true)
+    const vault = await openVault(o.vault, { watch: true, addsIds: true })
     await serveStdio(vault)
     process.stdin.once("end", () => vault.close())
   })
@@ -93,7 +92,7 @@ vaultOpt(program.command("review"))
   .description("review due cards in the terminal")
   .option("-c, --course <id>", "only cards of this course (folder name)")
   .action(async (o: { vault?: string; course?: string }) => {
-    const vault = await openVault(o.vault)
+    const vault = await openVault(o.vault, { addsIds: true })
     await reviewTerminal(vault, o.course)
     await vault.close()
   })
@@ -105,14 +104,13 @@ vaultOpt(cards.command("generate <note>"))
   .option("--apply", "append the cards to the note instead of printing them")
   .action(async (note: string, o: { vault?: string; max: string; apply?: boolean }) => {
     if (!aiAvailable()) throw new Error("Set ANTHROPIC_API_KEY to generate cards")
-    const vault = await openVault(o.vault)
+    const vault = await openVault(o.vault, { addsIds: o.apply })
     const path = vault.resolve(note) ?? note
     const generated = await generateCards(vault.read(path).content, { max: Number(o.max) })
-    const md = generated.map((c) => cardMarkdown(c)).join("\n")
     if (o.apply) {
-      await vault.append(path, md)
+      if (generated.length) await addCards(vault, path, generated)
       console.log(`Added ${generated.length} cards to ${path}`)
-    } else console.log(md)
+    } else console.log(generated.map((c) => cardMarkdown(c)).join("\n"))
     await vault.close()
   })
 
@@ -151,12 +149,12 @@ vaultOpt(anki.command("sync"))
   .option("-u, --url <url>", "AnkiConnect URL", "http://127.0.0.1:8765")
   .option("-d, --deck <name>", "root deck name", "Gyrus")
   .action(async (o: { vault?: string; url: string; deck: string }) => {
-    const vault = await openVault(o.vault)
+    const vault = await openVault(o.vault, { addsIds: true })
     const r = await syncAnki(vault, { url: o.url, deck: o.deck })
     console.log(
       `Pushed ${r.added} new and ${r.updated} changed notes, deleted ${r.deleted}. Pulled ${r.pulledEdits} edits, ${r.pulledNotes} new notes and ${r.pulledReviews} reviews. Updated ${r.dueUpdates} due dates.`,
     )
-    for (const c of r.conflicts) console.log(`conflict ${c}: changed on both sides, Gyrus version kept`)
+    for (const c of r.conflicts) console.log(`conflict ${c.key}: the texts differ, the one in Gyrus counts. In Anki it was: ${c.front} | ${c.back}`)
     for (const s of r.skipped) console.log(`skipped  ${s}`)
     await vault.close()
   })

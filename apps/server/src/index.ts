@@ -4,7 +4,7 @@ import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
 import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
-import { cardMarkdown, handleHttp } from "@gyrus/mcp"
+import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
@@ -64,7 +64,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
     if (err instanceof EncodingError) return c.json({ error: err.message }, 422)
-    if (err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
+    if (err instanceof CardError || err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
     console.error(err)
     return c.json({ error: err.message }, 500)
   })
@@ -167,7 +167,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const one = (s: string) => s.replace(/\s+/g, " ").trim()
     const blockId = newBlockId()
     const link = `[[${name}#page=${page}]]`
-    const block = card ? `- ${one(card.front)} >> ${one(card.back)} ^${blockId}\n  - ${link}` : `- ${one(text)} ${link} ^${blockId}`
+    const block = card ? `${cardMarkdown({ type: "basic", front: one(card.front), back: one(card.back) }, blockId)}\n  - ${link}` : `- ${literal(one(text))} ${link} ^${blockId}`
     const exists = vault.files().some((f) => f.path === target)
     const head = exists ? "" : `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
     await vault.append(target, head + block)
@@ -192,8 +192,8 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     return c.json(await generateCards(source))
   })
   app.post("/api/cards", async (c) => {
-    const { path: p, cards } = await c.req.json<{ path: string; cards: { front: string; back?: string; type?: "basic" | "reverse" | "concept" | "cloze" | "multiline" }[] }>()
-    await vault.append(p, cards.map((x) => cardMarkdown(x)).join("\n"))
+    const { path: p, cards } = await c.req.json<{ path: string; cards: CardInput[] }>()
+    await addCards(vault, p, cards)
     return c.json({ ok: true })
   })
 

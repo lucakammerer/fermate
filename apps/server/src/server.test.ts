@@ -80,3 +80,23 @@ it("rejects foreign Host headers without a password", async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it("keeps the text of a PDF highlight and of its card as text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-highlight-"))
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const post = (url: string, body: unknown) => app.request(`http://127.0.0.1${url}`, { method: "POST", body: JSON.stringify(body) })
+    const highlight = (body: object) => post("/api/highlight", { pdf: "C++.pdf", page: 2, text: "std::move is a cast", ...body })
+    expect((await highlight({})).status).toBe(200)
+    expect(vault.cards()).toEqual([])
+    expect((await highlight({ card: { front: "What does std::move do?", back: "casts" } })).status).toBe(200)
+    expect(vault.cards().map((c) => [c.front, c.back])).toEqual([["What does `std::move` do?", "casts"]])
+    expect((await highlight({ card: { front: "What does std::move do?", back: " " } })).status).toBe(400)
+    expect((await post("/api/cards", { path: "C++ highlights.md", cards: [{ front: "no gap", type: "cloze" }] })).status).toBe(400)
+    expect(vault.cards()).toHaveLength(1)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

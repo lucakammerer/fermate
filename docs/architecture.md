@@ -48,7 +48,8 @@
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` and `anki.json` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens.
+- `anki.json` remembers what the last Anki sync saw. Without it the next sync finds the notes again, by their `Key` field or, for notes that were made in Anki, by the id in the vault that is made from their number. It cannot tell which side changed since, so sync before you delete it: where the texts differ, the one from Gyrus replaces the one in Anki, and the sync prints what was replaced. Only notes of another note type than Gyrus keep the text that they have in Anki. Cards deleted in Gyrus since the last sync stay in Anki, and notes from Anki whose line was deleted in the vault can come back to the inbox.
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.
