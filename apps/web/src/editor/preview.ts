@@ -1,10 +1,10 @@
-import { findDelimiter, hasCloze, isCodeItem, maskInline, parseBlocks, withoutId } from "@gyrus/core"
+import { findDelimiter, hasCloze, isCodeItem, maskInline, withoutId } from "@gyrus/core"
 import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
 import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
-import katex from "katex"
 import { api } from "../lib/api"
 import { renderMarkdown } from "../lib/render"
+import { MathWidget, readNote } from "./blocks"
 import { bulletDown } from "./outliner"
 
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "" })
@@ -56,27 +56,6 @@ export const badgeField = StateField.define<Map<number, CardBadge>>({
     return value
   },
 })
-
-class MathWidget extends WidgetType {
-  constructor(
-    readonly tex: string,
-    readonly display: boolean,
-  ) {
-    super()
-  }
-  eq(o: MathWidget) {
-    return o.tex === this.tex && o.display === this.display
-  }
-  toDOM() {
-    const el = document.createElement("span")
-    el.className = this.display ? "cm-math cm-math-display" : "cm-math"
-    katex.render(this.tex, el, { throwOnError: false, displayMode: this.display })
-    return el
-  }
-  ignoreEvent() {
-    return false
-  }
-}
 
 class BulletWidget extends WidgetType {
   constructor(
@@ -226,9 +205,9 @@ function frontmatterEnd(state: EditorState): number {
 
 /** The numbers of the lines that end in the id of a block and not in an exponent. */
 export function idLines(state: EditorState): Set<number> {
-  const source = state.doc.toString()
-  const blocks = parseBlocks(source).filter((b) => withoutId(source, b).length < b.end - b.start)
-  return new Set(blocks.map((b) => b.line + (isCodeItem(b) ? 1 : b.lineCount)))
+  const { source, blocks } = readNote(state.doc)
+  const withId = blocks.filter((b) => withoutId(source, b).length < b.end - b.start)
+  return new Set(withId.map((b) => b.line + (isCodeItem(b) ? 1 : b.lineCount)))
 }
 
 function build(view: EditorView, ids: Set<number>): DecorationSet {
@@ -239,9 +218,12 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
   const tree = syntaxTree(state)
   const badges = state.field(badgeField)
   const folded = foldedRanges(state)
+  const math = readNote(state.doc).math.filter((f) => f.end > view.viewport.from && f.start < view.viewport.to)
 
+  let pos = 0
   for (const { from, to } of view.visibleRanges) {
-    let pos = from
+    // A line with a formula in it can be in two ranges.
+    pos = Math.max(pos, from)
     while (pos <= to) {
       const line = state.doc.lineAt(pos)
       pos = line.to + 1
@@ -251,6 +233,9 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         out.push(fmLine.range(line.from))
         continue
       }
+      // Only what is before, between and after formulas is text.
+      const inside = math.find((f) => f.start < line.from && f.end > line.from)
+      if (inside && inside.end >= line.to) continue
       const node = tree.resolveInner(line.from, 1)
       let inCode = false
       for (let p: typeof node | null = node; p; p = p.parent) if (p.name === "FencedCode" || p.name === "CodeBlock") inCode = true
@@ -266,16 +251,20 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         taken.push([a, b])
         out.push(deco.range(line.from + a, line.from + b))
       }
+      const starting = math.filter((f) => f.start >= line.from && f.start < line.to)
+      for (const f of starting) taken.push([f.start - line.from, f.end - line.from])
+      const open = starting.find((f) => f.end > line.to)
 
-      const heading = /^(#{1,6})\s/.exec(text)
+      const heading = !inside && /^(#{1,6})\s/.exec(text)
       if (heading) {
         out.push(Decoration.line({ class: `cm-h cm-h${heading[1].length}` }).range(line.from))
         if (!isActive) replace(0, heading[0].length, hide)
       }
 
-      let body = 0
-      const item = ITEM.exec(text)
-      const ordered = !item && ORDERED.exec(text)
+      let body = inside ? inside.end - line.from : 0
+      if (body) taken.push([0, body])
+      const item = !inside && ITEM.exec(text)
+      const ordered = !inside && !item && ORDERED.exec(text)
       if (item) {
         body = item[0].length
         const isFolded = (() => {
@@ -302,7 +291,7 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         out.push(Decoration.mark({ class: "cm-olmark" }).range(line.from + ordered[1].length, line.from + ordered[1].length + ordered[2].length))
       }
 
-      const content = text.slice(body)
+      const content = open ? text.slice(body, open.start - line.from) : text.slice(body)
       const masked = maskInline(content)
 
       const idm = ids.has(n) && /\s\^([A-Za-z0-9-]+)\s*$/.exec(content)
@@ -332,8 +321,6 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         if (isActive) taken.push([a, b])
         else replace(a, b, Decoration.replace({ widget: new MathWidget(m[1], false) }))
       }
-      const dm = /^\s*\$\$(.+)\$\$\s*$/.exec(content)
-      if (dm && !isActive) replace(body, text.length, Decoration.replace({ widget: new MathWidget(dm[1], true) }))
 
       if (hasCloze(content)) {
         for (const m of masked.matchAll(/\{\{(?:c\d+::)?/g)) {
@@ -391,7 +378,11 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
       }
 
       const badge = badges.get(n - 1)
-      if (badge && !isActive) out.push(Decoration.widget({ widget: new BadgeWidget(badge), side: 1 }).range(line.to))
+      if (badge && !isActive) {
+        // After a formula it would take a line of its own.
+        const last = starting.find((f) => f.end > line.to || /^\s*(\^\S+\s*)?$/.test(text.slice(f.end - line.from)))
+        out.push(Decoration.widget({ widget: new BadgeWidget(badge), side: 1 }).range(last?.start ?? line.to))
+      }
     }
   }
   return Decoration.set(out, true)

@@ -116,6 +116,15 @@ await page.mouse.move(from.x + 3, to.y + to.height - 2, { steps: 8 })
 await page.mouse.up()
 check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bullet moves the block")
 
+writeFileSync(join(vault, "Formulas.md"), "The area is $$\nx\n- y\n$$ here\n\nQ >> A\n\n$$\nz\n$$\n\n- Energy $$E = mc^2 + 0 + 0 + 0$$ of >> mass\n")
+await page.waitForTimeout(300)
+await fresh("Formulas.md")
+check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line", { hasText: "Q >> A" }).count()) === 1, "formulas are drawn and the card between them is not")
+check((await page.locator(".cm-bullet").count()) === 1, "a line with a formula has one bullet")
+await page.locator(".cm-line", { hasText: "The area is" }).click({ position: { x: 5, y: 5 } })
+await page.waitForFunction(() => document.querySelectorAll(".cm-math-block").length === 2)
+check((await page.locator(".cm-line", { hasText: "- y" }).count()) === 1, "a formula with the cursor in it is source without bullets")
+
 await page.goto(`${base}/tag/example`, { waitUntil: "networkidle" })
 check((await page.locator("main").innerText()).includes("Vector Spaces"), "tag pages list tagged blocks")
 
