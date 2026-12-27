@@ -10,6 +10,7 @@ import { detectIndent } from "../editor/outliner"
 import { badgeFor, setBadges } from "../editor/preview"
 import { editorExtensions } from "../editor/setup"
 import { ApiError, type Mention, api } from "../lib/api"
+import { type Draft, dropDraft, follow, keepDraft, readDraft } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
@@ -21,6 +22,14 @@ interface Heading {
   level: number
   text: string
   line: number
+}
+
+/** Saves and reads of a note one after the other, as each needs the hash of the one before, also when the note is closed and opened again. */
+const queues = new Map<string, Promise<void>>()
+const inTurn = (path: string, step: () => Promise<void>) => {
+  const turn = (queues.get(path) ?? Promise.resolve()).then(step)
+  queues.set(path, turn)
+  return turn
 }
 
 const outlineOf = (doc: string): Heading[] => {
@@ -47,8 +56,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const disk = useRef<{ content: string; hash: string | null }>({ content: "", hash: null })
   const dirty = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  /** Saves and reads one after the other, as each needs the hash of the one before. */
-  const queue = useRef(Promise.resolve())
+  /** What this page has put into the browser last. */
+  const draft = useRef<Draft | null>(null)
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [status, setStatus] = useState<Status>("saved")
@@ -76,19 +85,34 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     api.unlinked(path).then(setMentions, () => setMentions([]))
   }, [path, side])
 
+  const keep = useCallback((v: EditorView, place: string) => {
+    const next = { content: keepLineBreaks(disk.current.content, v.state.doc.toString()), hash: disk.current.hash }
+    if (keepDraft(place, next)) draft.current = next
+  }, [])
+
+  const settle = useCallback(() => {
+    dirty.current = false
+    dropDraft(path, draft.current)
+  }, [path])
+
   const save = useCallback(() => {
     const v = view.current
+    if (v && dirty.current) keep(v, path)
     const write = async () => {
       if (!v || !dirty.current) return
       const doc = v.state.doc
       const content = keepLineBreaks(disk.current.content, doc.toString())
       setStatus("saving")
       try {
-        const r = await api.save(path, content, disk.current.hash)
+        const r = await api.save(path, content, disk.current.hash).catch((e) => {
+          // An earlier save got there, but its answer did not come back.
+          if (e instanceof ApiError && e.status === 409 && e.body.current === content) return { hash: String(e.body.hash) }
+          throw e
+        })
         disk.current = { content, hash: r.hash }
         setError("")
         if (v.state.doc.eq(doc)) {
-          dirty.current = false
+          settle()
           setStatus("saved")
         } else setStatus("unsaved")
         setOutline(outlineOf(content))
@@ -103,8 +127,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         }
       }
     }
-    return (queue.current = queue.current.then(write))
-  }, [path, loadMeta])
+    return inTurn(path, write)
+  }, [path, loadMeta, keep, settle])
 
   const replaceDoc = (content: string, hash: string) => {
     const v = view.current
@@ -113,7 +137,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const head = Math.min(v.state.selection.main.head, doc.length)
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: EditorSelection.cursor(head) })
     disk.current = { content, hash }
-    dirty.current = false
+    settle()
     setOutline(outlineOf(content))
     setStatus("saved")
     setError("")
@@ -153,58 +177,67 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   useEffect(() => {
     let cancelled = false
-    api.file(path).then(
-      ({ content, hash }) => {
-        if (cancelled || !host.current) return
-        disk.current = { content, hash }
-        setOutline(outlineOf(content))
-        const v = new EditorView({
-          parent: host.current,
-          state: EditorState.create({
-            doc: content,
-            extensions: [
-              editorExtensions({
-                indent: detectIndent(content),
-                placeholder: t("emptyNote"),
-                env: { path, t: t as (k: string) => string },
-                onLink: (target, inSide) => void openRef.current(target, inSide),
-                names: () => [
-                  ...filesRef.current
-                    .filter((f) => f.kind !== "asset")
-                    .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
-                  ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
-                ],
-              }),
-              EditorView.updateListener.of((u) => {
-                if (!u.docChanged || !u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move") || tr.isUserEvent("indent") || tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return
-                dirty.current = true
-                setStatus("unsaved")
-                clearTimeout(timer.current)
-                timer.current = setTimeout(() => void save(), 700)
-              }),
-            ],
-          }),
-        })
-        view.current = v
-        setReady(true)
-        const anchor = params.get("anchor")
-        const lines = content.split(/\r?\n/)
-        const line = params.has("line")
-          ? Number(params.get("line"))
-          : anchor?.startsWith("^")
-            ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
-            : anchor
-              ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
-              : -1
-        if (!side && line >= 0) jump(line)
-      },
-      () => setMissing(true),
-    )
+    const load = async () => {
+      if (cancelled) return
+      const file = await api.file(path).catch(() => null)
+      if (cancelled || !host.current) return
+      if (!file) return setMissing(true)
+      const kept = readDraft(path)
+      const unsaved = kept !== null && kept.content !== file.content
+      const { content, hash } = unsaved ? kept : file
+      disk.current = { content, hash }
+      draft.current = kept
+      dirty.current = unsaved
+      setOutline(outlineOf(content))
+      const v = new EditorView({
+        parent: host.current,
+        state: EditorState.create({
+          doc: content,
+          extensions: [
+            editorExtensions({
+              indent: detectIndent(content),
+              placeholder: t("emptyNote"),
+              env: { path, t: t as (k: string) => string },
+              onLink: (target, inSide) => void openRef.current(target, inSide),
+              names: () => [
+                ...filesRef.current
+                  .filter((f) => f.kind !== "asset")
+                  .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
+                ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
+              ],
+            }),
+            EditorView.updateListener.of((u) => {
+              if (!u.docChanged || !u.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move") || tr.isUserEvent("indent") || tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return
+              dirty.current = true
+              setStatus("unsaved")
+              clearTimeout(timer.current)
+              timer.current = setTimeout(() => void save(), 700)
+            }),
+          ],
+        }),
+      })
+      view.current = v
+      setReady(true)
+      const anchor = params.get("anchor")
+      const lines = content.split(/\r?\n/)
+      const line = params.has("line")
+        ? Number(params.get("line"))
+        : anchor?.startsWith("^")
+          ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
+          : anchor
+            ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
+            : -1
+      if (!side && line >= 0) jump(line)
+      // Shows the conflict if the note has changed since.
+      if (unsaved) void save()
+      else settle()
+    }
+    void inTurn(path, load)
     loadMeta()
     return () => {
       cancelled = true
       clearTimeout(timer.current)
-      if (dirty.current) void save()
+      void save()
       view.current?.destroy()
       view.current = null
     }
@@ -225,6 +258,15 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   }, [cards, locale, t, ready])
 
   useVaultEvents((e) => {
+    if (e.type === "moved") {
+      const place = e.placeOf(path)
+      if (!place) return
+      if (view.current && dirty.current) keep(view.current, place)
+      dirty.current = false
+      if (side) setSide(place)
+      else navigate(notePath(place), { replace: true })
+      return
+    }
     if (e.type === "reviews") {
       api.cards(path).then(setCards, () => {})
       return
@@ -243,11 +285,12 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       if (!e.hash || e.hash === disk.current.hash) return
       const file = await api.file(path).catch(() => null)
       if (!file || file.hash === disk.current.hash) return
-      if (dirty.current) setConflict({ current: file.content, hash: file.hash })
+      // The answer to a save tells if this is a conflict.
+      if (dirty.current) void save()
       else replaceDoc(file.content, file.hash)
       loadMeta()
     }
-    queue.current = queue.current.then(read)
+    void inTurn(path, read)
   })
 
   useEffect(() => {
@@ -262,6 +305,14 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     window.addEventListener("keydown", flush)
     return () => window.removeEventListener("keydown", flush)
   }, [save, side])
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void save()
+    }
+    document.addEventListener("visibilitychange", onHide)
+    return () => document.removeEventListener("visibilitychange", onHide)
+  }, [save])
 
   const resolveConflict = async (mine: boolean) => {
     if (!conflict) return
@@ -285,14 +336,14 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const r = await api.rename(path, to).catch((e: Error) => (alert(e.message), null))
     if (!r) return
     refresh()
-    if (side) setSide(r.path)
-    else navigate(notePath(r.path), { replace: true })
+    follow((p) => (p === path ? r.path : undefined))
   }
 
   const remove = async () => {
     if (!confirm(t("deleteConfirm"))) return
-    dirty.current = false
-    await api.trash(path)
+    const r = await api.trash(path).catch((e: Error) => (alert(e.message), null))
+    if (!r) return
+    settle()
     refresh()
     if (side) setSide(null)
     else navigate("/")

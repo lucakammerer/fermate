@@ -1,17 +1,21 @@
 import type { VaultEvent } from "@gyrus/core"
 import { useEffect, useRef } from "react"
 
-type Listener = (e: VaultEvent) => void
+/** Where a file is after a rename, or nothing if it did not move. */
+export type PlaceOf = (path: string) => string | undefined
+type AppEvent = VaultEvent | { type: "moved"; placeOf: PlaceOf }
+type Listener = (e: AppEvent) => void
 const listeners = new Set<Listener>()
 let source: EventSource | undefined
+
+export const announce = (e: AppEvent) => {
+  for (const l of listeners) l(e)
+}
 
 function connect() {
   if (source || typeof EventSource === "undefined") return
   source = new EventSource("/api/events")
-  source.onmessage = (m) => {
-    const e = JSON.parse(m.data) as VaultEvent
-    for (const l of listeners) l(e)
-  }
+  source.onmessage = (m) => announce(JSON.parse(m.data) as VaultEvent)
 }
 
 export function useVaultEvents(fn: Listener) {

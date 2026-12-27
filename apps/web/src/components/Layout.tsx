@@ -3,6 +3,7 @@ import { Menu, Search, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react"
 import { Link, useLocation } from "wouter"
 import { api } from "../lib/api"
+import { follow } from "../lib/drafts"
 import { useI18n } from "../lib/i18n"
 import { useTheme } from "../lib/theme"
 import { fileHref, notePath, useVault } from "../lib/vault"
@@ -35,8 +36,7 @@ const isCourse = (f: FileInfo) => f.path === "course.md" || f.path.endsWith("/co
 const label = (f: FileInfo) => f.path.split("/").pop()!.replace(/\.md$/i, "")
 
 function useMove() {
-  const { refresh, side, setSide } = useVault()
-  const [location, navigate] = useLocation()
+  const { refresh } = useVault()
   return (e: DragEvent, folder: string) => {
     const from = e.dataTransfer.getData("text/gyrus-path")
     if (!from) return
@@ -46,8 +46,7 @@ function useMove() {
     void api.rename(from, to).then(
       (r) => {
         refresh()
-        if (side === from) setSide(r.path)
-        if (decodeURI(location) === decodeURI(notePath(from))) navigate(notePath(r.path), { replace: true })
+        follow((path) => (path === from ? r.path : undefined))
       },
       (err: Error) => alert(err.message),
     )
@@ -79,8 +78,12 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
   const renameDir = async (dir: string) => {
     const to = prompt(t("renamePrompt"), dir)?.trim()
     if (!to || to === dir) return
-    await api.renameFolder(dir, to).catch((e: Error) => alert(e.message))
+    const r = await api.renameFolder(dir, to).catch((e: Error) => (alert(e.message), null))
     refresh()
+    if (!r) return
+    // `x/A.md` also ends like `A.md`, but is longer.
+    const places = r.moved.toSorted((a, b) => a.length - b.length)
+    follow((path) => (path.startsWith(`${dir}/`) ? places.find((p) => p.endsWith(path.slice(dir.length))) : undefined))
   }
   const indent = { paddingLeft: `${1.25 + depth * 0.9}rem` }
 

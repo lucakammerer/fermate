@@ -23,10 +23,13 @@ export class ApiError extends Error {
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const text = body === undefined ? undefined : JSON.stringify(body)
   const res = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: text === undefined ? undefined : { "Content-Type": "application/json" },
+    body: text,
+    // A save outlives the page that it comes from. Browsers allow that for 64 KB at once.
+    keepalive: method === "PUT" && text !== undefined && text.length < 10_000,
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(res.status, data)
