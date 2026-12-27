@@ -26,8 +26,14 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
   }
 }
 
+type Access = Pick<Stats, "uid" | "gid" | "mode">
+
+/** To another group a file or folder is as to all others. */
+const forOtherGroup = (mode: number) => (mode & ~0o070) | ((mode & 0o007) << 3)
+const modeFor = (group: number, { gid, mode }: Access) => (group === gid ? mode : forOtherGroup(mode))
+
 /** Some file systems have no permissions, and only root can give a file to another user or to a group that the writer is not in. */
-function keepAccess(fd: number, { uid, gid, mode }: Pick<Stats, "uid" | "gid" | "mode">): void {
+function keepAccess(fd: number, { uid, gid, mode }: Access): void {
   const succeeds = (change: () => void) => {
     try {
       change()
@@ -39,12 +45,12 @@ function keepAccess(fd: number, { uid, gid, mode }: Pick<Stats, "uid" | "gid" | 
   }
   const isSameGroup = succeeds(() => fchownSync(fd, -1, gid))
   succeeds(() => fchownSync(fd, uid, -1))
-  // Another group is one of the writer, to which the note was as to all others.
-  succeeds(() => fchmodSync(fd, isSameGroup ? mode : (mode & ~0o070) | ((mode & 0o007) << 3)))
+  // Another group is one of the writer.
+  succeeds(() => fchmodSync(fd, isSameGroup ? mode : forOtherGroup(mode)))
 }
 
 /** The same users may read and write the folder as `like`, and its owner can always use it. */
-export function makeFolderLike(folder: string, { uid, gid, mode }: Stats): void {
+export function makeFolderLike(folder: string, { uid, gid, mode }: Access): void {
   mkdirSync(folder, 0o700)
   const fd = openSync(folder, "r")
   try {
@@ -54,13 +60,28 @@ export function makeFolderLike(folder: string, { uid, gid, mode }: Stats): void 
   }
 }
 
-/** Whether the same users may use both folders. Who is the owner or the group does not matter if they may do no more than the others. */
-export function isSharedAlike(a: Stats, b: Stats): boolean {
-  const [group, others] = [(a.mode >> 3) & 7, a.mode & 7]
-  return (a.mode & 0o77) === (b.mode & 0o77) && (a.gid === b.gid || group === others) && (a.uid === b.uid || group === 7)
+/** Lets nobody list or use a folder who may not do that with all of these. */
+export function commonAccess(folders: Access[]): Access | undefined {
+  const [first] = folders.toSorted((a, b) => (a.mode & 0o77) - (b.mode & 0o77))
+  return first && { uid: first.uid, gid: first.gid, mode: folders.reduce((mode, folder) => mode & modeFor(first.gid, folder), first.mode) }
+}
+
+/** Whether the folder is for the same users as `like`, as far as `makeFolderLike` can do that. Who is the owner does not matter if the group may do the same. */
+export function isFolderLike(folder: Access, like: Access): boolean {
+  return (folder.mode & 0o77) === (modeFor(folder.gid, like) & 0o77) && (folder.uid === like.uid || (folder.mode & 0o70) === 0o70)
 }
 
 const isOwn = ({ uid }: Stats) => uid === (process.geteuid?.() ?? uid)
+
+/** The innermost place that can be seen belongs to the user who keeps the path private. */
+function isKeptByOwner(path: string): boolean {
+  try {
+    return isOwn(statSync(path))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EACCES") throw e
+    return isKeptByOwner(dirname(path))
+  }
+}
 
 /** The place for what only this user may read. If the file belongs to another user, this one gets one of their own. */
 export function ownFile(dir: string, name: string): string {
@@ -109,7 +130,7 @@ export function ifShared<T>(read: () => T): T | undefined {
       return read()
     } catch (e) {
       const { code, path } = e as NodeJS.ErrnoException
-      if (code !== "EACCES" || isOwn(statSync(path!))) throw e
+      if (code !== "EACCES" || isKeptByOwner(path!)) throw e
     }
   })
 }

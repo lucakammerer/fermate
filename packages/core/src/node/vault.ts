@@ -28,7 +28,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, atomicWrite, ifPresent, ifShared, isSharedAlike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
+import { ConflictError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -255,7 +255,7 @@ export class Vault extends EventEmitter {
       (this.db.prepare("SELECT path, mtime, size FROM files").all() as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]),
     )
     for (const rel of this.walk()) {
-      const st = ifPresent(() => statSync(join(this.root, rel)))
+      const st = ifShared(() => statSync(join(this.root, rel)))
       // Node also cannot open files whose names are not valid UTF-8.
       if (!st) continue
       seen.add(rel)
@@ -395,7 +395,7 @@ export class Vault extends EventEmitter {
 
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
-    const st = ifPresent(() => lstatSync(full))
+    const st = ifShared(() => lstatSync(full))
     if (!st?.isFile() || this.isLinked(rel)) {
       this.removeFile(rel)
       return undefined
@@ -709,11 +709,10 @@ export class Vault extends EventEmitter {
 
   /** Who could not list a folder that the file or folder comes from cannot list the new ones either. */
   private makeFolders(from: string, target: string): void {
-    const stats = foldersOf(from).map((folder) => statSync(join(this.root, folder)))
-    const mostPrivate = stats.sort((a, b) => (a.mode & 0o77) - (b.mode & 0o77))[0]
+    const access = commonAccess(foldersOf(from).map((folder) => statSync(join(this.root, folder))))
     for (const folder of foldersOf(target).map((folder) => join(this.root, folder))) {
       if (existsSync(folder)) continue
-      if (mostPrivate) makeFolderLike(folder, mostPrivate)
+      if (access) makeFolderLike(folder, access)
       else mkdirSync(folder)
     }
   }
@@ -789,7 +788,7 @@ export class Vault extends EventEmitter {
       const folder = join(parent, i === 1 ? fileName(path) : `${fileName(path)} ${i}`)
       const found = ifPresent(() => statSync(folder))
       if (!found) makeFolderLike(folder, original)
-      else if (!found.isDirectory() || !isSharedAlike(found, original)) continue
+      else if (!found.isDirectory() || !isFolderLike(found, original)) continue
       return folder
     }
   }

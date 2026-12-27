@@ -1895,6 +1895,7 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
         ("Private/Sub/a.md", ""),
         ("Private/Sub/b.md", ""),
         ("Private/Sub/c.md", ""),
+        ("Hall/Room/a.md", ""),
         ("Bio/a.md", ""),
         (".trash/Private/old.md", ""),
     ]);
@@ -1910,6 +1911,8 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
         ("Private", 0o700),
         ("Private/Sub", 0o755),
         ("Bio", 0o750),
+        ("Hall", 0o711),
+        ("Hall/Room", 0o750),
         (".trash/Private", 0o755),
         (INDEX, 0o644),
     ] {
@@ -1942,6 +1945,9 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
     vault.rename("New/Deep/Sub/c.md", "Newer/c.md").unwrap();
     let modes = ["New", "New/Deep", "New/Deep/Sub", "Newer"].map(mode);
     assert_eq!(modes, [0o700, 0o700, 0o755, 0o700]);
+    // Others can open what they know the name of in the outer folder, but not in the inner one.
+    vault.rename("Hall/Room/a.md", "Newest/a.md").unwrap();
+    assert_eq!(mode("Newest"), 0o710);
 }
 
 #[cfg(target_os = "linux")]
@@ -1958,7 +1964,7 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
         let dir = Path::new(&dir);
         let mut other = open(dir);
         let files = other.files().unwrap().into_iter().map(|file| file.path);
-        assert!(files.eq(["Bio.md", "Group/a.md"]));
+        assert!(files.eq(["Bio.md", "Group/a.md", "Later/e.md"]));
         assert!(other.search("Secret", 9).unwrap().is_empty());
         let index = std::fs::metadata(dir.join(".gyrus/index-12345.db")).unwrap();
         assert_eq!(index.mode() & 0o777, 0o600);
@@ -1971,6 +1977,17 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
             let refused = other.rename_folder(folder, "New");
             assert!(matches!(refused, Err(Error::File(..))), "{refused:?}");
         }
+        // A private folder can also come later and take the place of another one.
+        let (vault, _watcher) = watch::open(dir, TimeZone::UTC, |_| {}).unwrap();
+        std::fs::create_dir(dir.join("Hidden")).unwrap();
+        set_mode(dir, "Hidden", 0);
+        std::fs::rename(dir.join("Later"), dir.join("Moved")).unwrap();
+        std::fs::rename(dir.join("Hidden"), dir.join("Later")).unwrap();
+        let start = Instant::now();
+        while card_paths(&vault.lock().unwrap()) != ["Bio.md", "Bio.md", "Moved/e.md"] {
+            assert!(start.elapsed() < Duration::from_secs(5), "not noticed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         return;
     }
     let (dir, mut vault) = vault_with(&[
@@ -1978,11 +1995,16 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
         ("Shared/Secret.md", "- Secret >> Plan\n"),
         ("Group/a.md", ""),
         ("Group/Private/b.md", "- Hidden >> Card\n"),
+        ("Listed/c.md", "- Listed >> Name\n"),
+        ("Listed/Sub/d.md", ""),
+        ("Later/e.md", "- Later >> Date\n"),
     ]);
     // The other user is this one under another number, who may no longer read the notes either.
     for path in SECRETS {
         set_mode(dir.path(), path, 0);
     }
+    // Shows its names, but nothing about the files.
+    set_mode(dir.path(), "Listed", 0o400);
     let (source, library) = (dir.path().join(".user.c"), dir.path().join(".user.so"));
     std::fs::write(&source, "unsigned geteuid(void) { return 12345; }").unwrap();
     let mut compiler = std::process::Command::new("cc");
@@ -1991,12 +2013,19 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
     assert!(compiled.success());
     let setup = format!("export LD_PRELOAD='{}';", library.display());
     let status = run_with_file_limit(NAME, dir.path(), &setup);
-    for path in SECRETS {
+    for path in SECRETS.into_iter().chain(["Listed", "Later"]) {
         set_mode(dir.path(), path, 0o700);
     }
     assert!(status.success());
     vault.sync().unwrap();
-    let paths = ["Bio.md", "Bio.md", "Group/Private/b.md", "Shared/Secret.md"];
+    let paths = [
+        "Bio.md",
+        "Bio.md",
+        "Group/Private/b.md",
+        "Listed/c.md",
+        "Moved/e.md",
+        "Shared/Secret.md",
+    ];
     assert_eq!(card_paths(&vault), paths);
 }
 

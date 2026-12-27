@@ -22,7 +22,7 @@ use serde::{
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::access::{create_folder_like, create_like, is_own, is_shared_alike, openness, own_file};
+use crate::access::{Access, create_folder_like, create_like, is_kept_by_other, own_file};
 use crate::cards::{Card, cards_from_note};
 use crate::course::{Course, course_from_note, course_of, schedule_opts};
 use crate::edit::{
@@ -124,8 +124,7 @@ pub(crate) fn if_present<T>(result: Result<T>) -> Result<Option<T>> {
 fn if_shared<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Err(Error::File(path, error))
-            if error.kind() == ErrorKind::PermissionDenied
-                && fs::metadata(&path).is_ok_and(|file| !is_own(&file)) =>
+            if error.kind() == ErrorKind::PermissionDenied && is_kept_by_other(&path) =>
         {
             Ok(None)
         }
@@ -377,7 +376,7 @@ impl Vault {
             let mut files = Vec::new();
             for path in &paths {
                 let full = vault.root.join(path);
-                let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+                let metadata = if_shared(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
                 match metadata.filter(|metadata| metadata.is_file() && !vault.is_linked(path)) {
                     Some(metadata) => {
                         let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
@@ -466,7 +465,12 @@ impl Vault {
         let mut found = vec![(path.to_owned(), 0.0, 0)];
         // Without the folder of the vault this fails, or all of its files would count as deleted.
         if path.is_empty() || fs::symlink_metadata(&full).is_ok_and(|metadata| metadata.is_dir()) {
-            walk(&full, &folder, &mut found, if_shared)?;
+            let result = walk(&full, &folder, &mut found, if_shared);
+            if path.is_empty() {
+                result?;
+            } else {
+                if_shared(result)?;
+            }
         }
         let mut files = self.rows(BELOW, [&folder, &end], |row| row.get(0))?;
         files.extend(found.into_iter().map(|(path, ..)| path));
@@ -1027,17 +1031,18 @@ impl Vault {
     /// Who could not list a folder that the file or folder comes from cannot list the new ones
     /// either.
     fn create_folders(&self, from: &str, to: &str) -> Result<()> {
-        let metadata = |folder: &str| {
+        let access = |folder: &str| {
             let folder = self.root.join(folder);
-            fs::metadata(&folder).map_err(file_error(&folder))
+            let metadata = fs::metadata(&folder).map_err(file_error(&folder))?;
+            Ok(Access::of(&metadata))
         };
-        let above: Vec<_> = folders_above(from).map(metadata).collect::<Result<_>>()?;
-        let most_private = above.iter().min_by_key(|folder| openness(folder));
+        let above: Vec<_> = folders_above(from).map(access).collect::<Result<_>>()?;
+        let common = Access::common(&above);
         for folder in folders_above(to).map(|folder| self.root.join(folder)) {
             if folder.exists() {
                 continue;
             }
-            let created = match most_private {
+            let created = match common {
                 Some(like) => create_folder_like(&folder, like),
                 None => fs::create_dir(&folder),
             };
@@ -1087,15 +1092,15 @@ impl Vault {
     /// A folder in the trash for this one that the same users may use.
     fn trash_folder(&self, parent: &str, path: &str) -> Result<String> {
         let full = self.root.join(path);
-        let original = fs::metadata(&full).map_err(file_error(&full))?;
+        let original = Access::of(&fs::metadata(&full).map_err(file_error(&full))?);
         let name = basename_of(path);
         let mut folder = format!("{parent}/{name}");
         let mut n = 2;
         loop {
             let full = self.root.join(&folder);
             match if_present(fs::metadata(&full).map_err(file_error(&full)))? {
-                None => create_folder_like(&full, &original).map_err(file_error(&full))?,
-                Some(found) if found.is_dir() && is_shared_alike(&found, &original) => {}
+                None => create_folder_like(&full, original).map_err(file_error(&full))?,
+                Some(found) if found.is_dir() && Access::of(&found).is_like(&original) => {}
                 Some(_) => {
                     folder = format!("{parent}/{name} {n}");
                     n += 1;
