@@ -6,3 +6,5 @@
 docs/screenshots
 plugins/obsidian/main.js
 target
+crates
+**/.env*

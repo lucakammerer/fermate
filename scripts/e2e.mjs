@@ -9,8 +9,10 @@ const { homedir } = await import("node:os")
 const { readdirSync } = await import("node:fs")
 const cache = join(homedir(), ".cache/ms-playwright")
 const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
+// With GYRUS_PASSWORD the browser logs in.
+const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
-const page = await browser.newPage()
+const page = await browser.newPage({ httpCredentials })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
@@ -148,8 +150,8 @@ check((await page.locator(".cm-line", { hasText: "- y" }).count()) === 1, "a for
 const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
-  await page.waitForFunction(async (p) => (await (await fetch("/api/files")).json()).some((f) => f.path === p), path)
-  const tab = await (context ?? (await browser.newContext())).newPage()
+  await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
+  const tab = await (context ?? (await browser.newContext({ httpCredentials }))).newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
@@ -243,7 +245,7 @@ check((await tab.locator("main .cm-content").innerText()).includes("start MINE")
 await tab.locator("button", { hasText: "Load theirs" }).click()
 check(await tab.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("THEIRS")), "their version can be loaded")
 
-const renameOutside = (from, to) => page.evaluate((body) => fetch("/api/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body }), JSON.stringify({ from, to }))
+const renameOutside = (from, to) => page.evaluate(([url, body]) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body }), [`${base}/api/rename`, JSON.stringify({ from, to })])
 tab = await typingIn("Saves/Moved.md")
 await tab.keyboard.type(" one")
 await renameOutside("Saves/Moved.md", "Saves/Moved elsewhere")

@@ -22,6 +22,26 @@ const gyrus = (cwd: string, args: string[], vault?: string) => {
   return { status: r.status, output: r.stdout + r.stderr }
 }
 
+it("does not serve other computers without a password", () => {
+  vi.stubEnv("GYRUS_PASSWORD", "").stubEnv("GYRUS_SITE", "1")
+  const { status, output } = gyrus(dir, ["serve", "--host", "0.0.0.0", "--port", "0"], dir)
+  vi.unstubAllEnvs()
+  expect([status, output]).toEqual([1, "gyrus: Set GYRUS_PASSWORD before serving on 0.0.0.0\n"])
+})
+
+it("fills only an empty vault with the demo", () => {
+  const demo = () => spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "../../../scripts/demo.ts"), dir, "--if-empty"], { encoding: "utf8" })
+  writeFileSync(join(dir, "Mine.md"), "- a >> b ^g-aaaaaa\n")
+  expect([demo().status, readdirSync(dir)]).toEqual([0, ["Mine.md"]])
+  rmSync(join(dir, "Mine.md"))
+  expect(demo().stdout).toContain("Demo vault")
+  expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8")).toContain('"seed"')
+  const inbox = join(dir, "Inbox.md")
+  writeFileSync(inbox, "mine")
+  demo()
+  expect(readFileSync(inbox, "utf8")).toBe("mine")
+})
+
 describe("the vault of a command", () => {
   it("is for init the one that --vault or GYRUS_VAULT names", () => {
     const here = join(dir, "here")
