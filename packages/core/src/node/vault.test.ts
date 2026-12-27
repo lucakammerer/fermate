@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
-import { once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { EventEmitter, once } from "node:events"
+import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -265,6 +265,54 @@ describe("vault", () => {
     rmSync(join(dir, "Bio"), { recursive: true })
     writeFileSync(join(dir, "Bio"), "")
     await waitFor(() => v.cards().length === 0)
+  })
+
+  it("notices replaced folders when the system reports only a change of one", async () => {
+    const dir = realpathSync(vaultWith({ "Bio/Sub/a.md": CARD, "Chem/Sub/d.md": CARD, "Physics/Sub/b.md": "- b >> card\n" }))
+    const listeners = new Map<string, (event: string, name: string) => void>()
+    const spy = vi.spyOn(fs, "watch").mockImplementation(((path: string, _: object, listener: () => void) => {
+      listeners.set(path, listener)
+      return Object.assign(new EventEmitter(), { close() {} })
+    }) as unknown as typeof fs.watch)
+    syncBuiltinESMExports()
+    try {
+      const v = await open(dir, true)
+      const paths = () => v.cards().map((c) => c.path)
+      const change = (name: string) => listeners.get(join(dir, name))!("change", name)
+      rmSync(join(dir, "Bio"), { recursive: true })
+      writeFileSync(join(dir, "Bio"), "")
+      change("Bio")
+      await waitFor(() => paths().join() === "Chem/Sub/d.md,Physics/Sub/b.md")
+      for (const name of ["Chem", "Physics"]) {
+        renameSync(join(dir, name), join(dir, `.${name}`))
+        mkdirSync(join(dir, name, "New"), { recursive: true })
+        writeFileSync(join(dir, name, "New/c.md"), "- c >> card\n")
+      }
+      // While watches begin and end, macOS loses the event of the other one.
+      change("Physics")
+      await waitFor(() => paths().join() === "Chem/New/c.md,Physics/New/c.md" && listeners.has(join(dir, "Physics/New")))
+
+      // The same folder with other permissions is not watched again.
+      listeners.delete(join(dir, "Physics/New"))
+      chmodSync(join(dir, "Physics"), 0)
+      change("Physics")
+      await new Promise((r) => setTimeout(r, 400))
+      chmodSync(join(dir, "Physics"), 0o700)
+      expect(listeners.has(join(dir, "Physics/New"))).toBe(false)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("notices changes when it has to poll for them", async () => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "1")
+    const dir = vaultWith({ "Bio/Cell.md": CARD, "Physics/Atom.md": "- Atom >> Nucleus\n" })
+    const v = await open(dir, true)
+    await new Promise((r) => setTimeout(r, 500))
+    appendFileSync(join(dir, "Bio/Cell.md"), "- Ribosome >> Protein\n")
+    rmSync(join(dir, "Physics"), { recursive: true })
+    await waitFor(() => v.cards().map((c) => c.path).join() === "Bio/Cell.md,Bio/Cell.md")
   })
 
   it("has the cards that are added to a folder after another one took its place", async () => {

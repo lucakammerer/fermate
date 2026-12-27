@@ -58,14 +58,35 @@ const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { er
 /** SQLITE_READONLY_DBMOVED: another file is in the place of the index. */
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
+/** Undefined if nothing is there, `hidden` if a folder above is private. */
+function inode(path: string, hidden?: number): number | undefined {
+  try {
+    return ifPresent(() => lstatSync(path))?.ino
+  } catch {
+    return hidden
+  }
+}
+
 export class NotFoundError extends Error {}
 
 /** Finds files that chokidar misses. Version 6 would not need this, but loses files for good when the system drops events. */
 class Watcher extends FSWatcher {
-  constructor(root: string, opts: ChokidarOptions) {
+  /** The inodes of the watched folders. */
+  private inodes = new Map<string, number | undefined>()
+  private check?: NodeJS.Timeout
+
+  constructor(
+    private readonly root: string,
+    opts: ChokidarOptions,
+  ) {
     super(opts)
-    this.on("raw", (event, name, details) => this.onRaw(root, event, name, (details as { watchedPath: string }).watchedPath))
+    this.on("raw", (event, name, details) => this.onRaw(event, name, (details as { watchedPath?: string }).watchedPath))
     this.add(root)
+  }
+
+  override close(): Promise<void> {
+    clearTimeout(this.check)
+    return super.close()
   }
 
   /** A folder that changes while it is listed is listed again, but chokidar forgets that after a second. */
@@ -83,7 +104,9 @@ class Watcher extends FSWatcher {
   /** Comes right after a file or folder is watched. Folders were listed before that, so what was added in between is still unknown. */
   override _addPathCloser(path: string, closer: () => void) {
     super._addPathCloser(path, closer)
-    if (this._watched.has(path)) this.list(path)
+    if (!this._watched.has(path)) return
+    this.inodes.set(path, inode(path))
+    this.list(path)
   }
 
   private list(folder: string): void {
@@ -91,12 +114,37 @@ class Watcher extends FSWatcher {
   }
 
   /** The system watches a folder and not its path, so chokidar misses what changes in another one that took its place. */
-  private onRaw(root: string, event: string, name: string, folder: string): void {
-    // A folder that was deleted or moved reports its own name.
-    if (event !== "rename" || folder === root || name !== fileName(folder) || !this._watched.has(folder)) return
+  private onRaw(event: string, name: string, folder?: string): void {
+    // A folder that was deleted or moved reports its own name. Without events of the system, when chokidar polls, there is no folder.
+    if (!folder || folder === this.root || name !== fileName(folder) || !this._watched.has(folder)) return
+    if (event === "rename") this.replace(folder)
+    this.checkLater()
+  }
+
+  /**
+   * If a folder was new or changed shortly before, macOS reports only a change, as it does for new permissions. It also
+   * loses events while watches begin and end, so all folders are compared, and only once nothing more comes in.
+   */
+  private checkLater(): void {
+    clearTimeout(this.check)
+    this.check = setTimeout(() => {
+      let found = false
+      for (const [folder, old] of [...this.inodes]) {
+        if (folder === this.root || inode(folder, old) === old) continue
+        // Folders inside one that is gone went with it.
+        this.inodes.delete(folder)
+        if (!this._watched.has(folder)) continue
+        this.replace(folder)
+        found = true
+      }
+      if (found) this.checkLater()
+    }, 200)
+  }
+
+  private replace(folder: string): void {
     // Otherwise a folder that was already removed a moment ago would stay.
     this._throttled.delete("remove")
-    this._remove(dirname(folder), name)
+    this._remove(dirname(folder), fileName(folder))
     this.list(dirname(folder))
   }
 }
