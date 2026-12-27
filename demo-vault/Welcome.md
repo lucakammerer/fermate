@@ -1,10 +1,10 @@
 ---
-title: Welcome to Gyrus
+title: Welcome
 tags: [meta]
 ---
-# Welcome to Gyrus
+# Welcome
 
-This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let an agent work on it through MCP. Gyrus keeps a search index and your review history in `.gyrus/`.
+This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let an agent work on it through MCP. The app keeps a search index and your review history in `.gyrus/`.
 
 ## Courses
 - [[Linear Algebra/course|Linear Algebra]] with the exam on 2026-11-09
@@ -23,7 +23,7 @@ This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let
   - second line
 ```
 
-See `docs/card-syntax.md` in the Gyrus repository for the full reference.
+See `docs/card-syntax.md` in the repository for the full reference.
 
 > [!tip] Keyboard
 > In review press Space to reveal, 1 to 4 to grade and U to undo.
