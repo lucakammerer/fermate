@@ -261,18 +261,13 @@ fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
     let (kind, count) = if is_row(first) {
         (BlockKind::Table, run(&is_row))
     } else {
-        let continues = |l: &str| !starts_block(l) && quote_text(l).is_none() && !opens_math(l);
         // The next line is a new block, as after a formula that is a block of its own.
-        let is_closed = |i: usize, end: usize| {
-            end > i + 1
-                && ends_math(lines[end - 1])
-                && trim_start(lines[end - 1]).rfind("$$") == Some(0)
-        };
+        let is_closed = |i: usize, end: usize| end > i + 1 && is_closing_line(lines[end - 1]);
         let first_end = own.map_or(after_formulas(0, NO_ITEM), |formula| {
             formula.end + 1 - start
         });
         let (mut last, mut count) = (0, first_end);
-        while !is_closed(last, count) && lines.get(count).is_some_and(|l| continues(l)) {
+        while !is_closed(last, count) && lines.get(count).is_some_and(|l| goes_on(l)) {
             (last, count) = (count, after_formulas(count, NO_ITEM));
         }
         (BlockKind::Paragraph, count)
@@ -301,9 +296,18 @@ fn starts_block(line: &str) -> bool {
     is_blank(line) || heading(line).is_some() || fence(line).is_some() || item_text(line).is_some()
 }
 
-/// Whether it has what no formula has: cards and ids. Double braces after a command, `^`, `_` or
-/// another brace are LaTeX, and short ids exponents.
+/// Whether a paragraph goes on with this line.
+fn goes_on(line: &str) -> bool {
+    !starts_block(line) && quote_text(line).is_none() && !opens_math(line)
+}
+
+/// Whether it has what no formula has: cards and ids. Short ids are exponents.
 fn is_text_only(text: &str) -> bool {
+    has_long_id(text) || has_card(text)
+}
+
+/// Double braces after a command, `^`, `_` or another brace are LaTeX.
+fn has_card(text: &str) -> bool {
     let masked = mask_inline(text);
     let is_cloze = |at: usize| {
         let is_letter = |c: char| c.is_ascii_alphabetic();
@@ -315,12 +319,17 @@ fn is_text_only(text: &str) -> bool {
     [">>", "<<", "<>", "::", ";;"]
         .iter()
         .any(|d| masked.contains(d))
-        || has_long_id(&masked)
         || masked.char_indices().any(|(at, _)| is_cloze(at))
 }
 
+/// Whether it has only the `$$` that closes a formula and maybe an id.
+fn is_closing_line(line: &str) -> bool {
+    ends_math(line) && trim_start(line).rfind("$$") == Some(0)
+}
+
 fn has_long_id(text: &str) -> bool {
-    trailing_id(text).is_some_and(|id| id.len() >= 4)
+    let ends_in_one = |text: &str| trailing_id(text).is_some_and(|id| id.len() >= 4);
+    ends_in_one(text) && ends_in_one(&mask_inline(text))
 }
 
 /// The line that closes the formula that `text`, the end of the line `from`, leaves open.
@@ -441,17 +450,20 @@ fn find_formulas(lines: &[&str]) -> Formulas {
     // The next lines with `$$`, with `$$` at the end, without text and with a code fence.
     let (mut next, mut close) = (None::<usize>, None::<usize>);
     let (mut empty, mut code) = (count, count);
+    // Whether this `$$` at the end is in a text that has an id or goes on, but not with a card.
+    let mut closes_text = false;
     for (i, line) in lines.iter().enumerate().rev() {
-        // The id after a formula does not count, so that writing one changes no reading.
-        let shown = math_end(line).unwrap_or(line);
-        let text_cost = if has_long_id(shown) && has_long_id(&mask_inline(shown)) {
-            id_cost
-        } else if is_text_only(shown) {
-            card_cost
-        } else {
-            0
+        let text_cost = |line: &str| {
+            if has_long_id(line) {
+                id_cost
+            } else if is_text_only(line) {
+                card_cost
+            } else {
+                0
+            }
         };
-        text_from[i] = text_from[i + 1] + text_cost;
+        // The id after a formula does not count, so that writing one changes no reading.
+        text_from[i] = text_from[i + 1] + text_cost(math_end(line).unwrap_or(line));
         let text = item_text(line).unwrap_or(line);
         let marker = &line[..line.len() - text.len()];
         let indent = item_text(line).map_or(NO_ITEM, |_| indent_width(line));
@@ -482,6 +494,8 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         if is_one_line_math(line) && opens_math(line) {
             own[i] = Some(formula(i, cost[i + 1], true));
         } else if opens_math(line) {
+            // But no formula opens with an id.
+            let text_here = text_from[i + 1] + text_cost(line);
             // One that is never closed ends with its paragraph, at the latest in front of a card.
             let is_in = |l: &&&str| !starts_block(l) && !is_text_only(l);
             let below = &lines[i + 1..next.unwrap_or(count)];
@@ -491,14 +505,16 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             let rest = next.filter(|&next| {
                 let is_closed = formula_close(lines, i, line).is_some()
                     || next < code
-                        && text_from[i] == text_from[next]
+                        && text_here == text_from[next]
                         && trim_start(lines[next]).starts_with("$$");
                 is_closed && (close != Some(next) || rests[next][&NO_ITEM].end > next)
             });
-            // One with both a card and an empty line in it is two single `$$`, and none goes over
-            // code.
+            // One with both a card and an empty line in it is two single `$$`, as is one that ends
+            // in a text with an id or more lines, and none goes over code.
             let closed = close.filter(|&close| {
-                close < code && (empty > close || text_from[i] == text_from[close + 1])
+                let is_end = !closes_text || next == Some(close) && is_closing_line(lines[close]);
+                let is_formula = is_end && text_here == text_from[close + 1];
+                close < code && (empty > close || is_formula)
             });
             // As in `$$ is the shell`, which is no formula.
             let after = &trim_start(line)[2..];
@@ -506,12 +522,16 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             let ways = [
                 rest.map(|next| rests[next][&NO_ITEM]),
                 closed.map(|close| {
-                    let hidden = text_from[i] - text_from[close + 1];
+                    let hidden = text_here - text_from[close + 1];
                     let is_formula = !starts_with_text && hidden < id_cost;
                     let hidden = if is_formula { hidden.min(1) } else { hidden };
                     formula(close, hidden + cost[close + 1], true)
                 }),
-                Some(formula(stop - 1, hide(i, stop) + card_cost, true)),
+                Some(formula(
+                    stop - 1,
+                    text_here - text_from[stop] + cost[stop] + card_cost,
+                    true,
+                )),
             ];
             own[i] = ways.into_iter().flatten().min_by_key(|way| way.cost);
         }
@@ -522,11 +542,19 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             let formula = own[i].or(in_text[i].get(&indent).copied());
             formula.map_or_else(|| cost_in(indent, &in_text), |formula| formula.cost)
         };
-        if line.contains("$$") {
-            next = Some(i);
-        }
         if ends_math(line) {
             close = Some(i);
+            let below = &lines[i + 1..next.map_or(count, |next| next + 1)];
+            let has_formula = in_text[i].get(&indent).is_some_and(|text| text.end > i);
+            let is_more = |l: &str| goes_on(l) || has_formula && !opens_math(l);
+            closes_text = if heading(line).is_none() && below.first().is_some_and(|l| is_more(l)) {
+                !below.iter().take_while(|l| goes_on(l)).any(|l| has_card(l))
+            } else {
+                trailing_id(line).is_some()
+            };
+        }
+        if line.contains("$$") {
+            next = Some(i);
         }
         if is_blank(line) {
             empty = i;

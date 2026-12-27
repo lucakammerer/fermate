@@ -83,9 +83,15 @@ function fenceEnd(lines: string[], from: number, fence: string, marker = ""): nu
 }
 
 const hasLongId = (text: string) => LONG_ID.test(text) && LONG_ID.test(maskInline(text))
-const isTextOnly = (text: string) => hasLongId(text) || (CARD.test(text) && CARD.test(maskInline(text)))
+const hasCard = (text: string) => CARD.test(text) && CARD.test(maskInline(text))
+const isTextOnly = (text: string) => hasLongId(text) || hasCard(text)
+
+/** Whether it has only the `$$` that closes a formula and maybe an id. */
+const isClosingLine = (l: string) => l.trim().search(MATH_END) === 0
 
 const isNewBlock = (l: string) => l.trim() === "" || HEADING.test(l) || FENCE.test(l) || ITEM.test(l)
+/** Whether a paragraph goes on with this line. */
+const goesOn = (l: string) => !isNewBlock(l) && !/^ {0,3}>/.test(l) && !MATH_OPEN(l)
 
 /** The line that closes the formula that `text`, the end of the line `from`, leaves open. */
 function formulaClose(lines: string[], from: number, text: string): number | undefined {
@@ -144,6 +150,7 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
   const idCost = 2 * lines.length * cardCost
   const cost: number[] = Array(lines.length + 1).fill(0)
   const textFrom = [...cost]
+  const textCost = (l: string) => (hasLongId(l) ? idCost : isTextOnly(l) ? cardCost : 0)
   // What follows the first `$$` of a line.
   const rests: Map<number, Formula>[] = Array(lines.length)
   const costIn = (indent: number, from: number) => {
@@ -160,15 +167,15 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
   let close = lines.length
   let empty = lines.length
   let code = lines.length
+  // Whether this `$$` at the end is in a text that has an id or goes on, but not with a card.
+  let closesText = false
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
     const at = line.indexOf("$$")
     // The id after a formula does not count, so that writing one changes no reading.
-    const text = at < 0 ? line : line.replace(MATH_END, () => "$$")
-    textFrom[i] = textFrom[i + 1] + (hasLongId(text) ? idCost : isTextOnly(text) ? cardCost : 0)
+    textFrom[i] = textFrom[i + 1] + textCost(at < 0 ? line : line.replace(MATH_END, () => "$$"))
     const marker = markers[i]
     const indent = marker === undefined ? NO_ITEM : indentWidth(line)
-    const hide = (end: number, from = i) => textFrom[from] - textFrom[end] + cost[end]
     if (at >= 0) {
       const read = (text: string) => {
         const closed = rests[formulaClose(lines, i, text) ?? -1]
@@ -185,28 +192,44 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     }
     if (at >= 0 && MATH_OPEN(line) && isOneLineMath(line)) own[i] = { end: i, cost: cost[i + 1], isBlock: true }
     else if (at >= 0 && MATH_OPEN(line)) {
+      // But no formula opens with an id.
+      const textHere = textFrom[i + 1] + textCost(line)
       // One that is never closed ends with its paragraph, at the latest in front of a card.
       let stop = i + 1
       while (stop < next && !isNewBlock(lines[stop]) && !isTextOnly(lines[stop])) stop++
-      const ways: Formula[] = [{ end: stop - 1, cost: hide(stop) + cardCost, isBlock: true }]
-      // One with both a card and an empty line in it is two single `$$`, and none goes over code.
-      if (close < code && (empty > close || textFrom[i] === textFrom[close + 1])) {
+      const ways: Formula[] = [{ end: stop - 1, cost: textHere - textFrom[stop] + cost[stop] + cardCost, isBlock: true }]
+      // One with both a card and an empty line in it is two single `$$`, as is one that ends in a text
+      // with an id or more lines, and none goes over code.
+      const isFormulaEnd = !closesText || (next === close && isClosingLine(lines[close]))
+      if (close < code && (empty > close || (isFormulaEnd && textHere === textFrom[close + 1]))) {
         // Unlike `$$ is the shell`, which is text.
-        const isFormula = /^\s*\$\$(?!\s+\S)/.test(line) && textFrom[i] - textFrom[close + 1] < idCost
-        ways.unshift({ end: close, cost: isFormula ? Math.min(hide(close + 1), cost[close + 1] + 1) : hide(close + 1), isBlock: true })
+        const hidden = textHere - textFrom[close + 1]
+        const isFormula = /^\s*\$\$(?!\s+\S)/.test(line) && hidden < idCost
+        ways.unshift({ end: close, cost: (isFormula ? Math.min(hidden, 1) : hidden) + cost[close + 1], isBlock: true })
       }
       // With text after it, which can be a card. Over an empty line only `$$` at the start of a line closes it.
-      const isClosed = formulaClose(lines, i, line) || (next < code && textFrom[i] === textFrom[next] && /^\s*\$\$/.test(lines[next]))
+      const isClosed = formulaClose(lines, i, line) || (next < code && textHere === textFrom[next] && /^\s*\$\$/.test(lines[next]))
       const rest = isClosed && rests[next].get(NO_ITEM)
       if (rest && (next < close || rest.end > next)) ways.unshift({ end: rest.end, cost: rest.cost })
       own[i] = ways.reduce((a, b) => (b.cost < a.cost ? b : a))
     }
     const fence = /```|~~~/.test(line) && FENCE.exec(line.slice(marker?.length))
     // The id of code in a list item is on the line of the fence and stays visible.
-    if (fence) cost[i] = hide(fenceEnd(lines, i, fence[1], marker), i + 1)
+    const codeEnd = fence && fenceEnd(lines, i, fence[1], marker)
+    if (codeEnd) cost[i] = textFrom[i + 1] - textFrom[codeEnd] + cost[codeEnd]
     else cost[i] = (own[i] ?? inText[i]?.get(indent))?.cost ?? costIn(indent, i + 1)
+    if (at >= 0 && MATH_END.test(line)) {
+      close = i
+      const below = lines[i + 1] ?? ""
+      const hasFormula = (inText[i].get(indent)?.end ?? i) > i
+      closesText = BLOCK_ID.test(line)
+      if (!HEADING.test(line) && (goesOn(below) || (hasFormula && !MATH_OPEN(below)))) {
+        let j = i + 1
+        while (j < next && goesOn(lines[j]) && !hasCard(lines[j])) j++
+        closesText = !goesOn(lines[j] ?? "") || !hasCard(lines[j])
+      }
+    }
     if (at >= 0) next = i
-    if (at >= 0 && MATH_END.test(line)) close = i
     if (line.trim() === "") empty = i
     if (fence) code = i
   }
@@ -306,10 +329,9 @@ export function parseBlocks(text: string): Block[] {
     for (;;) {
       const end = own[i]?.end ?? textEnd(i, NO_ITEM)
       // The next line is a new block, as after a formula that is a block of its own.
-      const isClosed = end > i && lines[end].trim().search(MATH_END) === 0
+      const isClosed = end > i && isClosingLine(lines[end])
       i = end + 1
-      const l = lines[i] ?? ""
-      if (isClosed || isNewBlock(l) || /^ {0,3}>/.test(l) || MATH_OPEN(l)) break
+      if (isClosed || !goesOn(lines[i] ?? "")) break
     }
     push("paragraph", from, i, { text: lines.slice(from, i).join("\n") })
   }

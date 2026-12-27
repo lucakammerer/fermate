@@ -866,6 +866,11 @@ const TEXTS: &[&str] = &[
     "a\n\nb",
     "```\na\n```",
     "a $$ b",
+    "It costs $$",
+    "It costs $$\nb",
+    "It is $$\n+ y\n$$",
+    "It is $$\n+ y\nz $$",
+    "It is $$ x\n$$",
 ];
 
 #[test]

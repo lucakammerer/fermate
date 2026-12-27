@@ -72,7 +72,8 @@ describe("card syntax", () => {
       expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
     expect(cards(`- What? >>\n  ${nested}\n- Q >> A`).map((c) => c[3])).toEqual([area, "A"])
     for (const formula of ["$$\nx\n+ y\n$$", "$$ x\n= y $$", "$$\nx\n\ny\n$$", "$$\nx\n$$ and $$\ny\n$$"]) expect(cards(`${formula} >> area`).map((c) => c[2])).toEqual([formula])
-    for (const formula of ["$$\nx $$", "$$\nx\n\ny $$", "$$x$$", "$$\na >> b\nc >> d\n$$"]) expect(cards(`${formula}\nQ >> A`)).toEqual([["f", "basic", "Q", "A"]])
+    for (const formula of ["$$\nx $$", "$$\nx\n\ny $$", "$$\nx\n\ny $$\n$$\nx\n\ny $$", "$$x$$", "$$\na >> b\nc >> d\n$$"]) expect(cards(`${formula}\nQ >> A`)).toEqual([["f", "basic", "Q", "A"]])
+    expect(cards("$$\nx\n\ny $$\nthe\narea >> A").map((c) => c[2])).toEqual(["the\narea"])
   })
 
   it("loses no cards to a single $$ at the start of a line", () => {
@@ -89,6 +90,7 @@ describe("card syntax", () => {
     ])
       expect(cards(src).map((c) => c[2]), src).toEqual([front])
     expect(parseCards("n.md", "$$ is the shell\n# Shells\nQ >> A")[0].context).toBe("Shells")
+    expect(parseCards("n.md", "$$ is the shell\n\n# It costs $$ ^g-1abc\nQ >> A")[0].context).toBe("It costs $$")
   })
 
   it("reads no code as a part of a formula", () => {
@@ -104,7 +106,8 @@ describe("card syntax", () => {
 
   it("finds no cards in a grammar that is a formula", () => {
     const grammar = "$$\\begin{aligned}\ne &::= x\nt &::= y\nv &::= z\n\\end{aligned}\n$$"
-    for (const src of [grammar, grammar.replace("$$", () => "$$\n"), `${grammar}\n\n${grammar}\n\n${grammar}`]) expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
+    const others = "$$\nx\n$$ ^g-1abc\n\n$$\na ::= b\n$$\n\n$$\nx\n\ny\n$$ ^g-2abc\n\n$$ x\n= y $$"
+    for (const src of [grammar, grammar.replace("$$", () => "$$\n"), `${grammar}\n\n${grammar}\n\n${grammar}`, `It is ${others}`]) expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
     for (const [src, fronts] of [
       ["$$ is the shell\n- Q >> A\n- R >> B\n- S >> C\nIt costs $$", ["Q", "R", "S"]],
       ["$$\nQ >> A\n$$\nx\n$$", ["Q"]],
