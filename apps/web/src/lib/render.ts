@@ -28,8 +28,8 @@ const marked = new Marked({
       name: "mathInItem",
       level: "block",
       tokenizer(src) {
-        const m = /^((?![ \t]*(?:\$\$|[-*+>#|]|\d+[.)]|```|~~~))(?:[^\n$`]|`[^`\n]+`|\$(?=[^\s$])(?:\\[^\n]|[^$\n\\])*(?<!\s)\$)+)\$\$((?:(?!\n[ \t]*\n)[^])+?)\$\$/.exec(src)
-        if (this.lexer.state.top || !m || /\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*$/.test(m[2])) return
+        const m = /^((?![ \t]*(?:\$\$|[-*+>#|]|\d+[.)]|```|~~~))(?:[^\n$`]|`[^`\n]+`|\$(?=[^\s$])(?:\\[^\n]|[^$\n\\])*(?<!\s)\$)+)\$\$((?:(?!\n[ \t]*\n)[^])+?|(?:(?!\$\$)[^])+?\n[ \t]*)\$\$/.exec(src)
+        if (this.lexer.state.top || !m?.[2].trim() || /\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*$/.test(m[2])) return
         return { type: "mathInItem", raw: m[0], text: m[2].trim(), tokens: this.lexer.inlineTokens(m[1]) }
       },
       renderer(t) {
