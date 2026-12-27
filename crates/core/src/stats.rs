@@ -185,8 +185,8 @@ pub fn study_plan<'a>(
         let cards_of_course = cards_of(cards, course);
         let due = due_by_day(&cards_of_course, states, now, tz);
         let new_remaining = count_new(&cards_of_course, states);
-        let per_day = new_per_day(Some(course), new_remaining, today);
-        let introduced = introduced_since(day_start(today, tz), cards, states, &course.id);
+        let introduced = introduced_on(today, tz, cards, states, &course.id);
+        let per_day = new_per_day(Some(course), new_remaining + introduced, today);
         let mut left = new_remaining;
         for PlanDay { day, items } in &mut days {
             if course.exam.is_some_and(|exam| exam <= *day) {
@@ -220,9 +220,12 @@ pub fn study_plan<'a>(
     }
 }
 
-/// What to study at `now`: overdue cards, then new ones, then those due later today.
+/// What to study at `now`: overdue cards, then new ones, then those due later today. `all` are the
+/// cards of the whole vault if `cards` are only those of a note or a folder. An exam sets the pace
+/// for its whole course.
 pub fn due_queue<'a>(
     cards: &[CardRef<'a>],
+    all: &[CardRef],
     states: &HashMap<String, CardState>,
     courses: &[Course],
     now: i64,
@@ -230,7 +233,6 @@ pub fn due_queue<'a>(
     course: Option<&str>,
 ) -> Vec<CardRef<'a>> {
     let today = day_of(now, tz);
-    let start = day_start(today, tz);
     let end = day_start(today.tomorrow().expect("not the last day of 9999"), tz);
 
     let mut scheduled = Vec::new();
@@ -255,8 +257,12 @@ pub fn due_queue<'a>(
     let later = queue.split_off(overdue);
     for (id, new) in new {
         let course = courses.iter().find(|course| course.id == id);
-        let introduced = introduced_since(start, cards, states, id);
-        let allowed = new_per_day(course, new.len(), today).saturating_sub(introduced);
+        let in_course = |card: &&CardRef| card.course.unwrap_or_default() == id;
+        let is_new = |card: &&CardRef| !states.contains_key(card.key);
+        let remaining = all.iter().filter(in_course).filter(is_new).count();
+        let introduced = introduced_on(today, tz, all, states, id);
+        let per_day = new_per_day(course, remaining + introduced, today);
+        let allowed = per_day.saturating_sub(introduced_on(today, tz, cards, states, id));
         queue.extend(new.into_iter().take(allowed));
     }
     queue.extend(later);
@@ -299,9 +305,10 @@ fn due_by_day(
     counts
 }
 
-/// How many cards of a course had their first review since `start`.
-fn introduced_since(
-    start: i64,
+/// How many cards of a course had their first review on this day.
+fn introduced_on(
+    day: Date,
+    tz: &TimeZone,
     cards: &[CardRef],
     states: &HashMap<String, CardState>,
     course: &str,
@@ -310,10 +317,12 @@ fn introduced_since(
         .iter()
         .filter(|card| card.course.unwrap_or_default() == course);
     let states = cards.filter_map(|card| states.get(card.key));
-    states.filter(|state| state.history[0].at >= start).count()
+    let is_first = |state: &&CardState| day_of(state.history[0].at, tz) == day;
+    states.filter(is_first).count()
 }
 
-/// In exam mode enough to have seen every card two days before the exam.
+/// In exam mode enough to have seen every card two days before the exam. `new` are the cards that
+/// were new when the day began.
 fn new_per_day(course: Option<&Course>, new: usize, today: Date) -> usize {
     let per_day = course.and_then(|course| course.new_per_day);
     let per_day = per_day.map_or(DEFAULT_NEW_PER_DAY, |per_day| per_day as usize);

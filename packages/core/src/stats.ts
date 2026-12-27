@@ -88,20 +88,23 @@ function dueByDay(cards: CardRef[], states: Map<string, CardState>, now: Date): 
 
 export function newIntroducedToday(cards: CardRef[], states: Map<string, CardState>, now: Date, course?: string): number {
   const start = startOfDay(now).getTime()
+  const end = endOfDay(now).getTime()
   let n = 0
   for (const c of cards) {
     if (course !== undefined && (c.course ?? "") !== course) continue
     const first = states.get(c.key)?.history[0]
-    if (first && first.ts >= start) n++
+    // A clock that was years ahead does not count until then.
+    if (first && first.ts >= start && first.ts < end) n++
   }
   return n
 }
 
-export function newPerDay(course: Course | undefined, newRemaining: number, now: Date): number {
+/** `newToday` are the cards that were new when the day began. */
+export function newPerDay(course: Course | undefined, newToday: number, now: Date): number {
   const base = Math.max(0, Math.floor(course?.newPerDay ?? DEFAULT_NEW_PER_DAY))
   if (course?.exam && course.examMode) {
     const left = daysUntil(course.exam, now)
-    if (left > 0) return Math.max(base, Math.ceil(newRemaining / Math.max(1, left - 2)))
+    if (left > 0) return Math.max(base, Math.ceil(newToday / Math.max(1, left - 2)))
   }
   return base
 }
@@ -172,7 +175,8 @@ export function studyPlan(cards: CardRef[], states: Map<string, CardState>, cour
   const planned = courses.map((c) => {
     const mine = cards.filter((x) => x.course === c.id)
     const newRemaining = mine.filter((x) => !states.has(x.key)).length
-    const perDay = newPerDay(c, newRemaining, now)
+    const introduced = newIntroducedToday(cards, states, now, c.id)
+    const perDay = newPerDay(c, newRemaining + introduced, now)
     const course: PlanCourse = {
       id: c.id,
       title: c.title,
@@ -181,7 +185,7 @@ export function studyPlan(cards: CardRef[], states: Map<string, CardState>, cour
       newRemaining,
       newPerDay: Math.min(newRemaining, perDay),
     }
-    return { course, due: dueByDay(mine, states, now), left: newRemaining, perDay, introduced: newIntroducedToday(cards, states, now, c.id) }
+    return { course, due: dueByDay(mine, states, now), left: newRemaining, perDay, introduced }
   })
   const days: PlanDay[] = Array.from({ length: horizon }, (_, i) => {
     const day = dayAfter(now, i)
@@ -203,17 +207,20 @@ export function inCourse(c: CardRef, course?: string): boolean {
   return c.course === course || (!!c.course && c.course.startsWith(`${course}/`))
 }
 
-export function dueQueue<T extends CardRow>(all: T[], states: Map<string, CardState>, courses: Course[], now: Date, course?: string): T[] {
+/** `all` are the cards of the whole vault if `cards` are only those of a note or a folder. An exam sets the pace for its whole course. */
+export function dueQueue<T extends CardRow>(cards: T[], states: Map<string, CardState>, courses: Course[], now: Date, course?: string, all = cards): T[] {
   const end = endOfDay(now).getTime()
   const overdue: T[] = []
   const later: T[] = []
   const fresh = new Map<string, T[]>()
-  for (const c of all) {
+  for (const c of cards) {
     if (!inCourse(c, course)) continue
     const s = states.get(c.key)
     if (!s) {
       const k = c.course ?? ""
-      fresh.set(k, [...(fresh.get(k) ?? []), c])
+      const list = fresh.get(k)
+      if (list) list.push(c)
+      else fresh.set(k, [c])
     } else if (s.card.state !== State.New) {
       const t = s.card.due.getTime()
       if (t <= now.getTime()) overdue.push(c)
@@ -223,11 +230,11 @@ export function dueQueue<T extends CardRow>(all: T[], states: Map<string, CardSt
   const byDue = (a: T, b: T) => states.get(a.key)!.card.due.getTime() - states.get(b.key)!.card.due.getTime()
   overdue.sort(byDue)
   later.sort(byDue)
-  const news: T[] = []
-  for (const [k, list] of fresh) {
+  const news = [...fresh].flatMap(([k, list]) => {
     const c = courses.find((x) => x.id === k)
-    const allowed = newPerDay(c, list.length, now) - newIntroducedToday(all, states, now, k)
-    news.push(...list.slice(0, Math.max(0, allowed)))
-  }
+    const newRemaining = all.filter((x) => (x.course ?? "") === k && !states.has(x.key)).length
+    const perDay = newPerDay(c, newRemaining + newIntroducedToday(all, states, now, k), now)
+    return list.slice(0, Math.max(0, perDay - newIntroducedToday(cards, states, now, k)))
+  })
   return [...overdue, ...news, ...later]
 }

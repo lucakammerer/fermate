@@ -19,7 +19,7 @@ export function courseFromNote(path: string, fm: Record<string, unknown>, title:
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
   const day = typeof fm.exam === "string" ? fm.exam.trim() : ""
   const exam = isDay(day) ? day : undefined
-  const retention = typeof fm.retention === "number" && fm.retention > 0.7 && fm.retention < 0.99 ? fm.retention : 0.9
+  const retention = typeof fm.retention === "number" && fm.retention >= 0.7 && fm.retention <= 0.99 ? fm.retention : 0.9
   const newPerDay = typeof fm.new_per_day === "number" ? fm.new_per_day : undefined
   const examMode = typeof fm.exam_mode === "boolean" ? fm.exam_mode : Boolean(exam)
   return { id: dir, path, title: title === "course" ? dir.split("/").pop() || "Vault" : title, exam, examMode, retention, newPerDay }
@@ -44,6 +44,12 @@ export function examStart(exam: string): Date {
   return new Date(y, m - 1, d)
 }
 
+/** The start of the last day on which cards can be reviewed. That may be 23 or 25 hours before the exam day. */
+export function dayBeforeExam(exam: string): Date {
+  const day = examStart(exam)
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1)
+}
+
 export function scheduleOpts(course?: Course): ScheduleOpts {
-  return { retention: course?.retention ?? 0.9, exam: course?.exam ? examStart(course.exam) : undefined, examMode: course?.examMode }
+  return { retention: course?.retention ?? 0.9, lastDay: course?.exam && course.examMode ? dayBeforeExam(course.exam) : undefined }
 }

@@ -1,4 +1,31 @@
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
+
+const { El, dialog } = vi.hoisted(() => {
+  class El {
+    children: El[] = []
+    onclick = () => {}
+    constructor(
+      public tag = "div",
+      public text = "",
+    ) {}
+    addClass() {}
+    empty() {
+      this.children = []
+    }
+    createEl(tag: string, options?: { text?: string }) {
+      const el = new El(tag, options?.text)
+      this.children.push(el)
+      return el
+    }
+    createDiv = (options?: { text?: string }) => this.createEl("div", options)
+    createSpan = (options?: { text?: string }) => this.createEl("span", options)
+    button(label: string): El | undefined {
+      if (this.tag === "button" && [this.text, this.children[0]?.text].includes(label)) return this
+      return this.children.map((el) => el.button(label)).find(Boolean)
+    }
+  }
+  return { El, dialog: { content: new El() } }
+})
 
 vi.mock("obsidian", () => {
   class TFile {
@@ -17,7 +44,20 @@ vi.mock("obsidian", () => {
     registerEvent() {}
     registerInterval() {}
   }
-  return { TFile, Plugin, Modal: class {}, Component: class {}, MarkdownRenderer: {}, Notice: class {}, debounce: (f: () => void) => f }
+  class Modal {
+    modalEl = new El()
+    contentEl = new El()
+    scope = { register() {} }
+    onOpen() {}
+    open() {
+      dialog.content = this.contentEl
+      this.onOpen()
+    }
+  }
+  class Component {
+    load() {}
+  }
+  return { TFile, Plugin, Modal, Component, MarkdownRenderer: { render: async () => {} }, Notice: class {}, debounce: (f: () => void) => f }
 })
 
 const { TFile } = await import("obsidian")
@@ -42,6 +82,20 @@ function fakeApp(files: Record<string, string | Buffer>) {
     },
   }
   return { app: { vault, workspace: { onLayoutReady: () => {} } }, files, hidden }
+}
+
+/** Grades the first card in the dialog. In how many minutes was it to be due, and in how many is it? */
+async function gradeInDialog(plugin: InstanceType<typeof GyrusPlugin>, label: string, course?: string) {
+  const button = (text: string) => vi.waitFor(() => dialog.content.button(text) ?? expect.fail(`No button ${text}`))
+  const { key } = plugin.queue(course)[0]
+  const reviews = plugin.states.get(key)?.history.length ?? 0
+  plugin.openReview(course)
+  ;(await button("Show answer (Space)")).onclick()
+  const grade = await button(label)
+  const shown = grade.children[1].text
+  grade.onclick()
+  await vi.waitFor(() => expect(plugin.states.get(key)?.history).toHaveLength(reviews + 1))
+  return { shown, minutes: (plugin.states.get(key)!.card.due.getTime() - Date.now()) / 60_000 }
 }
 
 it("counts due cards, writes ids on first review and logs undo", async () => {
@@ -102,3 +156,44 @@ it("counts the reviews in a conflict copy once and undoes its own", async () => 
   expect(history()).toEqual(["shared", "phone"])
   expect(hidden.get(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl")).toBe(copy)
 })
+
+it("makes a card due when the button said, also after a clock that was ahead", async () => {
+  vi.setSystemTime(new Date("2026-10-19T10:02:00Z"))
+  onTestFinished(() => void vi.useRealTimers())
+  const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
+  // The phone is five minutes ahead.
+  hidden.set(".gyrus/reviews.jsonl", `${JSON.stringify({ id: "phone", key: "g-aaaaaa:f", rating: 1, ts: "2026-10-19T10:05:00Z" })}\n`)
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  const { shown, minutes } = await gradeInDialog(plugin, "3 Good")
+  expect(shown).toBe(`${minutes}m`)
+})
+
+it("shows the interval that a copied note in another course gets", async () => {
+  vi.setSystemTime(new Date(2026, 9, 19, 12))
+  onTestFinished(() => void vi.useRealTimers())
+  const note = "- Nucleus >> DNA ^g-aaaaaa\n"
+  const { app } = fakeApp({ "Bio/course.md": "", "Bio/Cells.md": note, "Exam/course.md": "---\nexam: 2026-10-22\n---\n", "Exam/Cells.md": note })
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  const { shown, minutes } = await gradeInDialog(plugin, "4 Easy", "Exam")
+  expect(shown).toBe(`${Math.round(minutes / 1440)}d`)
+  // The first note counts, and its course has no exam.
+  expect(minutes).toBeGreaterThan(3 * 1440)
+})
+
+it("schedules 100,000 reviews of 30,000 cards in seconds", async () => {
+  const note = (n: number) => Array.from({ length: 300 }, (_, i) => `- a${i} >> b ^g-${n * 300 + i}\n`).join("")
+  const { app, hidden } = fakeApp(Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`Bio ${n}.md`, note(n)])))
+  // The last cards take the longest to find.
+  const review = (_: unknown, i: number) => `${JSON.stringify({ id: `r${i}`, key: `g-${29_000 + (i % 1000)}:f`, rating: 3, ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() })}\n`
+  hidden.set(".gyrus/reviews.jsonl", Array.from({ length: 100_000 }, review).join(""))
+  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  const start = performance.now()
+  await plugin.refresh()
+  expect(plugin.states.size).toBe(1000)
+  expect(performance.now() - start).toBeLessThan(4000)
+}, 60_000)

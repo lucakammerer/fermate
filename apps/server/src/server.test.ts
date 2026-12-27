@@ -100,3 +100,17 @@ it("keeps the text of a PDF highlight and of its card as text", async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it("counts all due cards after a long break", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-due-"))
+  writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
+  const vault = await Vault.open(dir)
+  try {
+    vault.importReviews(Array.from({ length: 600 }, (_, n) => ({ id: `r${n}`, key: `g-${n}:f`, rating: 3, ts: "2026-01-01T08:00:00Z" })))
+    const stats = await createApp({ vault }).request("/api/stats")
+    expect(await stats.json()).toMatchObject({ queue: 605, newToday: 5 })
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

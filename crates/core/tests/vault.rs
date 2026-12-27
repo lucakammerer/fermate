@@ -1238,6 +1238,83 @@ fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
 }
 
 #[test]
+fn every_line_counts_with_a_byte_order_mark_and_without_a_last_line_ending() {
+    let line = |id, day| review_line(id, &format!("2026-10-0{day}T08:00:00Z"));
+    let log = format!("\u{feff}{}{}", line("a", 1), line("b", 2).trim_end());
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    assert_eq!(history(&vault, KEY), ["a", "b"]);
+
+    let path = dir.path().join(LOG);
+    let append = |text: &str| {
+        let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut log, text.as_bytes()).unwrap();
+    };
+    append("\n");
+    vault.load_reviews().unwrap();
+    let (half, rest) = (line("c", 3), line("d", 4));
+    append(&half[..40]);
+    assert!(!vault.load_reviews().unwrap());
+    append(half[40..].trim_end());
+    assert!(vault.load_reviews().unwrap());
+    assert_eq!(history(&vault, KEY), ["a", "b", "c"]);
+    append(&format!("\r\n{rest}"));
+    vault.load_reviews().unwrap();
+    append(line("e", 5).trim_end());
+    assert_eq!(vault.undo(0).unwrap().as_deref(), Some(KEY));
+    assert_eq!(history(&vault, KEY), ["a", "b", "c", "d"]);
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trim_end());
+    vault.load_reviews().unwrap();
+    append(&line("g", 7));
+    vault.load_reviews().unwrap();
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
+fn undo_and_import_know_what_another_program_has_just_logged() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let mut other = open(dir.path());
+    for now in [1, 2] {
+        vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    }
+    other.load_reviews().unwrap();
+    vault.undo(3).unwrap();
+    other.undo(3).unwrap();
+    assert!(history(&other, KEY).is_empty());
+
+    let review = Review {
+        id: "anki-1".to_owned(),
+        key: KEY.to_owned(),
+        rating: Rating::Good,
+        at: 0,
+        ms: None,
+        src: None,
+    };
+    let added = vault.import_reviews(std::slice::from_ref(&review)).unwrap();
+    assert_eq!(added, 1);
+    assert_eq!(other.import_reviews(&[review]).unwrap(), 0);
+}
+
+#[test]
+fn a_card_is_due_when_the_button_said_also_after_a_clock_that_was_ahead() {
+    // The phone is five minutes ahead.
+    let phone = |id, ts| review_line(id, ts).replace(":3", ":1");
+    let log = phone("phone", "2026-10-19T10:05:00Z");
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    let now = time("2026-10-19T10:02:00Z");
+    let shown = vault.due(now, None, None, 1).unwrap()[0].intervals[2];
+    let graded = vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(graded.due, Some(shown));
+    // Also when the phone has only just logged.
+    let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+    let log = log + &phone("later", "2026-10-19T10:20:00Z");
+    std::fs::write(dir.path().join(LOG), log).unwrap();
+    vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(history(&vault, KEY)[2], "later");
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
 fn an_append_schedules_the_same_as_opening() {
     let first = review_line("first", "2026-10-19T09:00:00Z");
     let undo = "{\"id\":\"u\",\"undo\":\"later\",\"ts\":\"2026-10-21T09:00:00Z\"}\n";
@@ -1393,6 +1470,111 @@ fn exam_mode_keeps_every_due_date_before_the_exam() {
             .unwrap();
         assert_eq!(graded.due, Some(card.intervals[3]));
     }
+}
+
+/// The cards `g-0` to `g-9`, one per line.
+fn ten_cards() -> String {
+    (0..10).map(|n| format!("- a{n} >> b ^g-{n}\n")).collect()
+}
+
+#[test]
+fn all_new_cards_come_before_the_exam_while_they_are_learned_one_after_the_other() {
+    let course = "---\nexam: 2026-10-22\nnew_per_day: 1\n---\n";
+    let (_dir, mut vault) =
+        vault_with(&[("Bio/course.md", course), ("Bio/Cards.md", &ten_cards())]);
+    let now = time("2026-10-19T10:00:00Z");
+    for learned in 0..10 {
+        let queue = vault.due(now, None, None, 10).unwrap();
+        let new = queue.iter().filter(|card| card.reps == 0).count();
+        assert_eq!(new, 10 - learned);
+        assert_eq!(vault.plan(now).unwrap().days[0].items[0].new, new);
+        let key = &queue[0].row.card.key;
+        vault.grade(key, Rating::Easy, now, None, "").unwrap();
+    }
+}
+
+#[test]
+fn new_cards_still_come_after_reviews_on_a_device_whose_clock_is_years_ahead() {
+    let ahead = |n| review_line(&format!("r{n}"), "2099-01-01T08:00:00Z").replace("aaaaaa", n);
+    let (_dir, vault) = vault_with(&[
+        ("Bio/course.md", "---\nnew_per_day: 2\n---\n"),
+        ("Bio/Cards.md", &ten_cards()),
+        (LOG, &["0", "1", "2"].map(ahead).concat()),
+    ]);
+    let now = time("2026-10-19T10:00:00Z");
+    assert_eq!(vault.due(now, None, None, 10).unwrap().len(), 2);
+    assert_eq!(vault.plan(now).unwrap().days[0].items[0].new, 2);
+}
+
+/// The button in a note asks for its cards alone.
+#[test]
+fn a_note_has_as_many_new_cards_as_its_course_needs_before_the_exam() {
+    let other: String = (0..90).map(|n| format!("- c{n} >> d ^g-c{n}\n")).collect();
+    let (_dir, mut vault) = vault_with(&[
+        (
+            "Bio/course.md",
+            "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n",
+        ),
+        ("Bio/Cards.md", &ten_cards()),
+        ("Bio/Other.md", &other),
+    ]);
+    let now = time("2026-10-19T12:00:00Z");
+    let count = |vault: &Vault, path| vault.due(now, None, path, 50).unwrap().len();
+    assert_eq!(count(&vault, None), 10);
+    assert_eq!(count(&vault, Some("Bio/Cards.md")), 10);
+    // Whoever opens a note asks for its cards, whatever was learned in others.
+    for key in ["g-c0:f", "g-c1:f", "g-c2:f"] {
+        vault.grade(key, Rating::Easy, now, None, "").unwrap();
+    }
+    assert_eq!(count(&vault, None), 7);
+    assert_eq!(count(&vault, Some("Bio/Cards.md")), 10);
+}
+
+#[test]
+fn the_statistics_of_a_course_count_only_its_reviews() {
+    let other = |id, ts| review_line(id, ts).replace("aaaaaa", "bbbbbb");
+    let (first, today) = ("2026-10-01T08:00:00Z", "2026-10-15T08:00:00Z");
+    let log = [
+        review_line("a", first).replace(":3", ":4"),
+        other("b", first).replace(":3", ":4"),
+        review_line("c", today).replace(":3", ":1"),
+        other("d", today),
+    ];
+    let (_dir, vault) = vault_with(&[
+        ("Bio/course.md", ""),
+        ("Bio/Cell.md", CARD),
+        ("Physics.md", "- Proton >> positive ^g-bbbbbb\n"),
+        (LOG, &log.concat()),
+    ]);
+    let stats = |course| {
+        let stats = vault.stats(course, time("2026-10-15T09:00:00Z")).unwrap();
+        (stats.reviews_today, stats.retention)
+    };
+    assert_eq!(stats(None), (2, Some(0.5)));
+    assert_eq!(stats(Some("Bio")), (1, Some(0.0)));
+}
+
+#[test]
+fn the_highest_and_the_lowest_retention_are_kept() {
+    for retention in [0.7, 0.99] {
+        let course = format!("---\nretention: {retention}\n---\n");
+        let (_dir, vault) = vault_with(&[("Bio/course.md", &course)]);
+        assert_eq!(vault.courses[0].retention, retention);
+    }
+}
+
+#[test]
+fn a_card_waits_for_the_day_before_the_exam_when_the_clocks_change_on_it() {
+    let (dir, _) = vault_with(&[
+        ("Bio/course.md", "---\nexam: 2026-03-30\n---\n"),
+        ("Bio/Cell.md", CARD),
+    ]);
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    let mut vault = Vault::open(dir.path(), berlin).unwrap();
+    let now = time("2026-03-28T08:00:00Z");
+    let graded = vault.grade(KEY, Rating::Easy, now, None, "").unwrap();
+    assert_eq!(graded.due, Some(time("2026-03-28T23:00:00Z")));
+    assert!(vault.due(now, None, None, 1).unwrap().is_empty());
 }
 
 #[test]

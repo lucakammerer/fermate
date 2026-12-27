@@ -1054,6 +1054,15 @@ fn generated_log(rng: &mut fastrand::Rng, keys: &[String], at: &mut i64) -> Stri
         "20260101T080000Z",
         "2026-01-01T08:00:00ä",
         "",
+        // Of a device without a clock, or what programs write when they know no time.
+        "1970-01-01T00:00:00Z",
+        "1969-12-31T23:59:59.9995Z",
+        "0001-01-01T00:00:00Z",
+        "0099-12-31T23:59:59Z",
+        "2099-01-01T08:00:00Z",
+        "9998-12-31T23:59:59Z",
+        "9999-12-31T08:00:00Z",
+        "9999-12-31T23:59:59.999Z",
     ];
     let mut lines = Vec::new();
     for n in 0..rng.usize(..40) {
@@ -1093,6 +1102,9 @@ fn generated_log(rng: &mut fastrand::Rng, keys: &[String], at: &mut i64) -> Stri
     let mut log = lines.join(rng.choice(["\n", "\n", "\r\n"]).unwrap());
     if rng.bool() {
         log.push('\n');
+    }
+    if rng.u8(..8) == 0 {
+        log.insert(0, '\u{feff}');
     }
     log
 }
@@ -1160,6 +1172,9 @@ fn schedules_queues_and_statistics_match() {
         "Africa/Cairo",
         "Asia/Kolkata",
         "Pacific/Auckland",
+        // Has a day with two midnights, and one that is half an hour longer.
+        "Atlantic/Azores",
+        "Australia/Lord_Howe",
         "UTC",
     ];
     const PATHS: &[&str] = &[
@@ -1173,7 +1188,10 @@ fn schedules_queues_and_statistics_match() {
         let zone = ZONES[seed as usize * ZONES.len() / 100_000];
         let tz = TimeZone::get(zone).unwrap();
 
-        let mut at = rng.i64(1_600_000_000_000..1_800_000_000_000);
+        let mut at = match rng.u8(..20) {
+            0 => rng.i64(0..DAY),
+            _ => rng.i64(1_600_000_000_000..1_800_000_000_000),
+        };
         if rng.bool()
             && let Some(clock_change) = tz.following(Timestamp::from_millisecond(at).unwrap()).next()
         {
@@ -1219,7 +1237,7 @@ fn schedules_queues_and_statistics_match() {
             schedule_opts(courses.iter().find(|c| Some(c.id.as_str()) == id), &tz)
         };
         let states = replay(counting_reviews(&entries), opts_for);
-        let queue = due_queue(&cards, &states, &courses, now, &tz, course);
+        let queue = due_queue(&cards, &cards, &states, &courses, now, &tz, course);
 
         let scheduled = states.iter().map(|(key, state)| {
             let history = state.history.iter().map(|review| {

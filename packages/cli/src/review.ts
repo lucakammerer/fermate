@@ -19,7 +19,7 @@ function key(): Promise<string> {
 
 export async function reviewTerminal(vault: Vault, course?: string): Promise<number> {
   if (!process.stdin.isTTY) {
-    console.log(`${vault.due({ course }).length} cards due. Run in a terminal to review.`)
+    console.log(`${vault.queue({ course }).length} cards due. Run in a terminal to review.`)
     return 0
   }
   emitKeypressEvents(process.stdin)
@@ -27,7 +27,7 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
   const done: string[] = []
   try {
     for (;;) {
-      const card: DueCard | undefined = vault.due({ course })[0]
+      const card: DueCard | undefined = vault.due({ course, limit: 1 })[0]
       if (!card) break
       console.log(`\n${dim(card.context)}`)
       console.log(bold(plain(card.front)))
@@ -56,6 +56,6 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
     process.stdin.setRawMode(false)
     process.stdin.pause()
   }
-  console.log(`\n${done.length} cards reviewed, ${vault.due({ course }).length} left.`)
+  console.log(`\n${done.length} cards reviewed, ${vault.queue({ course }).length} left.`)
   return done.length
 }

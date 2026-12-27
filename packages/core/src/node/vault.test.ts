@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
-import { once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { EventEmitter, once } from "node:events"
+import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -267,6 +267,54 @@ describe("vault", () => {
     await waitFor(() => v.cards().length === 0)
   })
 
+  it("notices replaced folders when the system reports only a change of one", async () => {
+    const dir = realpathSync(vaultWith({ "Bio/Sub/a.md": CARD, "Chem/Sub/d.md": CARD, "Physics/Sub/b.md": "- b >> card\n" }))
+    const listeners = new Map<string, (event: string, name: string) => void>()
+    const spy = vi.spyOn(fs, "watch").mockImplementation(((path: string, _: object, listener: () => void) => {
+      listeners.set(path, listener)
+      return Object.assign(new EventEmitter(), { close() {} })
+    }) as unknown as typeof fs.watch)
+    syncBuiltinESMExports()
+    try {
+      const v = await open(dir, true)
+      const paths = () => v.cards().map((c) => c.path)
+      const change = (name: string) => listeners.get(join(dir, name))!("change", name)
+      rmSync(join(dir, "Bio"), { recursive: true })
+      writeFileSync(join(dir, "Bio"), "")
+      change("Bio")
+      await waitFor(() => paths().join() === "Chem/Sub/d.md,Physics/Sub/b.md")
+      for (const name of ["Chem", "Physics"]) {
+        renameSync(join(dir, name), join(dir, `.${name}`))
+        mkdirSync(join(dir, name, "New"), { recursive: true })
+        writeFileSync(join(dir, name, "New/c.md"), "- c >> card\n")
+      }
+      // While watches begin and end, macOS loses the event of the other one.
+      change("Physics")
+      await waitFor(() => paths().join() === "Chem/New/c.md,Physics/New/c.md" && listeners.has(join(dir, "Physics/New")))
+
+      // The same folder with other permissions is not watched again.
+      listeners.delete(join(dir, "Physics/New"))
+      chmodSync(join(dir, "Physics"), 0)
+      change("Physics")
+      await new Promise((r) => setTimeout(r, 400))
+      chmodSync(join(dir, "Physics"), 0o700)
+      expect(listeners.has(join(dir, "Physics/New"))).toBe(false)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("notices changes when it has to poll for them", async () => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "1")
+    const dir = vaultWith({ "Bio/Cell.md": CARD, "Physics/Atom.md": "- Atom >> Nucleus\n" })
+    const v = await open(dir, true)
+    await new Promise((r) => setTimeout(r, 500))
+    appendFileSync(join(dir, "Bio/Cell.md"), "- Ribosome >> Protein\n")
+    rmSync(join(dir, "Physics"), { recursive: true })
+    await waitFor(() => v.cards().map((c) => c.path).join() === "Bio/Cell.md,Bio/Cell.md")
+  })
+
   it("has the cards that are added to a folder after another one took its place", async () => {
     const dir = vaultWith({ "Bio/Sub/a.md": CARD })
     const v = await open(dir, true)
@@ -348,6 +396,100 @@ describe("vault", () => {
       expect(v.state(key)?.history).toHaveLength(reviews)
       expect(readFileSync(log).subarray(0, before.length)).toEqual(Buffer.from(before))
     }
+  })
+
+  it("counts every line with a byte order mark and without a last line ending", async () => {
+    const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": `\uFEFF${line("a", 1)}${line("b", 2).trimEnd()}` })
+    const append = (text: string) => appendFileSync(join(dir, ".gyrus/reviews.jsonl"), text)
+    const v = await open(dir)
+    const history = () => v.state(KEY)?.history.map((h) => h.id)
+    expect(history()).toEqual(["a", "b"])
+
+    append("\n")
+    v.loadReviews()
+    append(line("c", 3).slice(0, 40))
+    expect(v.loadReviews()).toBe(false)
+    append(line("c", 3).slice(40).trimEnd())
+    expect(v.loadReviews()).toBe(true)
+    expect(history()).toEqual(["a", "b", "c"])
+    append(`\r\n${line("d", 4)}`)
+    v.loadReviews()
+    append(line("e", 5).trimEnd())
+    expect(v.undo()).toEqual({ key: KEY })
+    expect(history()).toEqual(["a", "b", "c", "d"])
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trimEnd())
+    v.loadReviews()
+    append(line("g", 7))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("knows what another program has just logged when it undoes and imports", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const [v, other] = [await open(dir), await open(dir)]
+    await v.grade(KEY, 3)
+    await v.grade(KEY, 3)
+    other.loadReviews()
+    v.undo()
+    other.undo()
+    expect(other.state(KEY)).toBeUndefined()
+
+    const review = { id: "anki-1", key: KEY, rating: 3 as const, ts: "2026-10-05T08:00:00Z" }
+    expect(v.importReviews([review])).toBe(1)
+    expect(other.importReviews([review])).toBe(0)
+  })
+
+  it("makes a card due when the button said, also after a clock that was ahead", async () => {
+    // The phone is five minutes ahead.
+    const phone = (id: string, time: string) => `${JSON.stringify({ id, key: KEY, rating: 1, ts: `2026-10-19T${time}:00Z` })}\n`
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": phone("phone", "10:05") })
+    const v = await open(dir)
+    const now = new Date("2026-10-19T10:02:00Z")
+    const shown = v.due({ now })[0].intervals[3]
+    expect((await v.grade(KEY, 3, { now })).due).toBe(shown)
+    // Also when the phone has only just logged.
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), phone("later", "10:20"))
+    await v.grade(KEY, 3, { now })
+    expect(v.state(KEY)?.history.map((h) => h.id).indexOf("later")).toBe(2)
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  // Root reads every file.
+  it.skipIf(process.getuid?.() === 0)("changes nothing when a conflict copy cannot be read", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") + reviewLine("b", "2026-10-10") })
+    const v = await open(dir)
+    const copy = join(dir, ".gyrus/reviews (copy).jsonl")
+    writeFileSync(copy, reviewLine("x", "2026-10-02"))
+    chmodSync(copy, 0)
+    expect(() => v.loadReviews()).toThrow("EACCES")
+    rmSync(copy)
+    v.loadReviews()
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("older", "2026-10-05"))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("gives a note as many new cards as its course needs before the exam", async () => {
+    const cards = (name: string, count: number) => Array.from({ length: count }, (_, n) => `- ${name}${n} >> b ^g-${name}${n}\n`).join("")
+    const v = await open(vaultWith({ "Bio/course.md": "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n", "Bio/Cards.md": cards("a", 10), "Bio/Other.md": cards("c", 90) }))
+    const now = new Date(2026, 9, 19, 12)
+    const counts = () => [undefined, "Bio/Cards.md"].map((path) => v.due({ now, path }).length)
+    expect(counts()).toEqual([10, 10])
+    // Whoever opens a note asks for its cards, whatever was learned in others.
+    for (const n of [0, 1, 2]) await v.grade(`g-c${n}:f`, 4, { now })
+    expect(counts()).toEqual([7, 10])
+  })
+
+  it("counts only the reviews of a course in its statistics", async () => {
+    const review = (id: string, key: string, rating: number, day: string) => `${JSON.stringify({ id, key, rating, ts: `${day}T08:00:00Z` })}\n`
+    const other = "g-bbbbbb:f"
+    const log = [review("a", KEY, 4, "2026-10-01"), review("b", other, 4, "2026-10-01"), review("c", KEY, 1, "2026-10-15"), review("d", other, 3, "2026-10-15")]
+    const v = await open(vaultWith({ "Bio/course.md": "", "Bio/Cell.md": CARD, "Physics.md": "- Proton >> positive ^g-bbbbbb\n", ".gyrus/reviews.jsonl": log.join("") }))
+    const now = new Date("2026-10-15T09:00:00Z")
+    expect(v.stats(undefined, now)).toMatchObject({ reviewsToday: 2, retention: 0.5 })
+    expect(v.stats("Bio", now)).toMatchObject({ reviewsToday: 1, retention: 0 })
   })
 
   it("schedules the same after an append as after opening", async () => {

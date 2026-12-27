@@ -24,6 +24,7 @@ import {
   parseLog,
   preview,
   replay,
+  reviewTime,
   undoneIds,
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
@@ -58,6 +59,15 @@ const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { er
 /** SQLITE_READONLY_DBMOVED: another file is in the place of the index. */
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
+/** Undefined if nothing is there, `hidden` if a folder above is private. */
+function inode(path: string, hidden?: number): number | undefined {
+  try {
+    return ifPresent(() => lstatSync(path))?.ino
+  } catch {
+    return hidden
+  }
+}
+
 export class NotFoundError extends Error {}
 
 /** Where a link leads. */
@@ -69,10 +79,22 @@ export interface Lead {
 
 /** Finds files that chokidar misses. Version 6 would not need this, but loses files for good when the system drops events. */
 class Watcher extends FSWatcher {
-  constructor(root: string, opts: ChokidarOptions) {
+  /** The inodes of the watched folders. */
+  private inodes = new Map<string, number | undefined>()
+  private check?: NodeJS.Timeout
+
+  constructor(
+    private readonly root: string,
+    opts: ChokidarOptions,
+  ) {
     super(opts)
-    this.on("raw", (event, name, details) => this.onRaw(root, event, name, (details as { watchedPath: string }).watchedPath))
+    this.on("raw", (event, name, details) => this.onRaw(event, name, (details as { watchedPath?: string }).watchedPath))
     this.add(root)
+  }
+
+  override close(): Promise<void> {
+    clearTimeout(this.check)
+    return super.close()
   }
 
   /** A folder that changes while it is listed is listed again, but chokidar forgets that after a second. */
@@ -90,7 +112,9 @@ class Watcher extends FSWatcher {
   /** Comes right after a file or folder is watched. Folders were listed before that, so what was added in between is still unknown. */
   override _addPathCloser(path: string, closer: () => void) {
     super._addPathCloser(path, closer)
-    if (this._watched.has(path)) this.list(path)
+    if (!this._watched.has(path)) return
+    this.inodes.set(path, inode(path))
+    this.list(path)
   }
 
   private list(folder: string): void {
@@ -98,12 +122,37 @@ class Watcher extends FSWatcher {
   }
 
   /** The system watches a folder and not its path, so chokidar misses what changes in another one that took its place. */
-  private onRaw(root: string, event: string, name: string, folder: string): void {
-    // A folder that was deleted or moved reports its own name.
-    if (event !== "rename" || folder === root || name !== fileName(folder) || !this._watched.has(folder)) return
+  private onRaw(event: string, name: string, folder?: string): void {
+    // A folder that was deleted or moved reports its own name. Without events of the system, when chokidar polls, there is no folder.
+    if (!folder || folder === this.root || name !== fileName(folder) || !this._watched.has(folder)) return
+    if (event === "rename") this.replace(folder)
+    this.checkLater()
+  }
+
+  /**
+   * If a folder was new or changed shortly before, macOS reports only a change, as it does for new permissions. It also
+   * loses events while watches begin and end, so all folders are compared, and only once nothing more comes in.
+   */
+  private checkLater(): void {
+    clearTimeout(this.check)
+    this.check = setTimeout(() => {
+      let found = false
+      for (const [folder, old] of [...this.inodes]) {
+        if (folder === this.root || inode(folder, old) === old) continue
+        // Folders inside one that is gone went with it.
+        this.inodes.delete(folder)
+        if (!this._watched.has(folder)) continue
+        this.replace(folder)
+        found = true
+      }
+      if (found) this.checkLater()
+    }, 200)
+  }
+
+  private replace(folder: string): void {
     // Otherwise a folder that was already removed a moment ago would stay.
     this._throttled.delete("remove")
-    this._remove(dirname(folder), name)
+    this._remove(dirname(folder), fileName(folder))
     this.list(dirname(folder))
   }
 }
@@ -441,7 +490,7 @@ export class Vault extends EventEmitter {
       const rel = relative(root, p).split(sep).join("/")
       try {
         if (isReviewLog(rel)) {
-          if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
+          this.noticeReviews()
           return
         }
         // A folder that a link replaces at once is one change, without any for its files.
@@ -486,20 +535,27 @@ export class Vault extends EventEmitter {
     let replaced: boolean
     let chunk: Buffer
     try {
+      const size = fd === undefined ? 0 : fstatSync(fd).size
+      // What follows a last line without an ending may change it.
+      const continued = !this.hasLineEnding() && size > this.reviewOffset
       // A folder sync replaces the log, and the new one may differ in what was already read.
-      replaced = copiesNow !== this.copiesRead || !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
+      replaced = continued || copiesNow !== this.copiesRead || !read(this.reviewOffset - this.reviewTail.length, this.reviewOffset).equals(this.reviewTail)
       if (replaced) {
+        // Nothing changes when a copy cannot be read.
+        this.entries = parseLog(...copies.map(({ path }) => ifPresent(() => readFileSync(join(this.root, path), "utf8")) ?? ""))
+        this.copiesRead = copiesNow
         this.reviewOffset = 0
         this.reviewTail = Buffer.alloc(0)
         this.lastReviewAt = 0
-        this.entries = parseLog(...copies.map(({ path }) => ifPresent(() => readFileSync(join(this.root, path), "utf8")) ?? ""))
-        this.copiesRead = copiesNow
       }
-      chunk = read(this.reviewOffset, fd === undefined ? 0 : fstatSync(fd).size)
+      chunk = read(this.reviewOffset, size)
     } finally {
       if (fd !== undefined) closeSync(fd)
     }
-    chunk = chunk.subarray(0, chunk.lastIndexOf("\n") + 1)
+    // The last line may not be complete yet.
+    const lastLine = chunk.lastIndexOf("\n") + 1
+    if (!parseLog(chunk.toString("utf8", lastLine)).length) chunk = chunk.subarray(0, lastLine)
+    if (!chunk.length && !replaced) return false
     this.reviewOffset += chunk.length
     this.reviewTail = Buffer.from(Buffer.concat([this.reviewTail, chunk]).subarray(-256))
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
@@ -517,6 +573,15 @@ export class Vault extends EventEmitter {
     if (inOrder) for (const e of added as Review[]) applyReview(this.states, e, this.optsFor(e.key))
     else this.states = replay(this.entries, (k) => this.optsFor(k))
     return true
+  }
+
+  private hasLineEnding(): boolean {
+    return !this.reviewTail.length || this.reviewTail.at(-1) === 10
+  }
+
+  /** Loads what other programs logged and reports it, as the file event that follows finds nothing new. */
+  private noticeReviews(): void {
+    if (this.loadReviews()) this.emit("event", { type: "reviews" } satisfies VaultEvent)
   }
 
   private optsFor(key: string): ScheduleOpts {
@@ -603,7 +668,7 @@ export class Vault extends EventEmitter {
     this.loadReviews()
     const size = statSync(this.reviewsFile, { throwIfNoEntry: false })?.size ?? 0
     // A crash can leave half a line, which would take the first entry with it.
-    const start = size > this.reviewOffset ? "\n" : ""
+    const start = size > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
     appendFileSync(this.reviewsFile, start + entries.map((e) => `${JSON.stringify(e)}\n`).join(""))
     this.loadReviews()
   }
@@ -858,11 +923,16 @@ export class Vault extends EventEmitter {
     }
   }
 
-  due(opts: { course?: string; path?: string; limit?: number; now?: Date } = {}): DueCard[] {
-    const now = opts.now ?? this.now()
+  /** Everything to study now, without the next dates that `due` works out for each card. */
+  queue(opts: { course?: string; path?: string; now?: Date } = {}): CardRow[] {
     const p = opts.path
     const cards = p ? this.cards().filter((c) => c.path === p || c.path.startsWith(`${p.replace(/\/$/, "")}/`)) : this.cards()
-    return dueQueue(cards, this.states, this.courses, now, opts.course)
+    return dueQueue(cards, this.states, this.courses, opts.now ?? this.now(), opts.course, this.cards())
+  }
+
+  due(opts: { course?: string; path?: string; limit?: number; now?: Date } = {}): DueCard[] {
+    const now = opts.now ?? this.now()
+    return this.queue({ ...opts, now })
       .slice(0, opts.limit ?? 500)
       .map((c) => this.toDue(c, now))
   }
@@ -877,13 +947,16 @@ export class Vault extends EventEmitter {
       if (!card?.blockId) throw new ConflictError(path, "", "")
     }
     const now = opts.now ?? this.now()
-    const review: Review = { id: newId(), key: card.key, rating, ts: now.toISOString(), ms: opts.ms, src: opts.src }
+    this.loadReviews()
+    const ts = reviewTime(this.states.get(card.key)?.card, now).toISOString()
+    const review: Review = { id: newId(), key: card.key, rating, ts, ms: opts.ms, src: opts.src }
     this.appendEntries([review])
     this.emit("event", { type: "reviews" } satisfies VaultEvent)
     return this.toDue(card, now)
   }
 
   importReviews(reviews: Review[]): number {
+    this.noticeReviews()
     const known = new Set(this.entries.map((e) => e.id))
     const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
     if (!fresh.length) return 0
@@ -893,6 +966,7 @@ export class Vault extends EventEmitter {
   }
 
   undo(): { key: string } | undefined {
+    this.noticeReviews()
     const last = lastReview(this.entries)
     if (!last) return undefined
     this.appendEntries([{ id: newId("u"), undo: last.id, ts: this.now().toISOString() }])
@@ -907,7 +981,9 @@ export class Vault extends EventEmitter {
   stats(course?: string, now = this.now()): Stats {
     const cards = this.cards().filter((c) => inCourse(c, course))
     const courses = course === undefined ? this.courses : this.courses.filter((c) => c.id === course)
-    return computeStats(cards, this.states, courses, now)
+    const reviewed = cards.flatMap(({ key }) => (this.states.has(key) ? [[key, this.states.get(key)!] as const] : []))
+    // Reviews of deleted cards have no course.
+    return computeStats(cards, course === undefined ? this.states : new Map(reviewed), courses, now)
   }
 
   plan(now = this.now()) {
