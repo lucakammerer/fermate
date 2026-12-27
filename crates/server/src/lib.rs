@@ -181,6 +181,8 @@ struct Words {
 struct Link {
     target: String,
     from: Option<String>,
+    #[serde(default)]
+    markdown: String,
 }
 
 #[derive(Deserialize)]
@@ -370,8 +372,10 @@ async fn backlinks(State(api): Api, Query(of): Query<OfPath>) -> Response {
 
 async fn resolve(State(api): Api, Query(link): Query<Link>) -> Response {
     let resolve = move |vault: &mut Vault| {
-        let path = vault.resolve(&link.target, link.from.as_deref())?;
-        Ok(json!({ "path": path }))
+        let is_markdown = link.markdown == "true";
+        let lead = vault.lead(&link.target, is_markdown, link.from.as_deref())?;
+        let (path, anchor) = lead.unzip();
+        Ok(json!({ "path": path, "anchor": anchor.unwrap_or_default() }))
     };
     api.json(resolve).await
 }

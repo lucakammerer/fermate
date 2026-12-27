@@ -17,8 +17,10 @@ export interface Block {
 }
 
 export interface Link {
+  /** With the anchor. In a wikilink the name of a file may have a `#` as well, so only the vault knows where it ends. */
   target: string
   embed: boolean
+  isMarkdown: boolean
   line: number
 }
 
@@ -479,7 +481,7 @@ const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}_/-]+|[ \\
 export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
 
 /** In a table, a backslash keeps the `|` from starting a new cell. */
-const WIKILINK = /(!?)\[\[([^\]|#\n]*?)(#[^\]|\n]*)?(?:\\?\|[^\]\n]*)?\]\]/g
+const WIKILINK = /(!?)\[\[([^\]|\n]*?)(?:\\?\|[^\]\n]*)?\]\]/g
 const MDLINK = new RegExp(`(!?)\\[[^\\]\\n]*${MDTARGET.source}`, "g")
 /** Without an extension it can also be `P[X](t)` in a formula. */
 const isFile = (target: string) => /[^/]\.\w+$/.test(target) && !target.includes("://")
@@ -489,6 +491,8 @@ interface FoundLink {
   /** Where its target is in the text. */
   start: number
   end: number
+  /** Where each `#` of the target is. */
+  hashes: number[]
   target: string
   embed: boolean
   isMarkdown: boolean
@@ -501,19 +505,18 @@ const maskSpans = (text: string) => maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), 
 /** The links in `text` where `code`, the same with a mask over some of it, has them. */
 function findLinks(text: string, code = maskSpans(text)): FoundLink[] {
   const out: FoundLink[] = []
-  for (const m of code.matchAll(WIKILINK)) {
-    const start = m.index + m[1].length + 2
-    const end = start + m[2].length
-    const target = text.slice(start, end).trim()
-    if (target) out.push({ start, end, target, embed: m[1] === "!", isMarkdown: false })
+  const add = (start: number, written: string, embed: boolean, isMarkdown: boolean) => {
+    const end = start + written.length
+    const source = text.slice(start, end)
+    const target = isMarkdown ? decodeTarget(source) : source.trim()
+    if (!target || target.startsWith("#")) return
+    out.push({ start, end, hashes: [...source.matchAll(/#/g)].map((m) => start + m.index), target, embed, isMarkdown })
   }
+  for (const m of code.matchAll(WIKILINK)) add(m.index + m[1].length + 2, m[2], m[1] === "!", false)
   for (const m of code.matchAll(MDLINK)) {
     const isQuoted = m[2].startsWith("<")
-    const [target] = (isQuoted ? m[2].slice(1, -1) : m[2]).split("#")
-    if (!isFile(target)) continue
-    const start = m.index + m[0].indexOf(m[2], m[0].indexOf("](") + 2) + Number(isQuoted)
-    const end = start + target.length
-    out.push({ start, end, target: safeDecode(text.slice(start, end)), embed: m[1] === "!", isMarkdown: true })
+    const written = isQuoted ? m[2].slice(1, -1) : m[2]
+    if (isFile(written.split("#")[0])) add(m.index + m[0].indexOf(m[2], m[0].indexOf("](") + 2) + Number(isQuoted), written, m[1] === "!", true)
   }
   return out
 }
@@ -526,37 +529,54 @@ function propertyLinks(raw: string): FoundLink[] {
   for (const [start, end] of quotedTexts(raw)) {
     const { text, places } = unquote(raw.slice(start, end))
     const place = (at: number) => start + places[at]
-    out.push(...findLinks(text, text).map((l) => ({ ...l, start: place(l.start), end: place(l.end), quote: raw[start] })))
+    out.push(...findLinks(text, text).map((l) => ({ ...l, start: place(l.start), end: place(l.end), hashes: l.hashes.map(place), quote: raw[start] })))
     unquoted = unquoted.slice(0, start) + MASK.repeat(end - start) + unquoted.slice(end)
   }
   return [...findLinks(raw, unquoted), ...out]
 }
 
 const linksOf = (b: Block, text: string) => (b.kind === "frontmatter" ? propertyLinks(text) : findLinks(text))
-const withLine = (links: FoundLink[], text: string, line: number): Link[] => links.map(({ target, embed, start }) => ({ target, embed, line: line + countNl(text, start) }))
+const withLine = (links: FoundLink[], text: string, line: number): Link[] =>
+  links.map(({ target, embed, isMarkdown, start }) => ({ target, embed, isMarkdown, line: line + countNl(text, start) }))
 
 export const extractLinks = (text: string, line: number): Link[] => withLine(findLinks(text), text, line)
 
-/** Replaces the targets of the links in a note, also in its properties, by the paths that `change` returns. */
-export function relink(note: string, change: (target: string, isMarkdown: boolean) => string | undefined): string {
+/** Replaces the names in the links of a note, also in its properties, by those that `change` returns with the anchor that stays. If the properties would then be read as others, their links stay. */
+export function relink(note: string, change: (target: string, isMarkdown: boolean) => { name: string; anchor: string } | undefined): string {
   let out = ""
   let at = 0
   for (const b of parseBlocks(note).filter(hasLinks)) {
-    const links = linksOf(b, note.slice(b.start, b.end)).sort((x, y) => x.start - y.start)
-    for (const { start, end, target, isMarkdown, quote } of links) {
-      const path = change(target, isMarkdown)
+    const text = note.slice(b.start, b.end)
+    const changes: { start: number; end: number; name: string; quote?: string }[] = []
+    for (const { start, end, hashes, target, isMarkdown, quote } of linksOf(b, text).sort((x, y) => x.start - y.start)) {
+      const changed = change(target, isMarkdown)
       // A link can be in the target of another one.
-      if (path === undefined || b.start + start < at) continue
-      const written = isMarkdown ? encodePath(path) : path
-      out += note.slice(at, b.start + start) + (quote === "'" ? written.replaceAll("'", "''") : quote ? written.replace(/["\\]/g, "\\$&") : written)
-      at = b.start + end
+      if (!changed || start < (changes.at(-1)?.end ?? 0)) continue
+      const anchors = changed.anchor.split("#").length - 1
+      changes.push({ start, end: anchors ? hashes.at(-anchors)! : end, name: isMarkdown ? encodePath(changed.name) : changed.name, quote })
     }
+    const written = (names: string[]) => names.reduce((s, name, i) => s + name + text.slice(changes[i].end, changes[i + 1]?.start), text.slice(0, changes[0]?.start))
+    const changed = written(changes.map(({ name, quote }) => quoted(name, quote)))
+    if (b.kind === "frontmatter" && changes.length) {
+      const expected = values(written(changes.map((_, i) => `\uE000${i}\uE001`))).replace(/\uE000(\d+)\uE001/g, (_, i) => JSON.stringify(changes[i].name).slice(1, -1))
+      if (values(changed) !== expected) continue
+    }
+    out += note.slice(at, b.start) + changed
+    at = b.end
   }
   return out + note.slice(at)
 }
 
+/** The properties as JSON. For YAML `[[Cell]]` is a list in a list, which no text can be read from, so what is in one does not count. */
+const values = (yaml: string) => JSON.stringify(parseFrontmatter(yaml), (_, v) => (Array.isArray(v) ? v.map((x) => (Array.isArray(x) ? null : x)) : v))
+
+const quoted = (s: string, quote?: string) => (quote === "'" ? s.replaceAll("'", "''") : quote ? s.replace(/["\\]/g, "\\$&") : s)
+
 /** Only what would end the target of a Markdown link or be decoded in it. */
 const encodePath = (path: string) => path.replace(/[\s%<>]/g, encodeURIComponent).replace(/\(/g, "%28").replace(/\)/g, "%29")
+
+/** An anchor with a broken escape does not keep the name from being decoded. */
+export const decodeTarget = (target: string) => target.split("#").map(safeDecode).join("#")
 
 function safeDecode(s: string): string {
   try {

@@ -59,9 +59,10 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await get("search", { q: "a", limit: "2" })
   await get("search", { limit: "2" })
   await get("tag", { tag: "example" })
-  for (const target of ["LA", "03 Caches", "none", "course"]) {
+  for (const target of ["LA", "03 Caches", "03 Caches#Top", "course.md#a#b", "none", "course"]) {
     for (const from of [{}, { from: maps }]) {
       await get("resolve", { target, ...from })
+      await get("resolve", { target, ...from, markdown: "true" })
       await get("preview", { target, ...from })
     }
   }

@@ -26,14 +26,12 @@ pub struct Preview {
 /// The start of what a link in the note `from` points to: a note, or a block or heading in it.
 pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Preview> {
     let not_found = || Error::NotFound(target.to_owned());
-    let mut parts = target.split('#');
-    let name = parts.next().unwrap_or_default();
-    let anchor = parts.next().unwrap_or_default();
-    let path = vault.resolve(name, from)?;
-    let path = path.filter(|path| strip_extension(path, "md").is_some());
-    let path = path.ok_or_else(not_found)?;
+    let lead = vault.lead(target, false, from)?;
+    let lead = lead.filter(|(path, _)| strip_extension(path, "md").is_some());
+    let (path, anchor) = lead.ok_or_else(not_found)?;
+    let anchor = anchor.split('#').nth(1).unwrap_or_default();
     let source = vault.read(&path)?.content;
-    let title = title_of(vault, &path)?.unwrap_or_else(|| name.to_owned());
+    let title = title_of(vault, &path)?.unwrap_or_else(|| basename(&path).to_owned());
 
     let blocks = parse_blocks(&source);
     let first = blocks.first();

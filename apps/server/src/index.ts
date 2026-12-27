@@ -96,7 +96,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   })
   app.get("/api/search", (c) => c.json(vault.search(q(c, "q"), Number(q(c, "limit")) || 30)))
   app.get("/api/backlinks", (c) => c.json(vault.backlinks(path(c))))
-  app.get("/api/resolve", (c) => c.json({ path: vault.resolve(q(c, "target"), q(c, "from") || undefined) ?? null }))
+  app.get("/api/resolve", (c) => c.json(vault.lead(q(c, "target"), q(c, "from") || undefined, q(c, "markdown") === "true") ?? { path: null, anchor: "" }))
   app.get("/api/tags", (c) => c.json(vault.tags()))
   app.get("/api/cards", (c) => {
     const p = q(c, "path")

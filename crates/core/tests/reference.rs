@@ -1,6 +1,6 @@
 //! Compares this crate with the TypeScript core, which is the reference.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -450,8 +450,14 @@ fn generated_text(seed: u64) -> String {
 }
 
 fn reference_links(links: &[Link]) -> Value {
-    let json =
-        |link: &Link| json!({ "target": link.target, "embed": link.embed, "line": link.line });
+    let json = |link: &Link| {
+        json!({
+            "target": link.target,
+            "embed": link.embed,
+            "isMarkdown": link.is_markdown,
+            "line": link.line,
+        })
+    };
     links.iter().map(json).collect()
 }
 
@@ -1296,7 +1302,13 @@ const VAULT_PATHS: &[&str] = &[
     "a_b-c.md",
     "Straße/Größe.md",
     "C#.md",
+    "C# basics.md",
+    "C#/Cell.md",
+    "Bio/[1] it's \"a\".md",
+    "README.md",
+    "Bio/README.md",
     "Bio/Cell.pdf",
+    "Bio/Cell.pdf.md",
     "Bio/cell.png",
     "Cell",
     "course.md",
@@ -1328,6 +1340,13 @@ const LINKS: &[&str] = &[
     "Größe",
     "course",
     "C",
+    "C#",
+    "C# basics",
+    "c# basics#Cell",
+    "C#/Cell",
+    "[1] it's \"a\"",
+    "README",
+    "./README",
     "",
     "Nowhere",
     "../Cell.md",
@@ -1356,6 +1375,11 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "up: [[Bio/Cell]]",
         "see:\n  - \"[[DNA]]\"\n  - \"![x](Bio/Cell.md#Core)\"",
         r#"more: ['[[Cell]] `it''s`', "[x](Bio/C\x65ll.md) \"[[dna 2]]\"", [[Crohn's]]]"#,
+        "up: '[[Cell]]'",
+        "up: \"[[C# basics]]\"",
+        "up: [[README]]",
+        "up: '[a](README.md)'",
+        "note: on [[Cell]] here",
     ];
     const LINES: &[&str] = &[
         "# Cell",
@@ -1474,6 +1498,8 @@ const PREVIEWS: &[&str] = &[
     "Cell# Äpfel ",
     "Bio/course#Nowhere",
     "C#^none",
+    "C# basics",
+    "C# basics#Cell",
     "Cell.pdf",
     "Nowhere",
 ];
@@ -1538,7 +1564,13 @@ fn vault_answers(vault: &Vault, now: i64) -> Value {
     let search = |text: &&str| json!(vault.search(text, 20).unwrap());
     let locate = |id: &&str| json!(vault.locate_block(id).unwrap());
     let resolve_all = |from: Option<&str>| -> Value {
-        let resolve = |link: &&str| json!(vault.resolve(link, from).unwrap());
+        let resolve = |link: &&str| -> Value {
+            let lead = |is_markdown| match vault.lead(link, is_markdown, from).unwrap() {
+                Some(lead) => json!(lead),
+                None => json!([]),
+            };
+            [false, true].into_iter().map(lead).collect()
+        };
         LINKS.iter().map(resolve).collect()
     };
     let preview_all = |from: &&str| -> Value {
@@ -2011,27 +2043,64 @@ fn writes_and_reviews_match_and_the_index_and_the_schedule_follow() {
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
-/// The links of every note and where they lead.
-fn leads(vault: &Vault) -> BTreeMap<String, Vec<(String, Option<String>)>> {
+/// The properties of a note with the number of links in each, and its links.
+type Leads = (Vec<(String, usize)>, Vec<Lead>);
+
+#[derive(Debug)]
+struct Lead {
+    link: String,
+    file: Option<String>,
+    /// Whether other programs find the file as well.
+    is_exact: bool,
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |at| &path[..=at])
+}
+
+fn leads(vault: &Vault) -> BTreeMap<String, Leads> {
     let files = vault.files().unwrap().into_iter();
-    let notes = files.filter(|file| file.kind == FileKind::Note);
-    let leads = notes.map(|FileInfo { path, .. }| {
-        let content = vault.read(&path).unwrap().content;
-        let links = parse_note(&path, &content).links.into_iter();
-        let links = links.map(|Link { target, .. }| {
-            let lead = vault.resolve(&target, Some(&path)).unwrap();
-            (target, lead)
+    let files: HashMap<String, FileKind> = files.map(|file| (file.path, file.kind)).collect();
+    let notes = files.iter().filter(|(_, kind)| **kind == FileKind::Note);
+    let leads = notes.map(|(path, _)| {
+        let note = parse_note(path, &vault.read(path).unwrap().content);
+        let links = note.links.into_iter().map(|link| {
+            let target = link.target;
+            let lead = vault.lead(&target, link.is_markdown, Some(path)).unwrap();
+            let file = lead.map(|(file, _)| file);
+            // A file with exactly this path, for a Markdown link seen from its note.
+            let name = target.split('#').next().unwrap_or_default();
+            let exact = match link.is_markdown {
+                true => format!("{}{name}", folder_of(path)),
+                false => format!("{target}.md"),
+            };
+            if files.contains_key(&exact) && !target.ends_with(".pdf") {
+                assert_eq!(file.as_ref(), Some(&exact), "{target} in {path}");
+            }
+            // Links to `Cell.MD` are only found when they end in `.md`.
+            let exact = Some(exact.to_lowercase());
+            let is_exact = file.as_ref().map(|file| file.to_lowercase()) == exact;
+            Lead {
+                link: target,
+                file,
+                is_exact: is_exact && link.is_markdown,
+            }
         });
         let links = links.collect();
-        (path, links)
+        let count = |value: &Value| extract_links(&value.to_string(), 0).len();
+        let properties = note.frontmatter.iter();
+        let properties = properties.map(|(name, value)| (name.clone(), count(value)));
+        (path.clone(), (properties.collect(), links))
     });
     leads.collect()
 }
 
 #[test]
 fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
-    const FOLDERS: &[&str] = &["Bio", "Bio/Äpfel", "Microbio", "Neu"];
-    const NEW_FOLDERS: &[&str] = &["", "Bio/v1.2", "Alt/Bio", "b 2", "Bio/Cell", "a|b"];
+    const FOLDERS: &[&str] = &["Bio", "Bio/Äpfel", "Microbio", "Neu", "C#"];
+    const NEW_FOLDERS: &[&str] = &[
+        "", "Bio/v1.2", "Alt/Bio", "b 2", "Bio/Cell", "a|b", "Bio [1]", "C#/a's",
+    ];
     const NEW_PATHS: &[&str] = &[
         "Neu/Cell",
         "Neu/course.md",
@@ -2044,6 +2113,17 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
         "a: b",
         "a]].md",
         "a|b",
+        "C#",
+        "Neu/C# Cell",
+        "#1 Cell.md",
+        "Bio [1]/Cell",
+        "[a]",
+        "Newton's 'laws'",
+        "Lecture #3",
+        "Neu/\"DNA\"",
+        "README.md",
+        "Neu/README",
+        "Cell.pdf.md",
     ];
     let root = tempfile::tempdir().unwrap();
     let calls = (0..1000).map(|seed| {
@@ -2080,20 +2160,30 @@ fn every_link_leads_to_the_same_file_after_a_rename_in_both_cores() {
                 let below = path.strip_prefix(&format!("{from}/"));
                 match (&result, below) {
                     (Ok(_), Some(name)) if step == "renameFolder" => format!("{to}/{name}"),
-                    (Ok(renamed), None) if path == from => {
+                    // A file can have the name of a folder that is to be renamed.
+                    (Ok(renamed), None) if step == "rename" && path == from => {
                         renamed["path"].as_str().unwrap().to_owned()
                     }
                     _ => path.to_owned(),
                 }
             };
             let after = leads(&vault);
-            for (note, links) in before {
-                let now = &after[&place(&note)];
+            for (note, (properties, links)) in before {
+                let (properties_now, now) = &after[&place(&note)];
                 let context = format!("{seed}: {from_to:?} in {note}: {links:?} are now {now:?}");
+                assert_eq!(properties, *properties_now, "{context}");
                 assert_eq!(links.len(), now.len(), "{context}");
-                for ((_, before), (_, now)) in links.iter().zip(now) {
-                    let expected = before.as_deref().map(place);
-                    assert!(expected.is_none() || *now == expected, "{context}");
+                let folder = place(&note);
+                let folder = folder_of(&folder);
+                for (link, now) in links.iter().zip(now) {
+                    let Some(expected) = link.file.as_deref().map(place) else {
+                        continue;
+                    };
+                    let is_below = expected.starts_with(folder);
+                    assert_eq!(now.file, Some(expected), "{context}");
+                    if link.is_exact && is_below && link.link != now.link {
+                        assert!(now.is_exact, "{context}");
+                    }
                 }
             }
             results.push(result.unwrap_or_else(|error| error_kind(&error)));

@@ -1,4 +1,4 @@
-import type { Backlink, DueCard } from "@gyrus/core"
+import { type Backlink, type DueCard, decodeTarget } from "@gyrus/core"
 import { EditorSelection, EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -93,17 +93,14 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   }
 
   const openLink = useCallback(
-    async (target: string, inSide: boolean) => {
+    async (target: string, inSide: boolean, isMarkdown = false) => {
       if (target.startsWith("#")) return navigate(`/tag/${encodeURIComponent(target.slice(1))}`)
       if (/^[a-z]+:/i.test(target)) return void window.open(target, "_blank", "noopener")
-      const [rawName, anchor = ""] = target.split("#")
-      let name = rawName
-      try {
-        name = decodeURI(rawName)
-      } catch {
-        // keep as typed
-      }
-      let p = name ? (await api.resolve(name, path)).path : path
+      const link = decodeTarget(target)
+      const found = await api.resolve(link, path, isMarkdown)
+      const [name, first = ""] = link.split("#")
+      const anchor = found.path ? (found.anchor.split("#")[1] ?? "") : first
+      let p = found.path
       if (!p) p = (await api.create(name, `# ${name.split("/").pop()}\n\n`)).path
       if (/\.pdf$/i.test(p)) return navigate(`${pdfPath(p)}${anchor.startsWith("page=") ? `?${anchor}` : ""}`)
       if (inSide) return setSide(p)
@@ -132,7 +129,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
               indent: detectIndent(content),
               placeholder: t("emptyNote"),
               env: { path, t: t as (k: string) => string },
-              onLink: (target, inSide) => void openRef.current(target, inSide),
+              onLink: (target, inSide, isMarkdown) => void openRef.current(target, inSide, isMarkdown),
               names: () => [
                 ...filesRef.current
                   .filter((f) => f.kind !== "asset")

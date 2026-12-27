@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { parseBlocks } from "../markdown"
+import { extractLinks, parseBlocks } from "../markdown"
 import { ConflictError, commonAccess, isFolderLike } from "./fs"
 import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "./notes"
 import { applyPlan, emptyPlan, resolvePlan } from "./plan"
@@ -552,8 +552,8 @@ describe("vault", () => {
     const v = await open(dir)
     rmSync(join(dir, "Gone.md"))
     const before = snapshot(dir)
-    // The second one would make the text without quotes a mapping, and YAML could read none of the properties.
-    for (const name of ["Chem/a|b", "Chem/the: cell"]) {
+    // The second one would make the text without quotes a mapping, and YAML could read none of the properties. Other programs would take the third one for the file `C` in the links of Chem/Acid.md.
+    for (const name of ["Chem/a|b", "Chem/the: cell", "Chem/C# cell"]) {
       await expect(v.rename("Bio/Cell.md", name)).rejects.toThrow(`Invalid path: ${name}.md would break a link in Bio/Guard.md`)
       expect(snapshot(dir)).toEqual(before)
     }
@@ -715,6 +715,180 @@ aliases: ['${"`"}', DNA]
     ])
     expect(events).toHaveLength(9)
     expect(v.cards().map((c) => c.path)).toEqual(["Empty/Sub/b.md"])
+  })
+
+  it("leaves links to notes and folders with a # in their name alone when another note moves", async () => {
+    const link = "[[C#/Basics]] [b](C#/Basics.md)\n"
+    const other = "[[C# generics]] [[C# generics|g]]\n"
+    const folders = await open(vaultWith({ "C#/Arrays.md": "", "C#/Basics.md": "", "Java/Basics.md": "", "Java/a.md": link }))
+    await folders.rename("C#/Arrays.md", "Java/Arrays.md")
+    expect(folders.read("Java/a.md").content).toBe(link)
+    const names = await open(vaultWith({ "C# basics.md": "", "C# generics.md": "", "b.md": other }))
+    await names.rename("C# basics.md", "Intro.md")
+    expect(names.read("b.md").content).toBe(other)
+    const short = await open(vaultWith({ "C.md": "", "C# basics.md": "", "a.md": "[[C]] [[C#Pointers]]\n" }))
+    await short.rename("C# basics.md", "Basics.md")
+    expect(short.read("a.md").content).toBe("[[C]] [[C#Pointers]]\n")
+  })
+
+  it("keeps the properties of a note readable when the new name has a quotation mark", async () => {
+    for (const [name, inSingle, inDouble] of [
+      ["Alzheimer's disease", "Alzheimer''s disease", "Alzheimer's disease"],
+      ['The "good" one', 'The "good" one', 'The \\"good\\" one'],
+    ]) {
+      const course = (single: string, double: string, link: string) =>
+        `---\nup: '[[${single}]]'\nsee: [Bio's, "[a](../${double.replaceAll(" ", "%20")}.md#Core)"]\nexam: 2027-02-01\naliases: [Neuro]\n---\n[[${link}]]\n`
+      const v = await open(vaultWith({ "Alzheimer.md": "", "Bio/course.md": course("Alzheimer", "Alzheimer", "Alzheimer"), "a.md": "[[Neuro]]\n" }))
+      await v.rename("Alzheimer.md", name)
+      expect(v.read("Bio/course.md").content).toBe(course(inSingle, inDouble, name))
+      expect(v.courses[0].exam).toBe("2027-02-01")
+      expect(v.resolve("Neuro", "a.md")).toBe("Bio/course.md")
+      await v.rename(`${name}.md`, "Dementia")
+      expect(v.read("Bio/course.md").content).toBe(course("Dementia", "Dementia", "Dementia"))
+    }
+  })
+
+  it("refuses a name that YAML would read as something else in the properties of a note", async () => {
+    for (const [property, name] of [
+      ["up: [[Cell]]", "'Big five' traits"],
+      ["title: Notes on [[Cell]] for the exam", "Lecture #3"],
+      ["see:\n  - about [[Cell]] now", "Lecture #3"],
+      ["title: On [[Cell]]", "Part 1: Cell"],
+    ]) {
+      const dir = vaultWith({ "Cell.md": "", "a.md": `---\n${property}\nexam: 2027-02-01\n---\n[[Cell]]\n` })
+      const before = snapshot(dir)
+      await expect((await open(dir)).rename("Cell.md", name)).rejects.toThrow("would break a link in a.md")
+      expect(snapshot(dir)).toEqual(before)
+    }
+    const note = (name: string) => `---\n# [[${name}]]\ntitle: "On [[${name}]], once"\nnote: |\n  '[[${name}]]' is\nup: [[Cells]]\n---\n[[${name}]]\n`
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": note("Cell") }))
+    await v.rename("Cell.md", "Lecture #3's")
+    expect(v.read("a.md").content).toBe(note("Lecture #3's"))
+    // YAML reads two links here, but the name is whole for Gyrus.
+    const list = await open(vaultWith({ "Cell.md": "", "a.md": "---\nup: [[Cell]]\nsee: 'It''s [[Cell]]'\n---\n[[Cell]]\n" }))
+    await list.rename("Cell.md", "Newton's, laws")
+    expect(list.read("a.md").content).toBe("---\nup: [[Newton's, laws]]\nsee: 'It''s [[Newton''s, laws]]'\n---\n[[Newton's, laws]]\n")
+  })
+
+  it("takes a Markdown link for the file next to its note, not for one of the same name at the top", async () => {
+    const links = "[up](README.md) [up](./README.md)\n"
+    const v = await open(vaultWith({ "README.md": "", "Bio/README.md": "", "Bio/Cell.md": links }))
+    expect([v.backlinks("README.md").length, v.backlinks("Bio/README.md").length]).toEqual([0, 2])
+    expect((await v.rename("README.md", "Start.md")).updated).toEqual([])
+    expect(v.read("Bio/Cell.md").content).toBe(links)
+    // Nor does a new file at the top take the link.
+    expect((await v.rename("Start.md", "README.md")).updated).toEqual([])
+    expect(v.read("Bio/Cell.md").content).toBe(links)
+  })
+
+  it("keeps Markdown links right for other programs when a folder is renamed", async () => {
+    const files = {
+      "README.md": "[a](Bio/A.md) [r](Bio/README.md)\n",
+      "Bio/README.md": "[a](A.md)\n",
+      "Bio/A.md": "[up](README.md) [z](Z.md) [[README]]\n",
+      "Bio/Z.md": "[up](README.md#Top)\n",
+      "Bio/Sub/README.md": "",
+      "Bio/Sub/B.md": "[up](README.md)\n",
+    }
+    const targets: Record<string, Record<string, string>> = { Neu: {}, "Alt/Neu": { "Alt/README.md": "", "Alt/A.md": "" } }
+    for (const [to, there] of Object.entries(targets)) {
+      const v = await open(vaultWith({ ...files, ...there }))
+      const { moved } = await v.renameFolder("Bio", to)
+      const names = Object.keys(files).filter((path) => path.startsWith("Bio/"))
+      expect([...moved].sort()).toEqual(names.map((path) => path.replace("Bio", to)).sort())
+      for (const path of names) expect(v.read(path.replace("Bio", to)).content).toBe(files[path as keyof typeof files])
+      expect(v.read("README.md").content).toBe(`[a](${to}/A.md) [r](${to}/README.md)\n`)
+    }
+  })
+
+  it("makes the path of a Markdown link relative when its note moves next to the file", async () => {
+    const link = "[b](Neu/B.md#Top) [[Neu/B.md]]\n"
+    const v = await open(vaultWith({ "Neu/B.md": "", "Neu/C.md": link, "Alt/A.md": link }))
+    // Only in the note that moves to another folder.
+    await v.rename("Neu/C.md", "Neu/D")
+    expect((await v.rename("Alt/A.md", "Neu/A")).updated).toEqual(["Neu/A.md"])
+    expect(v.read("Neu/A.md").content).toBe("[b](B.md#Top) [[Neu/B.md]]\n")
+    expect(v.read("Neu/D.md").content).toBe(link)
+  })
+
+  it("writes a Markdown link to a file next to its note without the folder, even if there is another one of its name", async () => {
+    const v = await open(vaultWith({ "README.md": "", "Bio/Start.md": "", "Bio/A.md": "[up](Start.md#Top) [[Start]]\n" }))
+    await v.rename("Bio/Start.md", "Bio/README")
+    expect(v.read("Bio/A.md").content).toBe("[up](README.md#Top) [[Bio/README]]\n")
+    const top = await open(vaultWith({ "Start.md": "", "Bio/README.md": "", "Bio/A.md": "[up](Start.md#Top)\n" }))
+    await top.rename("Start.md", "README")
+    expect(top.read("Bio/A.md").content).toBe("[up](../README.md#Top)\n")
+    expect(top.backlinks("README.md")).toHaveLength(1)
+  })
+
+  it("does not take a # in the target of a Markdown link for a part of the name", async () => {
+    const note = "[x](C#.md) [y](C#%20basics.md) [z](C.md#Types)\n"
+    const v = await open(vaultWith({ "C.md": "", "C# basics.md": "", "a.md": note }))
+    expect([v.backlinks("C.md").length, v.backlinks("C# basics.md").length]).toEqual([1, 0])
+    await v.rename("C.md", "D")
+    expect(v.read("a.md").content).toBe("[x](C#.md) [y](C#%20basics.md) [z](D.md#Types)\n")
+    await expect(v.rename("D.md", "D# intro")).rejects.toThrow("Invalid path: D# intro.md would break a link in a.md")
+  })
+
+  it("tells where a link leads and what is left of it as the anchor", async () => {
+    const v = await open(vaultWith({ "README.md": "", "Bio/README.md": "# Bio\n", "Bio/a.md": "---\naliases: ['C# sharp']\n---\n", "C# basics.md": "# C\n## Types\nint\n## Loops\nfor\n" }))
+    expect(v.lead("README.md#Top", "Bio/a.md", true)).toEqual({ path: "Bio/README.md", anchor: "#Top" })
+    expect(v.lead("README.md", "Bio/a.md")).toEqual({ path: "README.md", anchor: "" })
+    expect(v.lead("C# basics#Types", "Bio/a.md")).toEqual({ path: "C# basics.md", anchor: "#Types" })
+    expect(v.lead("c# SHARP#Types", "README.md")).toEqual({ path: "Bio/a.md", anchor: "#Types" })
+    expect(v.lead("/README.md", "Bio/a.md", true)).toEqual({ path: "README.md", anchor: "" })
+    expect(v.lead("C")).toBe(undefined)
+    expect(v.lead("C# basics.md", "Bio/a.md", true)).toBe(undefined)
+    expect(preview(v, "C# basics")).toEqual({ path: "C# basics.md", title: "C", markdown: "## Types\nint\n## Loops\nfor" })
+    expect(preview(v, "C# basics#Types", "Bio/a.md").markdown).toBe("int")
+  })
+
+  it("leaves a link to a note alone when a file with the same name but for .md is renamed", async () => {
+    const v = await open(vaultWith({ "Paper.pdf": "", "Paper.pdf.md": "", "a.md": "[notes](Paper.pdf.md) ![[Paper.pdf]]\n" }))
+    await v.rename("Paper.pdf", "Script.pdf")
+    expect(v.read("a.md").content).toBe("[notes](Paper.pdf.md) ![[Script.pdf]]\n")
+    await v.rename("Paper.pdf.md", "Notes")
+    expect(v.read("a.md").content).toBe("[notes](Notes.md) ![[Script.pdf]]\n")
+    // Without an ending the note comes first.
+    const code = await open(vaultWith({ "v1.2/LICENSE": "", "v1.2/LICENSE.md": "" }))
+    for (const link of ["LICENSE", "v1.2/LICENSE"]) expect(code.resolve(link)).toBe("v1.2/LICENSE.md")
+  })
+
+  it("does not mix up a note with a link in the target of another one", async () => {
+    const dir = vaultWith({ "Bio/Cell.md": "", "Bio/[[Bio/Cell]].md": "", "a.md": "[x](Bio/[[Bio/Cell]].md)\n" })
+    const before = snapshot(dir)
+    await expect((await open(dir)).renameFolder("Bio", "Neu")).rejects.toThrow("Invalid path")
+    expect(snapshot(dir)).toEqual(before)
+  })
+
+  it("takes no link to a heading of its own note, and an anchor may have a percent sign", () => {
+    const targets = (text: string) => extractLinks(text, 0).map((link) => link.target)
+    expect(targets("[[#Top]] [[Cell#Top]]")).toEqual(["Cell#Top"])
+    expect(targets("[x](My%20Cell.md#100%)")).toEqual(["My Cell.md#100%"])
+  })
+
+  it("gives a note a name with a # and finds it by its links", async () => {
+    const v = await open(vaultWith({ "C.md": "", "Intro.md": "[[Intro#Loops]]\n", "a.md": "[[C]]\n[[C#Intro]]\n[[Intro]]\n[[Intro #Loops|x]]\n" }))
+    await v.rename("Intro.md", "C#Intro")
+    expect(v.read("a.md").content).toBe("[[C]]\n[[C.md#Intro]]\n[[C#Intro]]\n[[C#Intro#Loops|x]]\n")
+    expect([v.backlinks("C#Intro.md").length, v.backlinks("C.md").length]).toEqual([2, 2])
+    await v.rename("C#Intro.md", "Start")
+    expect(v.read("Start.md").content).toBe("[[Start#Loops]]\n")
+    expect(v.read("a.md").content).toBe("[[C]]\n[[C.md#Intro]]\n[[Start]]\n[[Start#Loops|x]]\n")
+    // The name now has the heading of the link in it.
+    const same = await open(vaultWith({ "C.md": "", "a.md": "[[C#Intro]]\n" }))
+    await same.rename("C.md", "C#Intro")
+    expect(same.read("a.md").content).toBe("[[C#Intro#Intro]]\n")
+  })
+
+  it("forgets the notes of a folder when a file has taken its place", async () => {
+    const dir = vaultWith({ "Bio/Sub/Cell.md": CARD, "a.md": "" })
+    const v = await open(dir)
+    rmSync(join(dir, "Bio"), { recursive: true })
+    writeFileSync(join(dir, "Bio"), "")
+    expect(await v.ensureIds("Bio/Sub/Cell.md", [])).toEqual(new Map())
+    expect(v.files().map((f) => f.path)).toEqual(["a.md"])
+    expect(v.cards()).toEqual([])
   })
 
   it("keeps notes with a dot in their name notes, and other files what they are", async () => {

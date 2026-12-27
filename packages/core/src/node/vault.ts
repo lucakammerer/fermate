@@ -6,7 +6,7 @@ import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
-import { basename, parseBlocks, parseNote, relink } from "../markdown"
+import { parseBlocks, parseNote, relink } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 22
+const SCHEMA = 23
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -43,6 +43,7 @@ const placeAfter = (path: string, from: string, to: string) => (`${path}/`.start
 const PLACE_AFTER = "iif(substr(path || '/', 1, length(?1) + 1) = ?1 || '/', ?2 || substr(path, length(?1) + 1), path)"
 /** From the outermost to the one that the file is in. */
 const foldersOf = (path: string) => [...path.matchAll(/\//g)].map((m) => path.slice(0, m.index))
+const folderOf = (p: string) => p.slice(0, p.lastIndexOf("/") + 1)
 const asNote = (p: string) => (noteKind(p) === "note" ? p : `${p}.md`)
 
 /** The own check of the text search is left out, as it takes several times as long as all others. */
@@ -58,6 +59,13 @@ const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { er
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
 
 export class NotFoundError extends Error {}
+
+/** Where a link leads. */
+export interface Lead {
+  path: string
+  /** What follows the name of the file, with its `#`. */
+  anchor: string
+}
 
 /** Finds files that chokidar misses. Version 6 would not need this, but loses files for good when the system drops events. */
 class Watcher extends FSWatcher {
@@ -209,7 +217,7 @@ export class Vault extends EventEmitter {
       CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
       CREATE INDEX ids_bid ON ids(bid);
       CREATE INDEX ids_path ON ids(path);
-      CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER);
+      CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER, markdown INTEGER);
       CREATE INDEX links_target ON links(target);
       CREATE INDEX links_path ON links(path);
       CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
@@ -344,8 +352,8 @@ export class Vault extends EventEmitter {
       if (body.trim()) fts.run(file.lastInsertRowid, note.title, body, rel, b.line, b.id ?? null)
     }
     if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(file.lastInsertRowid, note.title, "", rel, 0, null)
-    const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?)")
-    for (const l of note.links) link.run(rel, normTarget(l.target), l.line, l.embed ? 1 : 0)
+    const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, ?)")
+    for (const l of note.links) link.run(rel, l.target, l.line, l.embed ? 1 : 0, l.isMarkdown ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
     for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
   }
@@ -729,35 +737,42 @@ export class Vault extends EventEmitter {
   private linksAfter(from: string, to: string) {
     const [before, after] = [this.resolver(), this.resolver(from, to)]
     const moved = (path: string) => placeAfter(path, from, to)
-    const leadOf = (link: string, note: string) => {
-      const file = before(link, note)
-      return file === undefined ? undefined : moved(file)
+    const leadOf = (target: string, note: string, isMarkdown: boolean) => {
+      const lead = before(target, note, isMarkdown)
+      return lead && { ...lead, path: moved(lead.path) }
     }
-    const isKept = (link: string, note: string, lead = leadOf(link, note)) => lead === undefined || after(link, moved(note)) === lead
-    const links = this.db.prepare("SELECT path, target FROM links ORDER BY path").all() as { path: string; target: string }[]
-    const notes = [...new Set(links.filter((l) => !isKept(l.target, l.path)).map((l) => l.path))]
+    const isSame = (a?: Lead, b?: Lead) => a?.path === b?.path && a?.anchor === b?.anchor
+    const [oldFolder, newFolder] = [folderOf(from), folderOf(to)]
+    /** Gyrus still finds a file in the new folder of the note by the old path, but other programs need the one from there. */
+    const isNear = (target: string, { path }: Lead) => {
+      const name = target.split("#")[0]
+      return newFolder !== oldFolder && path.startsWith(newFolder || "/") && [name, oldFolder + name].includes(path)
+    }
+    const isKept = (target: string, note: string, isMarkdown: boolean, lead = leadOf(target, note, isMarkdown)) =>
+      !lead || (isSame(after(target, moved(note), isMarkdown), lead) && !(isMarkdown && note === from && isNear(target, lead)))
+    const links = this.db.prepare("SELECT path, target, markdown FROM links ORDER BY path").all() as { path: string; target: string; markdown: number }[]
+    const notes = [...new Set(links.filter((l) => !isKept(l.target, l.path, l.markdown === 1)).map((l) => l.path))]
 
     const relinked = (note: string) => {
       const source = this.source(note) ?? ""
       const place = moved(note)
-      const leads: (string | undefined)[] = []
+      const leads: (Lead | undefined)[] = []
       const changed = relink(source, (target, isMarkdown) => {
-        const link = normTarget(target)
-        const lead = leadOf(link, note)
+        const lead = leadOf(target, note, isMarkdown)
         leads.push(lead)
-        if (lead === undefined || isKept(link, note, lead)) return undefined
-        const path = isMarkdown ? lead : lead.replace(/\.md$/i, "")
+        if (!lead || isKept(target, note, isMarkdown, lead)) return undefined
         // Other programs take the path of a Markdown link as relative to its note.
-        const short = isMarkdown ? posix.relative(posix.dirname(place), lead) : fileName(path)
+        if (isMarkdown) return { name: posix.relative(posix.dirname(place), lead.path), anchor: lead.anchor }
+        const path = lead.path.replace(/\.md$/i, "")
+        const names = [fileName(path), path, lead.path]
+        const leadsThere = (name: string) => isSame(after(name + lead.anchor, place), lead)
         // If the rename is killed before the file moves, the next one takes the file that the link leads to until then for the right one.
-        const isSafe = after(normTarget(short), place) === lead && [undefined, lead].includes(leadOf(normTarget(short), note))
-        return isSafe ? short : path
+        const isSafe = (name: string) => leadsThere(name) && [undefined, lead.path].includes(leadOf(name + lead.anchor, note, false)?.path)
+        return { name: names.find(isSafe) ?? names.slice(1).find(leadsThere) ?? path, anchor: lead.anchor }
       })
-      const now: (string | undefined)[] = []
-      relink(changed, (target) => void now.push(after(normTarget(target), place)))
-      // A quote in the new name can end a text in the properties, and YAML then reads none.
-      const hasProperties = (text: string) => Object.keys(parseNote(note, text).frontmatter).length > 0
-      if (now.length !== leads.length || leads.some((lead, i) => lead !== undefined && lead !== now[i]) || (hasProperties(source) && !hasProperties(changed))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
+      const now: (Lead | undefined)[] = []
+      relink(changed, (target, isMarkdown) => void now.push(after(target, place, isMarkdown)))
+      if (now.length !== leads.length || leads.some((lead, i) => lead && !isSame(lead, now[i]))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
       return { before: source, after: changed }
     }
     return { notes, relinked }
@@ -916,28 +931,52 @@ export class Vault extends EventEmitter {
   }
 
   resolve(target: string, from?: string): string | undefined {
-    return this.resolver()(normTarget(target), from)
+    return this.lead(target, from)?.path
   }
 
-  /** Finds the file that a target from `normTarget` in the note `near` leads to, now or once `from` has moved to `to`. */
-  private resolver(from = "", to = ""): (target: string, near?: string) => string | undefined {
+  /** Where a link in the note `from` leads. */
+  lead(target: string, from?: string, isMarkdown = false): Lead | undefined {
+    return this.resolver()(target, from, isMarkdown)
+  }
+
+  /** Finds the file that a link in the note `near` leads to, now or once `from` has moved to `to`. */
+  private resolver(from = "", to = ""): (target: string, near?: string, isMarkdown?: boolean) => Lead | undefined {
     const paths = new Map<string, string>()
     const names = new Map<string, string[]>()
     for (const { place } of this.db.prepare(`SELECT ${PLACE_AFTER} AS place FROM files ORDER BY place`).all(from, to) as { place: string }[]) {
-      const [path, name] = [normTarget(place), normTarget(basename(place))]
+      const path = place.toLowerCase()
+      const name = path.slice(path.lastIndexOf("/") + 1)
       if (!paths.has(path)) paths.set(path, place)
       if (!names.get(name)?.push(place)) names.set(name, [place])
     }
     let aliases: Map<string, string> | undefined
-    return (target, near) => {
-      if (!target) return near
-      const direct = paths.get(target)
+
+    /** The path is without anchor. Other programs look for the target of a Markdown link next to its note. */
+    const find = (path: string, dir: string, isRelative: boolean) => {
+      if (path.split("/").includes("..")) return paths.get(posix.join(dir, path).toLowerCase())
+      const wanted = path.toLowerCase()
+      const direct = (isRelative && paths.get((dir + path).toLowerCase())) || paths.get(wanted)
       if (direct) return direct
-      const dir = near?.includes("/") ? near.slice(0, near.lastIndexOf("/") + 1) : ""
-      if (target.split("/").includes("..")) return paths.get(posix.join(dir, target).toLowerCase())
-      const hits = (names.get(target.split("/").pop()!) ?? []).filter((p) => !target.includes("/") || normTarget(p).endsWith(`/${target}`))
-      hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)
-      return hits[0] ?? (aliases ??= this.aliases(from, to)).get(target)
+      const hits = (names.get(wanted.split("/").pop()!) ?? []).filter((p) => !wanted.includes("/") || p.toLowerCase().endsWith(`/${wanted}`))
+      return hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)[0]
+    }
+    return (target, near, isMarkdown = false) => {
+      const dir = folderOf(near ?? "")
+      const parts = target.split("#")
+      // The name of a file may have a `#` itself, so as much as possible counts as its name. A Markdown link is an address, where the anchor begins at the first one.
+      for (let n = isMarkdown ? 1 : parts.length; n > 0; n--) {
+        const anchor = ["", ...parts.slice(n)].join("#")
+        const link = parts.slice(0, n).join("#")
+        const name = (anchor ? link.trimEnd() : link).replace(/^\.?\//, "")
+        if (!name) return near === undefined ? undefined : { path: near, anchor }
+        const isRelative = isMarkdown && !link.startsWith("/")
+        const files = [name, `${name}.md`]
+        // `Cell` is a note rather than a file without an ending, `Cell.pdf` the file rather than `Cell.pdf.md`.
+        if (!name.slice(folderOf(name).length).includes(".")) files.reverse()
+        const path = find(files[0], dir, isRelative) ?? find(files[1], dir, isRelative) ?? (aliases ??= this.aliases(from, to)).get(aliasKey(name))
+        if (path) return { path, anchor }
+      }
+      return undefined
     }
   }
 
@@ -948,21 +987,19 @@ export class Vault extends EventEmitter {
     for (const { place, fm } of notes as { place: string; fm: string }[]) {
       const properties = JSON.parse(fm) as Record<string, unknown>
       const raw = properties.aliases ?? properties.alias
-      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(normTarget(String(a).trim()), place)
+      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(aliasKey(String(a).trim()), place)
     }
     return out
   }
 
   backlinks(rel: string): Backlink[] {
-    const name = normTarget(basename(rel))
     const rows = this.db
-      .prepare(`SELECT l.path, l.line, l.target, f.title FROM links l JOIN files f ON f.path = l.path WHERE l.path != ? ORDER BY l.path, l.line`)
-      .all(rel) as { path: string; line: number; target: string; title: string }[]
+      .prepare(`SELECT l.path, l.line, l.target, l.markdown, f.title FROM links l JOIN files f ON f.path = l.path WHERE l.path != ? ORDER BY l.path, l.line`)
+      .all(rel) as { path: string; line: number; target: string; markdown: number; title: string }[]
     const cache = new Map<string, string[]>()
     const resolve = this.resolver()
-    const aliases = new Set([...this.aliases()].filter(([, p]) => p === rel).map(([a]) => a))
     return rows
-      .filter((r) => (r.target.split("/").pop() === name || aliases.has(r.target)) && resolve(r.target, r.path) === rel)
+      .filter((r) => resolve(r.target, r.path, r.markdown === 1)?.path === rel)
       .map((r) => {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
@@ -983,13 +1020,12 @@ export class Vault extends EventEmitter {
   }
 }
 
-export function normTarget(t: string): string {
-  return t
-    .split("#")[0]
+/** Aliases are found without extension and in any case. */
+const aliasKey = (name: string) =>
+  name
     .replace(/\.md$/i, "")
     .replace(/^\.?\//, "")
     .toLowerCase()
-}
 
 export function setFrontmatter(src: string, patch: Record<string, string | number | boolean | null>): string {
   const eol = lineEnding(src)

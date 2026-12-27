@@ -53,7 +53,7 @@ export const api = {
   create: (path: string, content = "") => req<{ path: string; hash: string }>("POST", "/api/file", { path, content }),
   search: (q: string, limit = 20) => req<SearchHit[]>("GET", `/api/search${qs({ q, limit })}`),
   backlinks: (path: string) => req<Backlink[]>("GET", `/api/backlinks${qs({ path })}`),
-  resolve: (target: string, from?: string) => req<{ path: string | null }>("GET", `/api/resolve${qs({ target, from })}`),
+  resolve: (target: string, from: string, isMarkdown: boolean) => req<{ path: string | null; anchor: string }>("GET", `/api/resolve${qs({ target, from, markdown: String(isMarkdown) })}`),
   cards: (path: string) => req<DueCard[]>("GET", `/api/cards${qs({ path })}`),
   due: (course?: string, path?: string) => req<DueCard[]>("GET", `/api/due${qs({ course, path })}`),
   rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }, timed()),
