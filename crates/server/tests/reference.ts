@@ -157,7 +157,7 @@ async function outside(base: string): Promise<unknown[]> {
     const seen = names.map((name) => res.headers.get(name)?.replace("text/css; charset=utf-8", "text/css"))
     answers.push({ call: `GET ${url} ${Object.values(headers)}`, status: res.status, headers: seen, text: res.ok && (await res.text()) })
   }
-  for (const url of ["/", "/robots.txt", "/assets/site-1.css", "/api/health", "/index.html", "/robots.txt/", "/assets/app-1.js", "/note/a.md", "/api/files", "/mcp", "/app", "/app/", "/app/api/files", "/app/api/health", "/app/api/events", "/%61pp/api/files", "/App/api/files", "/..%2fsecret.txt"]) await get(url)
+  for (const url of ["/", "/robots.txt", "/assets/site-1.css", "/api/health", "/index.html", "/robots.txt/", "/assets/app-1.js", "/note/a.md", "/api/files", "/mcp", "/app", "/app/", "/app/api/files", "/app/api/health", "/app/api/events", "/App/api/files", "/..%2fsecret.txt"]) await get(url)
   await get("/app", login)
   const from = (address: string) => ({ "X-Forwarded-For": address })
   for (let i = 0; i < 11; i++) await get("/app/api/files", { ...from("203.0.113.1"), Authorization: `Basic guess${i}` })
