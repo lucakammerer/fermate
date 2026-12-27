@@ -65,6 +65,32 @@ describe("card syntax", () => {
     expect(cards("Area? >> It is $$\nx ^2\n- y\n$$ ^g-a\n- Q >> A").map((c) => c[3])).toEqual(["It is $$\nx ^2\n- y\n$$", "A"])
   })
 
+  it("ends a formula that is a block of its own where it is closed", () => {
+    const area = "$$\nx ^2\n+ y\n$$ where x is the side"
+    const nested = area.replaceAll("\n", "\n  ")
+    for (const src of [area, area.replace("+", "\n+"), `${area} and $$\n- z\n$$`, `- ${nested}`, `- It is\n  ${nested}`])
+      expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
+    expect(cards(`- What? >>\n  ${nested}\n- Q >> A`).map((c) => c[3])).toEqual([area, "A"])
+    for (const formula of ["$$\nx\n+ y\n$$", "$$ x\n= y $$", "$$\nx\n\ny\n$$", "$$\nx\n$$ and $$\ny\n$$"]) expect(cards(`${formula} >> area`).map((c) => c[2])).toEqual([formula])
+    for (const formula of ["$$\nx $$", "$$\nx\n\ny $$", "$$x$$", "$$\na >> b\nc >> d\n$$"]) expect(cards(`${formula}\nQ >> A`)).toEqual([["f", "basic", "Q", "A"]])
+  })
+
+  it("loses no cards to a single $$ at the start of a line", () => {
+    for (const [src, front] of [
+      ["$$ is the shell\nQ >> A", "Q"],
+      ["$$ is the shell\nQ >> A\n$$ too", "Q"],
+      ["$$x$$\nQ >> A\n$$", "Q"],
+      ["$$ is the shell\n\nQ >> A\n\nIt costs $$", "Q"],
+      ["$$ is the shell\n\nIt costs $$ now >> A", "It costs $$ now"],
+      ["$$ is the shell\n\n$$ x\n$$\n\nQ >> A", "Q"],
+      ["It costs $$\n$$\nx\n$$ >> A", "$$\nx\n$$"],
+      ["- It costs\n  $$ or\n  - Q >> A\n  - x $$", "Q"],
+      ["$$\nx\n```\na >> b\n```\nQ >> A", "Q"],
+    ])
+      expect(cards(src).map((c) => c[2]), src).toEqual([front])
+    expect(parseCards("n.md", "$$ is the shell\n# Shells\nQ >> A")[0].context).toBe("Shells")
+  })
+
   it("loses no cards to a single $$ in a line of text", () => {
     for (const [src, count] of [
       ["It costs $$\n- Q >> A\n- {{B}} costs $$", 2],

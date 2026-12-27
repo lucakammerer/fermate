@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde_json::{Map, Value};
@@ -162,7 +162,7 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
         lines.push(strip_eol(line));
     }
 
-    let formula_ends = formula_ends(&lines);
+    let formulas = find_formulas(&lines);
     let mut blocks = Vec::new();
     let mut line = 0;
     while line < lines.len() {
@@ -171,7 +171,7 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
         {
             Block::new(BlockKind::Frontmatter, count)
         } else {
-            first_block(&lines, line, &formula_ends)
+            first_block(&lines, line, &formulas)
         };
         block.line = line;
         block.start = offsets[line];
@@ -192,11 +192,11 @@ pub(crate) fn frontmatter_lines(lines: &[&str]) -> Option<usize> {
     Some(close + 2)
 }
 
-fn first_block(note: &[&str], start: usize, formula_ends: &[usize]) -> Block {
+fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
     let lines = &note[start..];
     let first = lines[0];
     // The number of lines up to the end of the formulas that start in the text of line `i`.
-    let after_formulas = |i: usize| formula_ends[start + i] + 1 - start;
+    let after_formulas = |i: usize, indent: usize| formulas.text_end(start + i, indent) + 1 - start;
     let run = |continues: &dyn Fn(&str) -> bool| {
         1 + lines[1..].iter().take_while(|l| continues(l)).count()
     };
@@ -204,13 +204,9 @@ fn first_block(note: &[&str], start: usize, formula_ends: &[usize]) -> Block {
     if let Some(fence) = fence(first) {
         return Block::new(BlockKind::Code, fenced_lines(lines, fence, ""));
     }
-    if opens_math(first) {
-        let count = if is_one_line_math(first) {
-            1
-        } else {
-            (run(&|l| !ends_math(l)) + 1).min(lines.len())
-        };
-        return Block::new(BlockKind::Math, count);
+    let own = formulas.own[start];
+    if let Some(formula) = own.filter(|formula| formula.is_block) {
+        return Block::new(BlockKind::Math, formula.end + 1 - start);
     }
     if is_blank(first) {
         return Block::new(BlockKind::Blank, run(&is_blank));
@@ -229,15 +225,9 @@ fn first_block(note: &[&str], start: usize, formula_ends: &[usize]) -> Block {
         let count = match fence_of_item {
             Some(fence) => fenced_lines(lines, fence, marker),
             None => {
-                let continues = |l: &str| {
-                    !is_blank(l)
-                        && item_text(l).is_none()
-                        && fence(l).is_none()
-                        && indent_width(l) > indent
-                };
-                let mut count = after_formulas(0);
-                while lines.get(count).is_some_and(|l| continues(l)) {
-                    count = after_formulas(count);
+                let mut count = after_formulas(0, indent);
+                while lines.get(count).is_some_and(|l| is_in_item(l, indent)) {
+                    count = after_formulas(count, indent);
                 }
                 count
             }
@@ -271,23 +261,19 @@ fn first_block(note: &[&str], start: usize, formula_ends: &[usize]) -> Block {
     let (kind, count) = if is_row(first) {
         (BlockKind::Table, run(&is_row))
     } else {
-        let continues = |l: &str| {
-            !is_blank(l)
-                && fence(l).is_none()
-                && heading(l).is_none()
-                && item_text(l).is_none()
-                && quote_text(l).is_none()
-                && !opens_math(l)
-        };
+        let continues = |l: &str| !starts_block(l) && quote_text(l).is_none() && !opens_math(l);
         // The next line is a new block, as after a formula that is a block of its own.
         let is_closed = |i: usize, end: usize| {
             end > i + 1
                 && ends_math(lines[end - 1])
                 && trim_start(lines[end - 1]).rfind("$$") == Some(0)
         };
-        let (mut last, mut count) = (0, after_formulas(0));
+        let first_end = own.map_or(after_formulas(0, NO_ITEM), |formula| {
+            formula.end + 1 - start
+        });
+        let (mut last, mut count) = (0, first_end);
         while !is_closed(last, count) && lines.get(count).is_some_and(|l| continues(l)) {
-            (last, count) = (count, after_formulas(count));
+            (last, count) = (count, after_formulas(count, NO_ITEM));
         }
         (BlockKind::Paragraph, count)
     };
@@ -309,6 +295,10 @@ fn fenced_lines(lines: &[&str], fence: &str, marker: &str) -> usize {
     };
     let end = (1..lines.len()).find(|&i| is_outside(lines[i]) || closes(lines[i]));
     end.map_or(lines.len(), |i| i + usize::from(!is_outside(lines[i])))
+}
+
+fn starts_block(line: &str) -> bool {
+    is_blank(line) || heading(line).is_some() || fence(line).is_some() || item_text(line).is_some()
 }
 
 /// Whether it has what no formula has: cards and ids. Double braces after a command, `^`, `_` or
@@ -362,55 +352,158 @@ fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<usize> {
     None
 }
 
-/// For each line the one that closes the last formula that starts in its text, or the line itself.
-/// A line with `$$` can close such a formula or open a block. Going up from the end of the note,
-/// the reading is chosen that hides fewer cards and ids in blocks and leaves none of them open.
-fn formula_ends(lines: &[&str]) -> Vec<usize> {
-    let mut ends: Vec<usize> = (0..lines.len()).collect();
-    let has_formula = |(i, line): (usize, &&str)| {
-        line.contains("$$") && !opens_math(line) && formula_close(lines, i, line).is_some()
-    };
-    if !lines.iter().enumerate().any(has_formula) {
-        return ends;
+#[derive(Clone, Copy)]
+struct Formula {
+    /// The line that closes it.
+    end: usize,
+    /// How many cards and ids are hidden from its line to the end of the note, and how many
+    /// formulas stay open.
+    cost: usize,
+    /// Whether it is a block of its own, without text after it.
+    is_block: bool,
+}
+
+/// By the indent of the list item that the line with `$$` is in.
+type ByItem = HashMap<usize, Formula>;
+
+/// The indent of the list item that text outside of all of them is in.
+const NO_ITEM: usize = usize::MAX;
+
+/// For each line with `$$` the last formula that starts in its text, and the one that is a block of
+/// its own if a block starts with this line.
+struct Formulas {
+    in_text: Vec<ByItem>,
+    own: Vec<Option<Formula>>,
+}
+
+impl Formulas {
+    fn text_end(&self, line: usize, indent: usize) -> usize {
+        let formula = self.in_text[line].get(&indent);
+        formula.map_or(line, |formula| formula.end)
     }
-    let mut hidden = vec![0; lines.len() + 1];
-    let mut text_from = hidden.clone();
-    // What is hidden after the first `$$` of a line and where the formulas after it end.
-    let mut rests = vec![(0, 0); lines.len()];
-    let mut close = None;
+}
+
+fn is_in_item(line: &str, indent: usize) -> bool {
+    !is_blank(line)
+        && item_text(line).is_none()
+        && fence(line).is_none()
+        && indent_width(line) > indent
+}
+
+/// For each line with `$$` the indents of the list items that it can be in.
+fn items_of(lines: &[&str]) -> Vec<Vec<usize>> {
+    let mut indents = vec![NO_ITEM];
+    let items = lines.iter().map(|line| {
+        if is_blank(line) {
+            indents.truncate(1);
+        }
+        let indent = indent_width(line);
+        if item_text(line).is_some() && !indents.contains(&indent) {
+            indents.push(indent);
+        }
+        if line.contains("$$") {
+            indents.clone()
+        } else {
+            Vec::new()
+        }
+    });
+    items.collect()
+}
+
+/// A line with `$$` can close a formula or open one. Going up from the end of the note, the reading
+/// that costs least is chosen.
+fn find_formulas(lines: &[&str]) -> Formulas {
+    let count = lines.len();
+    let mut in_text = vec![ByItem::new(); count];
+    let mut own = vec![None; count];
+    if !lines.iter().any(|line| line.contains("$$")) {
+        return Formulas { in_text, own };
+    }
+    let formula = |end, cost, is_block| Formula {
+        end,
+        cost,
+        is_block,
+    };
+    let items = items_of(lines);
+    let mut cost = vec![0; count + 1];
+    let mut text_from = cost.clone();
+    // What follows the first `$$` of a line.
+    let mut rests = in_text.clone();
+    // The next lines with `$$`, with `$$` at the end and without text.
+    let (mut next, mut close, mut empty) = (None::<usize>, None::<usize>, count);
     for (i, line) in lines.iter().enumerate().rev() {
-        let read = |text: &str, rests: &[(usize, usize)]| {
-            let single = (hidden[i + 1], i);
-            let formula = formula_close(lines, i, text).map(|close| rests[close]);
-            formula.filter(|rest| rest.0 <= single.0).unwrap_or(single)
-        };
-        text_from[i] = text_from[i + 1] + usize::from(is_text_only(line));
-        let hide = |from: usize, end: usize| text_from[from] - text_from[end] + hidden[end];
+        // The id after a formula does not count, so that writing one changes no reading.
+        let is_text = is_text_only(math_end(line).unwrap_or(line));
+        text_from[i] = text_from[i + 1] + usize::from(is_text);
         let text = item_text(line).unwrap_or(line);
         let marker = &line[..line.len() - text.len()];
-        let (lost, end) = if let Some(fence) = fence(text) {
-            // The id of code in a list item is on the line of the fence and stays visible.
-            let end = i + fenced_lines(&lines[i..], fence, marker);
-            (hide(i + 1, end), i)
-        } else if opens_math(line) {
-            let lost = match close {
-                _ if is_one_line_math(line) => hidden[i + 1],
-                Some(close) => hide(i, close + 1),
-                None => hide(i, lines.len()) + 1,
-            };
-            (lost, i)
-        } else {
-            read(line, &rests)
+        let indent = item_text(line).map_or(NO_ITEM, |_| indent_width(line));
+        let hide = |from: usize, end: usize| text_from[from] - text_from[end] + cost[end];
+        let cost_in = |indent: usize, in_text: &[ByItem]| {
+            let inside = (i + 1..count).take_while(|&i| is_in_item(lines[i], indent));
+            for i in inside.clone() {
+                if let Some(formula) = in_text[i].get(&indent) {
+                    return formula.cost;
+                }
+            }
+            cost[i + 1 + inside.count()]
         };
-        if let Some((_, rest)) = line.split_once("$$") {
-            rests[i] = read(rest, &rests);
+        if let Some((_, after)) = line.split_once("$$") {
+            let read = |text: &str| -> ByItem {
+                let closed = formula_close(lines, i, text).map(|close| &rests[close]);
+                let by_item = items[i].iter().map(|item| {
+                    let single = formula(i, cost_in(*item, &in_text), false);
+                    let rest = closed.and_then(|rests| rests.get(item));
+                    let rest = rest.filter(|rest| rest.cost <= single.cost);
+                    (*item, *rest.unwrap_or(&single))
+                });
+                by_item.collect()
+            };
+            let (whole, rest) = (read(line), read(after));
+            (in_text[i], rests[i]) = (whole, rest);
         }
-        (hidden[i], ends[i]) = (lost, end);
+        if is_one_line_math(line) && opens_math(line) {
+            own[i] = Some(formula(i, cost[i + 1], true));
+        } else if opens_math(line) {
+            // One that is never closed ends with its paragraph, at the latest in front of a card.
+            let is_in = |l: &&&str| !starts_block(l) && !is_text_only(l);
+            let below = &lines[i + 1..next.unwrap_or(count)];
+            let stop = i + 1 + below.iter().take_while(is_in).count();
+            // With text after it, which can be a card. Over an empty line only `$$` at the start
+            // of a line closes it.
+            let rest = next.filter(|&next| {
+                let is_closed = formula_close(lines, i, line).is_some()
+                    || text_from[i] == text_from[next] && trim_start(lines[next]).starts_with("$$");
+                is_closed && (close != Some(next) || rests[next][&NO_ITEM].end > next)
+            });
+            // One with both a card and an empty line in it is two single `$$`.
+            let closed =
+                close.filter(|&close| empty > close || text_from[i] == text_from[close + 1]);
+            let ways = [
+                rest.map(|next| rests[next][&NO_ITEM]),
+                closed.map(|close| formula(close, hide(i, close + 1), true)),
+                Some(formula(stop - 1, hide(i, stop) + 1, true)),
+            ];
+            own[i] = ways.into_iter().flatten().min_by_key(|way| way.cost);
+        }
+        cost[i] = if let Some(fence) = fence(text) {
+            // The id of code in a list item is on the line of the fence and stays visible.
+            hide(i + 1, i + fenced_lines(&lines[i..], fence, marker))
+        } else {
+            let formula = own[i].or(in_text[i].get(&indent).copied());
+            formula.map_or_else(|| cost_in(indent, &in_text), |formula| formula.cost)
+        };
+        if line.contains("$$") {
+            next = Some(i);
+        }
         if ends_math(line) {
             close = Some(i);
         }
+        if is_blank(line) {
+            empty = i;
+        }
     }
-    ends
+    Formulas { in_text, own }
 }
 
 /// The marker with spaces for everything but tabs, to indent the lines below it.
@@ -581,11 +674,14 @@ fn is_one_line_math(line: &str) -> bool {
 
 /// A line that ends in `$$`, also with an id after it, so that writing one changes no formula.
 fn ends_math(line: &str) -> bool {
+    math_end(line).is_some()
+}
+
+/// Such a line without the id.
+fn math_end(line: &str) -> Option<&str> {
     let line = trim_end(line);
-    let before = trailing_id(line).map_or(line, |id| {
-        line[..line.len() - id.len() - 1].trim_end_matches(INDENT)
-    });
-    before.ends_with("$$")
+    let before = trailing_id(line).map_or(line, |id| trim_end(&line[..line.len() - id.len() - 1]));
+    before.ends_with("$$").then_some(before)
 }
 
 /// The name of an id at the end of a line.

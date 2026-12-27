@@ -123,7 +123,8 @@ fn generated_code_item(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> Stri
     item
 }
 
-/// Text in which a formula starts, or only seems to, and lines that can be in it or not.
+/// Text or a list item in which a formula starts, or only seems to, and lines that can be in it or
+/// not.
 fn generated_formula(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String {
     const TEXT: &[&str] = &[
         "It is ",
@@ -172,8 +173,11 @@ fn generated_formula(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String
         "$$ ^g-1a",
         "$$ ^a_b",
         "$$\u{a0}^id",
+        "$$\r",
         "$$^id",
         "$$ or",
+        "$$ where x is",
+        "$$ >> a",
         "$$ or $$",
         "+ y $$",
         "- y $$ a",
@@ -182,7 +186,13 @@ fn generated_formula(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String
     ];
     const NEXT: &[&str] = &["", "c >> d", "- c >> d", "  - c ;; d", "^id", "$$", "a"];
     let start = [TEXT, OPEN].map(|of| *rng.choice(of).unwrap()).concat();
-    let mut lines = vec![format!("{indent}{start}")];
+    let mut lines = Vec::new();
+    let mut indent = indent.to_owned();
+    if rng.u8(..4) == 0 {
+        lines.push(format!("{indent}- Q >>"));
+        indent += "  ";
+    }
+    lines.push(format!("{indent}{start}"));
     let below = if rng.bool() { "  " } else { "" };
     for _ in 0..rng.usize(..4) {
         lines.push(format!("{indent}{below}{}", rng.choice(LINE).unwrap()));
@@ -872,9 +882,12 @@ fn replaced_text_matches_and_keeps_the_block_and_other_bytes() {
                     && let Some(first_line) = text.lines().next()
                     && find_block_by_id(&note, id).unwrap().start == block.start
                 {
-                    // The new text can show a block above that a formula hid, with the same id.
+                    // Another block can have the same id, and the new text can show one that a
+                    // formula hid.
+                    let place = block.start..=replaced.len() - (note.len() - block.end);
+                    let is_new = |b: &Block| place.contains(&b.start) && place.contains(&b.end);
                     let mut found = parse_blocks(&replaced).into_iter();
-                    let found = found.find(|b| b.start >= block.start && b.id.as_ref() == Some(id));
+                    let found = found.find(|b| is_new(b) && b.id.as_ref() == Some(id));
                     // A formula can hide a short id, which looks like an exponent.
                     let may_hide = note.contains("$$") && id.len() < 4;
                     assert!(found.is_some() || may_hide, "{note:?} {text:?}");

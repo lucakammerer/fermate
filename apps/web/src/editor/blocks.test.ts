@@ -25,8 +25,8 @@ it("draws the formulas of the parser and no card between two of them", () => {
   const own = "$$\nz\n$$"
   expect(drawn(`The area is ${area}\n\nQ >> A\n\n${own}\n\nR >> B`)).toEqual([area, own])
   expect(drawn(`The area is ${area} and the volume ${area} here\n- Q >> A`)).toEqual([area, area])
-  expect(drawn(`${area} where x is\n\nQ >> A\n\n${own}`)).toEqual([area])
-  expect(drawn("- What? >>\n  $$\n  x\n  $$ ^g-a\n- It costs $$\n- Q >> A\n- or $$")).toEqual(["  $$\n  x\n  $$ ^g-a"])
+  expect(drawn(`${area} where x is\n\nQ >> A\n\n${own}`)).toEqual([area, own])
+  expect(drawn("- What? >>\n  $$\n  x\n  + y\n  $$ ^g-a\n- It costs $$\n- Q >> A\n- or $$")).toEqual(["  $$\n  x\n  + y\n  $$ ^g-a"])
   expect(drawn("$$ x\n+ y $$\n\n`$$` or $$$$ or $$z$$\n\n$$\nopen")).toEqual(["$$ x\n+ y $$", "$$z$$"])
 })
 

@@ -35,7 +35,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 13
+const SCHEMA = 14
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
