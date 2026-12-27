@@ -1,0 +1,29 @@
+//! The server without the `gyrus` command, for `GYRUS_VAULT`, `PORT` and `GYRUS_WEB_DIR`.
+
+use std::env;
+use std::path::PathBuf;
+
+use gyrus_core::watch;
+use jiff::{Timestamp, tz::TimeZone};
+use tokio::net::TcpListener;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let var = |name| env::var(name).ok().filter(|value| !value.is_empty());
+    // macOS tells the watcher about changes with the real path.
+    let root = PathBuf::from(var("GYRUS_VAULT").unwrap_or(".".into())).canonicalize()?;
+    let port = var("PORT").map_or(Ok(4748), |port| port.parse())?;
+    let web = var("GYRUS_WEB_DIR").map(PathBuf::from);
+    let password = var("GYRUS_PASSWORD");
+
+    let (vault, _watcher) = watch::open(&root, TimeZone::system(), |_| {})?;
+    let now = || Timestamp::now().as_millisecond();
+    let app = gyrus_server::app(vault, web.as_deref(), password.as_deref(), now);
+    let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+    println!(
+        "Gyrus on http://127.0.0.1:{port} (vault {})",
+        root.display()
+    );
+    axum::serve(listener, app).await?;
+    Ok(())
+}

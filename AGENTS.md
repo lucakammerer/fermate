@@ -12,7 +12,7 @@ Gyrus is a local-first RemNote replacement: a Markdown vault is the source of tr
 pnpm install
 pnpm typecheck && pnpm lint && pnpm test && pnpm build   # all four must pass before a commit
 cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked   # and these three
-pnpm demo                                                # fresh demo vault in .run/demo-vault
+pnpm demo --reset                                        # fresh demo vault in .run/demo-vault
 node packages/cli/dist/gyrus.js serve --vault .run/demo-vault --port 4747
 pnpm e2e .run/demo-vault                                 # browser checks against a running server
 pnpm screenshots                                         # docs/screenshots, light and dark, desktop and mobile
@@ -22,6 +22,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 
 - `packages/core`: parser, cards, scheduling, stats. The main entry must stay free of Node APIs because the web app and the Obsidian plugin import it. Node code lives in `src/node`.
 - `crates/core`: the Rust port of `packages/core`, see `SPEC.md` and `PLAN.md`. The TypeScript core stays the reference; `tests/reference.rs` runs both on the same input and needs `pnpm install`.
+- `crates/server`: the Rust port of `apps/server`, not the default yet. `tests/reference.ts` asks both servers the same. Run it with `GYRUS_VAULT=.run/demo-vault GYRUS_WEB_DIR=apps/web/dist PORT=4747 cargo run -p gyrus-server`.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 
