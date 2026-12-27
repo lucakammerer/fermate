@@ -109,6 +109,10 @@ describe("card syntax", () => {
       ["$$ is the shell\n\nQ >> A\n\nIt costs $$", "Q"],
       ["$$ is the shell\n\nIt costs $$ now >> A", "It costs $$ now"],
       ["$$ is the shell\n\n$$ x\n$$\n\nQ >> A", "Q"],
+      ["$$\nx\n\n$$ is the shell\nor more >> A", "or more"],
+      ["$$\nx\n\n$$ is the shell >> A", "$$ is the shell"],
+      ["$$ x\n= y $$\n$$ is the shell ^g-1abc\nQ >> A", "Q"],
+      ["$$ is the shell\n\n$$x$$ is the area >> A", "$$x$$ is the area"],
       ["It costs $$\n$$\nx\n$$ >> A", "$$\nx\n$$"],
       ["- It costs\n  $$ or\n  - Q >> A\n  - x $$", "Q"],
       ["$$\nx\n```\na >> b\n```\nQ >> A", "Q"],
@@ -122,6 +126,7 @@ describe("card syntax", () => {
     ])
       expect(cards(src).map((c) => c[2]), src).toEqual([front])
     expect(parseCards("n.md", "$$ is the shell\n# Shells\nQ >> A")[0].context).toBe("Shells")
+    expect(parseCards("n.md", "$$ is B >> C\nor D ^g-1abc\n> E").map((c) => [c.key, c.front, c.back])).toEqual([["g-1abc:f", "$$ is B", "C\nor D"]])
     expect(parseCards("n.md", "$$ is the shell\n\n# It costs $$ ^g-1abc\nQ >> A")[0].context).toBe("It costs $$")
   })
 
@@ -139,7 +144,7 @@ describe("card syntax", () => {
   it("finds no cards in a grammar that is a formula", () => {
     const grammar = "$$\\begin{aligned}\ne &::= x\nt &::= y\nv &::= z\n\\end{aligned}\n$$"
     const others = "$$\nx\n$$ ^g-1abc\n\n$$\na ::= b\n$$\n\n$$\nx\n\ny\n$$ ^g-2abc\n\n$$ x\n= y $$"
-    for (const src of [grammar, grammar.replace("$$", () => "$$\n"), `${grammar}\n\n${grammar}\n\n${grammar}`, `It is ${others}`]) expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
+    for (const src of [grammar, grammar.replace("$$", () => "$$\n"), "$$ a ::= b\nc ::= d\ne ::= f\n$$", `${grammar}\n\n${grammar}\n\n${grammar}`, `It is ${others}`]) expect(cards(`${src}\n\nQ >> A`), src).toEqual([["f", "basic", "Q", "A"]])
     for (const [src, fronts] of [
       ["$$ is the shell\n- Q >> A\n- R >> B\n- S >> C\nIt costs $$", ["Q", "R", "S"]],
       ["$$\nQ >> A\n$$\nx\n$$", ["Q"]],

@@ -261,8 +261,11 @@ fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
     let (kind, count) = if is_row(first) {
         (BlockKind::Table, run(&is_row))
     } else {
-        // The next line is a new block, as after a formula that is a block of its own.
-        let is_closed = |i: usize, end: usize| end > i + 1 && is_closing_line(lines[end - 1]);
+        // The next line is a new block, as after a formula that is a block of its own or in front of
+        // a card.
+        let is_text = own.is_some_and(|formula| formula.is_text);
+        let is_closed =
+            |i: usize, end: usize| is_text || end > i + 1 && is_closing_line(lines[end - 1]);
         let first_end = own.map_or(after_formulas(0, NO_ITEM), |formula| {
             formula.end + 1 - start
         });
@@ -405,6 +408,8 @@ struct Formula {
     cost: usize,
     /// Whether it is a block of its own, without text after it.
     is_block: bool,
+    /// Whether it is none but a paragraph, as `$$ is the shell` that nothing closes.
+    is_text: bool,
     /// Whether the first of these formulas has an empty line.
     is_apart: bool,
 }
@@ -472,6 +477,7 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         end,
         cost,
         is_block,
+        is_text: false,
         is_apart: false,
     };
     let items = items_of(lines);
@@ -559,17 +565,32 @@ fn find_formulas(lines: &[&str]) -> Formulas {
             // But no formula opens with an id.
             let text_here = text_from[i + 1] + text_cost(line);
             // One that is never closed ends with its paragraph, at the latest in front of a card.
-            let is_in = |l: &&&str| !starts_block(l) && !is_text_only(l);
+            // An id of a text stays visible.
+            let is_text = !starts_formula(line) && !ends_math(line);
+            let is_in = |l: &&&str| match is_text {
+                true => goes_on(l) && !has_card(l),
+                false => !starts_block(l) && !is_text_only(l),
+            };
             let below = &lines[i + 1..next.unwrap_or(count)];
             let stop = i + 1 + below.iter().take_while(is_in).count();
+            let hidden = match is_text {
+                true => card_cost * usize::from(has_card(line)),
+                false => text_here - text_from[stop],
+            };
+            let open = Formula {
+                is_text,
+                ..formula(stop - 1, hidden + cost[stop] + card_cost, !is_text)
+            };
             // With text after it, which can be a card. Over an empty line only `$$` at the start
-            // of a line closes it.
+            // of a line closes it, and right below one that line is a text of its own.
             let rest = next.filter(|&next| {
                 let is_closed = closed.is_some_and(|close| !close.hides_text)
                     || next < code
                         && text_here == text_from[next]
                         && trim_start(lines[next]).starts_with("$$");
-                is_closed && (close != Some(next) || rests[next][&NO_ITEM].end > next)
+                is_closed
+                    && !is_blank(lines[next - 1])
+                    && (close != Some(next) || rests[next][&NO_ITEM].end > next)
             });
             // One with both a card and an empty line in it is two single `$$`, as is one that ends
             // in a text with an id or more lines, and none goes over code.
@@ -588,11 +609,7 @@ fn find_formulas(lines: &[&str]) -> Formulas {
                     let hidden = if is_formula { hidden.min(1) } else { hidden };
                     formula(close, hidden + cost[close + 1], true)
                 }),
-                Some(formula(
-                    stop - 1,
-                    text_here - text_from[stop] + cost[stop] + card_cost,
-                    true,
-                )),
+                Some(open),
             ];
             let way = ways.into_iter().flatten().min_by_key(|way| way.cost);
             own[i] = way.map(|way| Formula {

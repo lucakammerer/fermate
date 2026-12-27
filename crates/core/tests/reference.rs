@@ -868,6 +868,8 @@ const TEXTS: &[&str] = &[
     "a $$ b",
     "It costs $$",
     "It costs $$\nb",
+    "$$ is the shell",
+    "$$x$$ is the area",
     "It is $$\n+ y\n$$",
     "It is $$\n+ y\nz $$",
     "It is $$ x\n$$",

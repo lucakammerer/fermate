@@ -146,6 +146,8 @@ interface Formula {
   cost: number
   /** Whether it is a block of its own, without text after it. */
   isBlock?: boolean
+  /** Whether it is none but a paragraph, as `$$ is the shell` that nothing closes. */
+  isText?: boolean
   /** Whether the first of these formulas has an empty line. */
   isApart?: boolean
 }
@@ -230,10 +232,13 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     else if (at >= 0 && MATH_OPEN(line)) {
       // But no formula opens with an id.
       const textHere = textFrom[i + 1] + textCost(line)
-      // One that is never closed ends with its paragraph, at the latest in front of a card.
+      // One that is never closed ends with its paragraph, at the latest in front of a card. An id of a text stays visible.
+      const isText = !startsFormula(line) && !MATH_END.test(line)
+      const isIn = (l: string) => (isText ? goesOn(l) && !hasCard(l) : !isNewBlock(l) && !isTextOnly(l))
       let stop = i + 1
-      while (stop < next && !isNewBlock(lines[stop]) && !isTextOnly(lines[stop])) stop++
-      const ways: Formula[] = [{ end: stop - 1, cost: textHere - textFrom[stop] + cost[stop] + cardCost, isBlock: true }]
+      while (stop < next && isIn(lines[stop])) stop++
+      const hidden = isText ? (hasCard(line) ? cardCost : 0) : textHere - textFrom[stop]
+      const ways: Formula[] = [{ end: stop - 1, cost: hidden + cost[stop] + cardCost, isBlock: !isText, isText }]
       // One with both a card and an empty line in it is two single `$$`, as is one that ends in a text
       // with an id or more lines, and none goes over code.
       const isFormulaEnd = !closesText || (next === close && isClosingLine(lines[close]))
@@ -243,8 +248,9 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
         const isFormula = startsFormula(line) && hidden < idCost && !(ITEM.test(lines[close]) && hasCard(lines[close]))
         ways.unshift({ end: close, cost: (isFormula ? Math.min(hidden, 1) : hidden) + cost[close + 1], isBlock: true })
       }
-      // With text after it, which can be a card. Over an empty line only `$$` at the start of a line closes it.
-      const isClosed = (closed && !closed.hidesText) || (next < code && textHere === textFrom[next] && /^\s*\$\$/.test(lines[next]))
+      // With text after it, which can be a card. Over an empty line only `$$` at the start of a line closes it,
+      // and right below one that line is a text of its own.
+      const isClosed = lines[next - 1].trim() !== "" && ((closed && !closed.hidesText) || (next < code && textHere === textFrom[next] && /^\s*\$\$/.test(lines[next])))
       const rest = isClosed && rests[next].get(NO_ITEM)
       if (rest && (next < close || rest.end > next)) ways.unshift({ end: rest.end, cost: rest.cost })
       const way = ways.reduce((a, b) => (b.cost < a.cost ? b : a))
@@ -369,8 +375,8 @@ export function parseBlocks(text: string): Block[] {
     }
     for (;;) {
       const end = own[i]?.end ?? textEnd(i, NO_ITEM)
-      // The next line is a new block, as after a formula that is a block of its own.
-      const isClosed = end > i && isClosingLine(lines[end])
+      // The next line is a new block, as after a formula that is a block of its own or in front of a card.
+      const isClosed = own[i]?.isText || (end > i && isClosingLine(lines[end]))
       i = end + 1
       if (isClosed || !goesOn(lines[i] ?? "")) break
     }
