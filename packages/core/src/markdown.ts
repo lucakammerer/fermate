@@ -38,7 +38,8 @@ const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s
 /** Also with an id after it, so that writing one changes no formula. */
 const MATH_END = /\$\$(\s*[ \t]\^[A-Za-z0-9-]+)?\s*$/
 /** What no formula has: cards and ids. Double braces after a command, `^`, `_` or another brace are LaTeX, and short ids exponents. */
-const TEXT_ONLY = />>|<<|<>|::|;;|\{\{(?<![\\^_}][A-Za-z]*\{\{)[^]*?\}\}|[ \t]\^[A-Za-z0-9-]{4,}[ \t]*$/
+const CARD = />>|<<|<>|::|;;|\{\{(?<![\\^_}][A-Za-z]*\{\{)[^]*?\}\}/
+const LONG_ID = /[ \t]\^[A-Za-z0-9-]{4,}[ \t]*$/
 const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
 
 export function splitLines(text: string): string[] {
@@ -81,7 +82,8 @@ function fenceEnd(lines: string[], from: number, fence: string, marker = ""): nu
   return lines.length
 }
 
-const isTextOnly = (text: string) => TEXT_ONLY.test(text) && TEXT_ONLY.test(maskInline(text))
+const hasLongId = (text: string) => LONG_ID.test(text) && LONG_ID.test(maskInline(text))
+const isTextOnly = (text: string) => hasLongId(text) || (CARD.test(text) && CARD.test(maskInline(text)))
 
 const isNewBlock = (l: string) => l.trim() === "" || HEADING.test(l) || FENCE.test(l) || ITEM.test(l)
 
@@ -109,7 +111,7 @@ function formulaClose(lines: string[], from: number, text: string): number | und
 interface Formula {
   /** The line that closes it. */
   end: number
-  /** How many cards and ids are hidden from its line to the end of the note, and how many formulas stay open. */
+  /** How many ids and cards are hidden from its line to the end of the note, and how many formulas stay open. */
   cost: number
   /** Whether it is a block of its own, without text after it. */
   isBlock?: boolean
@@ -136,6 +138,8 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     if (markers[i] !== undefined && !indents.includes(indentWidth(l))) indents = [...indents, indentWidth(l)]
     return indents
   })
+  // More than all cards and open formulas together. Text that is replaced can lose cards, but keeps its id.
+  const idCost = 2 * lines.length
   const cost: number[] = Array(lines.length + 1).fill(0)
   const textFrom = [...cost]
   // What follows the first `$$` of a line.
@@ -157,7 +161,8 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     const line = lines[i]
     const at = line.indexOf("$$")
     // The id after a formula does not count, so that writing one changes no reading.
-    textFrom[i] = textFrom[i + 1] + (isTextOnly(at < 0 ? line : line.replace(MATH_END, () => "$$")) ? 1 : 0)
+    const text = at < 0 ? line : line.replace(MATH_END, () => "$$")
+    textFrom[i] = textFrom[i + 1] + (hasLongId(text) ? idCost : isTextOnly(text) ? 1 : 0)
     const marker = markers[i]
     const indent = marker === undefined ? NO_ITEM : indentWidth(line)
     const hide = (end: number, from = i) => textFrom[from] - textFrom[end] + cost[end]

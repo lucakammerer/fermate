@@ -315,8 +315,12 @@ fn is_text_only(text: &str) -> bool {
     [">>", "<<", "<>", "::", ";;"]
         .iter()
         .any(|d| masked.contains(d))
-        || trailing_id(&masked).is_some_and(|id| id.len() >= 4)
+        || has_long_id(&masked)
         || masked.char_indices().any(|(at, _)| is_cloze(at))
+}
+
+fn has_long_id(text: &str) -> bool {
+    trailing_id(text).is_some_and(|id| id.len() >= 4)
 }
 
 /// The line that closes the formula that `text`, the end of the line `from`, leaves open.
@@ -356,7 +360,7 @@ fn formula_close(lines: &[&str], from: usize, text: &str) -> Option<usize> {
 struct Formula {
     /// The line that closes it.
     end: usize,
-    /// How many cards and ids are hidden from its line to the end of the note, and how many
+    /// How many ids and cards are hidden from its line to the end of the note, and how many
     /// formulas stay open.
     cost: usize,
     /// Whether it is a block of its own, without text after it.
@@ -425,6 +429,9 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         is_block,
     };
     let items = items_of(lines);
+    // More than all cards and open formulas together. Text that is replaced can lose cards, but
+    // keeps its id.
+    let id_cost = 2 * count;
     let mut cost = vec![0; count + 1];
     let mut text_from = cost.clone();
     // What follows the first `$$` of a line.
@@ -433,8 +440,13 @@ fn find_formulas(lines: &[&str]) -> Formulas {
     let (mut next, mut close, mut empty) = (None::<usize>, None::<usize>, count);
     for (i, line) in lines.iter().enumerate().rev() {
         // The id after a formula does not count, so that writing one changes no reading.
-        let is_text = is_text_only(math_end(line).unwrap_or(line));
-        text_from[i] = text_from[i + 1] + usize::from(is_text);
+        let shown = math_end(line).unwrap_or(line);
+        let text_cost = if has_long_id(shown) && has_long_id(&mask_inline(shown)) {
+            id_cost
+        } else {
+            usize::from(is_text_only(shown))
+        };
+        text_from[i] = text_from[i + 1] + text_cost;
         let text = item_text(line).unwrap_or(line);
         let marker = &line[..line.len() - text.len()];
         let indent = item_text(line).map_or(NO_ITEM, |_| indent_width(line));

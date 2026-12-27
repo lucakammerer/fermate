@@ -173,6 +173,7 @@ fn generated_formula(rng: &mut fastrand::Rng, indent: &str, eol: &str) -> String
         "$$ ^g-1a",
         "$$ ^a_b",
         "$$\u{a0}^id",
+        "$$\r",
         "$$^id",
         "$$ or",
         "$$ where x is",
