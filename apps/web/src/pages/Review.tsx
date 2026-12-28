@@ -205,6 +205,8 @@ export function Review() {
   }
 
   const { done, total, back } = progress(state)
+  const isEmpty = queue && !card && !answers.length && stats?.total === 0
+  const isEnd = queue && !card && !busy && !isEmpty
   const undoable = answers.length > 0 || !!unsure
   const scopes: MenuItem[] = [
     ...(course || path ? [{ label: t("reviewAll"), icon: Cards, run: () => navigate("/review", { replace: true }) }] : []),
@@ -214,7 +216,7 @@ export function Review() {
     <header data-fade>
       <Bar title={t("review")} />
       <div>
-        {(!queue || card || busy) && (
+        {!isEnd && (
           <button className="btn alt" onClick={stop}>
             {t("stopReview")}
           </button>
@@ -225,7 +227,7 @@ export function Review() {
         <i style={{ "--part": total ? (done + back / 2) / total : 0 } as CSSProperties} />
       </div>
       <div className="m">
-        {queue && t("progress", { done, total })}
+        {total > 0 && t("progress", { done, total })}
         <button className="btn bare" title={`${t("undo")} (U)`} aria-label={t("undo")} disabled={!undoable} onClick={() => void undo()}>
           <Undo2 className="icon" />
         </button>
@@ -235,7 +237,6 @@ export function Review() {
       </div>
     </header>
   )
-  const isEmpty = queue && !card && !answers.length && stats?.total === 0
   const mine = courses.find((c) => c.id === card?.course)
   const behind = (queue?.length ?? 0) - 1
 
@@ -269,10 +270,10 @@ export function Review() {
                 isFirst={session !== first.session || turn.n === first.n}
                 onClick={onCard}
               />
-            ) : busy ? (
-              <Wait />
-            ) : (
+            ) : isEnd ? (
               <End answers={answers} course={course} path={path} moves={turn.n !== first.n} onClose={stop} />
+            ) : (
+              <Wait />
             )}
           </div>
         )}

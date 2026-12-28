@@ -7,22 +7,32 @@ import { chromium } from "playwright-core"
 
 const base = process.env.FERMATE_URL ?? "http://127.0.0.1:5173"
 const [folder = ".run/motion", ...names] = process.argv.slice(2)
-const note = "/note/Rechnerarchitektur/03%20Caches.md"
+const note = "/note/Rechnerarchitektur/Caches.md"
+const course = "/courses?course=Lineare%20Algebra"
 
-/** Where a motion begins, what is done before it, what starts it. `turn` starts it in the middle of the one before, `until` is what it waits for. `null` is one that the size of the window has not. */
+/** Where a motion begins, what is done before it, what starts it. `turn` starts it in the middle of the one before, `until` is what it waits for, `back` takes back what it changed. `null` is one that the size of the window has not. */
 const MOTIONS = {
+  // First, because opening a note unfolds its course.
+  fold: ["/", [], (phone) => (phone ? null : ".fold[aria-expanded=false]")],
   push: ["/", [], ".entry"],
-  pop: ["/", [".entry"], ".topbar .btn[aria-label=Zurück]"],
-  swap: ["/", [], (phone) => (phone ? ".dock a[href$='/notes']" : ".side a[href$='/plan']")],
+  pop: ["/", [".entry"], ".topbar .btn[aria-label=Zurück]", { until: "main .hero" }],
+  swap: [course, [], (phone) => (phone ? ".dock a[href$='/notes']" : ".side a[href*='course=Rechnerarchitektur']")],
   learn: ["/", [], ".hero"],
   stop: ["/", [".hero"], ".study header .btn.alt", { until: "main .hero" }],
   turned: ["/", [".hero"], ".study header .btn.alt", { turn: 0.4, until: "main .hero" }],
+  // From places without a card.
+  learnCourse: [course, [], "main .in > .btn"],
+  stopCourse: [course, ["main .in > .btn"], ".study header .btn.alt", { until: "main .stats" }],
+  learnBar: ["/notes", [], (phone) => (phone ? ".dock a[href$='/review']" : ".side a[href$='/review']")],
+  reveal: ["/review", [], ".act button"],
+  good: ["/review", [".act button"], ".rate button:nth-child(3)", { back: ".study header [aria-label=Rückgängig]" }],
+  undo: ["/review", [".act button", ".rate button:nth-child(1)"], ".study header [aria-label=Rückgängig]", { until: ".rate" }],
+  settings: ["/", [], (phone) => (phone ? ".topbar [aria-label=Einstellungen]" : ".side-in > button:not(.search)")],
   palette: ["/", [], (phone) => (phone ? ".dock button" : ".search")],
   menu: [note, [], ".topbar [aria-haspopup=menu]:last-of-type"],
   dialog: ["/courses", [], ".head .btn"],
   // Deletes a note and takes it back.
-  notice: [note, [".topbar [aria-haspopup=menu]:last-of-type"], ".menu .bad", { until: ".toast" }],
-  fold: ["/", [], (phone) => (phone ? null : ".fold[aria-expanded=false]")],
+  notice: [note, [".topbar [aria-haspopup=menu]:last-of-type"], ".menu .bad", { until: ".toast", back: ".toast button" }],
   beside: [note, [], (phone) => (phone ? null : ".topbar .tools .btn:has(.word)")],
 }
 
@@ -54,7 +64,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
   for (const colorScheme of ["light", "dark"]) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme, locale: "de-DE", hasTouch: width < 500 })
     page.on("pageerror", (e) => console.error(e))
-    for (const [name, [path, before, last, { turn, until } = {}]] of Object.entries(MOTIONS)) {
+    for (const [name, [path, before, last, { turn, until, back } = {}]] of Object.entries(MOTIONS)) {
       const selector = typeof last === "string" ? last : last(width < 500)
       if (!selector || (names.length && !names.includes(name))) continue
       await page.goto(base + path)
@@ -71,7 +81,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
         sheets.set(name, [...(sheets.get(name) ?? []), (await page.screenshot({ type: "jpeg", quality: 80 })).toString("base64")])
       }
       await release(page)
-      if (name === "notice") await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), press(page, ".toast button")])
+      if (back) await Promise.all([page.waitForResponse((r) => r.request().method() === "POST" && !r.url().endsWith("/grade")), press(page, back)])
       await settle(page)
       const left = await page.locator("#app [inert][aria-hidden]").count()
       if (left) console.error(`${name}: ${left} pictures are left behind`)

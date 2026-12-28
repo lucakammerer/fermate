@@ -39,6 +39,16 @@ const pick = async (tab, item) => {
   await tab.locator(".main > .topbar button[aria-label='More'], .study button[aria-label='More']").click()
   await tab.locator("[role=menuitem]", { hasText: item }).click()
 }
+/** The title of a note is a line to write in, and its file follows. */
+const retitle = async (tab, text) => {
+  await tab.locator("main .title [contenteditable=plaintext-only]").fill(text)
+  await tab.keyboard.press("Enter")
+}
+const showCards = async (tab) => {
+  const button = tab.locator(".main > .topbar button[aria-pressed]")
+  await button.waitFor()
+  if ((await button.getAttribute("aria-pressed")) === "false") await button.click()
+}
 const reviews = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").length
 
 await page.goto(`${base}/review`, { waitUntil: "networkidle" })
@@ -377,7 +387,7 @@ check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are
 writeFileSync(join(vault, "Rechnerarchitektur/Marks.md"), "# Marks\n")
 await page.waitForTimeout(300)
 await fresh("Rechnerarchitektur/Marks.md")
-await page.locator(".topbar button", { hasText: "PDF beside" }).click()
+await pick(page, "PDF beside")
 await page.locator("[data-pane=side] .textLayer span", { hasText: "LRU evicts" }).click({ clickCount: 3 })
 await page.locator("[data-pane=side] button", { hasText: "Add to the note" }).click()
 check(await until(() => /^- LRU evicts .* \[\[Caches in a Nutshell\.pdf#page=2\]\] \^g-/m.test(read("Rechnerarchitektur/Marks.md"))), "what is marked in a PDF goes into the note next to it")
@@ -420,7 +430,10 @@ await page.keyboard.press("Enter")
 await page.waitForSelector("main .cm-content")
 await page.waitForTimeout(300)
 check(await focused("main, main *"), "after the search the focus is in the page")
-await page.locator(".topbar button", { hasText: "PDF beside" }).focus()
+await page.locator(".topbar button[aria-label='More']").focus()
+await page.keyboard.press("Enter")
+await page.waitForSelector("[role=menuitem]")
+for (let i = 0; i < 9 && !(await page.evaluate(() => document.activeElement.textContent.includes("PDF beside"))); i++) await page.keyboard.press("ArrowDown")
 await page.keyboard.press("Enter")
 await page.locator("[data-pane=side] .textLayer span", { hasText: "temporal locality" }).waitFor()
 check((await tabTo("[data-pane=side] .pdf-text", 4)) <= 4, "the text of the PDF beside it takes the focus")
@@ -445,6 +458,7 @@ check((await page.evaluate(() => window.CSS.highlights.get("kept").size)) >= 2, 
 writeFileSync(join(vault, "Written.md"), "# Written\n\n- one\n- ")
 await page.waitForTimeout(300)
 await fresh("Written.md")
+await showCards(page)
 await page.locator("main button", { hasText: "Write a card" }).click()
 await page.keyboard.type("What is it?")
 await page.keyboard.press("Tab")
@@ -481,10 +495,12 @@ await page.locator(".cm-content").click()
 await page.keyboard.type("mine")
 writeFileSync(join(vault, "Conflict.md"), "- theirs\n")
 await page.waitForSelector("text=This note changed on disk")
-await pick(page, "Rename")
-await answer(page, "Moved")
+check((await page.locator("main .title [contenteditable=false]").count()) === 1, "a note with a conflict keeps its title")
+await pick(page, "Move")
+await page.locator("dialog[open] select").selectOption("Daily")
+await page.locator("dialog[open] button", { hasText: "Move" }).click()
 await page.waitForTimeout(1000)
-check((await page.locator(".cm-content").innerText()).includes("mine") && read("Conflict.md") === "- theirs\n", "a note with a conflict is not renamed, which would lose what was typed")
+check((await page.locator(".cm-content").innerText()).includes("mine") && read("Conflict.md") === "- theirs\n", "and is not moved, which would lose what was typed")
 
 writeFileSync(join(vault, "Drag.md"), "- a\n- b\n- c\n")
 await page.waitForTimeout(300)
@@ -501,7 +517,7 @@ check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bull
 writeFileSync(join(vault, "Formulas.md"), "The area is $$\nx\n- y\n$$ here\n\nQ >> A\n\n$$\nz\n$$\n\n- Energy $$E = mc^2 + 0 + 0 + 0$$ of >> mass\n")
 await page.waitForTimeout(300)
 await fresh("Formulas.md")
-check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line .fc", { hasText: /^Q.*A$/ }).count()) === 1, "formulas are drawn and the card between them is not")
+check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line.cm-card", { hasText: /^Q.*A$/ }).count()) === 1, "formulas are drawn and the card between them is not")
 check((await page.locator(".cm-bullet").count()) === 1, "a line with a formula has one bullet")
 await page.locator(".cm-line", { hasText: "The area is" }).click({ position: { x: 5, y: 5 } })
 await page.waitForFunction(() => document.querySelectorAll(".cm-math-block").length === 2)
@@ -557,6 +573,44 @@ tab = await typingIn("Saves/Closed.md")
 await tab.keyboard.type(" CLOSED")
 await tab.close({ runBeforeUnload: true })
 check(await until(() => has("Saves/Closed.md", "start CLOSED")), "closing the tab right after typing keeps the words")
+
+// The last key before a note is left, in its text and in its title, on every way that leads out of it.
+tab = await typingIn("Leaving.md", { text: "# Note\n\n[[Inbox]]\n\nstart\n" })
+for (const [way, leave] of Object.entries({
+  "a link": () => tab.locator("main .cm-wikilink").click(),
+  forward: () => tab.goForward(),
+  studying: () => tab.locator(".side a[href$='/review']").click(),
+  "the search": async () => {
+    await tab.keyboard.press("ControlOrMeta+k")
+    await tab.keyboard.type("Vector Spaces")
+    await tab.locator("#found [aria-selected=true]", { hasText: "Vector Spaces" }).waitFor()
+    await tab.keyboard.press("Enter")
+  },
+  "a reload": () => tab.reload(),
+  closing: () => tab.close({ runBeforeUnload: true }),
+}))
+  for (const part of ["text", "title"]) {
+    const word = `${way} ${part}`
+    if (part === "title") await tab.locator("main .title [contenteditable]").fill("Note")
+    else {
+      await tab.locator("main .cm-line", { hasText: "start" }).click()
+      await tab.keyboard.press("End")
+    }
+    await tab.keyboard.type(` ${word}`)
+    await leave()
+    if (way !== "a reload" && way !== "closing") {
+      await tab.waitForURL((url) => !url.href.endsWith("/Leaving.md"))
+      await tab.goBack()
+    }
+    check(await until(() => new RegExp(part === "title" ? `^# Note ${word}$` : `^start.* ${word}$`, "m").test(read("Leaving.md"))), `the last word in the ${part} is not lost by ${way}`)
+    if (way === "closing") tab = part === "text" ? await typingIn("Leaving.md", { text: read("Leaving.md") }) : await typingIn("Untitled.md", { text: "start\n" })
+    else await tab.locator("main .cm-line", { hasText: "start" }).waitFor()
+  }
+await tab.locator("main .title [contenteditable]").click()
+await tab.keyboard.press("End")
+await tab.keyboard.type(" no more")
+await tab.close({ runBeforeUnload: true })
+check(await until(() => existsSync(join(vault, "Untitled no more.md"))), "nor a title that is only the name of its file")
 
 tab = await typingIn("Saves/Kept.md")
 await tab.context().setOffline(true)
@@ -773,10 +827,9 @@ await page.keyboard.press("Enter")
 await page.waitForURL(/Daily\/\d{4}-\d{2}-\d{2}/)
 check(true, "today opens the daily note")
 
-await pick(page, "Rename")
-await answer(page, "Daily/Renamed day")
-await page.waitForURL(/Renamed%20day/)
-check(true, "renaming moves the note")
+await retitle(page, "Renamed day")
+await page.waitForURL(/Daily\/Renamed%20day/)
+check(read("Daily/Renamed day.md").includes("# Renamed day"), "a new title renames the file of the note")
 
 const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
@@ -913,12 +966,12 @@ for (const stops of [false, true]) {
       await route.continue()
     })
     tab.on("dialog", (d) => d.accept())
-    if (kind === "note") await pick(tab, "Rename")
+    if (kind === "note") await retitle(tab, "New")
     else {
       await tab.locator(".side button[aria-expanded]", { hasText: folder }).first().click({ button: "right" })
       await tab.locator("[role=menuitem]", { hasText: "Rename" }).click()
+      await answer(tab, to)
     }
-    await answer(tab, to)
     await typeInto(tab, "- typed meanwhile")
     const place = stops ? `${folder}/${name}.md` : kind === "note" ? `${to}.md` : `${to}/${name}.md`
     if (stops) {
@@ -987,6 +1040,8 @@ stop()
   await tab.keyboard.type("What is it? >> A phone")
   check(await until(() => has("Phone lecture.md", "What is it? >> A phone")), "a card is written on the phone")
   await fits("a note")
+  await showCards(tab)
+  await fits("a note and its cards")
   await tab.locator("main a, main button", { hasText: "Study this card" }).tap()
   await tab.locator("main button", { hasText: "Show answer" }).tap()
   await tab.waitForTimeout(500)
@@ -1016,9 +1071,10 @@ stop()
   await fits("a note with a table")
   await tab.locator(".topbar button[aria-label='More']").tap()
   await fits("its menu")
-  await tab.locator("[role=menuitem]", { hasText: "Rename" }).tap()
-  await tab.locator("dialog[open] input").waitFor()
-  check(true, "a note can be renamed with a finger")
+  await tab.keyboard.press("Escape")
+  await tab.locator("main .title [contenteditable]").tap()
+  await retitle(tab, "Maps")
+  check(await until(() => existsSync(join(vault, "Linear Algebra/02 Maps.md"))), "a note can be renamed with a finger")
   await phone.close()
 }
 

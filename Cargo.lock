@@ -330,6 +330,85 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fermate-cli"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "fermate-core",
+ "fermate-server",
+ "jiff",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "fermate-core"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "icu_collator",
+ "icu_normalizer",
+ "jiff",
+ "libc",
+ "libm",
+ "notify",
+ "rusqlite",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "unicode-properties",
+]
+
+[[package]]
+name = "fermate-importers"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "fermate-core",
+ "indexmap",
+ "jiff",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
+name = "fermate-mcp"
+version = "0.1.0"
+dependencies = [
+ "fastrand",
+ "fermate-core",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "fermate-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "fermate-core",
+ "futures-util",
+ "jiff",
+ "mime_guess",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tower-http 0.7.1",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -423,85 +502,6 @@ dependencies = [
  "r-efi",
  "rand_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "fermate-cli"
-version = "0.1.0"
-dependencies = [
- "crossterm",
- "fermate-core",
- "fermate-server",
- "jiff",
- "rustix",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "fermate-core"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "icu_collator",
- "icu_normalizer",
- "jiff",
- "libc",
- "libm",
- "notify",
- "rusqlite",
- "saphyr-parser",
- "serde",
- "serde_json",
- "sha1",
- "tempfile",
- "unicode-properties",
-]
-
-[[package]]
-name = "fermate-importers"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "fermate-core",
- "indexmap",
- "jiff",
- "serde_json",
- "tempfile",
- "zip",
-]
-
-[[package]]
-name = "fermate-mcp"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "fermate-core",
- "jiff",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "fermate-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64",
- "futures-util",
- "fermate-core",
- "jiff",
- "mime_guess",
- "reqwest",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "tokio",
- "tower",
- "tower-http 0.7.1",
 ]
 
 [[package]]

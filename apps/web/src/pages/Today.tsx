@@ -101,7 +101,7 @@ export function Today() {
         {courses.length ? (
           <CourseTiles />
         ) : (
-          <div className="card row">
+          <div className="card split">
             <p className="m">{t("noCoursesYet")}</p>
             <button className="btn alt" onClick={() => void actions.newCourse()}>
               {t("newCourse")}

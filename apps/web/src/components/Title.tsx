@@ -37,9 +37,10 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
     if (draft && now && now !== from) void retitled(draft.path, from, now)
   }, [])
   useEffect(() => {
-    window.addEventListener("pagehide", finish)
+    // Before the drafts send what is there for a page that goes.
+    window.addEventListener("pagehide", finish, true)
     return () => {
-      window.removeEventListener("pagehide", finish)
+      window.removeEventListener("pagehide", finish, true)
       finish()
     }
   }, [finish])

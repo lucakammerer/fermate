@@ -4,5 +4,6 @@
 .hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(48 30 16 / 0.42), rgb(48 30 16 / 0.12)); }
 a.hero:hover .photo { transform: scale(1.035); }
 .hero strong { font-size: 34px; font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; }
-.hero span { margin-top: 6px; }
+.hero span { margin: 6px 0 18px; }
 .hero em, .hero .btn { display: flex; align-items: center; height: 38px; margin-top: auto; padding: 0 20px; border-radius: 11px; background: #ffffff; color: #1d1d1f; font-size: 14px; font-style: normal; font-weight: 600; }
+.card.split { align-items: center; }
