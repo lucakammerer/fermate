@@ -684,7 +684,10 @@ impl Vault {
             return Ok(self.to_due(&row, now));
         }
         let card = self.state(&row.card.key).map(|state| &state.card);
-        if shown.reps.is_some_and(|shown| shown != card.map_or(0, |card| card.reps)) {
+        if shown
+            .reps
+            .is_some_and(|shown| shown != card.map_or(0, |card| card.reps))
+        {
             return Err(Error::Graded(row.card.key));
         }
         let at = review_time(card, now);
