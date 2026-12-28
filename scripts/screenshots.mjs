@@ -1,6 +1,8 @@
+import { Buffer } from "node:buffer"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { URL } from "node:url"
 import { chromium } from "playwright-core"
 
 const base = process.env.GYRUS_URL ?? "http://127.0.0.1:4747"
@@ -92,7 +94,7 @@ const sitePictures = [
 /** Chromium only writes WebP from a canvas. */
 const webp = (page, png) =>
   page.evaluate(async (data) => {
-    const picture = await createImageBitmap(await (await fetch(data)).blob())
+    const picture = await window.createImageBitmap(await (await fetch(data)).blob())
     const canvas = Object.assign(document.createElement("canvas"), { width: picture.width, height: picture.height })
     canvas.getContext("2d").drawImage(picture, 0, 0)
     return canvas.toDataURL("image/webp", 0.85).split(",")[1]

@@ -867,5 +867,28 @@ for (const path of ["/", "/review", "/plan", "/courses", "/settings", "/note/Inb
   check(n <= 1, `${path} has at most one main button`)
 }
 
+// Below /app there is a website above it, for people without the password.
+if (new URL(base).pathname.startsWith("/app")) {
+  for (const [colorScheme, width] of [["light", 1440], ["dark", 390]]) {
+    const visit = await browser.newPage({ colorScheme, viewport: { width, height: 900 } })
+    const wrong = []
+    visit.on("console", (m) => wrong.push(m.text()))
+    visit.on("requestfailed", (r) => wrong.push(r.url()))
+    visit.on("response", (r) => (r.status() !== 200 || new URL(r.url()).origin !== new URL(base).origin) && wrong.push(`${r.status()} ${r.url()}`))
+    await visit.goto(new URL("/", base).href, { waitUntil: "networkidle" })
+    for (const picture of await visit.locator("img").all()) {
+      await picture.scrollIntoViewIfNeeded()
+      await picture.evaluate((e) => e.decode())
+    }
+    check(!wrong.length, `the website loads all it needs from its own server (${colorScheme}) ${wrong.join(" ")}`)
+    const size = await visit.evaluate(() => window.performance.getEntries().reduce((sum, e) => sum + (e.encodedBodySize ?? 0), 0))
+    check(size > 100_000 && size < 600_000, `the website is small: ${size} bytes`)
+    check(await visit.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && !document.cookie), "it fits the screen and sets no cookie")
+    const links = await visit.locator("a.btn").evaluateAll((all) => all.map((a) => a.getAttribute("href")))
+    check(links.length === 3 && links.every((href) => href === "/app/"), "its buttons lead to the app")
+    await visit.close()
+  }
+}
+
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
 await browser.close()
