@@ -1,5 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer as createWebsite } from "node:http"
+import { connect, createServer } from "node:net"
 import { dirname, join } from "node:path"
+import { setTimeout } from "node:timers"
+import { URL } from "node:url"
 import { chromium } from "playwright-core"
 
 const base = process.env.GYRUS_URL ?? "http://127.0.0.1:4747"
@@ -10,7 +14,8 @@ const { readdirSync } = await import("node:fs")
 const cache = join(homedir(), ".cache/ms-playwright")
 const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
-const page = await browser.newPage()
+// High enough for the editor to draw a whole note.
+const page = await browser.newPage({ viewport: { width: 1280, height: 1200 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
@@ -69,6 +74,13 @@ await page.waitForTimeout(3500)
 await page.unroute("**/api/file")
 check((await page.locator("text=This note changed on disk").count()) === 0, "a save is not taken for an edit by another program while the next one runs")
 check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed before and during two slow saves"), "what is typed during two slow saves is saved")
+
+await page.route("**/api/file", async (route) => (await route.fetch(), await route.abort()), { times: 1 })
+await page.keyboard.type("\nTyped before the connection broke")
+await page.waitForTimeout(2000)
+await page.keyboard.press("ControlOrMeta+s")
+await page.waitForTimeout(500)
+check((await page.locator("text=This note changed on disk").count()) === 0, "a save whose answer got lost is not taken for an edit by another program")
 
 const disk = readFileSync(join(vault, "Inbox.md"), "utf8")
 writeFileSync(join(vault, "Inbox.md"), `${disk}- Edited outside the app\n`)
@@ -393,6 +405,164 @@ await page.locator("main button[aria-label='Rename']").click()
 await answer(page, "Daily/Renamed day")
 await page.waitForURL(/Renamed%20day/)
 check(true, "renaming moves the note")
+
+const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
+await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
+const other = await browser.newPage()
+await other.goto(`http://127.0.0.1:${website.address().port}`)
+const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".gyrus")).join("\n")
+const [filesBefore, reviewsBefore] = [files(), reviews()]
+const attacks = ["undo", "daily", "upload?name=attack.txt"].map((path) => `${base}/api/${path}`)
+await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", body: "attack" }))), attacks)
+check(files() === filesBefore && reviews() === reviewsBefore, "another website cannot change the vault")
+await other.close()
+website.close()
+
+// These pages reach the server through a port of their own, so that it can stop for them. Like many proxies
+// it is a little slow and gives up a request when the browser does.
+const connections = new Set()
+const proxy = createServer((client) => {
+  const server = connect(Number(new URL(base).port), new URL(base).hostname)
+  client.on("data", (data) => setTimeout(() => server.write(data), 100))
+  server.pipe(client)
+  for (const [from, to] of [[client, server], [server, client]]) {
+    connections.add(from)
+    from.on("error", () => {}).on("close", () => (connections.delete(from), to.destroy()))
+  }
+})
+const start = (port) => new Promise((resolve) => proxy.listen(port, "127.0.0.1", resolve))
+await start(0)
+const { port } = proxy.address()
+const stop = () => {
+  proxy.close()
+  for (const c of connections) c.destroy()
+}
+const visitor = await browser.newContext()
+const visit = async (path) => {
+  const tab = await visitor.newPage()
+  await tab.goto(`http://127.0.0.1:${port}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
+  await tab.waitForSelector(".cm-content")
+  return tab
+}
+const typeInto = async (tab, text) => {
+  await tab.locator(".cm-content").click()
+  await tab.keyboard.press("ControlOrMeta+End")
+  await tab.keyboard.type(text)
+}
+const closeTab = (tab) => Promise.all([tab.waitForEvent("close"), tab.close({ runBeforeUnload: true })])
+const conflicts = (tab) => tab.locator("text=This note changed on disk").count()
+
+for (const stops of [false, true]) {
+  const when = stops ? " while the server is stopped" : ""
+  const folder = stops ? "Stopped" : "Running"
+  mkdirSync(join(vault, folder))
+  for (const name of ["Conflict", "Closed", "Renamed", "Folder"]) writeFileSync(join(vault, folder, `${name}.md`), "- a\n")
+  await page.waitForTimeout(500)
+
+  let tab = await visit(`${folder}/Conflict.md`)
+  await typeInto(tab, "- mine")
+  writeFileSync(join(vault, folder, "Conflict.md"), "- theirs\n")
+  await tab.waitForSelector("text=This note changed on disk")
+  if (stops) stop()
+  await tab.locator("aside a[href='/review']").click()
+  await tab.waitForSelector(".cm-content", { state: "detached" })
+  await tab.waitForTimeout(300)
+  if (stops) await start(port)
+  await tab.close()
+  tab = await visit(`${folder}/Conflict.md`)
+  await tab.waitForSelector("text=This note changed on disk")
+  check((await tab.locator(".cm-content").innerText()).includes("mine") && read(`${folder}/Conflict.md`) === "- theirs\n", `what a conflict kept from being saved is offered again after a click on Review${when}`)
+  await tab.locator("text=Keep mine").click()
+  check(await until(() => read(`${folder}/Conflict.md`) === "- a\n- mine"), `and can still be kept${when}`)
+  await typeInto(tab, " again")
+  writeFileSync(join(vault, folder, "Conflict.md"), "- theirs\n")
+  await tab.waitForSelector("text=This note changed on disk")
+  await tab.waitForTimeout(1000)
+  await tab.locator("text=Load theirs").click()
+  await closeTab(tab)
+  tab = await visit(`${folder}/Conflict.md`)
+  await tab.waitForTimeout(500)
+  check((await conflicts(tab)) === 0 && (await tab.locator(".cm-content").innerText()).includes("theirs"), `what was given up in a conflict is not offered again${when}`)
+
+  // The browser has room for the first draft, but not for the next one.
+  await tab.route("**/api/file", (route) => route.abort(), { times: 1 })
+  await typeInto(tab, "x")
+  await tab.waitForSelector("[role=alert]")
+  await tab.evaluate(() => {
+    for (let size = 5_000_000; size >= 1; size = Math.floor(size / 2))
+      try {
+        localStorage.setItem(`full${size}`, "x".repeat(size))
+      } catch {
+        // Half of it may still fit.
+      }
+  })
+  await tab.keyboard.type("y".repeat(100))
+  check(await until(() => read(`${folder}/Conflict.md`).endsWith("y")), `a full browser does not keep a note from being saved${when}`)
+  await tab.waitForTimeout(500)
+  await tab.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("full")).forEach((k) => localStorage.removeItem(k)))
+  await tab.close()
+  writeFileSync(join(vault, folder, "Conflict.md"), "- others\n")
+  await page.waitForTimeout(500)
+  tab = await visit(`${folder}/Conflict.md`)
+  await tab.waitForTimeout(500)
+  check((await conflicts(tab)) === 0, `and leaves no old draft behind${when}`)
+  await tab.close()
+
+  tab = await visit(`${folder}/Closed.md`)
+  await typeInto(tab, "- last words")
+  if (stops) stop()
+  await closeTab(tab)
+  if (stops) {
+    await start(port)
+    check(read(`${folder}/Closed.md`) === "- a\n", "nothing is saved while the server is stopped")
+    tab = await visit(`${folder}/Closed.md`)
+  }
+  check(await until(() => read(`${folder}/Closed.md`) === "- a\n- last words"), `what is typed right before the tab closes is saved${when && ", at the latest when the note is opened again"}`)
+  if (stops) {
+    check((await conflicts(tab)) === 0, "a note that nobody else changed has no conflict")
+    await typeInto(tab, " and more")
+    stop()
+    tab.on("dialog", (d) => d.accept())
+    await tab.locator("main button", { hasText: "Delete" }).click()
+    await tab.locator("dialog[open] .del").click()
+    await tab.locator("dialog[open]", { hasText: "That did not work" }).waitFor()
+    check(true, "a note that cannot be deleted says so")
+    await closeTab(tab)
+    await start(port)
+    tab = await visit(`${folder}/Closed.md`)
+    check(await until(() => read(`${folder}/Closed.md`) === "- a\n- last words and more"), "and keeps what was typed")
+    await tab.close()
+  }
+
+  for (const [kind, name, url, to] of [["note", "Renamed", "**/api/rename", `${folder}/New`], ["folder", "Folder", "**/api/rename-folder", `${folder} new`]]) {
+    tab = await visit(`${folder}/${name}.md`)
+    await tab.route(url, async (route) => {
+      await tab.waitForTimeout(500)
+      if (stops) stop()
+      await route.continue()
+    })
+    tab.on("dialog", (d) => d.accept())
+    if (kind === "note") await tab.locator("main button[aria-label='Rename']").click()
+    else {
+      await tab.locator(".side button[aria-expanded]", { hasText: folder }).first().click({ button: "right" })
+      await tab.locator("[role=menuitem]", { hasText: "Rename" }).click()
+    }
+    await answer(tab, to)
+    await typeInto(tab, "- typed meanwhile")
+    const place = stops ? `${folder}/${name}.md` : kind === "note" ? `${to}.md` : `${to}/${name}.md`
+    if (stops) {
+      await tab.waitForTimeout(1500)
+      await closeTab(tab)
+      await start(port)
+      tab = await visit(place)
+    } else await tab.waitForURL(`**/${place.split("/").map(encodeURIComponent).join("/")}`)
+    check(await until(() => existsSync(join(vault, place)) && read(place) === "- a\n- typed meanwhile"), `what is typed while a ${kind} is renamed is saved${when && ", at the latest when the note is opened again"}`)
+    check((await conflicts(tab)) === 0, "and has no conflict")
+    await tab.close()
+  }
+}
+await visitor.close()
+stop()
 
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
 await browser.close()

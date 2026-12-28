@@ -7,6 +7,7 @@ import { api } from "../lib/api"
 import { base } from "../lib/base"
 import { type Menu, openMenu } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
+import { keep } from "../lib/keep"
 import { parse, tabs, useTabs } from "../lib/tabs"
 import { byPath, fileHref, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
 import { Mark } from "./Mark"
@@ -17,7 +18,7 @@ const DRAGGED = "text/gyrus-path"
 /** Folds that the user has set, by path. The others open with the note that is shown. */
 function useFolds() {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("gyrus.tree") ?? "{}"))
-  useEffect(() => localStorage.setItem("gyrus.tree", JSON.stringify(folds)), [folds])
+  useEffect(() => keep("gyrus.tree", JSON.stringify(folds)), [folds])
   return { folds, fold: (path: string, open: boolean) => setFolds((f) => ({ ...f, [path]: open })) }
 }
 

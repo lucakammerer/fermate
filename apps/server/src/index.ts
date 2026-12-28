@@ -42,10 +42,21 @@ const MIME: Record<string, string> = {
 
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
 
+/** Browsers say which website a request comes from, other programs like curl do not. */
+function isFromOtherWebsite(c: Context): boolean {
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return false
+  const site = c.req.header("sec-fetch-site")
+  if (site) return site !== "same-origin" && site !== "none"
+  const origin = c.req.header("origin")
+  // A proxy may have the certificate, so the scheme can differ.
+  return !!origin && origin.replace(/^https?:\/\//, "") !== c.req.header("host")
+}
+
 export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   const app = new Hono()
 
   app.use("*", secureHeaders())
+  app.use("*", (c, next) => (isFromOtherWebsite(c) ? Promise.resolve(c.text("Forbidden origin", 403)) : next()))
   app.get("/api/health", (c) => c.json({ ok: true }))
 
   const password = process.env.GYRUS_PASSWORD

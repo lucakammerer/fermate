@@ -90,3 +90,13 @@ it("follows files that are renamed and closes those that are deleted", () => {
   tabs.moved((p) => (p === "New/B.md" ? null : p))
   expect([shown(), tabs.state.recent]).toEqual(["[/note/New/A%23.md]", ["New/A#.md"]])
 })
+
+it("goes on in a browser that has no room for the tabs", () => {
+  w = new Window("/a")
+  tabs = new Tabs(w)
+  w.localStorage.setItem = () => {
+    throw new DOMException("full", "QuotaExceededError")
+  }
+  tabs.open("/b")
+  expect(shown()).toBe("/a [/b]")
+})

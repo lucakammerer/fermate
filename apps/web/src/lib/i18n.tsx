@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { keep } from "./keep"
 
 const en = {
   review: "Study",
@@ -432,7 +433,7 @@ function initial(): Lang {
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(initial)
   useEffect(() => {
-    localStorage.setItem("gyrus.lang", lang)
+    keep("gyrus.lang", lang)
     document.documentElement.lang = lang
   }, [lang])
   const t = (k: Key, vars?: Record<string, string | number>) => {

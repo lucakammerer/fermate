@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { keep } from "./keep"
 
 export type Theme = "light" | "dark" | "system"
 
@@ -24,7 +25,7 @@ system.addEventListener("change", applyTheme)
 
 export function setTheme(theme: Theme) {
   if (theme === "system") localStorage.removeItem(KEY)
-  else localStorage.setItem(KEY, theme)
+  else keep(KEY, theme)
   applyTheme()
 }
 
