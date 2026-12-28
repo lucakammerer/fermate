@@ -80,6 +80,11 @@ export class Tabs {
     return this.of(this.state.active)
   }
 
+  /** The file at the side of the page that is shown. */
+  get beside(): string | null {
+    return parse(this.href).params.get("side")
+  }
+
   of(id: string): string {
     return this.state.tabs.find((t) => t.id === id)?.href ?? this.here()
   }
@@ -175,9 +180,13 @@ export class Tabs {
     if (file) s.recent = [file, ...s.recent.filter((p) => p !== file)].slice(0, MAX_RECENT)
     this.state = s
     const json = JSON.stringify(s.tabs)
-    this.page.sessionStorage.setItem(TABS, json)
-    this.page.localStorage.setItem(TABS, json)
-    this.page.localStorage.setItem(RECENT, JSON.stringify(s.recent))
+    try {
+      this.page.sessionStorage.setItem(TABS, json)
+      this.page.localStorage.setItem(TABS, json)
+      this.page.localStorage.setItem(RECENT, JSON.stringify(s.recent))
+    } catch {
+      // A browser without room only forgets the tabs.
+    }
     for (const l of this.listeners) l()
   }
 }

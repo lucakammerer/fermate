@@ -5,7 +5,7 @@ import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { base } from "../lib/base"
 import { useI18n } from "../lib/i18n"
-import { renderSnippet } from "../lib/render"
+import { cardLine, renderSnippet } from "../lib/render"
 import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
 import { fileHref, folderOf, nameOf, notePath, useVault } from "../lib/vault"
@@ -34,14 +34,6 @@ function score(q: string, s: string): number {
 const isCard = (h: SearchHit) => {
   const line = h.snippet.replace(/\[\[\[|\]\]\]/g, "")
   return !!findDelimiter(line) || hasCloze(line)
-}
-
-/** The line of a card with an arrow in place of the signs between question and answer. */
-function cardLine(line: string): string {
-  const d = findDelimiter(line)
-  if (!d) return line
-  const answer = line.slice(d.index + d.delim.length).trim()
-  return line.slice(0, d.index).trimEnd() + (answer && ` → ${answer}`)
 }
 
 /** Finds notes, cards and commands. With `newTab` the plus of the tab row asks what the new tab shows. */
@@ -82,7 +74,7 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       { id: "review", icon: Cards, title: t("startReview"), run: go("/review") },
       { id: "plan", icon: Calendar, title: t("planner"), run: go("/plan") },
       { id: "courses", icon: GraduationCap, title: t("courses"), run: go("/courses") },
-      { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab) },
+      { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab ? "tab" : "here") },
       { id: "new", icon: Plus, title: t("newNote"), run: () => void actions.newNote() },
       { id: "new-course", icon: Plus, title: t("newCourse"), run: () => void actions.newCourse() },
       { id: "settings", icon: SlidersHorizontal, title: t("settings"), run: go("/settings") },
@@ -118,7 +110,7 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       ...hits.filter((h) => !isCard(h)).slice(0, 6).map(line(t("inText"), FileText)),
     ]
     const own: Item[] = [
-      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab) },
+      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
       { id: "all", icon: Search, title: `${t("searchAll")} “${typed}”`, run: go(`/search?q=${encodeURIComponent(typed)}`) },
       { id: "capture", icon: Inbox, title: `${t("capture")}: ${typed}`, run: () => void actions.capture(typed) },
     ]

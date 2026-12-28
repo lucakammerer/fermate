@@ -19,13 +19,15 @@ use axum::{Json, Router};
 use futures_util::{Stream, stream};
 use gyrus_core::fsrs::{Rating, State as Learned};
 use gyrus_core::markdown::basename;
-use gyrus_core::notes::{self, Highlight, NewCard};
-use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Vault};
+use gyrus_core::new_cards::{self, NewCard};
+use gyrus_core::notes::{self, Highlight};
+use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Shown, Vault};
 use gyrus_core::watch::lock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+use tower_http::csrf::CsrfLayer;
 use tower_http::services::ServeDir;
 
 use crate::access::Guard;
@@ -41,8 +43,9 @@ pub struct Web<'a> {
 }
 
 /// Serves the vault and the app. Everything but `/api/health` and the website needs the password.
-/// Without one only requests to this computer by its own name are answered. Without `ai` there are
-/// no card suggestions. `now` is the clock, in milliseconds since 1970.
+/// Without one only requests to this computer by its own name are answered. Other websites can
+/// change nothing. Without `ai` there are no card suggestions. `now` is the clock, in milliseconds
+/// since 1970.
 ///
 /// # Panics
 /// If the website cannot be read.
@@ -76,6 +79,11 @@ pub fn app(
             .nest_service("/app/", app);
     }
     app.route("/api/health", get(async || Json(json!({ "ok": true }))))
+        .layer(
+            CsrfLayer::new().with_rejection_response(|_| {
+                (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
+            }),
+        )
         .layer(from_fn(access::protect))
         // A PDF may be larger than the 2 MB that axum allows.
         .layer(DefaultBodyLimit::disable())
@@ -177,9 +185,10 @@ fn failure(error: Error) -> Response {
                 json!({ "error": "conflict", "path": path, "current": current, "hash": hash });
             return (StatusCode::CONFLICT, Json(conflict)).into_response();
         }
+        Error::Graded(_) => return failed(StatusCode::CONFLICT, "graded"),
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
-        Error::InvalidPath(_) => StatusCode::BAD_REQUEST,
+        Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
         Error::File(..) | Error::Index(_) | Error::Watch(_) => {
             eprintln!("{error}");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -279,6 +288,13 @@ struct Grade {
     rating: u8,
     /// Below zero if the clock was set back while the card was shown.
     ms: Option<i64>,
+    id: Option<String>,
+    reps: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Undo {
+    id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -426,9 +442,11 @@ async fn cards(State(api): Api, Query(of): Query<Among>) -> Response {
 }
 
 async fn add_cards(State(api): Api, Json(new): Json<NewCards>) -> Response {
-    let markdown: Vec<String> = new.cards.iter().map(notes::card_markdown).collect();
-    api.json(move |vault| vault.append(&new.path, &markdown.join("\n")))
-        .await
+    let add = move |vault: &mut Vault| {
+        new_cards::add_cards(vault, &new.path, &new.cards, "")?;
+        Ok(json!({ "ok": true }))
+    };
+    api.json(add).await
 }
 
 async fn due(State(api): Api, Query(of): Query<Among>) -> Response {
@@ -519,14 +537,23 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
     };
     let now = (api.now)();
     let ms = review.ms.and_then(|ms| u64::try_from(ms).ok());
-    api.json(move |vault| vault.grade(&review.key, rating, now, ms, "web"))
-        .await
+    let grade = move |vault: &mut Vault| {
+        let shown = Shown {
+            id: review.id.as_deref(),
+            reps: review.reps,
+        };
+        vault.grade_shown(&review.key, rating, now, ms, "web", shown)
+    };
+    api.json(grade).await
 }
 
-async fn undo(State(api): Api) -> Response {
+async fn undo(State(api): Api, review: Option<Json<Undo>>) -> Response {
     let now = (api.now)();
     let undo = move |vault: &mut Vault| {
-        let key = vault.undo(now)?;
+        let key = match review.and_then(|Json(review)| review.id) {
+            Some(id) => vault.undo_review(&id, now)?,
+            None => vault.undo(now)?,
+        };
         let card = key.map(|key| vault.card(&key)).transpose()?.flatten();
         Ok(json!({ "card": card.map(|row| vault.to_due(row, now)) }))
     };
@@ -585,7 +612,7 @@ async fn suggest_cards(State(api): Api, Json(of): Json<OfPath>) -> Response {
         Ok(note) => note,
         Err(failure) => return failure,
     };
-    match ai.cards(&note.content).await {
+    match ai.cards(&note.content, 12.0).await {
         Ok(cards) => Json(cards).into_response(),
         Err(error) => {
             eprintln!("{error}");

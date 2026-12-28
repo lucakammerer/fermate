@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { api } from "./api"
 import { useVaultEvents } from "./events"
 import { parse, tabs, useTabs, withSide } from "./tabs"
+import { keep } from "./keep"
 
 export { decodePath } from "./tabs"
 
@@ -35,7 +36,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [pins, setPins] = useState<string[]>(() => JSON.parse(localStorage.getItem("gyrus.pins") ?? "[]"))
   useTabs()
   const side = parse(tabs.href).params.get("side")
-  useEffect(() => localStorage.setItem("gyrus.pins", JSON.stringify(pins)), [pins])
+  useEffect(() => keep("gyrus.pins", JSON.stringify(pins)), [pins])
   const togglePin = useCallback((path: string) => setPins((p) => (p.includes(path) ? p.filter((x) => x !== path) : [...p, path])), [])
   const movePins = useCallback((to: (path: string) => string | null) => setPins((p) => p.map(to).filter((x) => x !== null)), [])
   const setSide = useCallback((path: string | null) => tabs.go(withSide(tabs.href, path)), [])

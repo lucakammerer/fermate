@@ -3,9 +3,11 @@
 use std::env;
 use std::time::Duration;
 
+use gyrus_core::edit::new_block_id;
+use gyrus_core::new_cards::{NewCard, card_markdown};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Client, Error, Response, StatusCode, redirect};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 const SYSTEM: &str = "You write spaced repetition flashcards from study notes.
@@ -28,25 +30,7 @@ const RETRIES: u32 = 2;
 
 #[derive(Deserialize)]
 struct Cards {
-    cards: Vec<Card>,
-}
-
-#[derive(Deserialize, Serialize)]
-pub struct Card {
-    #[serde(rename = "type")]
-    kind: Kind,
-    front: String,
-    back: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Kind {
-    Basic,
-    Reverse,
-    Concept,
-    Cloze,
-    Multiline,
+    cards: Vec<NewCard>,
 }
 
 #[derive(Deserialize)]
@@ -94,9 +78,9 @@ impl Ai {
         }))
     }
 
-    /// The error is for the user and never has the key in it.
-    pub async fn cards(&self, notes: &str) -> Result<Vec<Card>, String> {
-        let answer = self.ask(request(notes)).await?;
+    /// At most `max` cards. The error is for the user and never has the key in it.
+    pub async fn cards(&self, notes: &str, max: f64) -> Result<Vec<NewCard>, String> {
+        let answer = self.ask(request(notes, max)).await?;
         let unreadable = |error| format!("Failed to parse structured output: {error}");
         let message: Message = serde_json::from_str(&answer).map_err(unreadable)?;
         // Checked before the text is parsed, as the model may stop in the middle of it.
@@ -106,8 +90,10 @@ impl Ai {
         let Some(text) = message.content.into_iter().find_map(|block| block.text) else {
             return Ok(Vec::new());
         };
-        let cards: Cards = serde_json::from_str(&text).map_err(unreadable)?;
-        Ok(cards.cards)
+        let Cards { mut cards } = serde_json::from_str(&text).map_err(unreadable)?;
+        // One without an answer or a gap would keep the others from being added.
+        cards.retain(|card| card_markdown(card, &new_block_id()).is_ok());
+        Ok(cards)
     }
 
     async fn ask(&self, body: String) -> Result<String, String> {
@@ -153,9 +139,9 @@ impl Ai {
     }
 }
 
-fn request(notes: &str) -> String {
+fn request(notes: &str, max: f64) -> String {
     let system = Value::from(SYSTEM);
-    let content = format!("Write at most 12 flashcards for these notes:\n\n{notes}");
+    let content = format!("Write at most {max} flashcards for these notes:\n\n{notes}");
     let content = Value::from(content);
     format!(
         r#"{{"model":"claude-sonnet-5-5","max_tokens":16000,"system":{system},"output_config":{{"effort":"medium","format":{FORMAT}}},"messages":[{{"role":"user","content":{content}}}]}}"#

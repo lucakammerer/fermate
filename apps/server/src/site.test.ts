@@ -92,6 +92,14 @@ it("serves the app below /app/ after the login", async () => {
   expect((await ask("/api/files", { headers: login })).status).toBe(404)
 })
 
+it("refuses writes that another website sends, also behind a proxy", async () => {
+  const daily = async (from: Record<string, string>) => (await ask("/app/api/daily", { method: "POST", headers: { host: "gyrus.example", ...login, ...from } })).status
+  for (const from of [{ origin: "https://attacker.example", "sec-fetch-site": "cross-site" }, { origin: "https://attacker.example" }, { origin: "null" }]) expect(await daily(from), JSON.stringify(from)).toBe(403)
+  expect(existsSync(join(root, "vault/Daily"))).toBe(false)
+  // https outside, http inside.
+  for (const from of [{ origin: "https://gyrus.example", "sec-fetch-site": "same-origin" }, { origin: "https://gyrus.example" }]) expect(await daily(from), JSON.stringify(from)).toBe(200)
+})
+
 it("takes the token for /app/mcp and only there", async () => {
   vi.stubEnv("GYRUS_TOKEN", "tok")
   app = createApp({ vault, webDir: join(root, "web"), site: true })

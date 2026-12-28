@@ -3,7 +3,8 @@ import { api } from "../lib/api"
 import { renderMarkdown } from "../lib/render"
 import { notePath } from "./preview"
 
-export const linkPreview = hoverTooltip(
+/** What a link leads to. It waits long enough not to open while somebody only reads or clicks. */
+export const linkPreview = (missing: string) => hoverTooltip(
   (view, pos) => {
     const line = view.state.doc.lineAt(pos)
     for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+?)(?:\\?\|[^\]\n]+)?\]\]/g)) {
@@ -20,10 +21,10 @@ export const linkPreview = hoverTooltip(
           dom.textContent = "…"
           api.preview(m[1], view.state.facet(notePath)).then(
             (p) => {
-              dom.innerHTML = `<div class="cm-link-preview-title"></div><div class="card-body">${renderMarkdown(p.markdown)}</div>`
+              dom.innerHTML = `<h3></h3><div class="card-body">${renderMarkdown(p.markdown)}</div>`
               dom.firstElementChild!.textContent = p.title
             },
-            () => (dom.textContent = "Not found"),
+            () => (dom.textContent = missing),
           )
           return { dom }
         },
@@ -31,5 +32,5 @@ export const linkPreview = hoverTooltip(
     }
     return null
   },
-  { hoverTime: 450 },
+  { hoverTime: 700, hideOnChange: true },
 )

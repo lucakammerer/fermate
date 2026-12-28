@@ -2,15 +2,15 @@
 
 Local-first notes, flashcards and study planning on plain Markdown. An open-source replacement for RemNote that keeps your notes in a folder you own, works next to Obsidian, and lets agents study with you.
 
-![Dashboard](docs/screenshots/dashboard-desktop-light.png)
+![Today: cards that wait, exams, notes to go on with](docs/screenshots/today-desktop-light.jpg)
 
-![Editor with side pane](docs/screenshots/side-pane-desktop-light.png)
+![A note next to its PDF](docs/screenshots/note-and-pdf-desktop-light.jpg)
 
 - **Markdown is the database.** Notes are `.md` files with wikilinks, embeds, tags, `^block-ids` and frontmatter, readable by Obsidian and every editor. Files you do not edit are never rewritten, down to the byte.
 - **RemNote cards in your notes.** `Question >> Answer`, `Term :: Definition`, `{{cloze}}`, multi-line and list answers. See [card syntax](docs/card-syntax.md).
 - **FSRS scheduling with exam mode.** A folder with a `course.md` is a course. Give it an exam date and every review lands before the exam, with new cards paced so you finish in time.
 - **An outliner for real note taking.** Live-preview Markdown editor with a `/` insert menu, `[[` links with aliases, `((` block references, embeds of notes, sections and blocks, hover previews, zoom into any block, drag and drop of blocks, folding, tables, `==highlights==`, code highlighting, KaTeX, image paste and drop, task boxes, daily notes with templates, tags, backlinks with unlinked mentions, an outline, pinned notes, a side pane, rename and move with link updates, and a full-text search page.
-- **A focused study app.** Cmd+K palette with quick capture, keyboard review (Space, 1 to 4, U undo, E edit) with KaTeX, PDF highlights that become notes or cards, a dashboard with heatmap, retention, forecast and exam readiness, and a study planner. English and German, light and dark, installable as a PWA, live updates when files change on disk.
+- **A calm study app.** Today shows what waits and how the exams stand. Tabs like in a browser, a note next to its PDF, Cmd+K to find notes, cards and commands, reviews with the keyboard (Space, 1 to 4, U undo, E edit) or a finger, marks in a PDF that become notes or cards, and a study plan up to the exam. English and German, light and dark, installable as a PWA, live updates when files change on disk.
 - **Agents welcome.** An MCP server (stdio and HTTP) lets Claude Code, Codex or Claude Desktop search, write cards and quiz you. See [agents](docs/agents.md).
 - **Bring your stuff, take it with you.** Two-way AnkiConnect sync, `.apkg` import and export, importers for RemNote, Logseq, Notion and Markdown folders, and an Obsidian plugin that shares the same review log.
 

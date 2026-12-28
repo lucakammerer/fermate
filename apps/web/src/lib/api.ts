@@ -76,8 +76,8 @@ export const api = {
   /** Can change links in many notes. */
   renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
-  grade: (key: string, rating: number, ms?: number) => req<DueCard>("POST", "/api/grade", { key, rating, ms }),
-  undo: () => req<{ card: DueCard | null }>("POST", "/api/undo"),
+  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number }) => req<DueCard>("POST", "/api/grade", body),
+  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }),
   stats: (course?: string) => req<Stats>("GET", `/api/stats${qs({ course })}`),
   courses: () => req<Course[]>("GET", "/api/courses"),
   updateCourse: (path: string, patch: { exam?: string | null; exam_mode?: boolean; retention?: number }) => req<{ hash: string }>("PATCH", "/api/courses", { path, ...patch }),

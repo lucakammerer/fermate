@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { type BlockKind, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
+import { type BlockKind, UNSPACED, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
 import { dayKey } from "../stats"
 import { NotFoundError, type Vault } from "./vault"
 
@@ -11,7 +11,10 @@ export interface Preview {
 }
 
 const PREVIEW_LINES = 40
-const wordRe = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
+const LETTER = `[[\\p{L}\\p{N}]--[${UNSPACED}]]`
+/** Finds a name as whole words. One in Chinese or Japanese can stand right next to other letters. */
+const wordRe = (name: string) =>
+  new RegExp(`(?:(?<!${LETTER}\\p{M}*)|(?=[${UNSPACED}]))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:(?!${LETTER})|(?<=[${UNSPACED}]))(?!\\p{M})`, "iv")
 
 export function preview(vault: Vault, target: string, from?: string): Preview {
   const { path, anchor: rest } = vault.lead(target, from) ?? { path: "", anchor: "" }
@@ -71,7 +74,7 @@ function proseLines(source: string): { kind: BlockKind; line: number; start: num
 }
 
 export function tagged(vault: Vault, tag: string): { notes: { path: string; title: string }[]; lines: TaggedLine[] } {
-  const want = tag.replace(/^#/, "").toLowerCase()
+  const want = tag.replace(/^#/, "").normalize("NFC").toLowerCase()
   const isMeant = (t: string) => t.toLowerCase() === want
   const notes: { path: string; title: string }[] = []
   const lines: TaggedLine[] = []
@@ -85,7 +88,8 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
 }
 
 /** The names under which other notes may mention this one, but not very short ones. */
-const names = (title: string, path: string) => [...new Set([title, basename(path)])].filter((n) => n.length >= 3)
+const names = (title: string, path: string) => [...new Set([title, basename(path)].map((n) => n.normalize("NFC")))].filter((n) => n.length >= 3 || TWO_UNSPACED.test(n))
+const TWO_UNSPACED = new RegExp(`[${UNSPACED}]{2}`, "u")
 
 /** In a table the `|` of a link would start a new cell. */
 const linkable = (source: string) =>
@@ -99,30 +103,39 @@ export function unlinked(vault: Vault, path: string): TaggedLine[] {
   const mentions = names(info.title, path)
   const words = mentions.map(wordRe)
   const linked = new Set(vault.backlinks(path).map((b) => b.path))
-  const notes = new Map(mentions.flatMap((name) => vault.search(name, 60)).map((hit) => [hit.path, hit.title]))
+  const notes = new Map(mentions.flatMap((name) => vault.notesWith(name)).map((note) => [note.path, note.title]))
   const out: TaggedLine[] = []
   for (const [note, title] of notes) {
+    if (out.length >= 50) break
     if (note === path || linked.has(note)) continue
-    const found = linkable(vault.read(note).content).filter((l) => words.some((re) => re.test(l.masked)))
+    const found = linkable(vault.read(note).content).filter((l) => words.some((re) => re.test(l.masked.normalize("NFC"))))
     for (const { line, text } of found) out.push({ path: note, title, line, text })
   }
   return out.slice(0, 50)
 }
 
+/** How long the start of a text is that is `composed` in NFC. */
+function lengthOf(text: string, composed: string): number {
+  let length = 0
+  while (length < text.length && text.slice(0, length).normalize("NFC") !== composed) length++
+  return length
+}
+
 export async function linkMention(vault: Vault, path: string, line: number, target: string): Promise<void> {
   const info = vault.files().find((f) => f.path === target)
   if (!info) throw new NotFoundError(`Not found: ${target}`)
-  const name = basename(target)
+  const name = basename(target).normalize("NFC")
   const link = vault.resolve(name, path) === target ? name : target.replace(/\.md$/i, "")
   await vault.edit(path, (src) => {
     const place = linkable(src).find((l) => l.line === line)
+    if (!place) return src
+    const composed = place.masked.normalize("NFC")
     for (const mention of names(info.title, target)) {
-      const m = place && wordRe(mention).exec(place.masked)
+      const m = wordRe(mention).exec(composed)
       if (!m) continue
-      const start = place.start + m.index
-      const end = start + m[0].length
+      const [start, end] = [m.index, m.index + m[0].length].map((at) => place.start + lengthOf(place.masked, composed.slice(0, at)))
       const found = src.slice(start, end)
-      return `${src.slice(0, start)}[[${link}${found === link ? "" : `|${found}`}]]${src.slice(end)}`
+      return `${src.slice(0, start)}[[${found.normalize("NFC") === link ? found : `${link}|${found}`}]]${src.slice(end)}`
     }
     return src
   })

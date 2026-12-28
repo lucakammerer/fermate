@@ -1,10 +1,11 @@
 import type { Course } from "@gyrus/core"
+import type { Place } from "../editor/preview"
 import { api } from "./api"
 import { ask, askPlace, say, sure, tell } from "./dialog"
 import { yaml } from "./drafts"
 import { useI18n } from "./i18n"
 import { base } from "./base"
-import { tabs } from "./tabs"
+import { tabs, withSide } from "./tabs"
 import { drafts } from "./unsaved"
 import { folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
 
@@ -24,12 +25,12 @@ export function useActions() {
     movePins(to)
     refresh()
   }
-  const show = (path: string, newTab = false) => {
+  const show = (path: string, place: Place = "here") => {
     fresh = path
     refresh()
     const href = base + notePath(path)
-    if (newTab) tabs.open(href)
-    else tabs.go(href)
+    if (place === "tab") tabs.open(href)
+    else tabs.go(place === "side" ? withSide(tabs.href, path) : href)
   }
   const places = (value: string) => {
     const folders = files.filter((f) => f.kind !== "asset").map((f) => folderOf(f.path))
@@ -44,27 +45,30 @@ export function useActions() {
     return r?.path
   }
 
-  const createNote = async (name: string, folder = "", newTab = false) => {
+  const createNote = async (name: string, folder = "", place?: Place) => {
     const path = [name.includes("/") ? "" : folder, name.replace(/\.md$/i, "")].filter(Boolean).join("/")
     const r = await api.create(path, `# ${nameOf(path)}\n\n`).catch(failed)
-    if (r) show(r.path, newTab)
+    if (r) show(r.path, place)
   }
 
   return {
     createNote,
-    async newNote(folder = "") {
+    async newNote(folder = "", place?: Place) {
       const r = await askPlace({ title: t("newNote"), label: t("name"), places: places(folder), action: t("create") })
-      if (r) await createNote(r.name, r.place)
+      if (r) await createNote(r.name, r.place, place)
     },
     async newCourse() {
       const name = await ask({ title: t("newCourse"), text: t("newCourseText"), label: t("name"), action: t("create") })
       if (!name) return
       const r = await api.create(`${name}/course.md`, `---\ntitle: ${yaml(name)}\nexam_mode: true\n---\n# ${name}\n\n`).catch(failed)
-      if (r) show(r.path)
+      if (!r) return
+      refresh()
+      // The date of the exam is what a new course needs next.
+      tabs.go(`${base}/courses?course=${encodeURIComponent(folderOf(r.path))}`)
     },
-    async today(newTab = false) {
+    async today(place?: Place) {
       const r = await api.daily().catch(failed)
-      if (r) show(r.path, newTab)
+      if (r) show(r.path, place)
     },
     async capture(text: string) {
       if (!(await api.append("Inbox.md", `- ${text}`).catch(failed))) return

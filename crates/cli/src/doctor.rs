@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
-use gyrus_core::markdown::trim;
+use gyrus_core::markdown::{Link, parse_note};
 use gyrus_core::schedule::LogEntry;
 use gyrus_core::vault::{Error, FileKind, Vault};
 
@@ -34,16 +34,16 @@ pub fn doctor(vault: &Vault) -> Result<Vec<Finding>> {
     let mut add = |level, message| findings.push(Finding { level, message });
     let files = vault.files()?;
     let notes = files.iter().filter(|file| file.kind == FileKind::Note);
-    let mut texts = Vec::new();
+    let mut parsed = Vec::new();
     for note in notes {
         // Not with `vault.read`, for which a backslash in a name is a slash.
         let file = vault.root().join(&note.path);
         let bytes = fs::read(&file).map_err(|error| Error::File(file, error))?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        texts.push((note.path.as_str(), text));
+        let text = String::from_utf8_lossy(&bytes);
+        parsed.push((note.path.as_str(), parse_note(&note.path, &text)));
     }
     let cards = vault.cards()?;
-    let (notes, others) = (texts.len(), files.len() - texts.len());
+    let (notes, others) = (parsed.len(), files.len() - parsed.len());
     add(
         Level::Info,
         format!(
@@ -54,8 +54,8 @@ pub fn doctor(vault: &Vault) -> Result<Vec<Finding>> {
     );
 
     let mut seen = HashMap::new();
-    for (path, text) in &texts {
-        for id in block_ids(text) {
+    for (path, note) in &parsed {
+        for id in note.blocks.iter().filter_map(|block| block.id.as_deref()) {
             if let Some(first) = seen.get(id) {
                 let message = format!("Duplicate block id ^{id} in {first} and {path}");
                 add(Level::Error, message);
@@ -87,10 +87,14 @@ pub fn doctor(vault: &Vault) -> Result<Vec<Finding>> {
         add(Level::Warn, message);
     }
 
-    for (path, text) in &texts {
-        for link in links(text) {
-            if vault.resolve(&link, Some(path))?.is_none() {
-                add(Level::Warn, format!("Broken link [[{link}]] in {path}"));
+    for (path, note) in &parsed {
+        for link in &note.links {
+            let lead = vault.lead(&link.target, link.is_markdown, Some(path))?;
+            if lead.is_none() && !is_address(link) {
+                add(
+                    Level::Warn,
+                    format!("Broken link to {} in {path}", link.target),
+                );
             }
         }
     }
@@ -101,42 +105,14 @@ pub fn doctor(vault: &Vault) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
-/// The ids at the ends of lines, also of lines that are not blocks.
-fn block_ids(text: &str) -> impl Iterator<Item = &str> {
-    text.split_inclusive('\n').filter_map(|line| {
-        let line = match line.strip_suffix('\n') {
-            Some(line) => line.strip_suffix('\r').unwrap_or(line),
-            None => line,
-        };
-        let (before, id) = line.trim_end_matches([' ', '\t']).rsplit_once('^')?;
-        let is_id = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-        (is_id && before.ends_with([' ', '\t'])).then_some(id)
-    })
-}
-
-/// The targets of the links outside of code fences.
-fn links(text: &str) -> Vec<String> {
-    let mut parts = text.split("```");
-    let mut prose = parts.next().unwrap_or_default().to_owned();
-    while let Some(code) = parts.next() {
-        match parts.next() {
-            Some(after) => prose += after,
-            // A fence that is never closed.
-            None => prose = format!("{prose}```{code}"),
-        }
-    }
-    let mut links = Vec::new();
-    let mut rest = prose.as_str();
-    while let Some(start) = rest.find("[[") {
-        let link = &rest[start + 2..];
-        let end = link.find([']', '\n']).unwrap_or(link.len());
-        if link[end..].starts_with("]]") {
-            let target = link[..end].split(['|', '#']).next().unwrap_or_default();
-            links.extend(Some(trim(target).to_owned()).filter(|target| !target.is_empty()));
-            rest = &link[end + 2..];
-        } else {
-            rest = &rest[start + 1..];
-        }
-    }
-    links
+/// What begins with the name of a protocol is for other programs.
+fn is_address(link: &Link) -> bool {
+    let Some((scheme, rest)) = link.target.split_once(':') else {
+        return false;
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    is_scheme && (link.is_markdown || rest.starts_with("//"))
 }

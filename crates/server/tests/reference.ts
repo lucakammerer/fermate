@@ -40,7 +40,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
     const text = Buffer.from(await res.arrayBuffer()).toString("latin1")
     const data = headers["content-type"]?.startsWith("application/json") ? JSON.parse(Buffer.from(text, "latin1").toString()) : text
     // Only the words of an error may differ.
-    const answer = res.ok || data.error === "conflict" ? pick(data) : typeof data === "string" ? "" : Object.keys(data)
+    const answer = res.ok || ["conflict", "graded"].includes(data.error) ? pick(data) : typeof data === "string" ? "" : Object.keys(data)
     answers.push({ call: `${method} ${url}`, status: res.status, headers, answer })
     return data
   }
@@ -110,6 +110,10 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await post("grade", { key: due[0].key, rating: 3, ms: -5 })
   await post("grade", { key: due[0].key, rating: 5 })
   await post("grade", { key: "none:f", rating: 3 })
+  // An answer that is sent again, and one from a window that still shows the card as it was.
+  const { key, reps } = due.find((card) => card.blockId)!
+  for (const shown of [{ id: "first", reps }, { id: "first", reps }, { id: "second", reps }, { id: "second", reps: reps + 1 }, { id: "second" }]) await post("grade", { key, rating: 3, ...shown })
+  for (const id of ["first", "first", "none"]) await post("undo", { id })
   await post("undo")
   for (const path of ["stats", "plan", "due", "cards"]) await get(path)
 
@@ -123,6 +127,9 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   const highlight = { pdf: "Rechnerarchitektur/Some paper.pdf", page: 3, text: " two\n  lines " }
   await post("highlight", highlight)
   await post("highlight", { ...highlight, card: { front: "a\nb", back: " c " } })
+  await post("highlight", { ...highlight, text: "std::move is a cast", card: { front: "What does std::move do?", back: "casts" } })
+  await post("highlight", { ...highlight, text: "std::move is a cast" })
+  await post("highlight", { ...highlight, card: { front: "a", back: " " } })
   await get("file", { path: "Rechnerarchitektur/Some paper highlights.md" })
   await post("highlight", { ...highlight, note: "Inbox.md" })
   const cards = [
@@ -134,7 +141,8 @@ async function session(base: string, vault: string): Promise<unknown[]> {
     { front: "a", back: "b" },
     { front: "{{a}}" },
   ]
-  await call("POST", "/api/cards", { path: "Inbox.md", cards }, () => "added")
+  await post("cards", { path: "Inbox", cards })
+  await post("cards", { path: "Inbox.md", cards: [cards[0], { front: "no gap" }] })
   await get("file", { path: "Inbox.md" })
   await call("DELETE", `/api/file?path=Biology/Cell.md`)
   await call("DELETE", `/api/file?path=Biology/Cell.md`)

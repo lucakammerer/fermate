@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::new_block_id;
 use crate::markdown::{
-    Block, BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline,
-    masked_tags, parse_blocks, strip_eol, strip_extension, subtree_end, trim, unlinkable,
-    without_id,
+    Block, BlockKind, basename, find_all, is_letter_or_number, is_mark, is_space, is_unspaced,
+    mask, mask_inline, masked_tags, nfc, parse_blocks, strip_eol, strip_extension, subtree_end,
+    trim, unlinkable, without_id,
 };
+use crate::new_cards::{NewCard, NewCardKind, card_markdown, literal};
 use crate::schedule::timestamp;
 use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
 
@@ -149,7 +150,7 @@ fn prose_lines(source: &str) -> Vec<ProseLine<'_>> {
 
 /// Where a tag is, with or without its `#`.
 pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
-    let wanted = tag.strip_prefix('#').unwrap_or(tag).to_lowercase();
+    let wanted = nfc(tag.strip_prefix('#').unwrap_or(tag)).to_lowercase();
     let is_meant = |tag: &str| tag.to_lowercase() == wanted;
     let (mut notes, mut lines) = (Vec::new(), Vec::new());
     for file in vault.files()? {
@@ -158,7 +159,7 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
         }
         let source = vault.read(&file.path)?.content;
         let mut found = prose_lines(&source);
-        found.retain(|line| masked_tags(&line.masked).any(is_meant));
+        found.retain(|line| masked_tags(&line.masked).any(|tag| is_meant(&tag)));
         lines.extend(
             found
                 .iter()
@@ -173,10 +174,14 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
 }
 
 /// The names under which other notes may mention this one, but not very short ones.
-fn names<'a>(title: &'a str, path: &'a str) -> Vec<&'a str> {
-    let mut names = vec![title, basename(path)];
+fn names(title: &str, path: &str) -> Vec<String> {
+    let mut names = vec![nfc(title), nfc(basename(path))];
     names.dedup();
-    names.retain(|name| name.encode_utf16().count() >= 3);
+    names.retain(|name| {
+        let chars: Vec<char> = name.chars().collect();
+        let mut pairs = chars.windows(2);
+        name.encode_utf16().count() >= 3 || pairs.any(|pair| pair.iter().all(|c| is_unspaced(*c)))
+    });
     names
 }
 
@@ -190,19 +195,33 @@ fn linkable(source: &str) -> impl Iterator<Item = ProseLine<'_>> {
     })
 }
 
-/// The first place of the name as whole words, in any case.
+/// The first place of the name as whole words, in any case. One in Chinese or Japanese can stand
+/// right next to other letters. Both texts are in NFC.
 fn find_name(text: &str, name: &str) -> Option<Range<usize>> {
     let is_same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
-    let is_in_word = |c: Option<char>| c.is_some_and(is_letter_or_number);
+    let is_in_word = |c: char| is_letter_or_number(c) && !is_unspaced(c);
     text.char_indices().find_map(|(start, _)| {
         let mut rest = text[start..].chars();
         let is_name = name
             .chars()
             .all(|c| rest.next().is_some_and(|other| is_same(c, other)));
+        if !is_name {
+            return None;
+        }
         let end = text.len() - rest.as_str().len();
-        let is_word = !is_in_word(text[..start].chars().next_back()) && !is_in_word(rest.next());
-        (is_name && is_word).then_some(start..end)
+        let mut before = text[..start].chars().rev().skip_while(|c| is_mark(*c));
+        let after = rest.next();
+        let is_start = name.starts_with(is_unspaced) || !before.next().is_some_and(is_in_word);
+        let is_end = name.ends_with(is_unspaced) || !after.is_some_and(is_in_word);
+        (is_start && is_end && !after.is_some_and(is_mark)).then_some(start..end)
     })
+}
+
+/// How long the start of a text is that is `composed` in NFC.
+fn length_of(text: &str, composed: &str) -> usize {
+    let mut lengths = text.char_indices().map(|(at, _)| at);
+    let length = lengths.find(|at| nfc(&text[..*at]) == composed);
+    length.unwrap_or(text.len())
 }
 
 /// The lines of notes without a link to this one that mention its name.
@@ -215,15 +234,17 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
     let mut done: HashSet<String> = linked.chain([path.to_owned()]).collect();
     let mut mentions = Vec::new();
     for name in &names {
-        for hit in vault.search(name, 60)? {
-            if !done.insert(hit.path.clone()) {
+        for (note, title) in vault.notes_with(name)? {
+            if mentions.len() >= 50 || !done.insert(note.clone()) {
                 continue;
             }
-            let source = vault.read(&hit.path)?.content;
-            let has_name =
-                |line: &ProseLine| names.iter().any(|n| find_name(&line.masked, n).is_some());
+            let source = vault.read(&note)?.content;
+            let has_name = |line: &ProseLine| {
+                let text = nfc(&line.masked);
+                names.iter().any(|name| find_name(&text, name).is_some())
+            };
             let found = linkable(&source).filter(has_name);
-            mentions.extend(found.map(|line| line.found_in(&hit.path, &hit.title)));
+            mentions.extend(found.map(|line| line.found_in(&note, &title)));
         }
     }
     mentions.truncate(50);
@@ -234,26 +255,26 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
 pub fn link_mention(vault: &mut Vault, path: &str, line: usize, target: &str) -> Result<()> {
     let title = title_of(vault, target)?;
     let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
-    let mut link = basename(target);
-    if vault.resolve(link, Some(path))?.as_deref() != Some(target) {
-        link = strip_extension(target, "md").unwrap_or(target);
+    let mut link = nfc(basename(target));
+    if vault.resolve(&link, Some(path))?.as_deref() != Some(target) {
+        link = strip_extension(target, "md").unwrap_or(target).to_owned();
     }
     vault.edit(path, |source| {
         let mut linked = source.to_owned();
         if let Some(place) = linkable(source).find(|place| place.line == line) {
+            let composed = nfc(&place.masked);
             let names = names(&title, target).into_iter();
-            if let Some(found) = names
-                .filter_map(|name| find_name(&place.masked, name))
-                .next()
-            {
+            if let Some(found) = names.filter_map(|name| find_name(&composed, &name)).next() {
+                let length_to = |at| length_of(&place.masked, &composed[..at]);
+                let found = length_to(found.start)..length_to(found.end);
                 let text = &place.text[found.clone()];
-                let alias = if text == link {
-                    String::new()
+                let link = if nfc(text) == link {
+                    text.to_owned()
                 } else {
-                    format!("|{text}")
+                    format!("{link}|{text}")
                 };
                 let range = place.start + found.start..place.start + found.end;
-                linked.replace_range(range, &format!("[[{link}{alias}]]"));
+                linked.replace_range(range, &format!("[[{link}]]"));
             }
         }
         Ok(linked)
@@ -326,64 +347,6 @@ fn single_spaced(text: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NewCardKind {
-    Basic,
-    Reverse,
-    Concept,
-    Descriptor,
-    Cloze,
-    /// The back has an item on each line.
-    Multiline,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct NewCard {
-    pub front: String,
-    #[serde(default)]
-    pub back: String,
-    /// Basic, or cloze if the back is empty.
-    #[serde(rename = "type")]
-    pub kind: Option<NewCardKind>,
-}
-
-/// The list item of a card with a new id.
-pub fn card_markdown(card: &NewCard) -> String {
-    let id = new_block_id();
-    let lines = |text| {
-        let lines = str::split(text, '\n').map(trim);
-        lines.filter(|line| !line.is_empty()).collect::<Vec<_>>()
-    };
-    let front = lines(&card.front).join(" ");
-    let default = if card.back.is_empty() {
-        NewCardKind::Cloze
-    } else {
-        NewCardKind::Basic
-    };
-    let delimiter = match card.kind.unwrap_or(default) {
-        NewCardKind::Basic => ">>",
-        NewCardKind::Reverse => "<>",
-        NewCardKind::Concept => "::",
-        NewCardKind::Descriptor => ";;",
-        NewCardKind::Cloze => return format!("- {front} ^{id}"),
-        NewCardKind::Multiline => {
-            let mut markdown = format!("- {front} >>> ^{id}");
-            for line in lines(&card.back) {
-                let item = line.strip_prefix(['-', '*']);
-                let item = item.filter(|item| item.is_empty() || item.starts_with(is_space));
-                let item = trim(item.unwrap_or(line));
-                if !item.is_empty() {
-                    markdown += &format!("\n  - {item}");
-                }
-            }
-            return markdown;
-        }
-    };
-    let back = lines(&card.back).join(" ");
-    format!("- {front} {delimiter} {back} ^{id}")
-}
-
 /// What was marked in a PDF, as it is or as a card.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Highlight {
@@ -418,10 +381,17 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
     let id = new_block_id();
     let mut markdown = match &highlight.card {
         Some(HighlightCard { front, back }) => {
-            let [front, back] = [front, back].map(|text| single_spaced(text));
-            format!("- {front} >> {back} ^{id}\n  - {link}")
+            let card = NewCard {
+                kind: Some(NewCardKind::Basic),
+                front: single_spaced(front),
+                back: single_spaced(back),
+            };
+            format!("{}\n  - {link}", card_markdown(&card, &id)?)
         }
-        None => format!("- {} {link} ^{id}", single_spaced(&highlight.text)),
+        None => {
+            let text = literal(&single_spaced(&highlight.text));
+            format!("- {text} {link} ^{id}")
+        }
     };
     if !vault.root().join(&note).exists() {
         let title = basename(stem);

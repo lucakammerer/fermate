@@ -1,70 +1,33 @@
-@import "tailwindcss";
-@import "./design.css" layer(components);
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* In a layer, so that what the app adds comes behind it. */
+@import "./design.css" layer(design);
 
 [data-app="gyrus"] { --photo: url(./gyrus.jpg); }
 html, body, #root { height: 100%; }
-body { font-variant-numeric: tabular-nums; }
 
-/* Old names on the new colours, for views that still have the classes of Tailwind. A view that is rebuilt uses only design.css.
-   When the last one is done, this part goes, and Tailwind with it. */
-@theme {
-  --font-sans: var(--sans);
-  --color-ink: var(--ink);
-  --color-signal: var(--accent);
-  --color-bg: var(--panel);
-  --color-fg: var(--ink);
-  --color-muted: var(--mute);
-  --color-line: var(--line);
-  --color-wash: var(--soft);
-  --color-bar: var(--line);
-}
-[data-app] {
-  --g-bg: var(--panel);
-  --g-fg: var(--ink);
-  --g-muted: var(--mute);
-  --g-line: var(--line);
-  --g-wash: var(--soft);
-  --g-bar: var(--line);
-  --color-signal: var(--accent);
-}
-.display { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
-.heading { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
-.label { color: var(--mute); font-size: 13px; }
+/* What notes and cards show: Markdown from lib/render.ts */
 
-/* What notes and cards show */
-
-mark.cloze {
-  background: var(--tint);
-  color: inherit;
-  border-radius: 5px;
-  padding: 0 4px;
-  font-weight: 500;
-}
-
+mark.cloze { background: var(--tint); color: inherit; border-radius: 6px; padding: 1px 5px; }
+mark.hl { background: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; border-radius: 3px; }
+.card-body { overflow-wrap: break-word; }
+.card-body :is(p, ul, ol, pre, table, blockquote) { margin: 0; }
 .card-body > * + * { margin-top: 0.6em; }
-.card-body ul, .card-body ol { padding-left: 1.2em; }
-.card-body ul { list-style: square; }
+.card-body ul, .card-body ol { padding-left: 1.3em; }
+.card-body ul { list-style: disc; }
 .card-body ol { list-style: decimal; }
-.card-body li::marker { color: var(--g-muted); }
+.card-body li::marker { color: var(--mute); }
 .card-body li + li { margin-top: 0.2em; }
-.card-body code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: var(--g-wash); padding: 0 0.25em; }
-.card-body pre { background: var(--g-wash); padding: 0.75em 1em; overflow-x: auto; font-size: 0.7em; }
-.card-body table { border-collapse: collapse; font-size: 0.8em; }
-.card-body th, .card-body td { border: 1px solid var(--g-line); padding: 0.25em 0.6em; text-align: left; }
-.card-body a { text-decoration: underline; text-decoration-color: var(--g-line); text-decoration-thickness: 2px; text-underline-offset: 4px; }
-.card-body a:hover { text-decoration-color: var(--color-signal); }
-.card-body .katex-display { margin: 0.4em 0; }
-
-.bar-fill { background: var(--g-bar); }
-
-.cm-drop-marker { position: fixed; height: 2px; background: var(--color-signal); pointer-events: none; z-index: 60; }
-body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select: none; }
-
-mark.hl { background: color-mix(in srgb, var(--color-signal) 15%, transparent); color: inherit; }
-.cm-embed-body p, .cm-embed-body li p { margin: 0; }
-.cm-embed-body > * + * { margin-top: 0.3em; }
+.card-body :is(h1, h2, h3, h4) { font-size: 1.15em; }
+.card-body code { font-family: var(--mono); font-size: 0.88em; background: var(--soft); border-radius: 5px; padding: 1px 4px; }
+.card-body pre { background: var(--soft); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-size: 13.5px; }
+.card-body pre code { background: none; padding: 0; font-size: 1em; }
+.card-body table { border-collapse: collapse; font-size: 14px; }
+.card-body th { text-align: left; font-weight: 400; color: var(--mute); font-size: 13px; }
+.card-body :is(th, td) { padding: 8px 20px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.card-body a { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+.card-body a:hover { text-decoration-color: currentColor; }
+.card-body blockquote { padding-left: 14px; border-left: 2px solid var(--line); color: var(--mute); }
+.card-body img { max-width: 100%; }
+.card-body .katex-display { margin: 0.4em 0; overflow-x: auto; overflow-y: hidden; }
+.katex { font-size: 1.1em; }
+.katex-error { color: var(--bad) !important; }
 [data-theme="dark"] img[src*=".svg"] { filter: invert(0.88) hue-rotate(180deg); }
-.cm-table table { font-size: 1em; }
-.cm-table th, .cm-table td { padding: 0.35em 0.9em; }
-.cm-table th { font-weight: 650; font-stretch: 108%; }

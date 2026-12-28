@@ -3,15 +3,17 @@ use std::io::{self, IsTerminal, Write};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use gyrus_core::fsrs::Rating;
+use gyrus_core::schedule::{LogEntry, last_review};
 use gyrus_core::vault::Vault;
 
 use crate::{Result, now};
 
-/// As many as the core returns without a limit in TypeScript.
-const LIMIT: usize = 500;
-
 pub fn review(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -> Result<()> {
-    let left = |vault: &Vault| vault.due(now(), course, None, LIMIT).map(|due| due.len());
+    let left = |vault: &Vault| {
+        vault
+            .due(now(), course, None, usize::MAX)
+            .map(|due| due.len())
+    };
     if !io::stdin().is_terminal() {
         let due = left(vault)?;
         writeln!(out, "{due} cards due. Run in a terminal to review.")?;
@@ -38,7 +40,7 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
         write!(out, "{}{eol}", text.replace('\n', eol))?;
         out.flush()
     };
-    let mut reviewed = 0;
+    let mut reviewed: Vec<String> = Vec::new();
     while let Some(due) = vault.due(now(), course, None, 1)?.pop() {
         let card = &due.row.card;
         show(&format!("\n{}", dim(&card.context)))?;
@@ -47,8 +49,13 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
         match key()? {
             'q' => break,
             'u' => {
-                if vault.undo(now())?.is_some() {
-                    reviewed = usize::saturating_sub(reviewed, 1);
+                let last = last_review(vault.review_entries());
+                if last.is_some_and(|last| reviewed.last() == Some(&last.id)) {
+                    vault.undo(now())?;
+                    reviewed.pop();
+                } else {
+                    let text = "nothing to undo, the last review is not from this session";
+                    show(&dim(text))?;
                 }
                 continue;
             }
@@ -65,14 +72,22 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
                 '2' => break Rating::Hard,
                 '3' | ' ' => break Rating::Good,
                 '4' => break Rating::Easy,
-                'q' => return Ok(reviewed),
+                'q' => return Ok(reviewed.len()),
                 _ => {}
             }
         };
-        vault.grade(&card.key, rating, now(), None, "cli")?;
-        reviewed += 1;
+        let graded = vault
+            .grade(&card.key, rating, now(), None, "cli")?
+            .row
+            .card
+            .key;
+        let mut entries = vault.review_entries().iter().rev();
+        reviewed.extend(entries.find_map(|entry| match entry {
+            LogEntry::Review(review) if review.key == graded => Some(review.id.clone()),
+            _ => None,
+        }));
     }
-    Ok(reviewed)
+    Ok(reviewed.len())
 }
 
 /// Waits for a key. Ctrl+C is `q`, and keys without a character are U+0000.
@@ -106,33 +121,15 @@ fn interval(ms: i64) -> String {
     }
 }
 
-/// Clozes in orange and no other tags.
-fn plain(html: &str) -> String {
-    let mut marked = String::new();
-    let mut rest = html;
-    while let Some((before, cloze)) = rest.split_once("<mark class=\"cloze\">") {
-        marked += before;
-        match cloze.split_once("</mark>") {
-            Some((answer, after)) => {
-                marked += &format!("\x1b[38;5;202m{answer}\x1b[0m");
-                rest = after;
-            }
-            None => rest = cloze,
-        }
+/// Clozes in orange.
+fn plain(text: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some((before, cloze)) = rest.split_once("<mark class=\"cloze\">")
+        && let Some((answer, after)) = cloze.split_once("</mark>")
+    {
+        plain += &format!("{before}\x1b[38;5;202m{answer}\x1b[0m");
+        rest = after;
     }
-    marked += rest;
-
-    let mut text = String::new();
-    let mut rest = marked.as_str();
-    while let Some((before, tag)) = rest.split_once('<') {
-        text += before;
-        match tag.find('>') {
-            Some(end) if end > 0 => rest = &tag[end + 1..],
-            _ => {
-                text.push('<');
-                rest = tag;
-            }
-        }
-    }
-    text + rest
+    plain + rest
 }

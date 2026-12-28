@@ -27,7 +27,7 @@
 | --- | --- |
 | `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@gyrus/core/node` adds the `Vault` service. |
 | `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app. |
-| `apps/web` | React 19, Vite, Tailwind v4, CodeMirror 6, KaTeX, pdf.js. |
+| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. Its look is one CSS file, see [design](DESIGN.md). |
 | `packages/mcp` | `createMcpServer(vault)` with ten tools, stdio and stateless HTTP transports. |
 | `packages/anki` | AnkiConnect sync, `.apkg` export and import, a mock AnkiConnect server for tests. |
 | `packages/importers` | Folder or zip in, `ImportPlan` out. |
@@ -58,4 +58,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` drives review keys, undo, autosave, task boxes, live external edits and Cmd+K; `pnpm screenshots` writes `docs/screenshots`.
+Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` drives tabs, dialogs, reviews, undo, saving, live external edits, search, courses, a phone by touch and an empty vault; `pnpm screenshots` writes `docs/screenshots`.

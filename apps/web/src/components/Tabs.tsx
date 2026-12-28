@@ -1,6 +1,7 @@
 import { APP_NAME } from "@gyrus/core"
 import { ArrowLeft, ArrowRight, BookOpenText, Calendar, FileText, GraduationCap, Hash, House, type LucideIcon, Menu, Plus, Search, SlidersHorizontal, X } from "lucide-react"
 import { type KeyboardEvent, useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { openMenu } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { type Tab, parse, tabs, useTabs } from "../lib/tabs"
@@ -48,20 +49,21 @@ export function TabRow({ onNew, onMenu }: { onNew: () => void; onMenu: () => voi
   // Closing it would only bring it back.
   const last = all.length === 1 && parse(all[0].href).path === "/"
   const at = (id: string) => all.findIndex((x) => x.id === id)
-  const focus = (id?: string) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(id ? `[data-tab="${id}"]` : "[aria-selected=true]")?.focus())
+  /** The focus is at its place before the next key comes. */
+  const then = (change: () => void, id?: string) => {
+    flushSync(change)
+    list.current?.querySelector<HTMLElement>(id ? `[data-tab="${id}"]` : "[aria-selected=true]")?.focus()
+  }
 
   const onKeyDown = (e: KeyboardEvent, tab: Tab) => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
     if (step && (e.shiftKey || e.altKey)) {
-      tabs.move(tab.id, at(tab.id) + step)
-      focus(tab.id)
+      then(() => tabs.move(tab.id, at(tab.id) + step), tab.id)
     } else if (step) {
       const next = all[(at(tab.id) + step + all.length) % all.length]
-      tabs.select(next.id)
-      focus(next.id)
+      then(() => tabs.select(next.id), next.id)
     } else if (e.key === "Delete" || e.key === "Backspace") {
-      tabs.close(tab.id)
-      focus()
+      then(() => tabs.close(tab.id))
     } else if (e.key === "Enter" || e.key === " ") tabs.select(tab.id)
     else return
     e.preventDefault()

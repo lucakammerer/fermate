@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::course::{Course, day_start};
 use crate::fsrs::{DAY, Rating, State};
@@ -31,6 +31,7 @@ pub struct Stats<'a> {
     /// Days with reviews in a row, up to today or yesterday.
     pub streak: usize,
     /// How many cards in review were remembered in the last 30 days, from 0 to 1.
+    #[serde(serialize_with = "as_share")]
     pub retention: Option<f64>,
     /// Reviews of the last 365 days, today included.
     pub heatmap: Vec<DayCount>,
@@ -53,7 +54,16 @@ pub struct CourseStats<'a> {
     pub new: usize,
     pub due: usize,
     /// The share of cards that will be remembered in the exam, or now without one.
+    #[serde(serialize_with = "as_share")]
     pub readiness: Option<f64>,
+}
+
+/// 0 and 1 without a decimal point, as JavaScript writes them.
+fn as_share<S: Serializer>(share: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    match share {
+        Some(share) if share.fract() == 0.0 => serializer.serialize_u8(*share as u8),
+        share => share.serialize(serializer),
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]

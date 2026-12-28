@@ -1,5 +1,5 @@
 import { APP_NAME, type Course, type FileInfo, daysUntil } from "@gyrus/core"
-import { BookOpenText, Calendar, ChevronDown, ChevronRight, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
+import { BookOpenText, Calendar, ChevronDown, ChevronRight, Columns2, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
@@ -7,6 +7,7 @@ import { api } from "../lib/api"
 import { base } from "../lib/base"
 import { type Menu, openMenu } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
+import { keep } from "../lib/keep"
 import { parse, tabs, useTabs } from "../lib/tabs"
 import { byPath, fileHref, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
 import { Mark } from "./Mark"
@@ -17,7 +18,7 @@ const DRAGGED = "text/gyrus-path"
 /** Folds that the user has set, by path. The others open with the note that is shown. */
 function useFolds() {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("gyrus.tree") ?? "{}"))
-  useEffect(() => localStorage.setItem("gyrus.tree", JSON.stringify(folds)), [folds])
+  useEffect(() => keep("gyrus.tree", JSON.stringify(folds)), [folds])
   return { folds, fold: (path: string, open: boolean) => setFolds((f) => ({ ...f, [path]: open })) }
 }
 
@@ -57,7 +58,7 @@ function Row({ folder, items, few, children }: { folder?: string; items: Menu["i
 
 function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInfo; depth?: number; icon?: LucideIcon; shared: Shared }) {
   const { t } = useI18n()
-  const { pins, togglePin } = useVault()
+  const { pins, togglePin, setSide } = useVault()
   const actions = useActions()
   const note = file.kind === "note"
   const on = shown === file.path
@@ -67,6 +68,7 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
       few
       items={[
         { label: t("openInTab"), icon: ExternalLink, run: () => tabs.open(base + fileHref(file)) },
+        !!shown && !on && { label: t("openSideShort"), icon: Columns2, run: () => setSide(file.path) },
         note && { label: pinned ? t("unpin") : t("pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(file.path) },
         note && { label: t("rename"), icon: Pencil, run: () => void actions.rename(file.path) },
         { label: t("move"), icon: FolderInput, run: () => void actions.move(file.path) },
@@ -142,7 +144,7 @@ function CourseRow({ course, first, shared }: { course: Course; first: boolean; 
         items={[
           { label: t("newNote"), icon: Plus, run: () => void actions.newNote(course.id) },
           { label: t("review"), icon: Cards, run: () => navigate(`/review?course=${encodeURIComponent(course.id)}`) },
-          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate("/courses") },
+          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate(`/courses?course=${encodeURIComponent(course.id)}`) },
           !!course.id && { label: t("rename"), icon: Pencil, run: () => void actions.renameFolder(course.id, course) },
         ]}
       >

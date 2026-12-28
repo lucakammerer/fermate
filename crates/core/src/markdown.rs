@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{Map, Value};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -106,16 +107,18 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let mut seen = HashSet::new();
     tags.retain(|tag| seen.insert(tag.clone()));
 
-    let h1 = |block: &&Block| block.kind == BlockKind::Heading && block.level == 1;
+    let h1 = |block: &&Block| {
+        block.kind == BlockKind::Heading && block.level == 1 && !is_blank(&block.text)
+    };
     let title = match frontmatter.get("title") {
-        Some(Value::String(title)) => title,
+        Some(Value::String(title)) if !is_blank(title) => title.clone(),
         _ => match blocks.iter().find(h1) {
-            Some(heading) => trim(&heading.text),
-            None => basename(path),
+            Some(heading) => trim(&heading.text).to_owned(),
+            None => nfc(basename(path)),
         },
     };
     ParsedNote {
-        title: title.to_owned(),
+        title,
         frontmatter,
         blocks,
         links,
@@ -144,6 +147,7 @@ fn frontmatter_tags(frontmatter: &Map<String, Value>) -> Vec<String> {
         if tag.starts_with('#') {
             tag.remove(0);
         }
+        *tag = nfc(tag);
     }
     tags
 }
@@ -757,7 +761,7 @@ pub(crate) fn children(blocks: &[Block], i: usize) -> impl Iterator<Item = &Bloc
 }
 
 /// The end of a block with everything below it in its list.
-pub(crate) fn subtree_end(blocks: &[Block], i: usize) -> usize {
+pub fn subtree_end(blocks: &[Block], i: usize) -> usize {
     let below = blocks[i + 1..].iter();
     let below = below
         .filter(|block| block.kind != BlockKind::Blank)
@@ -1158,11 +1162,11 @@ fn encode_path(path: &str) -> String {
 
 pub fn extract_tags(text: &str) -> Vec<String> {
     let masked = mask_inline(text);
-    masked_tags(&masked).map(str::to_owned).collect()
+    masked_tags(&masked).collect()
 }
 
 /// The tags in a text from `mask_inline`.
-pub(crate) fn masked_tags(masked: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn masked_tags(masked: &str) -> impl Iterator<Item = String> {
     masked.match_indices('#').filter_map(|(at, _)| {
         let before = masked[..at].chars().next_back();
         if before.is_some_and(|c| c != '(' && !is_space(c)) {
@@ -1170,13 +1174,31 @@ pub(crate) fn masked_tags(masked: &str) -> impl Iterator<Item = &str> {
         }
         let rest = &masked[at + 1..];
         let tag = &rest[..rest.find(|c| !is_tag_char(c)).unwrap_or(rest.len())];
-        let is_tag = !tag.starts_with(['/', '-']) && !tag.chars().all(|c| c.is_ascii_digit());
-        is_tag.then_some(tag)
+        let is_tag = tag.starts_with(|c| c == '_' || is_letter_or_number(c));
+        (is_tag && !tag.chars().all(|c| c.is_ascii_digit())).then(|| nfc(tag))
     })
 }
 
 fn is_tag_char(c: char) -> bool {
-    matches!(c, '_' | '/' | '-') || is_letter_or_number(c)
+    matches!(c, '_' | '/' | '-') || is_letter_or_number(c) || is_mark(c)
+}
+
+/// Accents that are characters of their own, and vowel signs.
+pub(crate) fn is_mark(c: char) -> bool {
+    c.general_category_group() == GeneralCategoryGroup::Mark
+}
+
+/// Characters of Chinese and Japanese, which have no spaces between words.
+pub(crate) fn is_unspaced(c: char) -> bool {
+    matches!(c, '\u{3005}'..='\u{3007}' | '\u{3031}'..='\u{3035}' | '\u{3041}'..='\u{30ff}'
+        | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// The same characters for the same text. Names of files on macOS often have separate accents.
+pub(crate) fn nfc(text: &str) -> String {
+    let normalizer = ComposingNormalizerBorrowed::new_nfc();
+    normalizer.normalize(text).into_owned()
 }
 
 /// `is_alphanumeric` would also take vowel signs and circled letters.

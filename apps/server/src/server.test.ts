@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -26,6 +26,36 @@ it("serves MCP over HTTP and maps write conflicts to 409", async () => {
     expect((await put("stale")).status).toBe(409)
   } finally {
     server.close()
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("grades a card as it was shown and undoes the review it is asked to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-review-"))
+  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n")
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const post = async (path: string, body?: object) => {
+      const r = await app.request(path, { method: "POST", body: body && JSON.stringify(body) })
+      return { status: r.status, body: await r.json() }
+    }
+    const grade = (key: string, more: object) => post("/api/grade", { key, rating: 3, ...more })
+    const ids = () => vault.reviewEntries().map((e) => ("undo" in e ? `undo ${e.undo}` : e.id))
+    await grade("g-aaaaaa:f", { id: "r1", reps: 0 })
+    expect(await grade("g-aaaaaa:f", { id: "r1", reps: 0 })).toMatchObject({ status: 200, body: { reps: 1 } })
+    expect(await grade("g-aaaaaa:f", { id: "r2", reps: 0 })).toEqual({ status: 409, body: { error: "graded" } })
+    expect((await grade("g-aaaaaa:f", { id: 7 })).status).toBe(400)
+    await grade("g-bbbbbb:f", { id: "r3", reps: 0 })
+    expect((await post("/api/undo", { id: "r1" })).body).toMatchObject({ card: { key: "g-aaaaaa:f", reps: 0 } })
+    expect(ids()).toEqual(["r1", "r3", "undo r1"])
+    // As a page from before the update sends them.
+    await grade("g-aaaaaa:f", {})
+    await post("/api/undo")
+    expect(ids()).toHaveLength(5)
+    expect((await post("/api/undo")).body).toMatchObject({ card: { key: "g-bbbbbb:f", reps: 0 } })
+  } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -112,6 +142,34 @@ it("counts all due cards after a long break", async () => {
     const stats = await createApp({ vault }).request("/api/stats")
     expect(await stats.json()).toMatchObject({ queue: 605, newToday: 5 })
   } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([undefined, "pw"])("refuses writes that another website sends, password %s", async (password) => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-origin-"))
+  const vault = await Vault.open(dir)
+  if (password) process.env.GYRUS_PASSWORD = password
+  try {
+    const app = createApp({ vault })
+    const post = async (path: string, from: object) =>
+      (await app.request(`http://localhost:4747${path}`, { method: "POST", headers: { host: "localhost:4747", authorization: `Basic ${btoa("gyrus:pw")}`, ...from } })).status
+    for (const from of [
+      { origin: "https://attacker.example", "sec-fetch-site": "cross-site" },
+      { origin: "http://localhost:3000", "sec-fetch-site": "same-site" },
+      // Browsers only send the site to https and to this computer.
+      { origin: "https://attacker.example" },
+      { origin: "http://localhost:3000" },
+      { origin: "null" },
+    ])
+      for (const path of ["/api/daily", "/api/undo", "/api/upload?name=a.pdf", "/mcp"]) expect(await post(path, from), `${path} ${JSON.stringify(from)}`).toBe(403)
+    expect(existsSync(join(dir, "Daily")) || existsSync(join(dir, "Attachments"))).toBe(false)
+
+    const own = "http://localhost:4747"
+    for (const from of [{}, { origin: own, "sec-fetch-site": "same-origin" }, { origin: own }, { origin: "https://localhost:4747" }]) expect(await post("/api/daily", from), JSON.stringify(from)).toBe(200)
+  } finally {
+    delete process.env.GYRUS_PASSWORD
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }
