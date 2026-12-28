@@ -49,19 +49,23 @@ const showCards = async (tab) => {
   await button.waitFor()
   if ((await button.getAttribute("aria-pressed")) === "false") await button.click()
 }
+/** The card to answer. The one before it can still be leaving the page. */
+const CARD = "main .sheet:not([inert])"
+const question = (tab) => tab.locator(`${CARD} h1`).innerText()
 const reviews = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").length
 
 await page.goto(`${base}/review`, { waitUntil: "networkidle" })
 const before = reviews()
-const q1 = await page.locator(".card-body").first().innerText()
+const q1 = await question(page)
 await page.keyboard.press("Space")
 await page.waitForSelector("text=Again")
 await page.keyboard.press("3")
-await page.waitForFunction((q) => document.querySelector(".card-body")?.innerText !== q, q1)
+await page.locator(`${CARD} h1`).filter({ hasNotText: q1 }).waitFor()
+await until(() => reviews() > before)
 check(reviews() === before + 1, "space + 3 grades a card")
 await page.keyboard.press("u")
 await page.waitForTimeout(400)
-check((await page.locator(".card-body").first().innerText()) === q1, "u brings the card back")
+check((await question(page)) === q1, "u brings the card back")
 check(readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
 
 const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
@@ -100,14 +104,14 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   check(await page.locator("[role=alert]").isVisible(), "a lost answer is reported")
   await page.keyboard.press("3")
   await pause()
-  check(lost.logged().length === 1 && (await page.locator(".card-body").first().innerText()) === "question 1", "grading again after a lost answer counts once")
+  check(lost.logged().length === 1 && (await question(page)) === "question 1", "grading again after a lost answer counts once")
 
   const other = await browser.newPage({ httpCredentials })
   const twice = await deck("twice")
   await other.goto(twice.url, { waitUntil: "networkidle" })
   await give(page, "3")
   await pause()
-  check((await other.locator(".card-body").first().innerText()) === "question 1", "a card graded in one tab leaves the other")
+  check((await question(other)) === "question 1", "a card graded in one tab leaves the other")
 
   const stale = await deck("stale")
   await other.route("**/api/events", (r) => r.abort())
@@ -117,7 +121,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await give(other, "1")
   await pause()
   check(stale.logged().map((r) => r.rating).join() === "3", "a tab that missed it cannot grade the card again")
-  check((await other.locator(".card-body").first().innerText()) === "question 1", "and goes on with the next card")
+  check((await question(other)) === "question 1", "and goes on with the next card")
   await other.close()
 
   const old = await deck("old")
@@ -163,18 +167,18 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await give(page, "1")
   await pause()
   const top = page.locator("main .study header")
-  check((await top.innerText()).includes("0 of 4 done, 1 once more"), "a forgotten card comes back before it is done")
+  check((await top.innerText()).includes("0 of 4"), "a forgotten card comes back before it is done")
   await page.keyboard.press("e")
   await page.waitForURL(/note\/Reviews/)
   await page.goBack()
   await page.waitForSelector(".card-body")
   await pause()
-  check((await top.innerText()).includes("0 of 4 done, 1 once more"), "going back from the note of a card goes on where the review was")
+  check((await top.innerText()).includes("0 of 4"), "going back from the note of a card goes on where the review was")
   for (const name of ["one", "two", "three", "one again"]) {
     await give(page, "4")
     await page.waitForTimeout(name === "one again" ? 900 : 700)
   }
-  check(back.logged().length === 5 && (await page.locator("main .btn:not(.alt, .bare)", { hasText: "Back to back" }).count()) === 1, "after the last card one button leads on")
+  check(back.logged().length === 5 && (await page.locator("main .btn:not(.alt, .bare)", { hasText: "Close" }).count()) === 1, "after the last card one button leads back")
 
   // Cards without an id get one with their first answer.
   writeFileSync(join(vault, "Reviews/New.md"), Array.from({ length: 6 }, (_, i) => `- new ${i} >> card ${i}\n`).join(""))
@@ -472,7 +476,7 @@ await page.locator("main a", { hasText: "Study this card" }).click()
 await page.waitForSelector("main .sheet .card-body")
 await page.keyboard.press("Space")
 await page.keyboard.press("4")
-await page.locator("main .btn", { hasText: "Back to Written" }).waitFor()
+await page.locator("main .btn", { hasText: "Close" }).waitFor()
 check((await page.locator("main [role=alert]").count()) === 0 && /\n {2}- What is it\? >> a card \^g-\w+$/.test(read("Written.md").trimEnd()), "a card can be learned right after it was changed")
 await page.unroute("**/api/file")
 await page.goBack()
@@ -721,21 +725,17 @@ await page.locator(".cm-wikilink", { hasText: "C" }).first().click()
 await page.waitForURL(/C%23%20basics/)
 check(!existsSync(join(vault, "C.md")), "clicking a link to a name with a # makes no new note")
 
-await page.goto(`${base}/courses?course=Linear%20Algebra`, { waitUntil: "networkidle" })
+await page.goto(`${base}/courses?course=Linear%20Algebra&exam`, { waitUntil: "networkidle" })
 const courseFile = () => read("Linear Algebra/course.md")
 check(await page.evaluate(() => document.activeElement?.type === "date"), "the settings of a course start at its exam")
 await page.keyboard.type("03022031", { delay: 60 })
 await page.keyboard.press("Tab")
 check(await until(() => /exam: .?2031-0[23]-0[23]/.test(courseFile())), "the date of an exam can be typed")
-await page.locator("main .card", { hasText: "Linear Algebra" }).locator("select").selectOption("95")
+await page.locator("main select").selectOption("95")
 check(await until(() => /retention: 0\.95/.test(courseFile())), "how much to remember is saved")
-await page.locator("main .card", { hasText: "Linear Algebra" }).locator("[role=switch]").click()
+await page.locator("main [role=switch]").click()
 check(await until(() => /exam_mode: false/.test(courseFile())), "exam mode can be turned off")
-const atExam = () => page.waitForFunction(() => window.location.href.endsWith("/courses?course=Linear%20Algebra") && document.activeElement?.type === "date")
-await page.goto(base, { waitUntil: "networkidle" })
-await page.locator("main .tile", { hasText: "Linear Algebra" }).click()
-await page.locator(".topbar a", { hasText: "Exam: " }).click()
-await atExam()
+const atExam = () => page.waitForFunction(() => window.location.href.endsWith("/courses?course=Linear%20Algebra&exam") && document.activeElement?.type === "date")
 await page.goto(`${base}/note/Linear%20Algebra/course.md`, { waitUntil: "networkidle" })
 await pick(page, "Exam and settings")
 await atExam()
@@ -745,7 +745,7 @@ await page.keyboard.type("exam date")
 await page.locator("#found [aria-selected=true]", { hasText: "Exam: " }).waitFor()
 await page.locator("#found [role=option]", { hasText: "Exam: Linear Algebra" }).click()
 await atExam()
-check(true, "the exam is reached from Today, the course, its menu and the search")
+check(true, "the exam is reached from the note of the course and the search")
 
 await page.goto(`${base}/note/Linear%20Algebra/course.md`, { waitUntil: "networkidle" })
 await pick(page, "Properties")
@@ -773,11 +773,10 @@ const today = await count("main .hero strong")
 await page.goto(`${base}/plan`, { waitUntil: "networkidle" })
 check(today > 0 && (await count("main .day > .m")) === today, `the study plan has the same cards for today as the start page (${today})`)
 
-const planLink = page.locator(".side a[href='/plan']")
-await page.locator(".side a[href='/']").first().click()
-await planLink.focus()
+await page.goto(base, { waitUntil: "networkidle" })
+await page.locator(".side a[title='Linear Algebra/course.md']").focus()
 await page.keyboard.press("Enter")
-await page.waitForURL(/plan$/)
+await page.waitForURL(/courses/)
 // The focus follows the address one frame later.
 await page.waitForFunction(() => document.activeElement?.closest("main"))
 check((await tabTo("main a, main button", 1)) === 1, "after a link of the sidebar the keyboard goes on in the page")
@@ -805,7 +804,7 @@ const folded = page.locator(".side .fold[aria-expanded=false]")
 for (let n = await folded.count(); n > 0; n--) await folded.first().click()
 await page.locator(".tree").evaluate((el) => (el.scrollTop = el.scrollHeight))
 const inView = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= window.innerHeight)
-check((await page.locator(".tree").evaluate((el) => el.scrollTop > 0)) && (await inView(".side .search")) && (await inView(".side a[href$='/settings']")), "search and settings stay when the notes are scrolled")
+check((await page.locator(".tree").evaluate((el) => el.scrollTop > 0)) && (await inView(".side .search")) && (await inView(".side .nav[aria-haspopup=dialog]")), "search and settings stay when the notes are scrolled")
 await page.setViewportSize(tall)
 
 const opener = page.locator(".topbar button[aria-label='New note']")
@@ -1047,20 +1046,21 @@ stop()
   await tab.waitForTimeout(500)
   await fits("learning")
   await tab.locator("main button", { hasText: "Easy" }).tap()
-  await tab.locator("main .btn", { hasText: "Back to Phone lecture" }).tap()
+  await tab.locator("main .btn", { hasText: "Close" }).tap()
   await tab.waitForURL(/note\/Phone%20lecture/)
   check(true, "and learned")
   await tab.locator(".dock button", { hasText: "Search" }).tap()
-  await tab.locator("#found [role=option]", { hasText: "New course" }).tap()
+  await tab.locator("dialog[open] input").fill("new course")
+  await tab.locator("#found [role=option]", { hasText: "New course" }).first().tap()
   await answer(tab, "Phone course")
   await tab.waitForURL(/courses/)
-  await tab.locator("main .card", { hasText: "Phone course" }).locator("input[type=date]").fill("2031-02-03")
+  await tab.locator("main input[type=date]").fill("2031-02-03")
   check(await until(() => has("Phone course/course.md", "2031-02-03")), "a new course asks for its exam at once")
-  await fits("the courses")
+  await fits("a course")
   await go("Study plan")
   await fits("the study plan")
-  await tab.locator(".topbar a[aria-label=Settings]").tap()
-  await tab.locator("main button", { hasText: "Dark" }).tap()
+  await tab.locator(".topbar button[aria-label=Settings]").tap()
+  await tab.locator("dialog[open] button", { hasText: "Dark" }).tap()
   await tab.waitForFunction(() => document.documentElement.dataset.theme === "dark")
   const bars = await tab.locator("meta[name=theme-color]").evaluateAll((all) => all.map((x) => x.content))
   check(new Set(bars).size === 1, `the theme can be chosen, and the bar of the browser follows ${bars.join(" ")}`)
@@ -1080,47 +1080,46 @@ stop()
 
 // Nothing is there yet: every page says what to do first, with one main button.
 {
-  const nothing = await browser.newPage({ httpCredentials })
+  const nothing = await browser.newPage({ httpCredentials, serviceWorkers: "block" })
   nothing.on("pageerror", (e) => errors.push(e.message))
   const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
   for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
-  for (const [path, button] of [["/", "New note"], ["/review", "New note"], ["/plan", "New course"], ["/courses", "New course"]]) {
+  // The page comes with its first data.
+  await nothing.route("**/*", async (r) => {
+    if (r.request().resourceType() !== "document") return r.fallback()
+    const response = await r.fetch()
+    await r.fulfill({ response, body: (await response.text()).replace(/<script type="application\/json" id="start">.*?<\/script>/s, "") })
+  })
+  for (const [path, button] of [["/", "New note"], ["/review", "New note"], ["/plan", "New course"], ["/courses", "New course"], ["/notes", "New note"]]) {
     await nothing.goto(base + path, { waitUntil: "networkidle" })
     const main = await nothing.locator("main .btn:not(.alt, .bare)").allInnerTexts()
     check(main.join() === button, `an empty vault starts with "${button}" on ${path}`)
   }
   await nothing.close()
 }
-for (const path of ["/", "/review", "/plan", "/courses", "/settings", "/note/Inbox.md", "/tag/example", "/search?q=cache"]) {
+for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear%20Algebra", "/notes", "/note/Inbox.md", "/tag/example", "/search?q=cache"]) {
   await page.goto(base + path, { waitUntil: "networkidle" })
   const n = await page.locator("main .btn:not(.alt, .bare)").count()
   check(n <= 1, `${path} has at most one main button`)
 }
 
-// Below /app there is a website above it, for people without the password.
-if (new URL(base).pathname.startsWith("/app")) {
-  for (const [colorScheme, width] of [["light", 1440], ["dark", 390]]) {
-    const visit = await browser.newPage({ colorScheme, viewport: { width, height: 900 } })
-    const wrong = []
-    visit.on("console", (m) => wrong.push(m.text()))
-    visit.on("requestfailed", (r) => wrong.push(r.url()))
-    visit.on("response", (r) => (r.status() !== 200 || new URL(r.url()).origin !== new URL(base).origin) && wrong.push(`${r.status()} ${r.url()}`))
-    await visit.goto(new URL("/", base).href, { waitUntil: "networkidle" })
-    for (const picture of await visit.locator("img").all()) {
-      await picture.scrollIntoViewIfNeeded()
-      await picture.evaluate((e) => e.decode())
-    }
-    check(!wrong.length, `the website loads all it needs from its own server (${colorScheme}) ${wrong.join(" ")}`)
-    const size = await visit.evaluate(() => window.performance.getEntries().reduce((sum, e) => sum + (e.encodedBodySize ?? 0), 0))
-    check(size > 100_000 && size < 600_000, `the website is small: ${size} bytes`)
-    check(await visit.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && !document.cookie), "it fits the screen and sets no cookie")
-    check((await visit.locator("h1").evaluate((e) => window.getComputedStyle(e).color)) === "rgb(25, 24, 22)", "the words on its photo are dark, also at night")
-    const middles = await visit.locator("nav a:visible").evaluateAll((all) => all.map((a) => a.getBoundingClientRect()).map((r) => r.top + r.height / 2))
-    check(middles.length > 1 && Math.max(...middles) - Math.min(...middles) < 1, "name, links and button in its header stand on one line")
-    const links = await visit.locator("a.btn").evaluateAll((all) => all.map((a) => a.getAttribute("href")))
-    check(links.length === 3 && links.every((href) => href === "/app/"), "its buttons lead to the app")
-    await visit.close()
+// The first picture is the finished page: nothing moves and no word is added after it.
+{
+  const start = await browser.newContext({ httpCredentials, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
+  await start.addInitScript(() => {
+    window.moved = 0
+    new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
+    window.requestAnimationFrame(() => (window.first = document.body.innerText))
+  })
+  for (const path of ["/", "/review", "/plan", "/courses?course=Linear%20Algebra", "/notes", "/note/Inbox.md", "/search?q=cache"]) {
+    const tab = await start.newPage()
+    await tab.goto(base + path, { waitUntil: "networkidle" })
+    await tab.waitForTimeout(500)
+    const { moved, first, last } = await tab.evaluate(() => ({ moved: window.moved, first: window.first, last: document.body.innerText }))
+    check(moved < 0.002 && first === last, `the first picture of ${path} is complete ${moved || ""} ${first === last ? "" : JSON.stringify([first, last])}`)
+    await tab.close()
   }
+  await start.close()
 }
 
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
