@@ -87,3 +87,7 @@ jobs:
           pnpm e2e .run/demo-vault
         env:
           SERVER: ${{ matrix.server }}
+      - if: matrix.server == 'typescript'
+        run: node scripts/e2e-save.mjs TypeScript
+      - if: matrix.server == 'rust'
+        run: node scripts/e2e-save.mjs Rust
