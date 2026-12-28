@@ -68,8 +68,10 @@ export class Nav {
   /** Called while the page that is left is still there. */
   leaving: (next: string) => void = () => {}
   private readonly listeners = new Set<() => void>()
-  /** An older entry can have a path that a file no longer has. */
+  /** An older entry can have a path that a file no longer has, or that another file has by now. */
   private moves: ((path: string) => string | null)[] = []
+  /** How many of the moves each entry has followed. */
+  private readonly followed = new Map<number, number>()
 
   constructor(private readonly page: Page) {
     const kept = JSON.parse(page.sessionStorage.getItem(PLACES) ?? "null") as { last: number; places: [number, number][] } | null
@@ -103,7 +105,7 @@ export class Nav {
   /** The browser went back or forward, or the website shows another page in its window, which has no way to it. */
   readonly moved = ({ state }: { state?: unknown } = {}) => {
     const at = (this.page.history.state as { at?: number } | null)?.at ?? this.state.at
-    const href = this.moves.reduce((now, to) => this.follow(now, to) ?? now, this.here())
+    const href = this.moves.slice(this.followed.get(at)).reduce((now, to) => this.follow(now, to) ?? now, this.here())
     this.leaving(href)
     // Without need this would stop a second step back that is on its way.
     if (href !== this.here()) this.page.history.replaceState({ at }, "", href)
@@ -128,6 +130,7 @@ export class Nav {
 
   /** For a reload. */
   readonly keep = () => {
+    this.leaving(this.state.href)
     try {
       this.page.sessionStorage.setItem(PLACES, JSON.stringify({ last: this.state.last, places: [...this.places] }))
     } catch {
@@ -140,7 +143,10 @@ export class Nav {
     const now = file && to(file)
     if (now === null) return null
     const side = params.get("side")
-    const next = side ? withSide(href, to(side)) : href
+    let next = side ? withSide(href, to(side)) : href
+    const course = params.get("course")
+    const moved = course && to(`${course}/`)?.slice(0, -1)
+    if (moved && moved !== course) next = next.replace(/([?&]course=)[^&]*/, (_, key: string) => key + encodeURIComponent(moved))
     return now && now !== file ? next.replace(path, `/${path.split("/")[1]}/${encode(now)}`) : next
   }
 
@@ -153,6 +159,7 @@ export class Nav {
     const { file } = parse(state.href)
     if (file && state.recent[0] !== file) state.recent = [file, ...state.recent.filter((p) => p !== file)].slice(0, MAX_RECENT)
     this.state = state
+    this.followed.set(state.at, this.moves.length)
     try {
       this.page.localStorage.setItem(RECENT, JSON.stringify(state.recent))
     } catch {

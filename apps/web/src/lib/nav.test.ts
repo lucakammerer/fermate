@@ -70,6 +70,23 @@ it("follows a renamed file, also in entries that lie behind", () => {
   expect(nav.state.recent).toEqual(["New/A b.md"])
 })
 
+it("does not take a new file for the one that had its name before", () => {
+  nav.go("/note/A.md")
+  nav.renamed((p) => (p === "A.md" ? "B.md" : p))
+  nav.go("/note/A.md")
+  nav.go("/plan")
+  back()
+  expect(nav.state.href).toBe("/note/A.md")
+  back()
+  expect(nav.state.href).toBe("/note/B.md")
+})
+
+it("follows a course whose folder has another name", () => {
+  nav.go("/courses?course=Bio%20eins&exam")
+  nav.renamed((p) => (p.startsWith("Bio eins/") ? `Bio & zwei/${p.slice(9)}` : p))
+  expect(nav.state.href).toBe("/courses?course=Bio%20%26%20zwei&exam")
+})
+
 it("leaves the page of a file that is gone, and closes it at the side", () => {
   nav.go("/note/A.md?side=B.md")
   nav.renamed((p) => (p === "B.md" ? null : p))

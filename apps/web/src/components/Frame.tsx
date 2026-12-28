@@ -118,8 +118,8 @@ function Stage({ side, children }: { side: string | null; children: ReactNode })
     nav.leaving = (next) => {
       const el = view.current!
       const from = nav.state.href
-      if (next === from) return
       nav.places.set(nav.state.at, el.scrollTop)
+      if (next === from) return
       last.current ??= { from, side: nav.beside, text: el.querySelector(".in")?.getBoundingClientRect(), page: pageOf(next) === pageOf(from) ? undefined : pageLeaves(el) }
     }
   }, [])
