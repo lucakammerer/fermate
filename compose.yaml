@@ -1,12 +1,14 @@
+# FERMATE_PASSWORD=your-password docker compose up -d
 services:
   fermate:
-    build: .
+    image: ghcr.io/lucakammerer/fermate:${FERMATE_VERSION:-latest}
     ports:
       - "127.0.0.1:4747:4747"
     volumes:
-      - ${FERMATE_VAULT_DIR:-./vault}:/vault
+      - ${FERMATE_NOTES:-./notes}:/vault
     environment:
-      - ANTHROPIC_API_KEY
-      - FERMATE_TOKEN
       - FERMATE_PASSWORD=${FERMATE_PASSWORD:?set FERMATE_PASSWORD}
+      - FERMATE_TOKEN
+      - ANTHROPIC_API_KEY
+      - TZ
     restart: unless-stopped
