@@ -71,9 +71,9 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .mark svg { width: 17px; height: 17px; stroke-width: 2.3; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; font-weight: 600; line-height: 1.2; transition: background-color 0.15s; }
 .brand:hover { background: var(--hover); }
-.search { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 10px 0 12px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: var(--mute); font-size: 14px; flex: none; transition: background-color 0.15s; }
+.search { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 10px 0 12px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: color-mix(in srgb, var(--mute), var(--ink) 15%); font-size: 14px; flex: none; transition: background-color 0.15s; }
 .search:hover { background: var(--press); }
-.search kbd { margin-left: auto; font-size: 12px; }
+.search kbd { margin-left: auto; color: inherit; font-size: 12px; }
 .tree { flex: 1; min-height: 0; margin: 0 -10px; padding: 0 10px 8px; overflow: auto; scrollbar-width: none; }
 .item { position: relative; margin-bottom: 2px; }
 .thumb { position: absolute; inset: 0; z-index: -1; border-radius: 9px; background: light-dark(var(--panel), rgb(52 55 56 / 0.56)); box-shadow: 0 1px 2.5px light-dark(rgb(0 0 0 / 0.1), transparent); pointer-events: none; }
@@ -311,6 +311,8 @@ textarea.input { resize: vertical; }
   .btn { min-height: 44px; }
   .btn.bare { min-width: 44px; }
   .nav, .search, .hit, .menu button, .pick button, .toast button { min-height: 44px; }
+  :is(.sec, .lines) > h2 a { position: relative; }
+  :is(.sec, .lines) > h2 a::after { content: ""; position: absolute; inset: -12px -6px; }
   .more, .fold { top: 0; width: 34px; height: 44px; opacity: 1; }
   .has-fold > .more { right: 38px; }
   .lab .more { top: 2px; }
