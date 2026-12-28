@@ -24,6 +24,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+use tower_http::csrf::CsrfLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::access::Guard;
@@ -32,8 +33,9 @@ use crate::ai::Ai;
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the web app in the folder `web`. Everything but `/api/health` needs the
-/// password. Without one only requests to this computer by its own name are answered. Without `ai`
-/// there are no card suggestions. `now` is the clock, in milliseconds since 1970.
+/// password. Without one only requests to this computer by its own name are answered. Other websites
+/// can change nothing. Without `ai` there are no card suggestions. `now` is the clock, in
+/// milliseconds since 1970.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
     web: Option<&Path>,
@@ -61,6 +63,11 @@ pub fn app(
         guard.clone().check(request, next)
     }))
     .route("/api/health", get(async || Json(json!({ "ok": true }))))
+    .layer(
+        CsrfLayer::new().with_rejection_response(|_| {
+            (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
+        }),
+    )
     .layer(from_fn(access::protect))
     // A PDF may be larger than the 2 MB that axum allows.
     .layer(DefaultBodyLimit::disable())
