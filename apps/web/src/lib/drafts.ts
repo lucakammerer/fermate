@@ -1,4 +1,4 @@
-import type { VaultEvent } from "@fermate/core"
+import { type VaultEvent, parseFrontmatter, parseNote } from "@fermate/core"
 import { keepLineBreaks } from "../editor/lines"
 import { ApiError, type SaveId, type api } from "./api"
 import type { Pages } from "./pages"
@@ -45,7 +45,6 @@ export interface Draft {
 
 const version = (content: string, hash: string): Version => ({ text: content.replace(/\r\n?/g, "\n"), hash, content })
 const unsaved = (d: Draft) => d.text !== d.base.text || d.sent !== undefined
-const plain = (value: string) => value.trim().replace(/^(["'])(.*)\1$/, "$2")
 /** A name as a value of YAML, with quotes only where it needs them. */
 export const yaml = (name: string) => (/^\p{L}[\p{L}\p{N} ()-]*$/u.test(name) && !/^(true|false|null|yes|no|on|off)$/i.test(name) ? name : JSON.stringify(name))
 /** Another text is another save, also if it is the same as an earlier one. */
@@ -151,9 +150,18 @@ export class Drafts {
   async retitle(path: string, from: string, to: string): Promise<void> {
     const d = await this.load(path)
     if (d.theirs) return
-    const text = d.text
-      .replace(/^---\n[^]*?\n---(?=\n|$)/, (properties) => properties.replace(/^title: *(.*)$/m, (line, title: string) => (plain(title) === from ? `title: ${yaml(to)}` : line)))
-      .replace(/^# +(.*?) *$/m, (line, title: string) => (title === from ? `# ${to}` : line))
+    const lines = d.text.split("\n")
+    const { blocks } = parseNote(path, d.text)
+    const property = blocks[0]?.kind === "frontmatter" ? lines.slice(0, blocks[0].lineCount).findIndex((l) => /^title:/.test(l)) : -1
+    if (property >= 0 && String(parseFrontmatter(`---\n${lines[property]}\n---`).title) === from) lines[property] = `title: ${yaml(to)}`
+    const heading = blocks.find((b) => b.kind === "heading" && b.level === 1 && (b.text.trim() || !from))
+    if (heading) {
+      const [, mark, words, id = ""] = /^( {0,3}#)[ \t]?([^]*?)([ \t]+\^[A-Za-z0-9-]+[ \t]*)?$/.exec(lines[heading.line])!
+      // What is typed can look like an id for a while.
+      if ((words + id).trim() === from) lines[heading.line] = `${mark} ${to}`
+      else if (words.trim() === from) lines[heading.line] = `${mark} ${to}${id}`
+    }
+    const text = lines.join("\n")
     if (text !== d.text) this.change(d, text)
   }
 

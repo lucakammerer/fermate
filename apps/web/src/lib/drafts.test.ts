@@ -1,4 +1,4 @@
-import type { VaultEvent } from "@fermate/core"
+import { type VaultEvent, parseNote } from "@fermate/core"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { ApiError, api } from "./api"
 import { type Draft, Drafts, statusOf } from "./drafts"
@@ -897,6 +897,24 @@ test("the title in a note follows its new name, and only the title", async () =>
   expect(server.files.get("a.md")).toBe('---\ntitle: "New: one"\n---\n# New: one\n\n---\ntitle: Old\n---\n\n# Old\n')
   expect(editor.text).toBe(server.files.get("a.md"))
   expect(server.files.get("b.md")).toBe("# Something else\n\nOld\n")
+})
+
+test("a title that is typed letter by letter arrives whole", async () => {
+  for (const [head, typed] of [["---\ntitle: Old\n---\n# Old\n", 'Satz "von" $\\alpha$'], ["# Old ^g-abc123\n", "New"], ["```\n# Old\n```\n\n#\tOld\n", "New"], ["# Old\n", "x ^2 y"]]) {
+    server.files.set("a.md", head)
+    const page = start()
+    const editor = await open(page, "a.md")
+    let from = "Old"
+    for (const to of ["", ...Array.from(typed, (_, i) => typed.slice(0, i + 1).trim())]) {
+      void page.retitle("a.md", from, to)
+      from = to
+    }
+    await pass(1000)
+    expect(parseNote("a.md", server.files.get("a.md")!).title).toBe(typed)
+    expect(server.files.get("a.md")!.includes("^g-abc123")).toBe(head.includes("^g-abc123"))
+    editor.leave()
+    await pass(1000)
+  }
 })
 
 test("text that an older version of the app kept is not lost", async () => {
