@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use crate::DATA_DIRS;
 use crate::schedule::{LogEntry, Review, parse_log};
-use crate::vault::{Result, file_error, if_present};
+use crate::vault::{Result, file_error, flush_folder, if_present};
 
 const NAME: &str = "reviews.jsonl";
 /// How much of the log is compared to notice that it was replaced.
@@ -115,18 +115,25 @@ impl ReviewLog {
         self.tail.last().is_none_or(|byte| *byte == b'\n')
     }
 
-    /// Writes complete lines to the end of the log, which has to be loaded.
+    /// Writes complete lines to the end of the log, which has to be loaded. They are on the disk
+    /// when it is done.
     pub fn append(&self, lines: &str) -> Result<()> {
         let path = self.dir.join(NAME);
+        let is_new = !path.exists();
         let write = || {
             let mut log = File::options().append(true).create(true).open(&path)?;
             // A crash can leave half a line, which would take the first new one with it.
             let is_torn = log.metadata()?.len() > self.read;
             let is_open = is_torn || !self.has_ending();
             let start = if is_open { "\n" } else { "" };
-            log.write_all(format!("{start}{lines}").as_bytes())
+            log.write_all(format!("{start}{lines}").as_bytes())?;
+            log.sync_data()
         };
-        write().map_err(file_error(&path))
+        write().map_err(file_error(&path))?;
+        if is_new {
+            self.dir.ancestors().take(2).for_each(flush_folder);
+        }
+        Ok(())
     }
 }
 

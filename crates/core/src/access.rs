@@ -12,6 +12,8 @@ mod unix {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
     use std::path::{Path, PathBuf};
 
+    use crate::vault::flush_folder;
+
     fn user() -> u32 {
         // SAFETY: The call takes nothing and cannot fail.
         unsafe { libc::geteuid() }
@@ -97,6 +99,7 @@ mod unix {
         DirBuilder::new().mode(0o700).create(path)?;
         let mode = like.mode | 0o700;
         keep_access(&File::open(path)?, Access { mode, ..like });
+        path.parent().into_iter().for_each(flush_folder);
         Ok(())
     }
 

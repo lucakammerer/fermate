@@ -431,9 +431,25 @@ impl Vault {
         self.change_files(|vault| Ok((write(vault)?, vec![path.to_owned()])))
     }
 
-    /// Reads the files again whose paths `write` returns. The lock keeps other programs
-    /// from changing them between its reads and writes.
+    /// Reads the files again whose paths `write` returns, and has their folders on the disk when it
+    /// is done.
     pub(crate) fn change_files<T>(
+        &mut self,
+        write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
+    ) -> Result<T> {
+        let mut folders = BTreeSet::new();
+        let result = self.read_again(|vault| {
+            let (result, paths) = write(vault)?;
+            let files = paths.iter().map(|path| vault.root.join(path));
+            folders.extend(files.filter_map(|file| Some(file.parent()?.to_owned())));
+            Ok((result, paths))
+        });
+        folders.iter().for_each(|folder| flush_folder(folder));
+        result
+    }
+
+    /// The lock keeps other programs from changing files between the reads and writes of `write`.
+    fn read_again<T>(
         &mut self,
         write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
@@ -551,10 +567,10 @@ impl Vault {
             }
         }
         let files: Vec<String> = files.into_iter().collect();
-        if self.change_files(|_| Ok(((), files.clone()))).is_err() {
+        if self.read_again(|_| Ok(((), files.clone()))).is_err() {
             // A file that cannot be read does not hide the changes of the others.
             for path in &files {
-                if let Err(error) = self.change_file(path, |_| Ok(())) {
+                if let Err(error) = self.read_again(|_| Ok(((), vec![path.clone()]))) {
                     eprintln!("{error}");
                 }
             }
@@ -1216,7 +1232,11 @@ impl Vault {
                 if !is_folder {
                     return vault.move_file(from, to);
                 }
-                fs::rename(&full, &new).map_err(file_error(&full))
+                fs::rename(&full, &new).map_err(file_error(&full))?;
+                for path in [&new, &full] {
+                    flush_folder(path.parent().unwrap_or(path));
+                }
+                Ok(())
             });
             if let Err(error) = result {
                 if full.exists() {
@@ -1253,7 +1273,7 @@ impl Vault {
             }
             let created = match common {
                 Some(like) => create_folder_like(&folder, like),
-                None => fs::create_dir(&folder),
+                None => create_folder(&folder),
             };
             created.map_err(file_error(&folder))?;
         }
@@ -1264,6 +1284,8 @@ impl Vault {
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
         write_in_place_of(&full, &copy, &self.bytes(from)?)?;
+        // The original must not be gone before the copy is on the disk.
+        flush_folder(copy.parent().unwrap_or(&copy));
         fs::remove_file(&full).map_err(|error| {
             // If the file is gone all the same, the copy is the only one.
             if full.exists() {
@@ -1283,7 +1305,7 @@ impl Vault {
             }
             let mut trash = ".trash".to_owned();
             let full = vault.root.join(&trash);
-            fs::create_dir_all(&full).map_err(file_error(&full))?;
+            create_folder(&full).map_err(file_error(&full))?;
             for folder in folders_above(&path) {
                 trash = vault.trash_folder(&trash, folder)?;
             }
@@ -2042,7 +2064,7 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
-        fs::create_dir_all(dir)?;
+        create_folder(dir)?;
         let mut file = create_like(&temporary, old.as_ref())?;
         file.write_all(content)?;
         file.sync_all()?;
@@ -2052,6 +2074,22 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
         let _ = fs::remove_file(&temporary);
         Error::File(path.to_owned(), error)
     })
+}
+
+/// Until a folder is on the disk, a power cut can take what is new in it, or bring back the file
+/// that was replaced.
+pub(crate) fn flush_folder(folder: &Path) {
+    // Windows and some file systems cannot do this.
+    let _ = File::open(folder).and_then(|folder| folder.sync_all());
+}
+
+/// Also makes the folders above, all with their names on the disk.
+fn create_folder(folder: &Path) -> io::Result<()> {
+    let missing = folder.ancestors().take_while(|folder| !folder.exists());
+    let parents: Vec<&Path> = missing.filter_map(Path::parent).collect();
+    fs::create_dir_all(folder)?;
+    parents.into_iter().for_each(flush_folder);
+    Ok(())
 }
 
 /// The path, modification time and size of every file. Names that are not valid UTF-8 are left out,

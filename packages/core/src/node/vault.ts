@@ -30,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1, vaultDir } from "./fs"
+import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, sha1, vaultDir } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -493,15 +493,15 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = this.repaired(() => replay(this.entries, (k) => this.optsFor(k)))
   }
 
-  private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean; deleted: boolean } {
+  private reindex(rel: string, write?: () => void): { hash?: string; changed: boolean; deleted: boolean } {
     return this.reindexAll(() => {
-      write()
+      write?.()
       return [rel]
-    })[0]
+    }, !write)[0]
   }
 
   /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
-  private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
+  private reindexAll(write: () => string[], onlyReads = false): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     let paths: string[] | undefined
     const read = () => this.tx(() => (paths ??= write()).map((path) => ({ path, version: this.updateIndex(path) })))
     let versions: ReturnType<typeof read>
@@ -514,6 +514,7 @@ export class Vault extends EventEmitter {
       if (!paths) throw e
       versions = read()
     }
+    if (!onlyReads) for (const folder of new Set(versions.map(({ path }) => dirname(join(this.root, path))))) flushFolder(folder)
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
       const changed = this.seen.get(path) !== version
@@ -748,12 +749,13 @@ export class Vault extends EventEmitter {
 
   private appendEntries(entries: LogEntry[]): void {
     this.loadReviews()
-    const size = statSync(this.reviewsFile, { throwIfNoEntry: false })?.size ?? 0
+    const before = statSync(this.reviewsFile, { throwIfNoEntry: false })
     // A crash can leave half a line, which would take the first entry with it.
-    const start = size > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
+    const start = (before?.size ?? 0) > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
     const lines = start + entries.map((e) => `${JSON.stringify(e)}\n`).join("")
     this.allow(REVIEW_LOG, lines)
-    appendFileSync(this.reviewsFile, lines)
+    appendFileSync(this.reviewsFile, lines, { flush: true })
+    if (!before) for (const folder of [this.dir, this.root]) flushFolder(folder)
     this.loadReviews()
   }
 
@@ -855,8 +857,10 @@ export class Vault extends EventEmitter {
         // Programs that do not know the lock may have taken the name since.
         expectFree()
         this.makeFolders(from, target)
-        if (isFolder) renameSync(src, dest)
-        else moveFile(src, dest)
+        if (isFolder) {
+          renameSync(src, dest)
+          for (const path of [dest, src]) flushFolder(dirname(path))
+        } else moveFile(src, dest)
       } catch (e) {
         if (existsSync(src)) for (const { note, before, after } of written) this.restore(note, before, after)
         throw e
@@ -872,7 +876,7 @@ export class Vault extends EventEmitter {
     for (const folder of foldersOf(target).map((folder) => join(this.root, folder))) {
       if (existsSync(folder)) continue
       if (access) makeFolderLike(folder, access)
-      else mkdirSync(folder)
+      else makeFolder(folder)
     }
   }
 
@@ -936,7 +940,7 @@ export class Vault extends EventEmitter {
     let dest = ""
     this.reindex(rel, () => {
       let folder = join(this.root, ".trash")
-      mkdirSync(folder, { recursive: true })
+      makeFolder(folder)
       for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)
       const name = fileName(rel)
       dest = join(folder, name)
