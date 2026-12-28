@@ -71,7 +71,10 @@ export function markByMouse(host: HTMLElement): () => void {
     mark()
   }
   const onUp = () => (mark(), (start = undefined))
+  // On Linux and Windows the browser wants to move the text that is marked under the pointer, and then no further move arrives.
+  const onDrag = (e: DragEvent) => start && e.preventDefault()
   host.addEventListener("mousedown", onDown)
+  host.addEventListener("dragstart", onDrag)
   window.addEventListener("mousemove", onMove)
   // Before anything reads what is marked.
   window.addEventListener("mouseup", onUp, true)
@@ -79,6 +82,7 @@ export function markByMouse(host: HTMLElement): () => void {
   document.addEventListener("selectionchange", mark)
   return () => {
     host.removeEventListener("mousedown", onDown)
+    host.removeEventListener("dragstart", onDrag)
     window.removeEventListener("mousemove", onMove)
     window.removeEventListener("mouseup", onUp, true)
     document.removeEventListener("selectionchange", mark)
