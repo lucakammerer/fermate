@@ -118,6 +118,24 @@ it("stops an address that guesses passwords for a minute", async () => {
   expect((await guess("203.0.113.1", "pw")).status).toBe(200)
 })
 
+it("stops many guesses that come at once", async () => {
+  const guess = (password: string) => ask("/api/files", { headers: { authorization: `Basic ${btoa(`fermate:${password}`)}` } })
+  const answers = await Promise.all([...Array.from({ length: 30 }, (_, i) => guess(`guess ${i}`)), guess("pw")])
+  expect(answers.map((a) => a.status)).toEqual([...Array(10).fill(401), ...Array(21).fill(429)])
+  expect(await answers.at(-1)!.text()).toBe("Too many wrong logins")
+})
+
+it("takes the address of a visitor only from a proxy that is near", async () => {
+  const guess = async (peer: string, visitor: string) => {
+    const headers = { authorization: `Basic ${btoa("fermate:wrong")}`, "x-forwarded-for": visitor }
+    return (await app.request("http://fermate.example/api/files", { headers }, { incoming: { socket: { remoteAddress: peer } } })).status
+  }
+  for (const [peer, last] of [["198.51.100.7", 429], ["2001:db8::7", 429], ["::ffff:198.51.100.8", 429], ["::ffff:172.18.0.2", 401], ["127.0.0.1", 401]] as const) {
+    for (let i = 0; i < 10; i++) await guess(peer, `203.0.${peer.length}.${i}`)
+    expect(await guess(peer, `203.0.${peer.length}.99`), peer).toBe(last)
+  }
+})
+
 it.each([
   ["behind Cloudflare each visitor", "172.70.1.2", "198.51.100.1", "198.51.100.2", 200],
   ["behind Cloudflare the same visitor from another of its servers", "172.70.1.2", "198.51.100.1", "198.51.100.1", 429],
