@@ -7,7 +7,7 @@ import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { extractLinks, parseBlocks } from "../markdown"
-import { ConflictError, commonAccess, isFolderLike } from "./fs"
+import { ConflictError, GradedError, commonAccess, isFolderLike } from "./fs"
 import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "./notes"
 import { applyPlan, emptyPlan, resolvePlan } from "./plan"
 import { Vault, setFrontmatter } from "./vault"
@@ -149,7 +149,7 @@ describe("vault", () => {
     const v = await open(dir)
     const before = snapshot(dir)
     const card = v.cards().find((c) => c.path === "Alt.md" && !c.blockId)!
-    const error = /Alt\.md is not valid UTF-8/
+    const error = /^Alt\.md is not valid UTF-8, so it cannot be changed\. Save it as UTF-8 first\.$/
     await expect(v.grade(card.key, 3)).rejects.toThrow(error)
     await expect(v.updateBlock("g-latin1", "neu >> alt")).rejects.toThrow(error)
     await expect(v.append("Alt.md", "- neu")).rejects.toThrow(error)
@@ -349,6 +349,39 @@ describe("vault", () => {
     expect(v.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
     const reopened = await open(dir)
     expect(reopened.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
+  })
+
+  it("counts an answer once that is sent again", async () => {
+    const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })
+    const v = await open(dir)
+    const { key } = v.cards()[0]
+    const send = (vault: Vault) => vault.grade(key, 3, { id: "r1", reps: 0 })
+    const [first, second] = await Promise.all([send(v), send(v)])
+    expect(second.key).toBe(first.key)
+    // Also when the server was started again in between.
+    expect(await send(await open(dir))).toMatchObject({ key: first.key, reps: 1 })
+    expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(1)
+  })
+
+  it("refuses the grade of a card that was graded since it was shown", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const [v, other] = [await open(dir), await open(dir)]
+    await other.grade(KEY, 3)
+    await expect(v.grade(KEY, 1, { reps: 0 })).rejects.toThrow(GradedError)
+    expect(v.state(KEY)?.history.map((h) => h.rating)).toEqual([3])
+    await v.grade(KEY, 1, { reps: 1 })
+    expect(v.state(KEY)?.history.map((h) => h.rating)).toEqual([3, 1])
+  })
+
+  it("undoes the review it is asked to, once", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const v = await open(dir)
+    await v.grade(KEY, 3, { id: "mine" })
+    await v.grade(KEY, 1, { id: "later" })
+    expect(v.undo("unknown")).toBeUndefined()
+    expect([v.undo("mine")?.key, v.undo("mine")?.key]).toEqual([KEY, KEY])
+    expect(v.state(KEY)?.history.map((h) => h.rating)).toEqual([1])
+    expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(3)
   })
 
   it("replays reviews imported out of order", async () => {

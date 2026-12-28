@@ -464,3 +464,62 @@
 - **Bug in the web app: a conflict stayed on the screen after it was resolved.** With the same note in two tabs, "Keep mine" in one left the message in the other, although its text was saved, and "Load theirs" there showed a text that was no longer on the disk. Each save that succeeds now takes the message away. "Load theirs" during a save brought the message back, because the answer to that save came later. It is now ignored when nothing is unsaved any more. `pnpm e2e` failed without either of the two.
 - **The same after the merge with the saves in `lib/drafts.ts`.** There a second tab does not offer the conflict of one that is still open, and text in a conflict is not sent before it is resolved, so "Load theirs" cannot meet a running save. The browser test therefore saves the text of the first tab in the second one, and the message goes away.
 - **On a busy machine the last save of a closed tab may not get out.** With three times as many busy programs as cores, Chromium closed about one tab in seven before it sent the request. The text was in the browser each time and was saved when the note was opened again, but the check "what is typed right before the tab closes is saved" of `pnpm e2e` fails then.
+
+## New design: the frame (28 December)
+
+- **One stylesheet for two apps.** `apps/web/src/design.css` holds all colours, sizes and parts, `docs/DESIGN.md` explains them. The other app copies the file as it is and only sets another `data-app`. A test checks the contrast of every pair of text and ground in both themes.
+- **The name stands only in `brand.json`.** It is provisional. A test finds every other place that shows it. Packages, commands, `.gyrus`, storage keys and ids keep "gyrus", so that a new name breaks no vault.
+- **Tabs belong to the app.** They are kept for the browser tab and for the next visit. The address is always that of the active tab, and each entry of the history knows its tab, so back and forward work across tabs. An address that is typed in gets a tab of its own.
+- **A hidden tab stays in the page, its effects do not.** React's `Activity` keeps the state and what was scrolled, and stops timers, keys and events. The editor is made anew with its old state, so undo, folds and the cursor are still there.
+- **No keys that the browser has.** Cmd+T, Cmd+W and Ctrl+Tab never reach a page for certain. The tabs have the keys of a tab list in place of them: arrows, Shift and arrows to move, Delete to close.
+- **The browser's own `<dialog>` for questions, menus, search and the menu on the phone.** It keeps the page behind it still and gives the focus back, without a package.
+- **The sidebar shows titles, not file names.** Renaming changes both, and the title in the note only if it was the same as the old name.
+- **The side note is in the address (`?side=`).** It belongs to its tab and survives a reload.
+- **Heute instead of the dashboard.** The columns per day, the retention of 30 days and the streak go to the study plan. The bar at an exam is the expected recall if nothing more is learned, and the sentence below says so.
+
+## New design: the note (28 December)
+
+- **The id of a card is never shown, not even in the active line.** Shown, it was possible to type behind it, which made the id a part of the answer and the card a new one. The cursor stops in front of it, and what is typed, split or joined there leaves the id at its card. Text that comes from the file is taken as it is.
+- **Properties are hidden** and open from the menu of the note. A click below the text writes on at the end.
+- **A link to a note that does not exist asks before it makes one.** A click was enough before, and a typing mistake became a file.
+- **What is marked in a PDF goes into the note next to it.** Without one it goes into "X highlights.md" as before. The list beside the PDF collects the marks from every note that links to a page of it, so there is no second place where they are kept.
+- **The words "saved" and "unsaved" are gone.** "Saving" appears only after 1.5 seconds. A conflict and a failed save keep their notices, which stay in sight while scrolling.
+- **An item of a menu runs after the menu has closed.** The browser gives the focus back when a dialog closes, and took it from the editor again.
+
+## One answer counts as one review (27 December)
+
+- **Bugs in the reference: reviews that nobody gave.** The review page graded the next card, whose answer was never open, when a grade was pressed twice on a slow network or "Show answer" was tapped twice. It graded cards behind the side pane, the phone menu, the search and the list of shortcuts, graded Good when Enter was pressed on a focused Again, and logged a review twice when its reply was lost. U took back reviews of earlier visits and of the course before, although the button was grey.
+- **A tap on a grade within 0.4 seconds after the answer opened does nothing.** On a phone the grades appear where "Show answer" was. Keys have no such pause, because Space and then 3 are never pressed by accident.
+- **The page draws the id of a review and says what it showed.** `POST /api/grade` takes two more fields: `id` for the review and `reps`, the number of reviews the card had on the screen. A known id adds nothing to the log, and other `reps` are refused with 409 and `{"error":"graded"}`, so a page cannot grade a card that another tab, a phone or an agent has graded since. Programs that send no `reps`, as the CLI and MCP, still add a review to whatever came before. The check is in both cores, right before the line is written, and both servers take the fields. The log has no new field, and pages from before the update, which send neither, work as before.
+- **Undo names its review.** `POST /api/undo` takes the `id`. The page keeps the ids of its visit and undoes one after the other, no longer only the last. A review that a phone or an agent added in between stays. Without an id undo takes the last review, as the CLI does.
+- **When the reply to a grade is lost, the card stays.** The same grade again sends the same id. Another grade takes the first one back before it is sent, and so does U. An id that was taken back is never sent again, also when the reply to that was lost: the server knows it and would add nothing. Nothing is sent again by itself: only the user knows whether the answer still holds.
+- **A card that another window grades leaves the screen at once.** Live events now load the queue again. The card on the screen stays as long as it is due, also when others are due before it. It can also leave without a grade, when another window used up the new cards of the day or its text or id changed. The open answer then closes, and nothing is logged. If the event did not arrive, the server refuses the grade, and the page says so and goes on.
+- **Keys belong to what lies on top.** The page looks which element is in the middle of its area, so this also holds for panes and windows that are still to come. Enter and Space belong to a focused button, except when it was only clicked: after a click on "Undo", Space should show the next answer. `:focus-visible` cannot tell the two apart, because Chrome also sets it on a clicked button as soon as a key is pressed.
+- **The logic of a review is a class without React.** `apps/web/src/lib/review.ts` is tested in `pnpm test`. The keys, the layers and the double tap are checked in the browser by `pnpm e2e`.
+
+## New design: learning and the other pages (28 December)
+
+- **The progress counts cards, not presses.** A forgotten card comes back at the end and made the total run away. When only such cards are left, the line says how many come once more. On another day the count starts again.
+- **Going back to a review goes on where it was**, as after a look into the note of a card. A new visit starts anew, so U never takes back what an older one did.
+- **Links and pictures work on cards.** A link opens a tab of its own, so that the review stays as it is. Pictures go through `/api/embed`, as in the editor.
+- **The kind of a card and "before the exam" are gone from the page.** Both answered nothing that the person asks there. The second one is the title of the grade.
+- **The columns per day are gone.** The study plan says in words what was done, and its days show what comes. Days without cards are left out.
+- **The study plan is about courses, as before.** Cards outside a course are reviewed, but stand in no plan. Both cores and the MCP tools agree on that, so it stays.
+- **A new course opens its settings, with the cursor in the exam date.** The date is what a course is made for. Its empty note opened before.
+- **The date is saved when its year is whole.** The field sends every digit, and the year 2 was written into the file. The aim is a list from 75 to 97 %, so nothing can be typed that the app refuses.
+- **The search page finds while typing** and shows of a note only the lines with the words in them. A note whose title fits was listed with every line it has.
+- **Tailwind is gone.** Pictures of 32 views before and after are the same but for 2 pixels at a date field. `design.css` got the few resets that were missing. The lock file lost the packages that nothing needs any more, by a script, as `pnpm install` was not to be run.
+
+## New design: what a stranger did not find (28 December)
+
+- **One number for what is left.** While learning, a card is done when it does not come back in this session, so the total minus what is done is always the number in the sidebar. A new card gets its id with the first answer, and the page now takes it over: without it the same card counted twice.
+- **A card that comes back in ten minutes is shown at once when nothing else is left.** That stays: waiting in front of an empty page helps nobody, and the line says "1 once more".
+- **The exam date is a link wherever it stands** (Today, course page, search), and goes to the field where it is changed. The menu of a course names it too. The field itself stays in one place.
+- **Properties are a dialog with words** for other names, tags and new cards a day. It writes only the fields that were changed. Everything else in the frontmatter is reached with the cursor, up from the first line.
+- **The properties dialog reads what it is about to write.** YAML has more forms than the dialog knows, such as a list over several lines in brackets. If the changed block no longer says everything it said before, or could not be read in the first place, nothing is saved and the dialog says so. Otherwise a course could lose its exam date without a word.
+- **Only courses, notes and tags scroll in the sidebar.** Search and settings stay in sight, except on a phone on its side.
+- **The text of a PDF is one stop for the keyboard.** Arrows mark whole lines, Shift takes more, left and right move the start by a word, Enter goes to the buttons. A caret of its own in the PDF would need the browser's caret browsing, which few people have on.
+- **What was kept from a PDF is coloured in it** with the CSS Custom Highlight API. Browsers without it show the list beside it, as before.
+- **A deleted note comes back with "Undo" in the message.** `.trash` stays hidden, as in Obsidian, and the question before deleting says where the file is. The note comes back as it was last typed, also what was not saved yet. That includes text that waited because another program had changed the file; what that program wrote stays in `.trash`.
+- **Opening a page puts the focus into it**, so that Tab goes on there and not at the top of the window.
+- **"Write a card" fills in a form in the line:** Tab or Enter goes from the question to the answer.

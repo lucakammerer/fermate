@@ -15,32 +15,31 @@ function browserPath() {
   return dir ? join(cache, dir, "chrome-headless-shell-linux64/chrome-headless-shell") : undefined
 }
 
+const note = "/note/Linear%20Algebra/03%20Eigenvalues.md"
 const pages = [
-  { name: "dashboard", path: "/" },
-  { name: "review", path: "/review", reveal: true },
-  { name: "note", path: "/note/Linear%20Algebra/03%20Eigenvalues.md" },
-  { name: "planner", path: "/plan" },
+  { name: "today", path: "/" },
+  { name: "study", path: "/review", action: (page) => page.keyboard.press("Space") },
+  { name: "note", path: note },
+  { name: "plan", path: "/plan" },
   { name: "courses", path: "/courses" },
-  { name: "pdf", path: "/pdf/Rechnerarchitektur/Caches%20in%20a%20Nutshell.pdf", desktopOnly: true },
+  { name: "menu", path: note, only: "mobile", action: (page) => page.locator(".menu-open").click() },
   {
-    name: "side-pane",
-    path: "/note/Linear%20Algebra/02%20Linear%20Maps.md",
-    desktopOnly: true,
+    name: "note-and-pdf",
+    path: "/note/Rechnerarchitektur/03%20Caches.md?side=Rechnerarchitektur%2FCaches%20in%20a%20Nutshell.pdf",
+    only: "desktop",
     action: async (page) => {
-      await page.waitForSelector(".cm-embed-block .card-body li")
-      await page.locator(".cm-wikilink", { hasText: "01 Vector Spaces" }).first().click({ modifiers: ["Shift"] })
-      await page.waitForTimeout(700)
+      await page.waitForSelector("[data-pane=side] .textLayer span")
+      await page.waitForTimeout(600)
     },
   },
   {
-    name: "slash-menu",
-    path: "/note/Inbox.md",
-    desktopOnly: true,
+    name: "search",
+    path: note,
+    only: "desktop",
     action: async (page) => {
-      await page.locator(".cm-content").click()
-      await page.keyboard.press("Control+End")
-      await page.keyboard.type("\n- Mitochondria /")
-      await page.waitForSelector(".cm-tooltip-autocomplete li")
+      await page.keyboard.press("ControlOrMeta+k")
+      await page.keyboard.type("eigen")
+      await page.waitForSelector("#found .hit b")
     },
   },
 ]
@@ -59,21 +58,13 @@ for (const theme of ["light", "dark"]) {
     }, theme)
     const page = await ctx.newPage()
     for (const p of pages) {
-      if (only && p.name !== only) continue
-      if (p.desktopOnly && vp.name === "mobile") continue
+      if ((only && p.name !== only) || (p.only && p.only !== vp.name)) continue
+      await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs"))).catch(() => {})
       await page.goto(base + p.path, { waitUntil: "networkidle" })
-      await page.waitForTimeout(p.name === "pdf" ? 900 : 300)
-      if (p.action) await p.action(page)
-      if (p.reveal) {
-        await page.keyboard.press("Space")
-        await page.waitForTimeout(150)
-      }
-      await page.screenshot({ path: join(out, `${p.name}-${vp.name}-${theme}.png`) })
-      if (p.name === "slash-menu") {
-        await page.keyboard.press("Escape")
-        for (let i = 0; i < 17; i++) await page.keyboard.press("Backspace")
-        await page.waitForTimeout(900)
-      }
+      await page.waitForTimeout(300)
+      await p.action?.(page)
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: join(out, `${p.name}-${vp.name}-${theme}.jpg`), quality: 86, type: "jpeg" })
     }
     await ctx.close()
   }

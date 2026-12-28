@@ -19,7 +19,7 @@ use gyrus_core::fsrs::{Rating, State as Learned};
 use gyrus_core::markdown::basename;
 use gyrus_core::new_cards::{self, NewCard};
 use gyrus_core::notes::{self, Highlight};
-use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Vault};
+use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Shown, Vault};
 use gyrus_core::watch::lock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -133,7 +133,7 @@ impl Shared {
     ) -> Result<T, Response> {
         let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).map_err(failure));
         // The words of the panic are in the log.
-        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
+        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "The server has a bug");
         answer.await.unwrap_or(Err(panicked))
     }
 }
@@ -153,6 +153,7 @@ fn failure(error: Error) -> Response {
                 json!({ "error": "conflict", "path": path, "current": current, "hash": hash });
             return (StatusCode::CONFLICT, Json(conflict)).into_response();
         }
+        Error::Graded(_) => return failed(StatusCode::CONFLICT, "graded"),
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
@@ -255,6 +256,13 @@ struct Grade {
     rating: u8,
     /// Below zero if the clock was set back while the card was shown.
     ms: Option<i64>,
+    id: Option<String>,
+    reps: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Undo {
+    id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -494,14 +502,23 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
     };
     let now = (api.now)();
     let ms = review.ms.and_then(|ms| u64::try_from(ms).ok());
-    api.json(move |vault| vault.grade(&review.key, rating, now, ms, "web"))
-        .await
+    let grade = move |vault: &mut Vault| {
+        let shown = Shown {
+            id: review.id.as_deref(),
+            reps: review.reps,
+        };
+        vault.grade_shown(&review.key, rating, now, ms, "web", shown)
+    };
+    api.json(grade).await
 }
 
-async fn undo(State(api): Api) -> Response {
+async fn undo(State(api): Api, review: Option<Json<Undo>>) -> Response {
     let now = (api.now)();
     let undo = move |vault: &mut Vault| {
-        let key = vault.undo(now)?;
+        let key = match review.and_then(|Json(review)| review.id) {
+            Some(id) => vault.undo_review(&id, now)?,
+            None => vault.undo(now)?,
+        };
         let card = key.map(|key| vault.card(&key)).transpose()?.flatten();
         Ok(json!({ "card": card.map(|row| vault.to_due(row, now)) }))
     };

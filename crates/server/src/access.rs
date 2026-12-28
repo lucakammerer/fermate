@@ -34,7 +34,8 @@ impl Guard {
             Self::Password(login) => {
                 let given = headers.get(header::AUTHORIZATION);
                 if !given.is_some_and(|given| given.as_bytes().ct_eq(login.as_bytes()).into()) {
-                    let realm = [(header::WWW_AUTHENTICATE, r#"Basic realm="Gyrus""#)];
+                    let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
+                    let realm = [(header::WWW_AUTHENTICATE, realm)];
                     return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
                 }
             }

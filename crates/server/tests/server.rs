@@ -95,6 +95,10 @@ async fn send(app: &Router, method: &str, path: &str, headers: &[(&str, &str)]) 
 async fn everything_but_health_needs_the_password() {
     let (_dir, app) = guarded(Some("pä:ss"));
     let host = ("host", "gyrus.example");
+    let refused = Request::get("/").body(Body::empty()).unwrap();
+    let refused = app.clone().oneshot(refused).await.unwrap();
+    let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
+    assert_eq!(refused.headers()["www-authenticate"], realm);
     // `gyrus:pä:ss`, `gyrus:pä:s` and `other:pä:ss`.
     let [right, short, other] = ["Z3lydXM6cMOkOnNz", "Z3lydXM6cMOkOnM=", "b3RoZXI6cMOkOnNz"]
         .map(|login| format!("Basic {login}"));

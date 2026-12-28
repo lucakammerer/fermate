@@ -38,6 +38,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - Importers return an `ImportPlan`; applying it never overwrites.
 - Keep code lean: no speculative options, no comments that narrate code, reuse existing helpers and packages (lucide-react for icons).
 - Tests must catch a realistic bug that no other test catches. Do not test declarative code or one-liners.
-- Design: tokens alu `#e4e7e5`, ink `#1d2326`, steel `#5b676c`, rule `#c4caca`, signal `#f25c05` as the only accent. Archivo Variable, headings 750 to 820 weight at 112% width with tight tracking. No rounded corners, shadows or gradients; 1px rules, label column grids, tabular numbers, links underlined and turning signal on hover, signal focus outline. Dark mode inverts to ink.
+- Design: `docs/DESIGN.md` is binding. A tinted frame with sidebar and tabs around one light work area, Inter with Newsreader for headings, and all colours, sizes and parts from `apps/web/src/design.css`, which is shared with another app. One dark main button per view, everything else quiet, an empty view names the next step, and nothing on the page that nobody asked for.
+- The name of the app stands only in `brand.json` (`APP_NAME`, `app_name()`).
 - Copy: English and German strings live in `apps/web/src/lib/i18n.tsx`; add both. No em dashes anywhere.
 - Commits: small conventional commits. No co-author or generated-by lines.

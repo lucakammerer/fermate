@@ -1,14 +1,17 @@
-import { findDelimiter, hasCloze, isCodeItem, maskInline, withoutId } from "@gyrus/core"
+import { findDelimiter, hasCloze, maskInline } from "@gyrus/core"
 import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
-import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state"
+import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
-import { renderMarkdown } from "../lib/render"
-import { MathWidget, readNote } from "./blocks"
+import { IMAGE, linkLabel, renderMarkdown } from "../lib/render"
+import { MathWidget, propertiesEnd, readNote } from "./blocks"
+import { idLines } from "./ids"
 import { bulletDown } from "./outliner"
 
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "" })
-type LinkHandler = (target: string, side: boolean, isMarkdown?: boolean) => void
+/** Where a link opens: in its tab, beside the note or in a tab of its own. */
+export type Place = "here" | "side" | "tab"
+export type LinkHandler = (target: string, place: Place, isMarkdown?: boolean) => void
 export const linkHandler = Facet.define<LinkHandler, LinkHandler>({ combine: (v) => v[0] ?? (() => {}) })
 
 class EmbedWidget extends WidgetType {
@@ -24,7 +27,7 @@ class EmbedWidget extends WidgetType {
     const head = document.createElement("a")
     head.className = "cm-wikilink cm-embed-title"
     head.dataset.target = this.target
-    head.textContent = this.target.replace(/#\^?/, " › ")
+    head.textContent = linkLabel(this.target)
     const body = document.createElement("div")
     body.className = "cm-embed-body card-body"
     box.append(head, body)
@@ -45,7 +48,6 @@ class EmbedWidget extends WidgetType {
 interface CardBadge {
   line: number
   text: string
-  due: boolean
 }
 
 export const setBadges = StateEffect.define<CardBadge[]>()
@@ -59,18 +61,15 @@ export const badgeField = StateField.define<Map<number, CardBadge>>({
 })
 
 class BulletWidget extends WidgetType {
-  constructor(
-    readonly folded: boolean,
-    readonly card: boolean,
-  ) {
+  constructor(readonly folded: boolean) {
     super()
   }
   eq(o: BulletWidget) {
-    return o.folded === this.folded && o.card === this.card
+    return o.folded === this.folded
   }
   toDOM() {
     const el = document.createElement("span")
-    el.className = `cm-bullet${this.folded ? " cm-bullet-folded" : ""}${this.card ? " cm-bullet-card" : ""}`
+    el.className = `cm-bullet${this.folded ? " cm-bullet-folded" : ""}`
     el.setAttribute("aria-hidden", "true")
     return el
   }
@@ -119,35 +118,44 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
-
+/** Takes the place of the spaces in front of an item. The line says how deep it is. */
 class IndentWidget extends WidgetType {
-  constructor(readonly em: number) {
-    super()
-  }
-  eq(o: IndentWidget) {
-    return o.em === this.em
+  eq() {
+    return true
   }
   toDOM() {
-    const el = document.createElement("span")
-    el.className = "cm-indent"
-    el.style.width = `${this.em}em`
-    return el
+    return Object.assign(document.createElement("span"), { className: "cm-indent" })
   }
 }
 
-const indentEm = (ws: string) => [...ws].reduce((w, ch) => w + (ch === "\t" ? 1.6 : 0.8), 0)
+/** Between question and answer. It points to the side that a card asks for, and down if the answer stands below. */
+const ARROWS: Record<string, string> = { ">>": "→", "<<": "←", "<>": "↔", "::": "↔", ";;": "→", ">>>": "↓", ">>1.": "↓", ";;;": "↓", "<<<": "↑", "<><": "↕", ":::": "↕" }
+
+class ArrowWidget extends WidgetType {
+  constructor(readonly delim: string) {
+    super()
+  }
+  eq(o: ArrowWidget) {
+    return o.delim === this.delim
+  }
+  toDOM() {
+    return Object.assign(document.createElement("span"), { className: "arr", textContent: ARROWS[this.delim] })
+  }
+  ignoreEvent() {
+    return false
+  }
+}
 
 class BadgeWidget extends WidgetType {
   constructor(readonly badge: CardBadge) {
     super()
   }
   eq(o: BadgeWidget) {
-    return o.badge.text === this.badge.text && o.badge.due === this.badge.due
+    return o.badge.text === this.badge.text
   }
   toDOM() {
     const el = document.createElement("span")
-    el.className = `cm-badge${this.badge.due ? " cm-badge-due" : ""}`
+    el.className = "cm-badge"
     el.textContent = this.badge.text
     return el
   }
@@ -178,14 +186,23 @@ class LinkWidget extends WidgetType {
 
 const hide = Decoration.replace({})
 const delimMark = Decoration.mark({ class: "cm-delim" })
-const clozeMark = Decoration.mark({ class: "cm-cloze" })
-const idMark = Decoration.mark({ class: "cm-blockid" })
+const cardMark = Decoration.mark({ class: "fc", inclusive: true })
+const clozeMark = Decoration.mark({ class: "fc cm-cloze", inclusive: true })
+const markMark = Decoration.mark({ class: "cm-mark" })
+const blankLine = Decoration.line({ class: "cm-blank" })
+const ruleLine = Decoration.line({ class: "cm-rule" })
 const fmLine = Decoration.line({ class: "cm-frontmatter" })
+const fmFirst = Decoration.line({ class: "cm-frontmatter cm-frontmatter-first" })
+const fmLast = Decoration.line({ class: "cm-frontmatter cm-frontmatter-last" })
 const codeLine = Decoration.line({ class: "cm-codeblock" })
 const fenceLine = Decoration.line({ class: "cm-codeblock cm-fence" })
+const lastFenceLine = Decoration.line({ class: "cm-codeblock cm-fence cm-fence-end" })
 
-const ITEM = /^(\s*)([-*+])(\s+)/
+/** With one space only. Behind the second one there is already text, where the cursor can stand. */
+const ITEM = /^(\s*)([-*+])(\s)/
 const ORDERED = /^(\s*)(\d+[.)])(\s+)/
+const FENCE = /^(\s*(?:[-*+]\s+)?)(?:```+|~~~+)/
+const QUOTE = /^\s*>\s?(?:\[![\w-]+\][+-]?\s*(?=\S))?/
 
 function activeLines(state: EditorState, focused: boolean): Set<number> {
   const s = new Set<number>()
@@ -198,24 +215,31 @@ function activeLines(state: EditorState, focused: boolean): Set<number> {
   return s
 }
 
-function frontmatterEnd(state: EditorState): number {
-  if (state.doc.lines < 2 || state.doc.line(1).text !== "---") return 0
-  for (let i = 2; i <= Math.min(state.doc.lines, 200); i++) if (/^(---|\.\.\.)$/.test(state.doc.line(i).text)) return i
-  return 0
+/** How many items the item in each line is in, by the number of the line. */
+const depths = (state: EditorState): Map<number, number> => {
+  const { blocks } = readNote(state.doc)
+  const own: number[] = []
+  const out = new Map<number, number>()
+  blocks.forEach((b, i) => {
+    const up = b.parent >= 0 && blocks[b.parent].kind === "item" ? own[b.parent] + 1 : 0
+    own[i] = up
+    if (b.kind === "item") out.set(b.line + 1, up)
+  })
+  return out
 }
 
-/** The numbers of the lines that end in the id of a block and not in an exponent. */
-export function idLines(state: EditorState): Set<number> {
-  const { source, blocks } = readNote(state.doc)
-  const withId = blocks.filter((b) => withoutId(source, b).length < b.end - b.start)
-  return new Set(withId.map((b) => b.line + (isCodeItem(b) ? 1 : b.lineCount)))
+interface Drawn {
+  text: DecorationSet
+  /** The colour behind cards. It goes around everything else, so that nothing cuts it into pieces. */
+  cards: DecorationSet
 }
 
-function build(view: EditorView, ids: Set<number>): DecorationSet {
+function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): Drawn {
   const { state } = view
   const out: Range<Decoration>[] = []
+  const cards: Range<Decoration>[] = []
   const active = activeLines(state, view.hasFocus)
-  const fmEnd = frontmatterEnd(state)
+  const fmEnd = propertiesEnd(state.doc)
   const tree = syntaxTree(state)
   const badges = state.field(badgeField)
   const folded = foldedRanges(state)
@@ -231,20 +255,30 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
       const n = line.number
       const text = line.text
       if (n <= fmEnd) {
-        out.push(fmLine.range(line.from))
+        out.push((n === 1 ? fmFirst : n === fmEnd ? fmLast : fmLine).range(line.from))
         continue
       }
       // Only what is before, between and after formulas is text.
       const inside = math.find((f) => f.start < line.from && f.end > line.from)
       if (inside && inside.end >= line.to) continue
       const node = tree.resolveInner(line.from, 1)
-      let inCode = false
-      for (let p: typeof node | null = node; p; p = p.parent) if (p.name === "FencedCode" || p.name === "CodeBlock") inCode = true
-      if (inCode) {
-        out.push((/^\s*(```|~~~)/.test(text) ? fenceLine : codeLine).range(line.from))
+      let code: typeof node | null = node
+      while (code && code.name !== "FencedCode" && code.name !== "CodeBlock") code = code.parent
+      const isActive = active.has(n)
+      if (code) {
+        const fence = FENCE.exec(text)
+        out.push((!fence ? codeLine : code.from >= line.from ? fenceLine : lastFenceLine).range(line.from))
+        if (fence && !isActive) out.push(hide.range(line.from + fence[1].length, line.from + fence[0].length))
         continue
       }
-      const isActive = active.has(n)
+      if (!inside && !text.trim()) {
+        out.push(blankLine.range(line.from))
+        continue
+      }
+      if (node.name === "HorizontalRule" && !isActive) {
+        out.push(ruleLine.range(line.from), hide.range(line.from, line.to))
+        continue
+      }
       const taken: [number, number][] = []
       const free = (a: number, b: number) => !taken.some(([x, y]) => a < y && b > x)
       const replace = (a: number, b: number, deco: Decoration) => {
@@ -260,46 +294,47 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
       if (heading) {
         out.push(Decoration.line({ class: `cm-h cm-h${heading[1].length}` }).range(line.from))
         if (!isActive) replace(0, heading[0].length, hide)
+        else out.push(markMark.range(line.from, line.from + heading[1].length))
+      }
+      const quote = !inside && QUOTE.exec(text)
+      if (quote) {
+        out.push(Decoration.line({ class: quote[0].includes("[!") ? "cm-quote cm-quote-title" : "cm-quote" }).range(line.from))
+        if (!isActive) replace(0, quote[0].length, hide)
       }
 
       let body = inside ? inside.end - line.from : 0
       if (body) taken.push([0, body])
       const item = !inside && ITEM.exec(text)
       const ordered = !inside && !item && ORDERED.exec(text)
+      const indent = item || ordered
+      if (indent) {
+        body = indent[0].length
+        const deep = depth.get(n) ?? 0
+        if (indent[1]) replace(0, indent[1].length, Decoration.replace({ widget: new IndentWidget() }))
+        out.push(Decoration.line({ class: "cm-item", attributes: { style: `--depth: ${deep}` } }).range(line.from))
+      }
       if (item) {
-        body = item[0].length
-        const isFolded = (() => {
-          let f = false
-          folded.between(line.to, line.to + 1, (a) => {
-            if (a === line.to) f = true
-          })
-          return f
-        })()
-        const isCard = !!findDelimiter(text.slice(body)) || hasCloze(text.slice(body))
-        const em = indentEm(item[1])
-        if (em) replace(0, item[1].length, Decoration.replace({ widget: new IndentWidget(em) }))
-        replace(item[1].length, body, Decoration.replace({ widget: new BulletWidget(isFolded, isCard) }))
-        out.push(Decoration.line({ attributes: { style: `padding-left: ${em + 1.2}em; text-indent: -${em + 1.2}em` } }).range(line.from))
+        let isFolded = false
+        folded.between(line.to, line.to + 1, (a) => {
+          if (a === line.to) isFolded = true
+        })
+        replace(item[1].length, body, Decoration.replace({ widget: new BulletWidget(isFolded) }))
         const task = /^\[( |x|X)\]\s/.exec(text.slice(body))
         if (task) {
           const done = task[1] !== " "
-          replace(body, body + 3, Decoration.replace({ widget: new CheckboxWidget(done) }))
-          if (done) out.push(Decoration.mark({ class: "cm-task-text" }).range(line.from + body + 4, line.to))
+          replace(body, body + task[0].length, Decoration.replace({ widget: new CheckboxWidget(done) }))
+          if (done && body + 4 < text.length) out.push(Decoration.mark({ class: "cm-task-text" }).range(line.from + body + 4, line.to))
           body += task[0].length
         }
       } else if (ordered) {
-        body = ordered[0].length
-        out.push(Decoration.mark({ class: "cm-olmark" }).range(line.from + ordered[1].length, line.from + ordered[1].length + ordered[2].length))
+        out.push(Decoration.mark({ class: "cm-number" }).range(line.from + ordered[1].length, line.from + body))
       }
 
       const content = open ? text.slice(body, open.start - line.from) : text.slice(body)
       const masked = maskInline(content)
 
       const idm = ids.has(n) && /\s\^([A-Za-z0-9-]+)\s*$/.exec(content)
-      if (idm) {
-        if (isActive) out.push(idMark.range(line.from + body + idm.index, line.to))
-        else replace(body + idm.index, text.length, hide)
-      }
+      if (idm) replace(body + idm.index, text.length, hide)
 
       for (const m of content.matchAll(/(!?)\[\[([^\]|\n]+?)(?:\\?\|([^\]\n]+))?\]\]/g)) {
         const a = body + m.index!
@@ -308,7 +343,7 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
           taken.push([a, b])
           out.push(Decoration.mark({ class: "cm-wikilink-src" }).range(line.from + a, line.from + b))
         } else {
-          const label = m[3] ?? m[2].replace(/#\^?/, " › ")
+          const label = m[3] ?? linkLabel(m[2])
           const image = m[1] === "!" && IMAGE.test(m[2].split("#")[0])
           const widget = image ? new ImageWidget(m[2].split("#")[0]) : m[1] === "!" ? new EmbedWidget(m[2]) : new LinkWidget(m[2], label, false)
           replace(a, b, Decoration.replace({ widget }))
@@ -323,7 +358,8 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
         else replace(a, b, Decoration.replace({ widget: new MathWidget(m[1], false) }))
       }
 
-      if (hasCloze(content)) {
+      const isCloze = hasCloze(content)
+      if (isCloze) {
         for (const m of masked.matchAll(/\{\{(?:c\d+::)?/g)) {
           const open = body + m.index!
           const close = text.indexOf("}}", open)
@@ -332,12 +368,23 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
             replace(open, open + m[0].length, hide)
             replace(close, close + 2, hide)
           }
-          out.push(clozeMark.range(line.from + open, line.from + close + 2))
+          cards.push(clozeMark.range(line.from + open, line.from + close + 2))
         }
       }
 
-      const d = findDelimiter(content)
-      if (d) out.push(delimMark.range(line.from + body + d.index, line.from + body + d.index + d.delim.length))
+      const d = !isCloze && findDelimiter(content)
+      if (d) {
+        const end = idm ? idm.index : content.trimEnd().length
+        const answer = d.index + d.delim.length
+        const below = d.delim.length > 2 || (depth.get(n + 1) ?? 0) > (depth.get(n) ?? 0)
+        const isCard = content.slice(0, d.index).trim() && (below || content.slice(answer, end).trim())
+        // Only what the parser takes for a card looks like one.
+        if (isCard) cards.push(cardMark.range(line.from + body, line.from + body + end))
+        if (isCard && !isActive) {
+          const [before, after] = [content.slice(0, d.index).trimEnd().length, content.slice(answer).search(/\S|$/)]
+          replace(body + before, body + Math.min(answer + after, Math.max(end, answer)), Decoration.replace({ widget: new ArrowWidget(d.delim) }))
+        } else out.push(delimMark.range(line.from + body + d.index, line.from + body + answer))
+      }
 
       for (const m of masked.matchAll(/(^|\s)(#[\p{L}\p{N}_][\p{L}\p{N}\p{M}_/-]*)/gu)) {
         const a = body + m.index! + m[1].length
@@ -386,46 +433,58 @@ function build(view: EditorView, ids: Set<number>): DecorationSet {
       }
     }
   }
-  return Decoration.set(out, true)
+  return { text: Decoration.set(out, true), cards: Decoration.set(cards, true) }
 }
 
 export const livePreview = ViewPlugin.fromClass(
   class {
     ids: Set<number>
-    decorations: DecorationSet
+    depths: Map<number, number>
+    drawn: Drawn
     constructor(view: EditorView) {
       this.ids = idLines(view.state)
-      this.decorations = build(view, this.ids)
+      this.depths = depths(view.state)
+      this.drawn = build(view, this.ids, this.depths)
     }
     update(u: ViewUpdate) {
-      if (u.docChanged) this.ids = idLines(u.state)
+      if (u.docChanged) {
+        this.ids = idLines(u.state)
+        this.depths = depths(u.state)
+      }
       const badges = u.transactions.some((t) => t.effects.some((e) => e.is(setBadges) || e.is(foldEffect) || e.is(unfoldEffect)))
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.decorations = build(u.view, this.ids)
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.drawn = build(u.view, this.ids, this.depths)
     }
   },
   {
-    decorations: (v) => v.decorations,
+    decorations: (v) => v.drawn.text,
+    provide: (plugin) => Prec.lowest(EditorView.decorations.of((view) => view.plugin(plugin)?.drawn.cards ?? Decoration.none)),
     eventHandlers: {
+      // A link in a table or an embedded note has an address of its own, which leads nowhere.
+      click(e) {
+        if ((e.target as HTMLElement).closest("[data-wikilink]")) e.preventDefault()
+      },
       mousedown(e, view) {
         const el = e.target as HTMLElement
         const go = view.state.facet(linkHandler)
         const mod = e.metaKey || e.ctrlKey
-        const link = el.closest<HTMLElement>(".cm-wikilink")
-        if (link?.dataset.target) {
+        if (e.button === 2) return false
+        const place = mod || e.button === 1 ? "tab" : e.shiftKey ? "side" : "here"
+        const link = el.closest<HTMLElement>("[data-target], [data-wikilink]")
+        if (link) {
           e.preventDefault()
-          go(link.dataset.target, e.shiftKey)
+          go(link.dataset.target ?? link.dataset.wikilink!, place)
           return true
         }
         const md = el.closest<HTMLElement>(".cm-mdlink")
         if (md?.dataset.href) {
           e.preventDefault()
-          go(md.dataset.href, e.shiftKey, true)
+          go(md.dataset.href, place, true)
           return true
         }
         const tag = el.closest<HTMLElement>(".cm-tag")
         if (tag?.dataset.tag && (mod || !activeLines(view.state, view.hasFocus).has(view.state.doc.lineAt(view.posAtDOM(tag)).number))) {
           e.preventDefault()
-          go(`#${tag.dataset.tag}`, e.shiftKey)
+          go(`#${tag.dataset.tag}`, place)
           return true
         }
         if (mod && el.closest(".cm-wikilink-src")) {
@@ -435,7 +494,7 @@ export const livePreview = ViewPlugin.fromClass(
             for (const m of line.text.matchAll(/!?\[\[([^\]|\n]+?)(?:\\?\|[^\]\n]+)?\]\]/g)) {
               if (pos - line.from >= m.index! && pos - line.from <= m.index! + m[0].length) {
                 e.preventDefault()
-                go(m[1], e.shiftKey)
+                go(m[1], place)
                 return true
               }
             }
@@ -451,10 +510,11 @@ export const livePreview = ViewPlugin.fromClass(
   },
 )
 
-export function badgeFor(state: number, due: string | undefined, locale: string, labels: { new: string; due: string }): { text: string; due: boolean } {
-  if (state === 0 || !due) return { text: labels.new, due: false }
+/** When a card comes again, in a word or two. */
+export function badgeFor(state: number, due: string | undefined, locale: string, labels: { new: string; due: string }): string {
+  if (state === 0 || !due) return labels.new
   const ms = new Date(due).getTime() - Date.now()
-  if (ms <= 0) return { text: labels.due, due: true }
+  if (ms <= 0) return labels.due
   const days = Math.max(1, Math.round(ms / 86_400_000))
-  return { text: new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }).format(days, "day"), due: false }
+  return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(days, "day")
 }

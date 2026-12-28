@@ -29,5 +29,6 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 .textLayer .markedContent { display: contents; }
-.textLayer ::selection { background: color-mix(in srgb, #f25c05 35%, transparent); color: transparent; }
+.textLayer ::selection { background: color-mix(in srgb, #c2622d 32%, transparent); color: transparent; }
+::highlight(kept) { background: color-mix(in srgb, #c2622d 24%, transparent); }
 .textLayer br::selection { background: transparent; }

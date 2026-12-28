@@ -1,69 +1,70 @@
 import type { SearchHit } from "@gyrus/core"
-import { useEffect, useState } from "react"
-import { Link, useSearchParams } from "wouter"
-import { Page } from "../components/Section"
+import { Plus } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { useSearchParams } from "wouter"
+import { Lines } from "../components/Lines"
+import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
-import { renderSnippet } from "../lib/render"
-import { notePath } from "../lib/vault"
+import { cardLine, renderSnippet } from "../lib/render"
+import "./views.css"
+
+const PAUSE = 180
+const MAX = 100
+
+/** A note whose title fits is a hit with all of its lines. Only those with the words in them are shown, or the first. */
+const fitting = (hits: SearchHit[]) => hits.filter((h) => h.snippet.includes("[[[") || hits.find((x) => x.path === h.path) === h)
 
 export function Search() {
   const { t } = useI18n()
+  const actions = useActions()
   const [params, setParams] = useSearchParams()
   const q = params.get("q") ?? ""
   const [input, setInput] = useState(q)
-  const [hits, setHits] = useState<SearchHit[] | null>(null)
+  const [found, setFound] = useState<{ q: string; hits: SearchHit[]; more?: boolean; failed?: boolean } | null>(null)
+  const typed = input.trim()
+  const field = useRef<HTMLInputElement>(null)
+
+  // Also when the search window looks for something else in this tab.
+  useEffect(() => setInput(q), [q])
+  useEffect(() => field.current!.focus(), [])
   useEffect(() => {
-    setInput(q)
-    if (q.trim().length < 2) return setHits(null)
+    if (typed.length < 2) return setFound(null)
     let live = true
-    api.search(q, 100).then((h) => live && setHits(h), () => live && setHits([]))
+    const timer = setTimeout(() => {
+      setParams({ q: typed }, { replace: true })
+      api.search(typed, MAX).then((hits) => live && setFound({ q: typed, hits: fitting(hits), more: hits.length === MAX }), () => live && setFound({ q: typed, hits: [], failed: true }))
+    }, PAUSE)
     return () => {
       live = false
+      clearTimeout(timer)
     }
-  }, [q])
-  const groups = new Map<string, SearchHit[]>()
-  for (const h of hits ?? []) groups.set(h.path, [...(groups.get(h.path) ?? []), h])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed])
+
   return (
-    <Page title={t("searchResults")}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          setParams({ q: input })
-        }}
-      >
-        <input
-          autoFocus
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={t("searchPlaceholder")}
-          aria-label={t("search")}
-          className="w-full border-b border-fg bg-transparent py-2 text-[22px] outline-none placeholder:text-muted focus:border-signal"
-        />
-      </form>
-      {hits && (
-        <p className="mt-3 text-[14px] tabular-nums text-muted">
-          {hits.length} {t("results").toLowerCase()}
-        </p>
-      )}
-      <div className="mt-8 space-y-8">
-        {[...groups].map(([path, list]) => (
-          <section key={path} className="border-t border-line pt-3">
-            <Link href={notePath(path)} className="heading link text-[18px]">
-              {list[0].title}
-            </Link>
-            <span className="ml-3 text-[13px] text-muted">{path}</span>
-            <ul className="mt-2 space-y-1">
-              {list.map((h) => (
-                <li key={h.line}>
-                  <Link href={`${notePath(path)}?line=${h.line}`} className="block py-0.5 text-fg/80 hover:text-fg [&_b]:font-[650] [&_b]:text-fg" dangerouslySetInnerHTML={{ __html: renderSnippet(h.snippet) }} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-        {hits && !hits.length && <p className="text-muted">{t("noResults")}</p>}
+    <div className="in narrow">
+      <div className="head">
+        <h1>{t("search")}</h1>
       </div>
-    </Page>
+      <input ref={field} type="search" className="input" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("searchNotes")} aria-label={t("searchNotes")} enterKeyHint="search" />
+      <div role="status">
+        {found && !found.hits.length ? (
+          <div className="empty">
+            <h2>{t(found.failed ? "offlineTitle" : "noResults")}</h2>
+            <p>{found.failed ? t("noAnswer") : t("noResultsText")}</p>
+            {!found.failed && (
+              <button className="btn" onClick={() => void actions.createNote(found.q)}>
+                <Plus className="icon" />
+                {t("createNamed", { name: found.q })}
+              </button>
+            )}
+          </div>
+        ) : (
+          found && <p className="m fine count">{found.more ? t("firstHits", { n: found.hits.length }) : t("hits", { n: found.hits.length })}</p>
+        )}
+      </div>
+      {found && <Lines lines={found.hits.map((h) => ({ ...h, html: renderSnippet(cardLine(h.snippet)) }))} />}
+    </div>
   )
 }

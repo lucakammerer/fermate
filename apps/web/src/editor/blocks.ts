@@ -44,26 +44,6 @@ class TableBlock extends WidgetType {
   }
 }
 
-class Properties extends WidgetType {
-  constructor(readonly pairs: [string, string][]) {
-    super()
-  }
-  eq(o: Properties) {
-    return JSON.stringify(o.pairs) === JSON.stringify(this.pairs)
-  }
-  toDOM() {
-    const el = document.createElement("dl")
-    el.className = "cm-properties"
-    for (const [k, v] of this.pairs) {
-      el.append(Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v }))
-    }
-    return el
-  }
-  ignoreEvent() {
-    return false
-  }
-}
-
 interface Note {
   source: string
   blocks: Block[]
@@ -84,27 +64,28 @@ export function readNote(doc: Text): Note {
   return note
 }
 
+/** The number of the last line of the properties, or 0. */
+export function propertiesEnd(doc: Text): number {
+  if (doc.lines < 2 || doc.line(1).text !== "---") return 0
+  for (let i = 2; i <= Math.min(doc.lines, 200); i++) if (/^(---|\.\.\.)$/.test(doc.line(i).text)) return i
+  return 0
+}
+
+/** Where the text starts, behind the properties. */
+export function textStart(doc: Text): number {
+  const end = propertiesEnd(doc)
+  return end && end < doc.lines ? doc.line(end + 1).from : 0
+}
+
 /** What can be drawn in place of whole lines or of a formula in them. */
 function widgets(doc: Text): Range<Decoration>[] {
   const { source, math } = readNote(doc)
   const lines = source.split("\n")
   const out: Range<Decoration>[] = []
-  let n = 1
-  if (doc.lines > 1 && lines[0] === "---") {
-    for (let i = 2; i <= Math.min(doc.lines, 200); i++) {
-      if (/^(---|\.\.\.)$/.test(lines[i - 1])) {
-        const pairs: [string, string][] = []
-        for (const l of lines.slice(1, i - 1)) {
-          const m = /^([\w-]+):\s*(.*)$/.exec(l)
-          if (m) pairs.push([m[1], m[2].replace(/^["']|["']$/g, "")])
-          else if (pairs.length && /^\s+-\s+/.test(l)) pairs[pairs.length - 1][1] += ` ${l.trim().slice(2)}`
-        }
-        out.push(Decoration.replace({ widget: new Properties(pairs), block: true }).range(0, doc.line(i).to))
-        n = i + 1
-        break
-      }
-    }
-  }
+  const properties = propertiesEnd(doc)
+  // Hidden, unless there is nothing else to click on.
+  if (properties && properties < doc.lines) out.push(Decoration.replace({ block: true }).range(0, doc.line(properties).to))
+  let n = properties + 1
   let fence = false
   for (; n < doc.lines; n++) {
     if (/^\s*(```|~~~)/.test(lines[n - 1])) fence = !fence

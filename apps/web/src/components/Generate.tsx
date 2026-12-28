@@ -1,75 +1,80 @@
-import { Section } from "./Section"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { type GeneratedCard, api } from "../lib/api"
+import { tell } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
+import { Modal } from "./Dialog"
 
-export function Generate({ path }: { path: string }) {
-  const { t } = useI18n()
+/** Whether the server has a key for suggestions. Without one nothing in the app speaks of them. */
+export function useSuggestions(): boolean {
   const [available, setAvailable] = useState(false)
-  const [cards, setCards] = useState<GeneratedCard[] | null>(null)
-  const [picked, setPicked] = useState<Set<number>>(new Set())
-  const [state, setState] = useState<"idle" | "busy" | "error">("idle")
-  const [error, setError] = useState("")
-
   useEffect(() => {
     api.aiAvailable().then((r) => setAvailable(r.available), () => {})
   }, [])
-  if (!available) return null
+  return available
+}
 
-  const fail = (e: Error) => {
-    setError(e.message)
-    setState("error")
-  }
+/** Suggests cards for a note. They are asked for only with the button, and added only if they are picked. */
+export function Generate({ path, onClose }: { path: string; onClose: () => void }) {
+  const { t } = useI18n()
+  const [cards, setCards] = useState<GeneratedCard[] | null>(null)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => void (open.current = false)
+  }, [])
 
-  const run = async () => {
-    setState("busy")
+  const work = async (job: () => Promise<void>) => {
+    setBusy(true)
     try {
+      await job()
+    } catch (e) {
+      if (open.current) tell(e as Error)
+    }
+    setBusy(false)
+  }
+  const run = () =>
+    work(async () => {
       const r = await api.generate(path)
       setCards(r)
       setPicked(new Set(r.map((_, i) => i)))
-      setState("idle")
-    } catch (e) {
-      fail(e as Error)
-    }
-  }
-
-  const add = async () => {
-    if (!cards) return
-    await api.addCards(path, cards.filter((_, i) => picked.has(i))).then(() => setCards(null), fail)
-  }
+    })
+  const add = () =>
+    work(async () => {
+      await api.addCards(path, cards!.filter((_, i) => picked.has(i)))
+      onClose()
+    })
+  const toggle = (i: number) => setPicked((s) => new Set(s.has(i) ? [...s].filter((x) => x !== i) : [...s, i]))
 
   return (
-    <Section title={t("generate")} hint={t("generateHint")}>
-      <button onClick={() => void run()} disabled={state === "busy"} className="link disabled:opacity-50">
-        {state === "busy" ? t("generating") : t("generateRun")}
-      </button>
-      {state === "error" && <p className="text-[13px] text-signal">{error}</p>}
-      {cards && (
-        <>
-          <ul className="mt-6 max-w-[60ch] divide-y divide-line border-y border-line">
-            {cards.map((c, i) => (
-              <li key={i}>
-                <label className="flex cursor-pointer gap-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={picked.has(i)}
-                    onChange={() => setPicked((s) => (s.has(i) ? new Set([...s].filter((x) => x !== i)) : new Set([...s, i])))}
-                    className="mt-1 accent-[#f25c05]"
-                  />
-                  <span className="min-w-0">
-                    <span className="block" dangerouslySetInnerHTML={{ __html: renderInline(c.front) }} />
-                    {c.back && <span className="block whitespace-pre-line text-muted" dangerouslySetInnerHTML={{ __html: renderInline(c.back) }} />}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <button onClick={() => void add()} disabled={!picked.size} className="mt-5 bg-fg px-5 py-2.5 text-bg hover:bg-signal disabled:opacity-40">
+    <Modal className="dialog big" label={t("suggest")} onClose={onClose}>
+      <h2>{t("suggest")}</h2>
+      <p>{cards && !cards.length ? t("suggestNone") : t("suggestText")}</p>
+      {cards?.map((c, i) => (
+        <label key={i} className="row pickable">
+          <span>
+            <span dangerouslySetInnerHTML={{ __html: renderInline(c.front) }} />
+            {c.back && <span className="m" dangerouslySetInnerHTML={{ __html: renderInline(c.back) }} />}
+          </span>
+          <input type="checkbox" checked={picked.has(i)} onChange={() => toggle(i)} />
+        </label>
+      ))}
+      <div className="acts">
+        <button className="btn alt" onClick={onClose}>
+          {t("cancel")}
+        </button>
+        {cards?.length ? (
+          <button className="btn" disabled={busy || !picked.size} onClick={() => void add()}>
             {t("addCards", { n: picked.size })}
           </button>
-        </>
-      )}
-    </Section>
+        ) : (
+          <button className="btn" disabled={busy} onClick={() => void run()}>
+            {busy ? t("suggesting") : t(cards ? "retry" : "suggest")}
+          </button>
+        )}
+      </div>
+    </Modal>
   )
 }

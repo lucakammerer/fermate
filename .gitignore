@@ -4,6 +4,7 @@ dist/
 *.log
 .gyrus/
 plugins/obsidian/main.js
+plugins/obsidian/manifest.json
 test-results/
 .run/
 vault/
