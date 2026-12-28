@@ -24,6 +24,8 @@
     <link rel="icon" href="../public/favicon.ico" sizes="32x32" />
     <link rel="icon" href="../public/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="../public/icon-180.png" />
+    <link rel="preload" as="image" type="image/webp" href="./hills.webp" media="(min-width: 821px)" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" href="./hills-tall.webp" media="(max-width: 820px)" fetchpriority="high" />
     <script src="/head.js" data-frame></script>
     <link rel="stylesheet" href="./site.css" />
     <script type="module" src="./main.ts"></script>
@@ -47,98 +49,163 @@
     </script>
   </head>
   <body>
-    <header class="wide top">
-      <a class="name" href="/"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
-      <nav aria-label="Hauptmenü">
-        <a class="big-only" href="#installieren">Installieren</a>
-        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
-        <a data-open href="/demo/">Demo</a>
-        <a href="/en" lang="en" hreflang="en">English</a>
-      </nav>
+    <header class="top">
+      <div class="wide">
+        <a class="name" href="/"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
+        <nav aria-label="Hauptmenü">
+          <a class="big-only" href="#funktionen">Funktionen</a>
+          <a class="big-only" href="#installieren">Installieren</a>
+          <a class="big-only" href="https://github.com/lucakammerer/fermate">GitHub</a>
+          <a data-open href="/demo/">Demo</a>
+          <a href="/en" lang="en" hreflang="en">English</a>
+        </nav>
+      </div>
     </header>
     <main>
-      <section class="wide lead">
-        <h1>Mitschreiben und für die Prüfung lernen</h1>
-        <div>
-          <p>%VITE_APP_NAME% ist eine Notiz-App mit eingebauten Karteikarten. Sie plant deine Wiederholungen bis zum Prüfungstermin.</p>
+      <div class="land">
+        <div class="hills">
+          <picture>
+            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="780" height="1287" />
+            <img src="./hills.webp" width="2200" height="1287" alt="" fetchpriority="high" />
+          </picture>
+        </div>
+        <section class="wide lead">
+          <h1>Mitschreiben und für die Prüfung lernen</h1>
+          <p>Eine Notiz-App mit eingebauten Karteikarten, geplant bis zum Prüfungstermin.</p>
           <div class="go">
             <a class="btn" data-open href="/demo/">Demo öffnen</a>
-            <a class="btn quiet" href="#installieren">Selbst hosten</a>
-          </div>
-        </div>
-      </section>
-
-      <section class="stage" aria-label="Demo">
-        <a class="skip" href="#karten">Demo überspringen</a>
-        <div class="window">
-          <iframe src="/demo/" title="%VITE_APP_NAME%, Demo zum Ausprobieren"></iframe>
-          <p hidden>Gerade probieren zu viele Leute die Demo aus. Versuch es in ein paar Minuten noch einmal.</p>
-        </div>
-        <div class="caption">
-          <span>Das ist die echte App mit Beispieldaten. Klick hinein.</span>
-          <a data-open href="/demo/">Im Vollbild öffnen</a>
-        </div>
-      </section>
-
-      <div class="wide">
-        <section class="row" id="karten">
-          <div>
-            <h2>Eine Zeile wird zur Karte</h2>
-            <p>Setz <code>&gt;&gt;</code> zwischen Frage und Antwort. Die Karte bleibt in der Notiz und ändert sich mit ihr. Probier es in der Zeile aus.</p>
-          </div>
-          <div class="box">
-            <div class="sheet">
-              <div class="line">Kern und Bild sind Unterräume.</div>
-              <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Zeile zum Ausprobieren">Basis &gt;&gt; linear unabhängiges Erzeugendensystem</div>
-              <dl id="cards" aria-live="polite"></dl>
-            </div>
+            <a class="more" href="#installieren">Selbst hosten</a>
           </div>
         </section>
 
-        <section class="row">
-          <div>
-            <h2>Der Plan endet am Prüfungstag</h2>
-            <p>Du trägst den Termin ein. %VITE_APP_NAME% legt alle Wiederholungen davor und verteilt neue Karten so, dass du rechtzeitig durch bist. Am letzten Tag gehst du alles noch einmal durch.</p>
+        <section class="valley" aria-label="Demo">
+          <a class="btn skip" href="#funktionen">Demo überspringen</a>
+          <div class="window">
+            <iframe src="/demo/" title="%VITE_APP_NAME%, Demo zum Ausprobieren"></iframe>
+            <p hidden>Gerade probieren zu viele Leute die Demo aus. Versuch es in ein paar Minuten noch einmal.</p>
           </div>
-          <div class="box" id="plan">
-            <div class="exam"><b></b><span></span></div>
-            <div class="days" aria-hidden="true"></div>
-            <input type="range" min="10" max="42" value="28" aria-label="Tage bis zur Prüfung" />
-            <p>300 neue Karten, neun von zehn Antworten sitzen. Gerechnet mit dem Planer der App.</p>
+          <div class="caption">
+            <span>Das ist die echte App mit Beispieldaten. Klick hinein.</span>
+            <a data-open href="/demo/">Im Vollbild öffnen</a>
           </div>
         </section>
+      </div>
 
-        <section class="row">
-          <div>
-            <h2>Notizen sind Markdown-Dateien</h2>
-            <p>Sie liegen in einem Ordner, der dir gehört. Obsidian und jeder andere Editor kann sie öffnen. Beim ersten Lernen bekommt eine Karte eine Kennung ans Zeilenende, sonst ändert %VITE_APP_NAME% nur, was du bearbeitest.</p>
-          </div>
-          <div class="box">
-            <div class="sheet">
-              <div class="path">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h6l2 2.5h9V19h-17z" /></svg>
-                Notizen / Lineare Algebra / Eigenwerte.md
+      <section class="wide features" id="funktionen">
+        <h2>Was %VITE_APP_NAME% macht</h2>
+        <ul>
+          <li class="on">
+            <h3>Eine Zeile wird zur Karte</h3>
+            <div class="says"><p>Mit <code>&gt;&gt;</code> zwischen Frage und Antwort wird die Zeile zur Karte und bleibt trotzdem in der Notiz. Schreib in die untere Zeile, um es auszuprobieren.</p></div>
+            <div class="scene" id="line">
+              <div class="sheet">
+                <p class="title">Vektorräume</p>
+                <div class="line card">Erzeugendensystem &gt;&gt; Jeder Vektor ist eine Linearkombination daraus</div>
+                <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Zeile zum Ausprobieren">Basis &gt;&gt; linear unabhängiges Erzeugendensystem</div>
               </div>
-              <pre id="excerpt">- Eigenwert <i>&gt;&gt;</i> Faktor λ, um den A den Eigenvektor streckt
+              <dl class="sheet" id="cards"></dl>
+            </div>
+          </li>
+          <li>
+            <h3>Der Plan endet am Prüfungstag</h3>
+            <div class="says"><p>%VITE_APP_NAME% legt alle Wiederholungen vor den Termin und verteilt neue Karten so, dass du rechtzeitig durch bist. Am letzten Tag gehst du alles noch einmal durch.</p></div>
+            <div class="scene" id="plan">
+              <div class="sheet">
+                <div class="exam"><b></b><span></span></div>
+                <div class="days" aria-hidden="true"></div>
+                <div class="ends" aria-hidden="true"><span>Heute</span><span>Prüfung</span></div>
+                <input type="range" min="10" max="42" value="28" aria-label="Tage bis zur Prüfung" />
+                <p>300 neue Karten, neun von zehn Antworten sitzen. Gerechnet mit dem Planer der App.</p>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Deine Antwort bestimmt den nächsten Termin</h3>
+            <div class="says"><p>Du siehst die Frage, dann die Antwort, und sagst, wie gut es ging. Unter jeder Taste steht, wann die Karte wiederkommt.</p></div>
+            <div class="scene" id="learn">
+              <div class="done"><div class="bar"><i></i></div><span></span></div>
+              <div class="pile">
+                <article class="sheet now"><small>Rechnerarchitektur, Caches</small><h4>Write-back</h4><p>Geänderte Blöcke werden erst beim Verdrängen in den Speicher geschrieben</p></article>
+                <article class="sheet"><small>Rechnerarchitektur, Pipelining</small><h4>Data Hazard</h4><p>Ein Befehl braucht ein Ergebnis, das noch nicht fertig ist</p></article>
+                <article class="sheet"><small>Rechnerarchitektur, Zahlendarstellung</small><h4>Little Endian</h4><p>Das niederwertigste Byte steht an der kleinsten Adresse</p></article>
+              </div>
+              <div class="act">
+                <button class="btn" type="button" hidden>Antwort zeigen</button>
+                <div class="rate">
+                  <button type="button">Nochmal<span></span></button>
+                  <button type="button">Schwer<span></span></button>
+                  <button type="button">Gut<span></span></button>
+                  <button type="button">Leicht<span></span></button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Text im PDF wird zur Karte</h3>
+            <div class="says"><p>Du markierst eine Stelle und schreibst die Frage dazu, die Antwort steht schon da. Die Karte verweist auf die Seite im PDF.</p></div>
+            <div class="scene" id="pdf" role="img" aria-label="In einem PDF ist ein Satz markiert. Daneben steht er als Antwort in einer neuen Karte.">
+              <div class="page">
+                <b>Warum das funktioniert</b>
+                <p>Programme greifen nicht zufällig auf den Speicher zu. Wer eine Adresse gerade gebraucht hat, braucht sie bald wieder. <mark>Wer ein Feld durchläuft, braucht gleich die Adresse daneben.</mark> Darum lädt ein Cache immer ganze Blöcke.</p>
+              </div>
+              <div class="marking"><span>Als Notiz behalten</span><span>Karte erstellen</span></div>
+              <div class="sheet form">
+                <b>Karte erstellen</b>
+                <span>Frage</span>
+                <div class="input" data-text>Räumliche Lokalität</div>
+                <span>Antwort</span>
+                <div class="input">Wer ein Feld durchläuft, braucht gleich die Adresse daneben.</div>
+                <div class="acts"><span class="btn quiet">Abbrechen</span><span class="btn">Speichern</span></div>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Notizen sind Markdown-Dateien</h3>
+            <div class="says"><p>Sie liegen in einem Ordner, der dir gehört, und Obsidian oder jeder andere Editor kann sie öffnen. Beim ersten Lernen bekommt eine Karte eine Kennung ans Zeilenende, sonst ändert %VITE_APP_NAME% nur, was du bearbeitest.</p></div>
+            <div class="scene" id="folder">
+              <div class="sheet">
+                <ul class="tree">
+                  <li class="dir">Lineare Algebra</li>
+                  <li>course.md</li>
+                  <li>Eigenvektor.svg</li>
+                  <li class="on">Eigenwerte.md</li>
+                  <li>Lineare Abbildungen.md</li>
+                  <li>Vektorräume.md</li>
+                  <li class="dir">Rechnerarchitektur</li>
+                </ul>
+                <pre id="excerpt">- Eigenwert &gt;&gt; Faktor λ, um den A den Eigenvektor streckt
   - A v = λ v mit v ≠ 0
 - Bei Diagonalmatrizen auf der Diagonale
 - Siehe [[Vektorräume]]</pre>
+              </div>
             </div>
-          </div>
-        </section>
+          </li>
+        </ul>
+      </section>
 
-        <section class="install" id="installieren">
+      <section class="wide install" id="installieren">
+        <div>
           <h2>Auf dem eigenen Rechner starten</h2>
           <p>Du brauchst Docker. Danach läuft %VITE_APP_NAME% unter <code>localhost:4747</code>. Beim Anmelden zählt nur das Passwort, der Name ist egal.</p>
           <div class="command">
-            <button type="button">Kopieren</button>
             <pre tabindex="0">docker run -d --name fermate -p 127.0.0.1:4747:4747 \
   -v ~/Notizen:/vault \
   -e FERMATE_PASSWORD=dein-passwort \
   ghcr.io/lucakammerer/fermate</pre>
+            <button type="button">Kopieren</button>
           </div>
-        </section>
-      </div>
+        </div>
+        <div>
+          <h2>Was noch nicht geht</h2>
+          <ul id="missing">
+            <li>Keine Konten. Ein Server hat einen Ordner und ein Passwort.</li>
+            <li>Kein eigener Abgleich und kein Bearbeiten ohne Verbindung. Für die Dateien geht jeder Abgleich von Ordnern.</li>
+            <li>Keine App in den App-Stores.</li>
+            <li>Das Obsidian-Plugin steht nicht im Verzeichnis der Plugins und ist nur gegen einen Nachbau von Obsidian getestet.</li>
+            <li>Aus der JSON-Sicherung von RemNote kommt nur an, was von ihrem Format bekannt ist.</li>
+          </ul>
+        </div>
+      </section>
     </main>
     <footer>
       <div class="wide">

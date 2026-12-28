@@ -1,0 +1,282 @@
+import { type FsrsCard, newBlockId, nextCard, parseCards, preview, scheduleOpts } from "@fermate/core"
+import { interval } from "../src/lib/interval"
+import { planUntil } from "./plan"
+
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
+const all = <T extends Element = HTMLElement>(selector: string) => [...document.querySelectorAll<T>(selector)]
+const isGerman = document.documentElement.lang === "de"
+const say = (de: string, en: string) => (isGerman ? de : en)
+const still = matchMedia("(prefers-reduced-motion: reduce)")
+
+type Wait = (ms: number) => Promise<void>
+interface Scene {
+  first: () => void
+  /** The whole picture, for everyone who wants no motion. */
+  last: () => void
+  run: (wait: Wait) => Promise<void>
+}
+
+/** Runs a scene once whenever it comes into view. What the visitor does in it ends that for good, and `taken` puts it in order before. */
+function play(el: HTMLElement, { first, last, run }: Scene, taken?: () => void) {
+  let turn = 0
+  const seen = new IntersectionObserver(
+    ([{ intersectionRatio }]) => {
+      if (still.matches) return last()
+      if (intersectionRatio > 0 && intersectionRatio < 0.6) return
+      const mine = ++turn
+      first()
+      if (intersectionRatio) void run((ms) => new Promise((go) => setTimeout(() => mine === turn && go(), ms)))
+    },
+    { threshold: [0, 0.6] },
+  )
+  const take = () => {
+    el.removeEventListener("pointerdown", take, true)
+    el.removeEventListener("focusin", take, true)
+    seen.disconnect()
+    turn++
+    taken!()
+  }
+  if (taken) {
+    el.addEventListener("pointerdown", take, true)
+    el.addEventListener("focusin", take, true)
+  }
+  if (still.matches) last()
+  else first()
+  seen.observe(el)
+}
+
+async function type(wait: Wait, text: string, show: (part: string) => void, from = 0) {
+  for (let i = from; i <= text.length; i++) {
+    show(text.slice(0, i))
+    await wait(text[i - 1] === " " ? 70 : 34)
+  }
+}
+
+/* A line becomes a card. */
+
+const line = $("#try")
+const cards = $("#cards")
+const written = line.textContent
+const plain = (html: string) => html.replace(/<\/?mark[^>]*>/g, "")
+function showCards() {
+  const found = parseCards("line.md", `- ${line.textContent.replace(/\s+/g, " ").trim()}`)
+  line.classList.toggle("card", found.length > 0)
+  cards.classList.toggle("none", !found.length)
+  if (!found.length) return cards.replaceChildren(say("Noch keine Karte. Es fehlt >> mit einer Antwort dahinter.", "Not a card yet. It needs >> with an answer after it."))
+  cards.replaceChildren(
+    ...found.flatMap(({ front, back }) => {
+      const question = document.createElement("dt")
+      const answer = document.createElement("dd")
+      question.textContent = plain(front)
+      answer.textContent = plain(back)
+      return [question, answer]
+    }),
+  )
+}
+const write = (text: string) => {
+  line.textContent = text
+  showCards()
+}
+line.addEventListener("input", showCards)
+line.addEventListener("keydown", (e) => e.key === "Enter" && e.preventDefault())
+play(
+  $("#line"),
+  {
+    first: () => write(written.split(" >>")[0]),
+    last: () => write(written),
+    async run(wait) {
+      await wait(900)
+      await type(wait, written, write, written.indexOf(" >>"))
+    },
+  },
+  () => {
+    write(written)
+    cards.ariaLive = "polite"
+  },
+)
+
+/* The plan up to the exam. */
+
+const slider = $<HTMLInputElement>("#plan input")
+const bars = Array.from({ length: Number(slider.max) }, () => document.createElement("i"))
+$(".days").append(...bars)
+function showPlan() {
+  const { exam, perDay, counts } = planUntil(Number(slider.value), new Date())
+  const day = exam.toLocaleDateString(say("de-DE", "en-GB"), { day: "numeric", month: "long" })
+  const date = say(`Prüfung am ${day}`, `Exam on ${day}`)
+  const pace = `${perDay} ${say("neue Karten am Tag", "new cards a day")}`
+  $(".exam b").textContent = date
+  $(".exam span").textContent = pace
+  slider.ariaValueText = `${date}, ${pace}`
+  const most = Math.max(...counts)
+  bars.forEach((bar, day) => {
+    bar.style.transform = `scaleY(${Math.max(0.02, (counts[day] ?? 0) / most)})`
+    bar.classList.toggle("off", !counts[day])
+  })
+  $(".ends").style.setProperty("--part", `${counts.length / bars.length}`)
+}
+const until = (days: number | string) => {
+  slider.value = `${days}`
+  showPlan()
+}
+slider.addEventListener("input", showPlan)
+play(
+  $("#plan"),
+  {
+    first: () => until(slider.max),
+    last: () => until(slider.defaultValue),
+    async run(wait) {
+      await wait(900)
+      for (let days = Number(slider.max); days >= Number(slider.defaultValue); days--) {
+        until(days)
+        await wait(90)
+      }
+    },
+  },
+  () => {},
+)
+
+/* Studying: the intervals come from the scheduler of the app. */
+
+const words: Record<Parameters<Parameters<typeof interval>[0]>[0], string> = isGerman
+  ? { soon: "gleich", minutes: "in {n} Min.", hours: "in {n} Std.", days: "in {n} Tagen", months: "in {n} Monaten", years: "in {n} Jahren" }
+  : { soon: "right away", minutes: "in {n} min", hours: "in {n} h", days: "in {n} days", months: "in {n} months", years: "in {n} years" }
+const grades = [1, 2, 3, 4] as const
+const pile = all("#learn article")
+const reveal = $<HTMLButtonElement>("#learn .act > .btn")
+const rates = all<HTMLButtonElement>("#learn .rate button")
+/** How often the three cards were right before. The last one is new. */
+const learned = [2, 3, 0].map((times) => {
+  let card: FsrsCard | undefined
+  for (let i = 0; i < times; i++) card = nextCard(card, 3, card?.due ?? new Date(), scheduleOpts())
+  return card
+})
+let at = 0
+function showCard(card: number, isOpen: boolean) {
+  at = card
+  pile.forEach((el, i) => {
+    el.classList.toggle("now", i === at)
+    el.classList.toggle("past", i < at)
+  })
+  $("#learn").classList.toggle("asks", !isOpen)
+  for (const button of [reveal, ...rates]) button.classList.remove("down")
+  reveal.hidden = isOpen
+  $(".rate").hidden = !isOpen
+  $("#learn .bar i").style.transform = `scaleX(${at / pile.length})`
+  $("#learn .done span").textContent = say(`${at} von ${pile.length}`, `${at} of ${pile.length}`)
+  const now = learned[at]?.due ?? new Date()
+  const due = preview(learned[at], now, scheduleOpts())
+  rates.forEach((button, i) => {
+    button.querySelector("span")!.textContent = interval((key, vars) => words[key].replace("{n}", `${vars?.n}`), say("de-DE", "en-GB"), due[grades[i]], false, now.getTime())
+  })
+}
+async function press(wait: Wait, button: HTMLElement) {
+  button.classList.add("down")
+  await wait(170)
+  button.classList.remove("down")
+}
+reveal.addEventListener("click", () => {
+  showCard(at, true)
+  rates[2].focus({ preventScroll: true })
+})
+for (const button of rates) {
+  button.addEventListener("click", () => {
+    showCard((at + 1) % pile.length, false)
+    reveal.focus({ preventScroll: true })
+  })
+}
+play(
+  $("#learn"),
+  {
+    first: () => showCard(0, false),
+    last: () => showCard(0, true),
+    async run(wait) {
+      await wait(1300)
+      await press(wait, reveal)
+      showCard(0, true)
+      await wait(1900)
+      await press(wait, rates[2])
+      showCard(1, false)
+      await wait(1500)
+      await press(wait, reveal)
+      showCard(1, true)
+    },
+  },
+  () => {
+    $(".pile").ariaLive = "polite"
+    showCard(at, reveal.hidden)
+  },
+)
+
+/* Marked text in a PDF becomes a card. */
+
+const pdf = $("#pdf")
+const question = $("#pdf [data-text]")
+const asked = question.textContent
+play(pdf, {
+  first: () => {
+    pdf.dataset.step = "0"
+    question.textContent = ""
+  },
+  last: () => {
+    pdf.dataset.step = "3"
+    question.textContent = asked
+  },
+  async run(wait) {
+    await wait(700)
+    pdf.dataset.step = "1"
+    await wait(1000)
+    pdf.dataset.step = "2"
+    await wait(900)
+    await press(wait, $("#pdf .marking span:last-child"))
+    pdf.dataset.step = "3"
+    await wait(600)
+    await type(wait, asked, (text) => (question.textContent = text))
+  },
+})
+
+/* The first review writes an id to the end of the line. */
+
+const folder = $("#folder")
+const id = document.createElement("i")
+id.textContent = ` ^${newBlockId()}`
+const text = $("#excerpt").firstChild as Text
+text.splitText(text.data.indexOf("\n")).before(id)
+play(folder, {
+  first: () => folder.classList.add("before"),
+  last: () => folder.classList.remove("before"),
+  async run(wait) {
+    await wait(1200)
+    folder.classList.remove("before")
+  },
+})
+
+/* On a wide window the list opens one scene at a time. */
+
+const wide = matchMedia("(min-width: 821px)")
+const items = all(".features > ul > li")
+const open = (item: HTMLElement) => {
+  for (const li of items) {
+    li.classList.toggle("on", li === item)
+    const button = li.querySelector("h3 button")
+    if (button) button.ariaExpanded = `${li === item}`
+  }
+}
+function buttons() {
+  for (const li of items) {
+    const title = li.querySelector("h3")!
+    const button = title.querySelector("button")
+    if (!wide.matches) button?.replaceWith(...button.childNodes)
+    else if (!button) {
+      const made = document.createElement("button")
+      made.type = "button"
+      made.append(...title.childNodes)
+      made.addEventListener("click", () => open(li))
+      made.setAttribute("aria-controls", li.querySelector(".scene")!.id)
+      made.ariaExpanded = `${li.classList.contains("on")}`
+      title.append(made)
+    }
+  }
+}
+wide.addEventListener("change", buttons)
+buttons()

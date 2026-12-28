@@ -1,6 +1,7 @@
 // Runs before the first paint, so it is a plain script and no module.
 const root = document.documentElement
 const frame = document.currentScript.dataset.frame !== undefined
+root.classList.add("js")
 
 const theme = () => {
   const own = localStorage.getItem("fermate.theme")
@@ -28,4 +29,6 @@ if (frame) {
   }
   fit()
   addEventListener("resize", fit)
+  // The window comes out of the app and does not rise a second time.
+  addEventListener("pagereveal", (e) => e.viewTransition && root.classList.add("back"))
 }
