@@ -1129,7 +1129,8 @@ aliases: ['${"`"}', DNA]
   })
 
   it("does not use a link in the trash as a folder", async () => {
-    const [dir, outside] = [vaultWith({ "Bio/a.md": CARD, ".trash/old.md": "" }), vaultWith({})]
+    const [dir, outside] = [vaultWith({ "Bio/a.md": CARD, ".trash/old.md": "" }), join(vaultWith({}), "Bio")]
+    mkdirSync(outside)
     // Obsidian moves a link that is deleted there as it is.
     symlinkSync(outside, join(dir, ".trash/Bio"))
     expect(await (await open(dir)).trash("Bio/a.md")).toEqual({ path: ".trash/Bio 2/a.md" })
