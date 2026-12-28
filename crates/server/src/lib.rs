@@ -1,6 +1,7 @@
 //! The API of a vault for the web app, and the app itself.
 
 mod access;
+pub mod ai;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -16,26 +17,31 @@ use axum::{Json, Router};
 use futures_util::{Stream, stream};
 use gyrus_core::fsrs::{Rating, State as Learned};
 use gyrus_core::markdown::basename;
-use gyrus_core::notes::{self, Highlight, NewCard};
+use gyrus_core::new_cards::{self, NewCard};
+use gyrus_core::notes::{self, Highlight};
 use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Vault};
 use gyrus_core::watch::lock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+use tower_http::csrf::CsrfLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::access::Guard;
+use crate::ai::Ai;
 
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the web app in the folder `web`. Everything but `/api/health` needs the
-/// password. Without one only requests to this computer by its own name are answered. `now` is the
-/// clock, in milliseconds since 1970.
+/// password. Without one only requests to this computer by its own name are answered. Other websites
+/// can change nothing. Without `ai` there are no card suggestions. `now` is the clock, in
+/// milliseconds since 1970.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
     web: Option<&Path>,
     password: Option<&str>,
+    ai: Option<Ai>,
     now: fn() -> i64,
 ) -> Router {
     let clients = Clients::default();
@@ -43,7 +49,7 @@ pub fn app(
     lock(&vault).on_event(move |event| {
         lock(&listeners).retain(|client| client.send(event.clone()).is_ok());
     });
-    let mut app = api().with_state(Shared { vault, now }).route(
+    let mut app = api().with_state(Shared { vault, ai, now }).route(
         "/api/events",
         get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
     );
@@ -58,6 +64,11 @@ pub fn app(
         guard.clone().check(request, next)
     }))
     .route("/api/health", get(async || Json(json!({ "ok": true }))))
+    .layer(
+        CsrfLayer::new().with_rejection_response(|_| {
+            (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
+        }),
+    )
     .layer(from_fn(access::protect))
     // A PDF may be larger than the 2 MB that axum allows.
     .layer(DefaultBodyLimit::disable())
@@ -94,6 +105,7 @@ fn events(clients: &Clients) -> impl Stream<Item = Result<sse::Event, axum::Erro
 #[derive(Clone)]
 struct Shared {
     vault: Arc<Mutex<Vault>>,
+    ai: Option<Ai>,
     now: fn() -> i64,
 }
 
@@ -112,10 +124,17 @@ impl Shared {
         self,
         ask: impl FnOnce(&mut Vault) -> Result<Response, Error> + Send + 'static,
     ) -> Response {
-        let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).unwrap_or_else(failure));
+        self.ask(ask).await.unwrap_or_else(|failure| failure)
+    }
+
+    async fn ask<T: Send + 'static>(
+        self,
+        ask: impl FnOnce(&mut Vault) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Response> {
+        let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).map_err(failure));
         // The words of the panic are in the log.
-        let panicked = |_| failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
-        answer.await.unwrap_or_else(panicked)
+        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "Gyrus has a bug");
+        answer.await.unwrap_or(Err(panicked))
     }
 }
 
@@ -136,7 +155,7 @@ fn failure(error: Error) -> Response {
         }
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
-        Error::InvalidPath(_) => StatusCode::BAD_REQUEST,
+        Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
         Error::File(..) | Error::Index(_) | Error::Watch(_) => {
             eprintln!("{error}");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -170,6 +189,8 @@ struct Words {
 struct Link {
     target: String,
     from: Option<String>,
+    #[serde(default)]
+    markdown: String,
 }
 
 #[derive(Deserialize)]
@@ -290,7 +311,8 @@ fn api() -> Router<Shared> {
         .route("/api/courses", get(courses).patch(update_course))
         .route("/api/plan", get(plan))
         .route("/api/highlight", post(highlight))
-        .route("/api/ai", get(async || Json(json!({ "available": false }))))
+        .route("/api/ai", get(ai_available))
+        .route("/api/ai/cards", post(suggest_cards))
 }
 
 async fn read(State(api): Api, Query(of): Query<OfPath>) -> Response {
@@ -358,8 +380,10 @@ async fn backlinks(State(api): Api, Query(of): Query<OfPath>) -> Response {
 
 async fn resolve(State(api): Api, Query(link): Query<Link>) -> Response {
     let resolve = move |vault: &mut Vault| {
-        let path = vault.resolve(&link.target, link.from.as_deref())?;
-        Ok(json!({ "path": path }))
+        let is_markdown = link.markdown == "true";
+        let lead = vault.lead(&link.target, is_markdown, link.from.as_deref())?;
+        let (path, anchor) = lead.unzip();
+        Ok(json!({ "path": path, "anchor": anchor.unwrap_or_default() }))
     };
     api.json(resolve).await
 }
@@ -375,9 +399,11 @@ async fn cards(State(api): Api, Query(of): Query<Among>) -> Response {
 }
 
 async fn add_cards(State(api): Api, Json(new): Json<NewCards>) -> Response {
-    let markdown: Vec<String> = new.cards.iter().map(notes::card_markdown).collect();
-    api.json(move |vault| vault.append(&new.path, &markdown.join("\n")))
-        .await
+    let add = move |vault: &mut Vault| {
+        new_cards::add_cards(vault, &new.path, &new.cards, "")?;
+        Ok(json!({ "ok": true }))
+    };
+    api.json(add).await
 }
 
 async fn due(State(api): Api, Query(of): Query<Among>) -> Response {
@@ -519,4 +545,26 @@ async fn plan(State(api): Api) -> Response {
 async fn highlight(State(api): Api, Json(new): Json<Highlight>) -> Response {
     api.json(move |vault| notes::add_highlight(vault, &new))
         .await
+}
+
+async fn ai_available(State(api): Api) -> Response {
+    Json(json!({ "available": api.ai.is_some() })).into_response()
+}
+
+async fn suggest_cards(State(api): Api, Json(of): Json<OfPath>) -> Response {
+    let Some(ai) = api.ai.clone() else {
+        let error = "Set ANTHROPIC_API_KEY to enable card generation";
+        return failed(StatusCode::BAD_REQUEST, error);
+    };
+    let note = match api.ask(move |vault| vault.read(&of.path)).await {
+        Ok(note) => note,
+        Err(failure) => return failure,
+    };
+    match ai.cards(&note.content, 12.0).await {
+        Ok(cards) => Json(cards).into_response(),
+        Err(error) => {
+            eprintln!("{error}");
+            failed(StatusCode::INTERNAL_SERVER_ERROR, &error)
+        }
+    }
 }

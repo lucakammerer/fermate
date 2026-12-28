@@ -38,9 +38,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     api.stats().then((s) => setDue(s.queue ?? s.due), () => {})
   }, [])
   useEffect(refresh, [refresh])
-  useVaultEvents((e) => {
-    if (e.type === "reviews" || e.type === "file") refresh()
-  })
+  useVaultEvents(refresh)
   return <Ctx.Provider value={{ files, aliases, courses, due, refresh, pins, togglePin, side, setSide }}>{children}</Ctx.Provider>
 }
 

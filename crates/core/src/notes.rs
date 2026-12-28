@@ -11,6 +11,7 @@ use crate::markdown::{
     mask, mask_inline, masked_tags, nfc, parse_blocks, strip_eol, strip_extension, subtree_end,
     trim, unlinkable, without_id,
 };
+use crate::new_cards::{NewCard, NewCardKind, card_markdown, literal};
 use crate::schedule::timestamp;
 use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
 
@@ -26,14 +27,12 @@ pub struct Preview {
 /// The start of what a link in the note `from` points to: a note, or a block or heading in it.
 pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Preview> {
     let not_found = || Error::NotFound(target.to_owned());
-    let mut parts = target.split('#');
-    let name = parts.next().unwrap_or_default();
-    let anchor = parts.next().unwrap_or_default();
-    let path = vault.resolve(name, from)?;
-    let path = path.filter(|path| strip_extension(path, "md").is_some());
-    let path = path.ok_or_else(not_found)?;
+    let lead = vault.lead(target, false, from)?;
+    let lead = lead.filter(|(path, _)| strip_extension(path, "md").is_some());
+    let (path, anchor) = lead.ok_or_else(not_found)?;
+    let anchor = anchor.split('#').nth(1).unwrap_or_default();
     let source = vault.read(&path)?.content;
-    let title = title_of(vault, &path)?.unwrap_or_else(|| name.to_owned());
+    let title = title_of(vault, &path)?.unwrap_or_else(|| basename(&path).to_owned());
 
     let blocks = parse_blocks(&source);
     let first = blocks.first();
@@ -348,64 +347,6 @@ fn single_spaced(text: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum NewCardKind {
-    Basic,
-    Reverse,
-    Concept,
-    Descriptor,
-    Cloze,
-    /// The back has an item on each line.
-    Multiline,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct NewCard {
-    pub front: String,
-    #[serde(default)]
-    pub back: String,
-    /// Basic, or cloze if the back is empty.
-    #[serde(rename = "type")]
-    pub kind: Option<NewCardKind>,
-}
-
-/// The list item of a card with a new id.
-pub fn card_markdown(card: &NewCard) -> String {
-    let id = new_block_id();
-    let lines = |text| {
-        let lines = str::split(text, '\n').map(trim);
-        lines.filter(|line| !line.is_empty()).collect::<Vec<_>>()
-    };
-    let front = lines(&card.front).join(" ");
-    let default = if card.back.is_empty() {
-        NewCardKind::Cloze
-    } else {
-        NewCardKind::Basic
-    };
-    let delimiter = match card.kind.unwrap_or(default) {
-        NewCardKind::Basic => ">>",
-        NewCardKind::Reverse => "<>",
-        NewCardKind::Concept => "::",
-        NewCardKind::Descriptor => ";;",
-        NewCardKind::Cloze => return format!("- {front} ^{id}"),
-        NewCardKind::Multiline => {
-            let mut markdown = format!("- {front} >>> ^{id}");
-            for line in lines(&card.back) {
-                let item = line.strip_prefix(['-', '*']);
-                let item = item.filter(|item| item.is_empty() || item.starts_with(is_space));
-                let item = trim(item.unwrap_or(line));
-                if !item.is_empty() {
-                    markdown += &format!("\n  - {item}");
-                }
-            }
-            return markdown;
-        }
-    };
-    let back = lines(&card.back).join(" ");
-    format!("- {front} {delimiter} {back} ^{id}")
-}
-
 /// What was marked in a PDF, as it is or as a card.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Highlight {
@@ -440,10 +381,17 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
     let id = new_block_id();
     let mut markdown = match &highlight.card {
         Some(HighlightCard { front, back }) => {
-            let [front, back] = [front, back].map(|text| single_spaced(text));
-            format!("- {front} >> {back} ^{id}\n  - {link}")
+            let card = NewCard {
+                kind: Some(NewCardKind::Basic),
+                front: single_spaced(front),
+                back: single_spaced(back),
+            };
+            format!("{}\n  - {link}", card_markdown(&card, &id)?)
         }
-        None => format!("- {} {link} ^{id}", single_spaced(&highlight.text)),
+        None => {
+            let text = literal(&single_spaced(&highlight.text));
+            format!("- {text} {link} ^{id}")
+        }
     };
     if !vault.root().join(&note).exists() {
         let title = basename(stem);

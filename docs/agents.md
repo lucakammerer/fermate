@@ -21,7 +21,9 @@ There are two transports:
 
 Both can run at the same time on the same vault. Each process watches the files and the review log, so changes from one show up in the other.
 
-If you expose the HTTP endpoint beyond localhost, set `GYRUS_TOKEN` and send `Authorization: Bearer <token>`.
+`gyrus mcp` needs `--vault` or `GYRUS_VAULT`, unless it starts in a folder that already has a `.gyrus`.
+
+Without a password the server answers only on localhost. Docker, `gyrus serve -H <host>` and a proxy with a host name of its own need `GYRUS_PASSWORD`, and then `/mcp` asks for the login too. Set `GYRUS_TOKEN` in addition, and agents send `Authorization: Bearer <token>` instead of the password.
 
 ## Claude Code
 
@@ -33,6 +35,12 @@ or, with the server running:
 
 ```sh
 claude mcp add --transport http gyrus http://127.0.0.1:4747/mcp
+```
+
+With `GYRUS_TOKEN` set, for example in Docker:
+
+```sh
+claude mcp add --transport http gyrus http://127.0.0.1:4747/mcp --header "Authorization: Bearer <token>"
 ```
 
 Use `--scope project` to store the server in the project's `.mcp.json` instead of your user settings.
@@ -69,10 +77,10 @@ Claude Desktop does not inherit your shell's PATH. If `gyrus` is not found, use 
 | Tool | What it does |
 | --- | --- |
 | `search` | Full-text search over all notes (SQLite FTS5, prefix matching). Returns path, line, block id and a snippet. |
-| `read` | Read a note by path or name, including its cards and their state, or a single block by id. |
+| `read` | Read a note by path or name, including its cards and their state, or a single block by id with all of its lines and the items below it. |
 | `create` | Create a new note. Never overwrites. |
-| `update_block` | Replace the text of one block by its `^id`, keeping indentation, children and the id. |
-| `create_cards` | Append cards to a note. Types: `basic`, `reverse`, `concept`, `descriptor`, `cloze`, `multiline`. Every card gets a `^g-xxxxxx` id right away. |
+| `update_block` | Replace the text of one block, all of its lines, by its `^id`, keeping indentation, children and the id. |
+| `create_cards` | Append cards to a note. Types: `basic`, `reverse`, `concept`, `descriptor`, `cloze`, `multiline`. Every card gets a `^g-xxxxxx` id right away. Text such as `std::move` in a question, an answer or the heading is written as code, so it makes no card of its own. If one of the cards has nothing to ask, none is written. |
 | `get_due_cards` | Today's queue with answers. |
 | `quiz` | The next due card without its answer, for asking you. |
 | `grade_card` | Record `again`, `hard`, `good` or `easy` for a card key. |

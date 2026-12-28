@@ -8,7 +8,8 @@ import { MathWidget, readNote } from "./blocks"
 import { bulletDown } from "./outliner"
 
 export const notePath = Facet.define<string, string>({ combine: (v) => v[0] ?? "" })
-export const linkHandler = Facet.define<(target: string, side: boolean) => void, (target: string, side: boolean) => void>({ combine: (v) => v[0] ?? (() => {}) })
+type LinkHandler = (target: string, side: boolean, isMarkdown?: boolean) => void
+export const linkHandler = Facet.define<LinkHandler, LinkHandler>({ combine: (v) => v[0] ?? (() => {}) })
 
 class EmbedWidget extends WidgetType {
   constructor(readonly target: string) {
@@ -418,7 +419,7 @@ export const livePreview = ViewPlugin.fromClass(
         const md = el.closest<HTMLElement>(".cm-mdlink")
         if (md?.dataset.href) {
           e.preventDefault()
-          go(md.dataset.href, e.shiftKey)
+          go(md.dataset.href, e.shiftKey, true)
           return true
         }
         const tag = el.closest<HTMLElement>(".cm-tag")

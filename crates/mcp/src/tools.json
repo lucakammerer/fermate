@@ -1,0 +1,152 @@
+[
+  {
+    "name": "search",
+    "description": "Full-text search over all notes. Returns matching blocks with path, line and block id.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "minLength": 1 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+      },
+      "required": ["query"]
+    },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "read",
+    "description": "Read a note by vault-relative path, or a single block by its id (without the ^). Also lists the cards in the note. The text of a block is what update_block takes: all of its lines without list marker and id. The items below it are in children.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "blockId": { "type": "string" }
+      }
+    },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "create",
+    "description": "Create a new Markdown note. Fails if the file exists. Paths are vault-relative; .md is added when missing.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "content": { "type": "string" }
+      },
+      "required": ["path", "content"]
+    },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "update_block",
+    "description": "Replace the text of one block (list item, paragraph or heading) by its block id. The new text takes the place of all of its lines, so read the block first. Indentation, list marker, children and the id are kept.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "blockId": { "type": "string", "minLength": 1 },
+        "text": { "type": "string" }
+      },
+      "required": ["blockId", "text"]
+    },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "create_cards",
+    "description": "Append flashcards to a note (created if missing). Types: basic (front >> back), reverse (both directions), concept (term :: definition), descriptor, cloze (put {{answers}} in front; a back becomes a note below it) and multiline (back lines become an answer list). Delimiters and braces in the text of other types are written as code. If one card cannot be made, nothing is written.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "cards": {
+          "minItems": 1,
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "front": { "type": "string", "minLength": 1 },
+              "back": { "type": "string" },
+              "type": { "type": "string", "enum": ["basic", "reverse", "concept", "descriptor", "cloze", "multiline"] }
+            },
+            "required": ["front"]
+          }
+        },
+        "heading": { "type": "string" }
+      },
+      "required": ["path", "cards"]
+    },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "get_due_cards",
+    "description": "List cards due now (reviews first, then new cards paced by exam dates). Includes answers.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "course": { "type": "string" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
+      }
+    },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "quiz",
+    "description": "Get the next due card without its answer, to ask the user. Call grade_card with the key after they answer. Pass reveal: true to also get the answer for checking.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "course": { "type": "string" },
+        "reveal": { "type": "boolean" }
+      }
+    },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "grade_card",
+    "description": "Record a review for a card key: again (forgot), hard, good or easy (or 1-4). Returns the next due date.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "rating": {
+          "anyOf": [
+            { "type": "string", "enum": ["again", "hard", "good", "easy"] },
+            { "type": "integer", "minimum": 1, "maximum": 4 }
+          ]
+        }
+      },
+      "required": ["key", "rating"]
+    },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "get_study_plan",
+    "description": "Per course exam dates, remaining new cards and a day by day plan of reviews and new cards until the exams.",
+    "inputSchema": { "type": "object", "properties": {} },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  },
+  {
+    "name": "stats",
+    "description": "Review statistics: due, new, retention, streak, exam readiness per course, 14 day forecast and last 30 days of activity.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": { "course": { "type": "string" } }
+    },
+    "annotations": { "readOnlyHint": true },
+    "execution": { "taskSupport": "forbidden" }
+  }
+]

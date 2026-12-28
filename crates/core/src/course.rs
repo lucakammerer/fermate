@@ -39,7 +39,7 @@ pub fn course_from_note(path: &str, frontmatter: &Map<String, Value>, title: &st
         exam,
         exam_mode: exam_mode.unwrap_or(exam.is_some()),
         retention: number("retention")
-            .filter(|&retention| retention > 0.7 && retention < 0.99)
+            .filter(|retention| (0.7..=0.99).contains(retention))
             .unwrap_or(0.9),
         new_per_day: number("new_per_day"),
     }
@@ -60,13 +60,14 @@ pub fn course_of<'a>(path: &str, courses: &'a [Course]) -> Option<&'a Course> {
 pub fn schedule_opts(course: Option<&Course>, tz: &TimeZone) -> ScheduleOpts {
     ScheduleOpts {
         retention: course.map_or(0.9, |course| course.retention),
-        exam: course.and_then(|course| exam_in_exam_mode(course, tz)),
+        last_day: course.and_then(|course| last_day(course, tz)),
     }
 }
 
-fn exam_in_exam_mode(course: &Course, tz: &TimeZone) -> Option<i64> {
+/// The start of the last day before the exam. That may be 23 or 25 hours before the exam day.
+fn last_day(course: &Course, tz: &TimeZone) -> Option<i64> {
     let exam = course.exam.filter(|_| course.exam_mode)?;
-    Some(day_start(exam, tz))
+    Some(day_start(exam.saturating_sub(1.day()), tz))
 }
 
 /// The first moment of the day in milliseconds. That is one o'clock where the clocks change at

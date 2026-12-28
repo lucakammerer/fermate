@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -50,6 +50,24 @@ it("locks everything but health behind the password and /mcp behind the token", 
   }
 })
 
+it("tells the web app where a link leads and what its anchor is", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-links-"))
+  mkdirSync(join(dir, "Bio"))
+  for (const path of ["README.md", "Bio/README.md", "Bio/a.md", "C# basics.md"]) writeFileSync(join(dir, path), "")
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const resolve = async (target: string, markdown = false) => (await app.request(`/api/resolve?${new URLSearchParams({ target, from: "Bio/a.md", markdown: String(markdown) })}`)).json()
+    expect(await resolve("README.md#Top", true)).toEqual({ path: "Bio/README.md", anchor: "#Top" })
+    expect(await resolve("README.md#Top")).toEqual({ path: "README.md", anchor: "#Top" })
+    expect(await resolve("C# basics#Types")).toEqual({ path: "C# basics.md", anchor: "#Types" })
+    expect(await resolve("C")).toEqual({ path: null, anchor: "" })
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it("rejects foreign Host headers without a password", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gyrus-host-"))
   const vault = await Vault.open(dir)
@@ -58,6 +76,68 @@ it("rejects foreign Host headers without a password", async () => {
     expect((await app.request("http://127.0.0.1:4747/api/files")).status).toBe(200)
     expect((await app.request("http://attacker.example:4747/api/files")).status).toBe(403)
   } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("keeps the text of a PDF highlight and of its card as text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-highlight-"))
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const post = (url: string, body: unknown) => app.request(`http://127.0.0.1${url}`, { method: "POST", body: JSON.stringify(body) })
+    const highlight = (body: object) => post("/api/highlight", { pdf: "C++.pdf", page: 2, text: "std::move is a cast", ...body })
+    expect((await highlight({})).status).toBe(200)
+    expect(vault.cards()).toEqual([])
+    expect((await highlight({ card: { front: "What does std::move do?", back: "casts" } })).status).toBe(200)
+    expect(vault.cards().map((c) => [c.front, c.back])).toEqual([["What does `std::move` do?", "casts"]])
+    expect((await highlight({ card: { front: "What does std::move do?", back: " " } })).status).toBe(400)
+    expect((await post("/api/cards", { path: "C++ highlights.md", cards: [{ front: "no gap", type: "cloze" }] })).status).toBe(400)
+    expect(vault.cards()).toHaveLength(1)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("counts all due cards after a long break", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-due-"))
+  writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
+  const vault = await Vault.open(dir)
+  try {
+    vault.importReviews(Array.from({ length: 600 }, (_, n) => ({ id: `r${n}`, key: `g-${n}:f`, rating: 3, ts: "2026-01-01T08:00:00Z" })))
+    const stats = await createApp({ vault }).request("/api/stats")
+    expect(await stats.json()).toMatchObject({ queue: 605, newToday: 5 })
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([undefined, "pw"])("refuses writes that another website sends, password %s", async (password) => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-origin-"))
+  const vault = await Vault.open(dir)
+  if (password) process.env.GYRUS_PASSWORD = password
+  try {
+    const app = createApp({ vault })
+    const post = async (path: string, from: object) =>
+      (await app.request(`http://localhost:4747${path}`, { method: "POST", headers: { host: "localhost:4747", authorization: `Basic ${btoa("gyrus:pw")}`, ...from } })).status
+    for (const from of [
+      { origin: "https://attacker.example", "sec-fetch-site": "cross-site" },
+      { origin: "http://localhost:3000", "sec-fetch-site": "same-site" },
+      // Browsers only send the site to https and to this computer.
+      { origin: "https://attacker.example" },
+      { origin: "http://localhost:3000" },
+      { origin: "null" },
+    ])
+      for (const path of ["/api/daily", "/api/undo", "/api/upload?name=a.pdf", "/mcp"]) expect(await post(path, from), `${path} ${JSON.stringify(from)}`).toBe(403)
+    expect(existsSync(join(dir, "Daily")) || existsSync(join(dir, "Attachments"))).toBe(false)
+
+    const own = "http://localhost:4747"
+    for (const from of [{}, { origin: own, "sec-fetch-site": "same-origin" }, { origin: own }, { origin: "https://localhost:4747" }]) expect(await post("/api/daily", from), JSON.stringify(from)).toBe(200)
+  } finally {
+    delete process.env.GYRUS_PASSWORD
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }

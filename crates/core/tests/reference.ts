@@ -97,7 +97,7 @@ async function answers(dir: string, { links, searches, ids, previews, tags, zone
     tags: vault.tags(),
     noteTags: notes.map((path) => vault.tagsOf(path)),
     backlinks: files.map((file) => vault.backlinks(file.path)),
-    links: [undefined, ...notes].map((from) => links.map((link) => vault.resolve(link, from) ?? null)),
+    links: [undefined, ...notes].map((from) => links.map((link) => [false, true].map((isMarkdown) => Object.values(vault.lead(link, from, isMarkdown) ?? {})))),
     searches: searches.map((text) => vault.search(text, 20)),
     blocks: ids.map((id) => vault.locateBlock(id) ?? null),
     previews: notes.map((from) => previews.map((target) => previewOrError(vault, target, from))),

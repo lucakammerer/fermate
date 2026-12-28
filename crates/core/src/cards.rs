@@ -41,7 +41,7 @@ struct Sides {
     back: String,
 }
 
-struct Cloze<'a> {
+pub(crate) struct Cloze<'a> {
     range: Range<usize>,
     group: Option<&'a str>,
     answer: &'a str,
@@ -143,7 +143,7 @@ fn cloze(s: &str) -> Option<usize> {
     delimited(s, "{{", "}}")
 }
 
-fn clozes(text: &str) -> Vec<Cloze<'_>> {
+pub(crate) fn clozes(text: &str) -> Vec<Cloze<'_>> {
     let parse = |range: Range<usize>| {
         let inside = &text[range.start + 2..range.end - 2];
         let numbered = inside
@@ -240,7 +240,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
 }
 
 /// The first delimiter outside of clozes, code, math and links, and its offset.
-fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
+pub fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
     let masked = mask(&mask_inline(text), cloze);
     masked.char_indices().find_map(|(at, _)| {
         let starts = |delimiter: &&str| masked[at..].starts_with(delimiter);

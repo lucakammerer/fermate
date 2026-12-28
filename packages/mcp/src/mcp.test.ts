@@ -1,8 +1,9 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Vault } from "@gyrus/core/node"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createMcpServer } from "./index"
@@ -21,9 +22,11 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "gyrus-mcp-"))
   cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
   vault = await Vault.open(dir)
+  client = new Client({ name: "test", version: "1" })
+  // `crates/mcp/tests/reference.rs` runs these tests with the server in Rust.
+  if (process.env.GYRUS_MCP) return client.connect(new StdioClientTransport({ command: process.env.GYRUS_MCP, args: ["--vault", dir] }))
   const [a, b] = InMemoryTransport.createLinkedPair()
   await createMcpServer(vault).connect(a)
-  client = new Client({ name: "test", version: "1" })
   await client.connect(b)
 })
 
@@ -80,6 +83,7 @@ describe("mcp tools", () => {
     expect(q.card.back).toBeUndefined()
     const g = await call("grade_card", { key: q.card.key, rating: "easy" })
     expect(g.state).not.toBe("new")
+    vault.loadReviews()
     expect(vault.state(g.key)?.history).toHaveLength(1)
     const due = await call("get_due_cards", { limit: 500 })
     expect(due.some((c: { key: string }) => c.key === g.key)).toBe(false)
@@ -88,8 +92,85 @@ describe("mcp tools", () => {
   it("reports plan and stats", async () => {
     const plan = await call("get_study_plan")
     expect(plan.courses.map((c: { title: string }) => c.title)).toEqual(["Linear Algebra", "Rechnerarchitektur"])
+    // The quiz has graded a card outside this course.
+    expect((await call("stats")).reviewsToday).toBe(1)
     const stats = await call("stats", { course: "Linear Algebra" })
-    expect(stats.reviewsToday).toBe(1)
+    expect(stats.reviewsToday).toBe(0)
     expect(stats.heatmap).toHaveLength(30)
+  })
+
+  it.each([
+    ["list item", "- Rule of three >> destructor,\n  copy constructor,\n  copy assignment ^rule\n  - child\n- next\n"],
+    ["paragraph", "One line\nand another\n  and a third ^rule\n\nnext\n"],
+    ["heading", "## Three rules ^rule\n\nnext\n"],
+    ["task with Windows line endings", "- [x] One line\r\n      and another ^rule\r\n- next\r\n"],
+    ["code in a list item", "- ```cpp ^rule\n  a >> 1;\n    b;\n  ```\n- next\n"],
+  ])("gives back a %s so that it can be edited without losing a line", async (_name, note) => {
+    await vault.write("Rules.md", note)
+    const { text } = await call("read", { blockId: "rule" })
+    await call("update_block", { blockId: "rule", text })
+    expect(readFileSync(join(dir, "Rules.md"), "utf8")).toBe(note)
+  })
+
+  it("reads the items below a block, which can be its answer", async () => {
+    await vault.write("Rules.md", "- Rules\n  - Stages >>> ^stages\n    - fetch ^st1\n\n    - decode\n  - other\n")
+    expect(await call("read", { blockId: "^stages" })).toEqual({ path: "Rules.md", line: 1, marker: "-", text: "Stages >>>", children: "    - fetch ^st1\n\n    - decode" })
+  })
+
+  it("asks for the front and the back that it was given", async () => {
+    const texts = [
+      ["What does std::move do?", "It casts: `T&&`, see std::forward."],
+      ["Is a >> 1 a logical shift?", "Only if a is unsigned; a << 1 always"],
+      ["What does {{ name }} do in Vue?", "It prints {{name}}"],
+      ["The price is $a", "or b$ in total"],
+      ["When is P(X<x) = 0?", "never"],
+      ["[ ] in Markdown", "a task"],
+    ]
+    const asRead = (s: string) => s.replace(/`/g, "")
+    for (const type of ["basic", "reverse", "concept", "multiline"]) {
+      const { cards } = await call("create_cards", { path: `Agent/${type}`, cards: texts.map(([front, back]) => ({ front, back, type })) })
+      const forward = cards.filter((c: { key: string }) => c.key.endsWith(":f"))
+      expect(cards).toHaveLength(texts.length * (type === "reverse" || type === "concept" ? 2 : 1))
+      expect(forward.map((c: { front: string }) => asRead(c.front))).toEqual(texts.map(([front]) => asRead(front)))
+      expect(forward.map((c: { back: string }) => asRead(c.back).replace(/^- /, ""))).toEqual(texts.map(([, back]) => asRead(back)))
+    }
+  })
+
+  it("puts both sides in code if a backtick would hide the delimiter", async () => {
+    const { cards } = await call("create_cards", { path: "Agent/Keys", cards: [{ front: "How is a ` typed?", back: "With the ` key" }] })
+    expect(cards).toMatchObject([{ front: "`How is a ' typed?`", back: "`With the ' key`" }])
+  })
+
+  it("makes no cards of the heading and no ids of exponents", async () => {
+    const card = { front: "Which grow faster?", back: "n ^2\nn ^3", type: "multiline" }
+    const { cards } = await call("create_cards", { path: "Agent/Growth", heading: "std::vector\nand x ^2", cards: [card] })
+    expect(cards).toMatchObject([{ front: card.front, back: "- n `^2`\n- n `^3`" }])
+    expect(vault.cards().filter((c) => c.path === "Agent/Growth.md")).toHaveLength(1)
+    expect(vault.locateBlock("2")).toBeUndefined()
+  })
+
+  it("writes nothing if one of the cards cannot be asked", async () => {
+    const good = { front: "Capital of France", back: "Paris" }
+    for (const bad of [{ front: "Capital of Italy" }, { front: "Capital of Italy", type: "cloze" }, { front: "Capital of Italy", back: " \n", type: "multiline" }]) {
+      await expect(call("create_cards", { path: "Agent/None.md", cards: [good, bad] })).rejects.toThrow("Capital of Italy")
+    }
+    expect(existsSync(join(dir, "Agent/None.md"))).toBe(false)
+    await call("create", { path: "Agent/Open", content: "```js\nnever closed\n" })
+    for (const path of ["Agent/Open", "./Agent/Open.md", "./templates/Day"]) {
+      await expect(call("create_cards", { path, cards: [good] })).rejects.toThrow("not closed")
+    }
+    expect(existsSync(join(dir, "templates/Day.md"))).toBe(false)
+    expect(readFileSync(join(dir, "Agent/Open.md"), "utf8")).toBe("```js\nnever closed\n")
+  })
+
+  it("keeps the back of a cloze", async () => {
+    await call("create_cards", { path: "Agent/Cloze", cards: [{ front: "The sun is a {{star}}.", back: "See std::sun", type: "cloze" }] })
+    expect(readFileSync(join(dir, "Agent/Cloze.md"), "utf8")).toMatch(/^- The sun is a \{\{star\}\}\. \^g-\w{6}\n {2}- See `std::sun`\n$/)
+  })
+
+  it("counts all cards that are left in a quiz", async () => {
+    await call("create", { path: "Bio/course", content: "---\nnew_per_day: 600\n---\n" })
+    await call("create", { path: "Bio/Cards", content: Array.from({ length: 600 }, (_, n) => `- a${n} >> b\n`).join("") })
+    expect((await call("quiz", { course: "Bio" })).remaining).toBe(600)
   })
 })

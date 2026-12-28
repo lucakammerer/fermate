@@ -93,7 +93,7 @@ pub(crate) fn insert_block_id(source: &str, block: &Block, id: &str) -> String {
     format!("{before} ^{id}{after}")
 }
 
-pub(crate) fn new_block_id() -> String {
+pub fn new_block_id() -> String {
     let digits: String = (0..6).map(|_| fastrand::digit(36)).collect();
     format!("g-{digits}")
 }

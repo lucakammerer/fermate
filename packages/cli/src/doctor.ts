@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { isUndo } from "@gyrus/core"
+import { type Link, isUndo, parseNote } from "@gyrus/core"
 import type { Vault } from "@gyrus/core/node"
 
 export interface Finding {
@@ -11,17 +11,17 @@ export interface Finding {
 export function doctor(vault: Vault): Finding[] {
   const out: Finding[] = []
   const files = vault.files()
-  const notes = files.filter((f) => f.kind === "note")
+  const notes = files.filter((f) => f.kind === "note").map(({ path }) => ({ path, ...parseNote(path, readFileSync(join(vault.root, path), "utf8")) }))
   const cards = vault.cards()
   out.push({ level: "info", message: `${notes.length} notes, ${files.length - notes.length} other files, ${cards.length} cards, ${vault.courses.length} courses` })
 
   const seen = new Map<string, string>()
   for (const n of notes) {
-    const text = readFileSync(join(vault.root, n.path), "utf8")
-    for (const m of text.matchAll(/[ \t]\^([A-Za-z0-9-]+)[ \t]*(?=\r?\n|$)/g)) {
-      const prev = seen.get(m[1])
-      if (prev) out.push({ level: "error", message: `Duplicate block id ^${m[1]} in ${prev} and ${n.path}` })
-      else seen.set(m[1], n.path)
+    for (const { id } of n.blocks) {
+      if (!id) continue
+      const prev = seen.get(id)
+      if (prev) out.push({ level: "error", message: `Duplicate block id ^${id} in ${prev} and ${n.path}` })
+      else seen.set(id, n.path)
     }
   }
 
@@ -33,8 +33,8 @@ export function doctor(vault: Vault): Finding[] {
   if (orphans.size) out.push({ level: "warn", message: `${orphans.size} reviewed cards no longer exist in the vault` })
 
   for (const n of notes) {
-    for (const l of linksOf(vault, n.path)) {
-      if (!vault.resolve(l, n.path)) out.push({ level: "warn", message: `Broken link [[${l}]] in ${n.path}` })
+    for (const l of n.links) {
+      if (!vault.lead(l.target, n.path, l.isMarkdown) && !isAddress(l)) out.push({ level: "warn", message: `Broken link to ${l.target} in ${n.path}` })
     }
   }
   for (const c of vault.courses) {
@@ -43,7 +43,5 @@ export function doctor(vault: Vault): Finding[] {
   return out
 }
 
-function linksOf(vault: Vault, path: string): string[] {
-  const text = readFileSync(join(vault.root, path), "utf8").replace(/```[\s\S]*?```/g, "")
-  return [...text.matchAll(/!?\[\[([^\]|#\n]*?)(?:#[^\]|\n]*)?(?:\\?\|[^\]\n]*)?\]\]/g)].map((m) => m[1].trim()).filter(Boolean)
-}
+/** What begins with the name of a protocol is for other programs. */
+const isAddress = ({ target, isMarkdown }: Link) => (isMarkdown ? /^[a-z][a-z0-9+.-]*:/i : /^[a-z][a-z0-9+.-]*:\/\//i).test(target)

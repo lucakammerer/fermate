@@ -1,12 +1,12 @@
 import { execFileSync, spawn } from "node:child_process"
-import { once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
+import { EventEmitter, once } from "node:events"
+import fs, { chmodSync, chownSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { parseBlocks } from "../markdown"
+import { extractLinks, parseBlocks } from "../markdown"
 import { ConflictError, commonAccess, isFolderLike } from "./fs"
 import { dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "./notes"
 import { applyPlan, emptyPlan, resolvePlan } from "./plan"
@@ -267,6 +267,54 @@ describe("vault", () => {
     await waitFor(() => v.cards().length === 0)
   })
 
+  it("notices replaced folders when the system reports only a change of one", async () => {
+    const dir = realpathSync(vaultWith({ "Bio/Sub/a.md": CARD, "Chem/Sub/d.md": CARD, "Physics/Sub/b.md": "- b >> card\n" }))
+    const listeners = new Map<string, (event: string, name: string) => void>()
+    const spy = vi.spyOn(fs, "watch").mockImplementation(((path: string, _: object, listener: () => void) => {
+      listeners.set(path, listener)
+      return Object.assign(new EventEmitter(), { close() {} })
+    }) as unknown as typeof fs.watch)
+    syncBuiltinESMExports()
+    try {
+      const v = await open(dir, true)
+      const paths = () => v.cards().map((c) => c.path)
+      const change = (name: string) => listeners.get(join(dir, name))!("change", name)
+      rmSync(join(dir, "Bio"), { recursive: true })
+      writeFileSync(join(dir, "Bio"), "")
+      change("Bio")
+      await waitFor(() => paths().join() === "Chem/Sub/d.md,Physics/Sub/b.md")
+      for (const name of ["Chem", "Physics"]) {
+        renameSync(join(dir, name), join(dir, `.${name}`))
+        mkdirSync(join(dir, name, "New"), { recursive: true })
+        writeFileSync(join(dir, name, "New/c.md"), "- c >> card\n")
+      }
+      // While watches begin and end, macOS loses the event of the other one.
+      change("Physics")
+      await waitFor(() => paths().join() === "Chem/New/c.md,Physics/New/c.md" && listeners.has(join(dir, "Physics/New")))
+
+      // The same folder with other permissions is not watched again.
+      listeners.delete(join(dir, "Physics/New"))
+      chmodSync(join(dir, "Physics"), 0)
+      change("Physics")
+      await new Promise((r) => setTimeout(r, 400))
+      chmodSync(join(dir, "Physics"), 0o700)
+      expect(listeners.has(join(dir, "Physics/New"))).toBe(false)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("notices changes when it has to poll for them", async () => {
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "1")
+    const dir = vaultWith({ "Bio/Cell.md": CARD, "Physics/Atom.md": "- Atom >> Nucleus\n" })
+    const v = await open(dir, true)
+    await new Promise((r) => setTimeout(r, 500))
+    appendFileSync(join(dir, "Bio/Cell.md"), "- Ribosome >> Protein\n")
+    rmSync(join(dir, "Physics"), { recursive: true })
+    await waitFor(() => v.cards().map((c) => c.path).join() === "Bio/Cell.md,Bio/Cell.md")
+  })
+
   it("has the cards that are added to a folder after another one took its place", async () => {
     const dir = vaultWith({ "Bio/Sub/a.md": CARD })
     const v = await open(dir, true)
@@ -348,6 +396,100 @@ describe("vault", () => {
       expect(v.state(key)?.history).toHaveLength(reviews)
       expect(readFileSync(log).subarray(0, before.length)).toEqual(Buffer.from(before))
     }
+  })
+
+  it("counts every line with a byte order mark and without a last line ending", async () => {
+    const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": `\uFEFF${line("a", 1)}${line("b", 2).trimEnd()}` })
+    const append = (text: string) => appendFileSync(join(dir, ".gyrus/reviews.jsonl"), text)
+    const v = await open(dir)
+    const history = () => v.state(KEY)?.history.map((h) => h.id)
+    expect(history()).toEqual(["a", "b"])
+
+    append("\n")
+    v.loadReviews()
+    append(line("c", 3).slice(0, 40))
+    expect(v.loadReviews()).toBe(false)
+    append(line("c", 3).slice(40).trimEnd())
+    expect(v.loadReviews()).toBe(true)
+    expect(history()).toEqual(["a", "b", "c"])
+    append(`\r\n${line("d", 4)}`)
+    v.loadReviews()
+    append(line("e", 5).trimEnd())
+    expect(v.undo()).toEqual({ key: KEY })
+    expect(history()).toEqual(["a", "b", "c", "d"])
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trimEnd())
+    v.loadReviews()
+    append(line("g", 7))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("knows what another program has just logged when it undoes and imports", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const [v, other] = [await open(dir), await open(dir)]
+    await v.grade(KEY, 3)
+    await v.grade(KEY, 3)
+    other.loadReviews()
+    v.undo()
+    other.undo()
+    expect(other.state(KEY)).toBeUndefined()
+
+    const review = { id: "anki-1", key: KEY, rating: 3 as const, ts: "2026-10-05T08:00:00Z" }
+    expect(v.importReviews([review])).toBe(1)
+    expect(other.importReviews([review])).toBe(0)
+  })
+
+  it("makes a card due when the button said, also after a clock that was ahead", async () => {
+    // The phone is five minutes ahead.
+    const phone = (id: string, time: string) => `${JSON.stringify({ id, key: KEY, rating: 1, ts: `2026-10-19T${time}:00Z` })}\n`
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": phone("phone", "10:05") })
+    const v = await open(dir)
+    const now = new Date("2026-10-19T10:02:00Z")
+    const shown = v.due({ now })[0].intervals[3]
+    expect((await v.grade(KEY, 3, { now })).due).toBe(shown)
+    // Also when the phone has only just logged.
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), phone("later", "10:20"))
+    await v.grade(KEY, 3, { now })
+    expect(v.state(KEY)?.history.map((h) => h.id).indexOf("later")).toBe(2)
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  // Root reads every file.
+  it.skipIf(process.getuid?.() === 0)("changes nothing when a conflict copy cannot be read", async () => {
+    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") + reviewLine("b", "2026-10-10") })
+    const v = await open(dir)
+    const copy = join(dir, ".gyrus/reviews (copy).jsonl")
+    writeFileSync(copy, reviewLine("x", "2026-10-02"))
+    chmodSync(copy, 0)
+    expect(() => v.loadReviews()).toThrow("EACCES")
+    rmSync(copy)
+    v.loadReviews()
+    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("older", "2026-10-05"))
+    v.loadReviews()
+    expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
+  })
+
+  it("gives a note as many new cards as its course needs before the exam", async () => {
+    const cards = (name: string, count: number) => Array.from({ length: count }, (_, n) => `- ${name}${n} >> b ^g-${name}${n}\n`).join("")
+    const v = await open(vaultWith({ "Bio/course.md": "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n", "Bio/Cards.md": cards("a", 10), "Bio/Other.md": cards("c", 90) }))
+    const now = new Date(2026, 9, 19, 12)
+    const counts = () => [undefined, "Bio/Cards.md"].map((path) => v.due({ now, path }).length)
+    expect(counts()).toEqual([10, 10])
+    // Whoever opens a note asks for its cards, whatever was learned in others.
+    for (const n of [0, 1, 2]) await v.grade(`g-c${n}:f`, 4, { now })
+    expect(counts()).toEqual([7, 10])
+  })
+
+  it("counts only the reviews of a course in its statistics", async () => {
+    const review = (id: string, key: string, rating: number, day: string) => `${JSON.stringify({ id, key, rating, ts: `${day}T08:00:00Z` })}\n`
+    const other = "g-bbbbbb:f"
+    const log = [review("a", KEY, 4, "2026-10-01"), review("b", other, 4, "2026-10-01"), review("c", KEY, 1, "2026-10-15"), review("d", other, 3, "2026-10-15")]
+    const v = await open(vaultWith({ "Bio/course.md": "", "Bio/Cell.md": CARD, "Physics.md": "- Proton >> positive ^g-bbbbbb\n", ".gyrus/reviews.jsonl": log.join("") }))
+    const now = new Date("2026-10-15T09:00:00Z")
+    expect(v.stats(undefined, now)).toMatchObject({ reviewsToday: 2, retention: 0.5 })
+    expect(v.stats("Bio", now)).toMatchObject({ reviewsToday: 1, retention: 0 })
   })
 
   it("schedules the same after an append as after opening", async () => {
@@ -552,8 +694,8 @@ describe("vault", () => {
     const v = await open(dir)
     rmSync(join(dir, "Gone.md"))
     const before = snapshot(dir)
-    // The second one would make the text without quotes a mapping, and YAML could read none of the properties.
-    for (const name of ["Chem/a|b", "Chem/the: cell"]) {
+    // The second one would make the text without quotes a mapping, and YAML could read none of the properties. Other programs would take the third one for the file `C` in the links of Chem/Acid.md.
+    for (const name of ["Chem/a|b", "Chem/the: cell", "Chem/C# cell"]) {
       await expect(v.rename("Bio/Cell.md", name)).rejects.toThrow(`Invalid path: ${name}.md would break a link in Bio/Guard.md`)
       expect(snapshot(dir)).toEqual(before)
     }
@@ -715,6 +857,180 @@ aliases: ['${"`"}', DNA]
     ])
     expect(events).toHaveLength(9)
     expect(v.cards().map((c) => c.path)).toEqual(["Empty/Sub/b.md"])
+  })
+
+  it("leaves links to notes and folders with a # in their name alone when another note moves", async () => {
+    const link = "[[C#/Basics]] [b](C#/Basics.md)\n"
+    const other = "[[C# generics]] [[C# generics|g]]\n"
+    const folders = await open(vaultWith({ "C#/Arrays.md": "", "C#/Basics.md": "", "Java/Basics.md": "", "Java/a.md": link }))
+    await folders.rename("C#/Arrays.md", "Java/Arrays.md")
+    expect(folders.read("Java/a.md").content).toBe(link)
+    const names = await open(vaultWith({ "C# basics.md": "", "C# generics.md": "", "b.md": other }))
+    await names.rename("C# basics.md", "Intro.md")
+    expect(names.read("b.md").content).toBe(other)
+    const short = await open(vaultWith({ "C.md": "", "C# basics.md": "", "a.md": "[[C]] [[C#Pointers]]\n" }))
+    await short.rename("C# basics.md", "Basics.md")
+    expect(short.read("a.md").content).toBe("[[C]] [[C#Pointers]]\n")
+  })
+
+  it("keeps the properties of a note readable when the new name has a quotation mark", async () => {
+    for (const [name, inSingle, inDouble] of [
+      ["Alzheimer's disease", "Alzheimer''s disease", "Alzheimer's disease"],
+      ['The "good" one', 'The "good" one', 'The \\"good\\" one'],
+    ]) {
+      const course = (single: string, double: string, link: string) =>
+        `---\nup: '[[${single}]]'\nsee: [Bio's, "[a](../${double.replaceAll(" ", "%20")}.md#Core)"]\nexam: 2027-02-01\naliases: [Neuro]\n---\n[[${link}]]\n`
+      const v = await open(vaultWith({ "Alzheimer.md": "", "Bio/course.md": course("Alzheimer", "Alzheimer", "Alzheimer"), "a.md": "[[Neuro]]\n" }))
+      await v.rename("Alzheimer.md", name)
+      expect(v.read("Bio/course.md").content).toBe(course(inSingle, inDouble, name))
+      expect(v.courses[0].exam).toBe("2027-02-01")
+      expect(v.resolve("Neuro", "a.md")).toBe("Bio/course.md")
+      await v.rename(`${name}.md`, "Dementia")
+      expect(v.read("Bio/course.md").content).toBe(course("Dementia", "Dementia", "Dementia"))
+    }
+  })
+
+  it("refuses a name that YAML would read as something else in the properties of a note", async () => {
+    for (const [property, name] of [
+      ["up: [[Cell]]", "'Big five' traits"],
+      ["title: Notes on [[Cell]] for the exam", "Lecture #3"],
+      ["see:\n  - about [[Cell]] now", "Lecture #3"],
+      ["title: On [[Cell]]", "Part 1: Cell"],
+    ]) {
+      const dir = vaultWith({ "Cell.md": "", "a.md": `---\n${property}\nexam: 2027-02-01\n---\n[[Cell]]\n` })
+      const before = snapshot(dir)
+      await expect((await open(dir)).rename("Cell.md", name)).rejects.toThrow("would break a link in a.md")
+      expect(snapshot(dir)).toEqual(before)
+    }
+    const note = (name: string) => `---\n# [[${name}]]\ntitle: "On [[${name}]], once"\nnote: |\n  '[[${name}]]' is\nup: [[Cells]]\n---\n[[${name}]]\n`
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": note("Cell") }))
+    await v.rename("Cell.md", "Lecture #3's")
+    expect(v.read("a.md").content).toBe(note("Lecture #3's"))
+    // YAML reads two links here, but the name is whole for Gyrus.
+    const list = await open(vaultWith({ "Cell.md": "", "a.md": "---\nup: [[Cell]]\nsee: 'It''s [[Cell]]'\n---\n[[Cell]]\n" }))
+    await list.rename("Cell.md", "Newton's, laws")
+    expect(list.read("a.md").content).toBe("---\nup: [[Newton's, laws]]\nsee: 'It''s [[Newton''s, laws]]'\n---\n[[Newton's, laws]]\n")
+  })
+
+  it("takes a Markdown link for the file next to its note, not for one of the same name at the top", async () => {
+    const links = "[up](README.md)\n[up](./README.md)\n"
+    const v = await open(vaultWith({ "README.md": "", "Bio/README.md": "", "Bio/Cell.md": links }))
+    expect([v.backlinks("README.md").length, v.backlinks("Bio/README.md").length]).toEqual([0, 2])
+    expect((await v.rename("README.md", "Start.md")).updated).toEqual([])
+    expect(v.read("Bio/Cell.md").content).toBe(links)
+    // Nor does a new file at the top take the link.
+    expect((await v.rename("Start.md", "README.md")).updated).toEqual([])
+    expect(v.read("Bio/Cell.md").content).toBe(links)
+  })
+
+  it("keeps Markdown links right for other programs when a folder is renamed", async () => {
+    const files = {
+      "README.md": "[a](Bio/A.md) [r](Bio/README.md)\n",
+      "Bio/README.md": "[a](A.md)\n",
+      "Bio/A.md": "[up](README.md) [z](Z.md) [[README]]\n",
+      "Bio/Z.md": "[up](README.md#Top)\n",
+      "Bio/Sub/README.md": "",
+      "Bio/Sub/B.md": "[up](README.md)\n",
+    }
+    const targets: Record<string, Record<string, string>> = { Neu: {}, "Alt/Neu": { "Alt/README.md": "", "Alt/A.md": "" } }
+    for (const [to, there] of Object.entries(targets)) {
+      const v = await open(vaultWith({ ...files, ...there }))
+      const { moved } = await v.renameFolder("Bio", to)
+      const names = Object.keys(files).filter((path) => path.startsWith("Bio/"))
+      expect([...moved].sort()).toEqual(names.map((path) => path.replace("Bio", to)).sort())
+      for (const path of names) expect(v.read(path.replace("Bio", to)).content).toBe(files[path as keyof typeof files])
+      expect(v.read("README.md").content).toBe(`[a](${to}/A.md) [r](${to}/README.md)\n`)
+    }
+  })
+
+  it("makes the path of a Markdown link relative when its note moves next to the file", async () => {
+    const link = "[b](Neu/B.md#Top) [[Neu/B.md]]\n"
+    const v = await open(vaultWith({ "Neu/B.md": "", "Neu/C.md": link, "Alt/A.md": link }))
+    // Only in the note that moves to another folder.
+    await v.rename("Neu/C.md", "Neu/D")
+    expect((await v.rename("Alt/A.md", "Neu/A")).updated).toEqual(["Neu/A.md"])
+    expect(v.read("Neu/A.md").content).toBe("[b](B.md#Top) [[Neu/B.md]]\n")
+    expect(v.read("Neu/D.md").content).toBe(link)
+  })
+
+  it("writes a Markdown link to a file next to its note without the folder, even if there is another one of its name", async () => {
+    const v = await open(vaultWith({ "README.md": "", "Bio/Start.md": "", "Bio/A.md": "[up](Start.md#Top) [[Start]]\n" }))
+    await v.rename("Bio/Start.md", "Bio/README")
+    expect(v.read("Bio/A.md").content).toBe("[up](README.md#Top) [[Bio/README]]\n")
+    const top = await open(vaultWith({ "Start.md": "", "Bio/README.md": "", "Bio/A.md": "[up](Start.md#Top)\n" }))
+    await top.rename("Start.md", "README")
+    expect(top.read("Bio/A.md").content).toBe("[up](../README.md#Top)\n")
+    expect(top.backlinks("README.md")).toHaveLength(1)
+  })
+
+  it("does not take a # in the target of a Markdown link for a part of the name", async () => {
+    const note = "[x](C#.md) [y](C#%20basics.md) [z](C.md#Types)\n"
+    const v = await open(vaultWith({ "C.md": "", "C# basics.md": "", "a.md": note }))
+    expect([v.backlinks("C.md").length, v.backlinks("C# basics.md").length]).toEqual([1, 0])
+    await v.rename("C.md", "D")
+    expect(v.read("a.md").content).toBe("[x](C#.md) [y](C#%20basics.md) [z](D.md#Types)\n")
+    await expect(v.rename("D.md", "D# intro")).rejects.toThrow("Invalid path: D# intro.md would break a link in a.md")
+  })
+
+  it("tells where a link leads and what is left of it as the anchor", async () => {
+    const v = await open(vaultWith({ "README.md": "", "Bio/README.md": "# Bio\n", "Bio/a.md": "---\naliases: ['C# sharp']\n---\n", "C# basics.md": "# C\n## Types\nint\n## Loops\nfor\n" }))
+    expect(v.lead("README.md#Top", "Bio/a.md", true)).toEqual({ path: "Bio/README.md", anchor: "#Top" })
+    expect(v.lead("README.md", "Bio/a.md")).toEqual({ path: "README.md", anchor: "" })
+    expect(v.lead("C# basics#Types", "Bio/a.md")).toEqual({ path: "C# basics.md", anchor: "#Types" })
+    expect(v.lead("c# SHARP#Types", "README.md")).toEqual({ path: "Bio/a.md", anchor: "#Types" })
+    expect(v.lead("/README.md", "Bio/a.md", true)).toEqual({ path: "README.md", anchor: "" })
+    expect(v.lead("C")).toBe(undefined)
+    expect(v.lead("C# basics.md", "Bio/a.md", true)).toBe(undefined)
+    expect(preview(v, "C# basics")).toEqual({ path: "C# basics.md", title: "C", markdown: "## Types\nint\n## Loops\nfor" })
+    expect(preview(v, "C# basics#Types", "Bio/a.md").markdown).toBe("int")
+  })
+
+  it("leaves a link to a note alone when a file with the same name but for .md is renamed", async () => {
+    const v = await open(vaultWith({ "Paper.pdf": "", "Paper.pdf.md": "", "a.md": "[notes](Paper.pdf.md) ![[Paper.pdf]]\n" }))
+    await v.rename("Paper.pdf", "Script.pdf")
+    expect(v.read("a.md").content).toBe("[notes](Paper.pdf.md) ![[Script.pdf]]\n")
+    await v.rename("Paper.pdf.md", "Notes")
+    expect(v.read("a.md").content).toBe("[notes](Notes.md) ![[Script.pdf]]\n")
+    // Without an ending the note comes first.
+    const code = await open(vaultWith({ "v1.2/LICENSE": "", "v1.2/LICENSE.md": "" }))
+    for (const link of ["LICENSE", "v1.2/LICENSE"]) expect(code.resolve(link)).toBe("v1.2/LICENSE.md")
+  })
+
+  it("does not mix up a note with a link in the target of another one", async () => {
+    const dir = vaultWith({ "Bio/Cell.md": "", "Bio/[[Bio/Cell]].md": "", "a.md": "[x](Bio/[[Bio/Cell]].md)\n" })
+    const before = snapshot(dir)
+    await expect((await open(dir)).renameFolder("Bio", "Neu")).rejects.toThrow("Invalid path")
+    expect(snapshot(dir)).toEqual(before)
+  })
+
+  it("takes no link to a heading of its own note, and an anchor may have a percent sign", () => {
+    const targets = (text: string) => extractLinks(text, 0).map((link) => link.target)
+    expect(targets("[[#Top]] [[Cell#Top]]")).toEqual(["Cell#Top"])
+    expect(targets("[x](My%20Cell.md#100%)")).toEqual(["My Cell.md#100%"])
+  })
+
+  it("gives a note a name with a # and finds it by its links", async () => {
+    const v = await open(vaultWith({ "C.md": "", "Intro.md": "[[Intro#Loops]]\n", "a.md": "[[C]]\n[[C#Intro]]\n[[Intro]]\n[[Intro #Loops|x]]\n" }))
+    await v.rename("Intro.md", "C#Intro")
+    expect(v.read("a.md").content).toBe("[[C]]\n[[C.md#Intro]]\n[[C#Intro]]\n[[C#Intro#Loops|x]]\n")
+    expect([v.backlinks("C#Intro.md").length, v.backlinks("C.md").length]).toEqual([2, 2])
+    await v.rename("C#Intro.md", "Start")
+    expect(v.read("Start.md").content).toBe("[[Start#Loops]]\n")
+    expect(v.read("a.md").content).toBe("[[C]]\n[[C.md#Intro]]\n[[Start]]\n[[Start#Loops|x]]\n")
+    // The name now has the heading of the link in it.
+    const same = await open(vaultWith({ "C.md": "", "a.md": "[[C#Intro]]\n" }))
+    await same.rename("C.md", "C#Intro")
+    expect(same.read("a.md").content).toBe("[[C#Intro#Intro]]\n")
+  })
+
+  it("forgets the notes of a folder when a file has taken its place", async () => {
+    const dir = vaultWith({ "Bio/Sub/Cell.md": CARD, "a.md": "" })
+    const v = await open(dir)
+    rmSync(join(dir, "Bio"), { recursive: true })
+    writeFileSync(join(dir, "Bio"), "")
+    expect(await v.ensureIds("Bio/Sub/Cell.md", [])).toEqual(new Map())
+    expect(v.files().map((f) => f.path)).toEqual(["a.md"])
+    expect(v.cards()).toEqual([])
   })
 
   it("keeps notes with a dot in their name notes, and other files what they are", async () => {
@@ -1376,7 +1692,7 @@ aliases: ['${"`"}', DNA]
 
   it("takes letters with separate accents, as in names of files on macOS, for the same", async () => {
     const separate = "Übung".normalize("NFD")
-    const v = await open(vaultWith({ [`${separate}.md`]: `[[${separate}]] #${separate}\n`, "a.md": "---\naliases: Größe\n---\nDie Übung [[Übung]] #Übung\n", "b.md": `---\ntags: ${separate}\n---\n`, [`${separate}/c/d.md`]: "[e](../e.md)\n", [`${separate}/e.md`]: "" }))
+    const v = await open(vaultWith({ [`${separate}.md`]: `[[${separate}]] #${separate}\n`, "a.md": "---\naliases: Größe\n---\nDie Übung [[Übung]] #Übung\n", "b.md": `---\ntags: ${separate}\n---\n`, [`Bio/${separate}/c/d.md`]: "[e](../e.md)\n", [`Bio/${separate}/e.md`]: "", "e.md": "" }))
     for (const text of ["Übung", separate]) {
       expect(v.search(text).map((h) => h.path)).toEqual(expect.arrayContaining(["a.md", `${separate}.md`]))
       expect(v.resolve(text, "a.md")).toBe(`${separate}.md`)
@@ -1385,7 +1701,9 @@ aliases: ['${"`"}', DNA]
     expect(v.resolve("Größe".normalize("NFD"))).toBe("a.md")
     expect(v.files().map((f) => f.title)).toContain("Übung")
     expect(v.backlinks(`${separate}.md`).map((b) => b.path)).toEqual(["a.md"])
-    expect(v.backlinks(`${separate}/e.md`).map((b) => b.path)).toEqual([`${separate}/c/d.md`])
+    expect(v.backlinks(`Bio/${separate}/e.md`).map((b) => b.path)).toEqual([`Bio/${separate}/c/d.md`])
+    expect(v.resolve("Übung/e")).toBe(`Bio/${separate}/e.md`)
+    expect(v.lead("e.md", `Bio/${separate}/new.md`, true)?.path).toBe(`Bio/${separate}/e.md`)
     expect(v.tags()).toEqual([{ tag: "Übung", count: 3 }])
   })
 
