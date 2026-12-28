@@ -1,6 +1,6 @@
 import { hoverTooltip } from "@codemirror/view"
 import { api } from "../lib/api"
-import { renderMarkdown } from "../lib/render"
+import { renderNote } from "../lib/render"
 import { notePath } from "./preview"
 
 /** What a link leads to. It waits long enough not to open while somebody only reads or clicks. */
@@ -21,7 +21,7 @@ export const linkPreview = (missing: string) => hoverTooltip(
           dom.textContent = "…"
           api.preview(m[1], view.state.facet(notePath)).then(
             (p) => {
-              dom.innerHTML = `<h3></h3><div class="card-body">${renderMarkdown(p.markdown)}</div>`
+              dom.innerHTML = `<h3></h3><div class="card-body">${renderNote(p.markdown)}</div>`
               dom.firstElementChild!.textContent = p.title
             },
             () => (dom.textContent = missing),

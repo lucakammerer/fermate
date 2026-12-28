@@ -1,56 +1,40 @@
 import type { DueCard } from "@fermate/core"
+import type { Ref } from "react"
 import { Link } from "wouter"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
 
-export interface Heading {
-  level: number
-  text: string
-  line: number
-}
-
 /** On one line, without the bullets of an answer that is a list. */
 const flat = (md: string) => renderInline(md.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "").replace(/\s*\n\s*/g, ", "))
 
-/** The column beside a note: its headings, if it is long enough to need them, and its cards. */
-export function NoteCards({ path, cards, waiting, outline, stateOf, onJump, onWrite }: { path: string; cards: DueCard[]; waiting: number; outline: Heading[]; stateOf: (card: DueCard) => string; onJump: (line: number) => void; onWrite: () => void }) {
+/** The cards of a note, beside its text or below it. */
+export function NoteCards({ ref, path, cards, waiting, open, stateOf, onJump, onWrite }: { ref: Ref<HTMLElement>; path: string; cards: DueCard[]; waiting: number; open: boolean; stateOf: (card: DueCard) => string; onJump: (line: number) => void; onWrite: () => void }) {
   const { t } = useI18n()
   return (
-    <aside className="insp">
-      <div className="insp-in">
-        {outline.length > 2 && (
-          <nav className="toc" aria-label={t("outline")}>
-            {outline.map((h) => (
-              <button key={h.line} className="cut" style={{ paddingLeft: (h.level - 1) * 12 }} onClick={() => onJump(h.line)} dangerouslySetInnerHTML={{ __html: renderInline(h.text) }} />
+    <aside ref={ref} className={open ? "panel on" : "panel"} inert={!open} aria-label={t("cardsHere")}>
+      <div className="panel-in">
+        <h2>{cards.length ? t("nCards", { n: cards.length }) : t("courseNoCards")}</h2>
+        {cards.length > 0 && (
+          <div className="scroll">
+            {cards.map((c) => (
+              <button key={c.key} className="pick-card" onClick={() => onJump(c.line)}>
+                <span dangerouslySetInnerHTML={{ __html: flat(c.kind === "cloze" ? c.back : c.front) }} />
+                <small>{stateOf(c)}</small>
+              </button>
             ))}
-          </nav>
+          </div>
         )}
-        <h3>{t("cardsHere")}</h3>
-        {cards.length ? (
-          <>
-            <div className="minis">
-              {cards.map((c) => (
-                <button key={c.key} className="mini" title={stateOf(c)} onClick={() => onJump(c.line)}>
-                  <span dangerouslySetInnerHTML={{ __html: flat(c.kind === "cloze" ? c.back : c.front) }} />
-                  {c.kind !== "cloze" && <p dangerouslySetInnerHTML={{ __html: flat(c.back) }} />}
-                </button>
-              ))}
-            </div>
-            {waiting ? (
-              <Link href={`/review?path=${encodeURIComponent(path)}`} className="btn alt">
-                {t(waiting === cards.length ? "learnThese" : "learnSome", { n: waiting })}
-              </Link>
-            ) : (
-              <p className="m fine">{t("noneDue")}</p>
-            )}
-          </>
+        <p className="m fine">{t("cardHint")}</p>
+        {waiting > 0 ? (
+          <Link href={`/review?path=${encodeURIComponent(path)}`} className="btn alt">
+            {t(waiting === cards.length ? "learnThese" : "learnSome", { n: waiting })}
+          </Link>
         ) : (
-          <>
-            <p className="m fine">{t("noCardsYetText")}</p>
+          !cards.length && (
             <button className="btn alt" onClick={onWrite}>
               {t("writeCard")}
             </button>
-          </>
+          )
         )}
       </div>
     </aside>

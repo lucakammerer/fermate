@@ -4,10 +4,11 @@ import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-mar
 import { codeFolding, foldKeymap, indentUnit, syntaxHighlighting } from "@codemirror/language"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
 import { EditorState, type Extension } from "@codemirror/state"
-import { EditorView, drawSelection, keymap, placeholder, tooltips } from "@codemirror/view"
+import { EditorView, drawSelection, keymap, tooltips } from "@codemirror/view"
 import { languages } from "@codemirror/language-data"
 import { blockWidgets } from "./blocks"
 import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteImages, slashCompletion } from "./commands"
+import { head } from "./head"
 import { linkPreview } from "./hover"
 import { keepIds } from "./ids"
 import { frontmatter, linkCompletion, outliner } from "./outliner"
@@ -35,6 +36,8 @@ export function editorExtensions(opts: {
   placeholder: string
   env: EditorEnv
   onLink: LinkHandler
+  /** The cursor wants to go above the text. */
+  onUp: () => void
 }): Extension[] {
   return [
     notePath.of(opts.env.path),
@@ -64,7 +67,7 @@ export function editorExtensions(opts: {
     livePreview,
     outliner(),
     keepIds,
-    placeholder(opts.placeholder),
+    head(opts.placeholder, opts.onUp),
     keymap.of([...markdownKeymap, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
     theme,
   ]

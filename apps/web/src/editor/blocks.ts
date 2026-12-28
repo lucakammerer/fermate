@@ -4,6 +4,7 @@ import { type EditorState, type Range, StateEffect, StateField, type Text } from
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view"
 import katex from "katex"
 import { renderMarkdown } from "../lib/render"
+import { propertiesEnd } from "./head"
 
 export class MathWidget extends WidgetType {
   constructor(
@@ -64,28 +65,12 @@ export function readNote(doc: Text): Note {
   return note
 }
 
-/** The number of the last line of the properties, or 0. */
-export function propertiesEnd(doc: Text): number {
-  if (doc.lines < 2 || doc.line(1).text !== "---") return 0
-  for (let i = 2; i <= Math.min(doc.lines, 200); i++) if (/^(---|\.\.\.)$/.test(doc.line(i).text)) return i
-  return 0
-}
-
-/** Where the text starts, behind the properties. */
-export function textStart(doc: Text): number {
-  const end = propertiesEnd(doc)
-  return end && end < doc.lines ? doc.line(end + 1).from : 0
-}
-
 /** What can be drawn in place of whole lines or of a formula in them. */
 function widgets(doc: Text): Range<Decoration>[] {
   const { source, math } = readNote(doc)
   const lines = source.split("\n")
   const out: Range<Decoration>[] = []
-  const properties = propertiesEnd(doc)
-  // Hidden, unless there is nothing else to click on.
-  if (properties && properties < doc.lines) out.push(Decoration.replace({ block: true }).range(0, doc.line(properties).to))
-  let n = properties + 1
+  let n = propertiesEnd(doc) + 1
   let fence = false
   for (; n < doc.lines; n++) {
     if (/^\s*(```|~~~)/.test(lines[n - 1])) fence = !fence

@@ -132,6 +132,17 @@ export function cardLine(line: string): string {
   return line.slice(0, d.index).trimEnd() + (answer && ` → ${answer}`)
 }
 
+/** A part of another note, with arrows in its cards. */
+export function renderNote(md: string): string {
+  let fence = false
+  const lines = md.split("\n").map((line) => {
+    const isFence = /^\s*(```|~~~)/.test(line)
+    if (isFence) fence = !fence
+    return fence || isFence ? line : cardLine(line)
+  })
+  return renderMarkdown(lines.join("\n"))
+}
+
 function renderSnippet(s: string): string {
   return renderInline(
     s

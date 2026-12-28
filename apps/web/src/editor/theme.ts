@@ -16,17 +16,17 @@ export const highlight = HighlightStyle.define([
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--ok)" },
 ])
 
-const float = { border: "1px solid var(--line)", borderRadius: "12px", backgroundColor: "var(--panel)", color: "var(--ink)", boxShadow: "0 10px 34px rgb(0 0 0 / 0.16)" }
+const float = { border: "0", borderRadius: "13px", backgroundColor: "var(--glass)", backdropFilter: "blur(40px) saturate(1.8)", color: "var(--ink)", boxShadow: "var(--shadow)" }
 const plain = { appearance: "none", backgroundImage: "none", border: "0", margin: "0" }
 
 /** The text and what opens above it. The rest of the page is in note.css. */
 export const theme = EditorView.theme({
-  "&": { color: "var(--ink)", backgroundColor: "transparent", fontSize: "16px" },
+  "&": { color: "var(--ink)", backgroundColor: "transparent", fontSize: "16.5px" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.65", overflow: "visible" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.5", overflow: "visible" },
   // Something wide scrolls by itself and does not make the page wider.
   ".cm-content": { padding: "0", minWidth: "0", caretColor: "var(--accent)" },
-  ".cm-line": { padding: "0" },
+  ".cm-line": { padding: "2px 0", transition: "background-color 0.35s" },
   // It would make lines higher than their text.
   ".cm-line .cm-widgetBuffer": { height: "0.7em", verticalAlign: "baseline" },
   ".cm-cursor": { borderLeft: "2px solid var(--accent)", marginLeft: "-1px" },
@@ -35,33 +35,35 @@ export const theme = EditorView.theme({
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { background: "color-mix(in srgb, var(--accent) 24%, transparent) !important" },
   ".cm-placeholder": { color: mute },
 
-  ".cm-h": { fontWeight: "600", letterSpacing: "-0.012em", lineHeight: "1.25" },
-  ".cm-h1": { fontSize: "30px", fontWeight: "700", letterSpacing: "-0.022em", lineHeight: "1.15" },
-  ".cm-h2": { fontSize: "24px", paddingTop: "14px" },
-  ".cm-h3": { fontSize: "20px", paddingTop: "10px" },
-  ".cm-h4, .cm-h5, .cm-h6": { fontSize: "17px", paddingTop: "6px" },
+  ".cm-h": { fontWeight: "600", letterSpacing: "-0.012em", lineHeight: "1.3" },
+  ".cm-h1": { fontSize: "25px", fontWeight: "700", letterSpacing: "-0.02em", paddingTop: "14px" },
+  ".cm-h2": { fontSize: "21px", paddingTop: "12px" },
+  ".cm-h3": { fontSize: "18px", paddingTop: "8px" },
+  ".cm-h4, .cm-h5, .cm-h6": { paddingTop: "4px" },
   ".cm-mark": { color: mute, fontWeight: "400", opacity: "0.6" },
-  ".cm-blank": { fontSize: "13px", lineHeight: "22px" },
+  ".cm-blank": { fontSize: "11px", lineHeight: "16px" },
+  ".cm-blank:has(.cm-placeholder)": { fontSize: "inherit", lineHeight: "inherit" },
 
-  ".cm-item": {
-    "--in": "calc(var(--depth) * 23px)",
-    padding: "4px 0 4px calc(var(--in) + 22px)",
-    textIndent: "calc(-1 * (var(--in) + 22px))",
-    // A thin line from each item down along what belongs to it.
-    background: "repeating-linear-gradient(to right, transparent 0 7px, var(--line) 7px 8px, transparent 8px 23px) 0 0 / var(--in) 100% no-repeat",
-  },
-  ".cm-indent": { display: "inline-block", width: "var(--in)" },
-  ".cm-bullet": { position: "relative", display: "inline-block", width: "22px", height: "1.65em", verticalAlign: "top", cursor: "pointer" },
-  ".cm-bullet::before": { content: '""', position: "absolute", left: "5px", top: "11px", width: "5px", height: "5px", borderRadius: "9px", backgroundColor: mute, opacity: "0.6" },
+  // The room between two lines is a border, because the editor does not count margins.
+  ".cm-item": { marginLeft: "calc(var(--depth) * 26px)", padding: "5px 10px 5px 26px", textIndent: "-16px", border: "solid transparent", borderWidth: "1px 0", borderRadius: "10px", backgroundClip: "padding-box", transition: "background-color 0.35s, margin 0.4s var(--sp)" },
+  ".cm-card": { backgroundColor: "var(--tint)" },
+  // Words that become a card stay where they are.
+  ".cm-card:not(.cm-item)": { margin: "0 -10px", padding: "5px 10px", borderRadius: "9px" },
+  ".cm-bullet": { position: "relative", display: "inline-block", width: "16px", height: "1.5em", verticalAlign: "top", cursor: "pointer" },
+  ".cm-bullet::before": { content: '""', position: "absolute", left: "0", top: "10px", width: "5px", height: "5px", borderRadius: "9px", backgroundColor: mute, opacity: "0.55", transition: "background-color 0.3s, transform 0.4s var(--sp), opacity 0.3s" },
   ".cm-bullet:hover::before": { opacity: "1", backgroundColor: "var(--ink)" },
-  ".cm-bullet-folded::before": { opacity: "1", boxShadow: "0 0 0 4px var(--line)" },
-  ".cm-number": { display: "inline-block", minWidth: "22px", textIndent: "0", color: mute, fontVariantNumeric: "tabular-nums" },
-  ".cm-task": { display: "inline-grid", placeItems: "center", width: "16px", height: "16px", margin: "5px 8px 0 0", verticalAlign: "top", textIndent: "0", border: "1.5px solid var(--mute)", borderRadius: "5px", cursor: "pointer" },
+  ".cm-card .cm-bullet::before": { opacity: "1", backgroundColor: "var(--accent)", transform: "scale(1.25)" },
+  ".cm-bullet-folded::before": { opacity: "1", boxShadow: "0 0 0 4px var(--press)" },
+  ".cm-number": { display: "inline-block", minWidth: "22px", marginLeft: "-6px", textIndent: "0", color: mute, fontVariantNumeric: "tabular-nums" },
+  ".cm-card .cm-number": { color: "var(--accent)" },
+  ".cm-task": { display: "inline-grid", placeItems: "center", width: "16px", height: "16px", margin: "4px 8px 0 0", verticalAlign: "top", textIndent: "0", border: "1.5px solid var(--mute)", borderRadius: "5px", cursor: "pointer" },
   ".cm-task-done": { backgroundColor: "var(--ink)", borderColor: "var(--ink)" },
   ".cm-task-done::after": { content: '""', width: "8px", height: "4px", margin: "-2px 0 0", borderLeft: "1.6px solid var(--panel)", borderBottom: "1.6px solid var(--panel)", rotate: "-45deg" },
   ".cm-task-text": { color: mute, textDecoration: "line-through" },
 
-  ".cm-delim": { color: "color-mix(in srgb, var(--accent) 76%, var(--ink))", fontWeight: "600" },
+  ".arr": { margin: "0 0.3em", color: "var(--accent)" },
+  ".cm-delim": { color: "var(--accent)" },
+  ".cm-cloze": { padding: "1px 4px", borderRadius: "6px", backgroundColor: "color-mix(in srgb, var(--accent) 20%, transparent)" },
   ".cm-highlight": { backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)", borderRadius: "3px" },
   ".cm-tag": { color: mute, cursor: "pointer" },
   ".cm-tag:hover": { color: "var(--ink)" },
@@ -72,7 +74,8 @@ export const theme = EditorView.theme({
   ".cm-quote-title": { color: "var(--ink)", fontWeight: "600" },
   ".cm-rule": { height: "22px", lineHeight: "22px", background: "linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat" },
   // Beside the text, which it does not push into another line.
-  ".cm-badge": { position: "absolute", marginLeft: "12px", padding: "0 6px", fontSize: "13px", lineHeight: "2", whiteSpace: "nowrap", textIndent: "0", color: mute, backgroundColor: "var(--panel)", userSelect: "none", pointerEvents: "none", display: "none" },
+  ".cm-badge": { position: "absolute", marginLeft: "12px", padding: "0 6px", fontSize: "13px", lineHeight: "2", whiteSpace: "nowrap", textIndent: "0", color: mute, backgroundColor: "var(--panel)", borderRadius: "8px", userSelect: "none", pointerEvents: "none", display: "none" },
+  ".cm-card .cm-badge": { backgroundColor: "var(--tint)" },
   ".cm-line:hover .cm-badge": { display: "inline" },
   ".cm-foldPlaceholder": { background: "transparent", border: "0", color: mute, padding: "0 6px" },
 
@@ -98,13 +101,13 @@ export const theme = EditorView.theme({
   ".cm-link-preview h3": { fontSize: "17px", marginBottom: "6px" },
   ".cm-tooltip.cm-format": { display: "flex", gap: "2px", padding: "4px" },
   ".cm-format button": { minWidth: "32px", padding: "6px 10px", borderRadius: "8px", fontSize: "14px" },
-  ".cm-format button:hover": { backgroundColor: "var(--soft)" },
+  ".cm-format button:hover": { backgroundColor: "var(--press)" },
   ".cm-format [data-mark=markBold]": { fontWeight: "600" },
   ".cm-format [data-mark=markItalic]": { fontStyle: "italic" },
 
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit", minWidth: "240px", maxWidth: "min(440px, calc(100vw - 16px))", maxHeight: "310px", padding: "5px" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "16px", padding: "7px 10px", borderRadius: "8px", fontSize: "14px" },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--soft)", color: "var(--ink)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--press)", color: "var(--ink)" },
   ".cm-completionLabel": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
   ".cm-completionDetail": { marginLeft: "auto", color: mute, fontStyle: "normal", fontSize: "12.5px", whiteSpace: "nowrap" },

@@ -74,6 +74,16 @@ export function useActions() {
       refresh()
       say(t("captured"))
     },
+    /** The title of a note was typed on its page. Its file gets the new name too, if it had the old one. */
+    async retitled(path: string, old: string, name: string) {
+      const course = courses.find((c) => c.id && c.path === path)
+      const from = course?.id ?? path
+      const file = nameOf(from)
+      if (!file.includes(old)) return
+      const to = [folderOf(from), file.replace(old, () => name.replace(/[\\/]/g, "-").replace(/^\.+/, ""))].filter(Boolean).join("/")
+      if (!course) return void (await moveTo(path, to))
+      if (await drafts.renameFolder(from, to).catch(failed)) follow((p) => (p.startsWith(`${from}/`) ? to + p.slice(from.length) : p))
+    },
     /** The name on the screen is the title in the note. The file and the title both get the new one. */
     async rename(path: string) {
       const old = titleOf(files, path)

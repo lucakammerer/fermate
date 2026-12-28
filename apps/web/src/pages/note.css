@@ -1,27 +1,32 @@
-/* A note or a PDF, the column on its right, and what other notes say. The text has its look from editor/theme.ts. */
+/* A note or a PDF, what other notes say about it, and the panel on its right. The text has its look from editor/theme.ts. */
 
-.note { display: grid; grid-template-columns: minmax(0, 1fr) 290px; min-height: 100%; }
-.note > .in { width: 100%; max-width: 760px; padding-bottom: 40px; }
-.note.alone { grid-template-columns: minmax(0, 1fr); }
+.note { display: flex; min-height: 100%; }
+.note-in { flex: 1; min-width: 0; }
+.note .in { width: 100%; }
 .note.alone > .in { padding: 34px 28px 60px; }
+.title { margin-bottom: 20px; overflow-wrap: anywhere; }
+.title > span { display: block; min-height: 1.15em; outline: 0; cursor: text; }
+.title > span:empty::before { content: attr(aria-label); color: var(--mute); opacity: 0.6; }
 /* Only a save that takes long is worth a word. One that fails has a notice of its own. */
 .late { animation: late 0s 1.5s both; }
-.warn.top { position: sticky; top: 10px; z-index: 10; margin: 14px 0; box-shadow: var(--shadow); }
+.warn.top { position: sticky; top: 10px; z-index: 10; margin: -14px 0 20px; box-shadow: var(--shadow); }
 .warn .btn.alt { background: var(--panel); }
 
-.insp { grid-row: span 2; min-width: 0; padding: 24px 20px; border-left: 1px solid var(--line); }
-.insp-in { position: sticky; top: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-height: calc(100dvh - 116px); }
-.minis { width: 100%; overflow: auto; border-radius: 10px; }
-.mini { display: block; width: 100%; margin-bottom: 8px; padding: 12px; border-radius: 10px; background: var(--soft); text-align: left; transition: background-color 0.15s; }
-.mini:last-child { margin-bottom: 0; }
-.mini:hover { background: var(--press); }
-.mini > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-.mini p { margin-top: 3px; color: var(--mute); font-size: 13px; }
-.toc { width: 100%; max-height: 38%; margin-bottom: 10px; overflow: auto; flex: none; }
-.toc button { display: block; width: 100%; padding: 4px 0; color: var(--mute); text-align: left; }
-.toc button:hover { color: var(--ink); }
+.panel { flex: none; width: 0; border-left: 0 solid var(--line); overflow: clip; transition: width 0.5s var(--sm); }
+.panel.on { width: 290px; border-left-width: 1px; }
+.panel-in { position: sticky; top: 0; display: flex; flex-direction: column; align-items: flex-start; width: 289px; max-height: calc(100dvh - 60px); padding: 24px 16px; opacity: 0; transform: translateX(24px); visibility: hidden; transition: opacity 0.25s, transform 0.5s var(--sm), visibility 0.5s; }
+.on > .panel-in { opacity: 1; transform: none; visibility: visible; }
+.panel h2 { padding: 0 10px 10px; }
+.panel p { padding: 10px; }
+.panel .btn { margin: 4px 10px 0; }
+.panel .scroll { width: 100%; min-height: 60px; overflow: auto; scrollbar-width: none; }
+.pick-card { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; text-align: left; transition: background-color 0.15s; }
+.pick-card:hover { background: var(--hover); }
+.pick-card:focus-visible { outline-offset: -2.5px; }
+.pick-card span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.pick-card small { display: block; color: var(--mute); font-size: 13px; }
 
-.refs { width: 100%; max-width: 760px; margin: 0 auto; padding: 0 40px 60px; }
+.refs { max-width: 820px; margin: -50px auto 0; padding: 0 40px 90px; }
 .refs .row { align-items: flex-start; }
 .refs .row p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .refs a:hover .b { text-decoration: underline; text-underline-offset: 3px; }
@@ -33,21 +38,24 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
 
 /* A finger leaves its line hovered, and the word behind it would make the page wider than the phone. */
 @media (hover: none) { .cm-editor .cm-line .cm-badge { display: none; } }
+
+/* Where there is no room beside the text, the panel is below it. */
 @media (max-width: 1100px) {
-  .note { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .insp { padding-inline: 40px; border: 0; border-top: 1px solid var(--line); }
-  .insp-in { position: static; max-width: 680px; max-height: none; margin: 0 auto; }
-  .minis { overflow: visible; }
-  .toc, .wide-only { display: none; }
+  .note { display: block; min-height: 0; }
+  .panel { display: none; }
+  .panel.on { display: block; width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .panel-in { position: static; width: auto; max-width: 820px; max-height: none; margin: 0 auto; padding: 24px 30px 60px; }
+  .panel .scroll { overflow: visible; }
+  .wide-only { display: none; }
 }
-/* The same, if there is something beside the note. */
-.two > .view > .note { grid-template-columns: minmax(0, 1fr); align-content: start; }
-.two > .view .insp { padding-inline: 40px; border: 0; border-top: 1px solid var(--line); }
-.two > .view .insp-in { position: static; max-width: 680px; max-height: none; margin: 0 auto; }
-.two > .view .minis { overflow: visible; }
-.two > .view .toc { display: none; }
+.two > .view > .note { display: block; min-height: 0; }
+.two > .view .panel { display: none; }
+.two > .view .panel.on { display: block; width: auto; border-left: 0; border-top: 1px solid var(--line); }
+.two > .view .panel-in { position: static; width: auto; max-width: 820px; max-height: none; margin: 0 auto; padding: 24px 30px 60px; }
+.two > .view .panel .scroll { overflow: visible; }
 @media (max-width: 820px) {
-  .note.alone > .in, .note.pdf > .in { padding: 26px 18px; }
-  .refs { padding: 0 18px 40px; }
-  .note .insp { padding-inline: 18px; }
+  .note .in { padding: 26px 18px 60px; }
+  .refs { margin-top: -30px; padding: 0 18px 60px; }
+  .panel-in, .two > .view .panel-in { padding-inline: 8px; }
+  .pick-card { min-height: 44px; }
 }

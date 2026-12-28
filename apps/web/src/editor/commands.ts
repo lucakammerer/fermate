@@ -66,9 +66,20 @@ async function uploadFiles(view: EditorView, files: File[], at: number) {
 
 let templateCache: { at: number; list: Promise<{ path: string; title: string }[]> } | undefined
 
-function loadTemplates() {
+export function loadTemplates() {
   if (!templateCache || Date.now() - templateCache.at > 30_000) templateCache = { at: Date.now(), list: api.templates().catch(() => []) }
   return templateCache.list
+}
+
+/** Puts the text of a template in the place of what is there. */
+export async function insertTemplate(view: EditorView, template: string, note: string, from: number, to: number) {
+  const { content } = await api.file(template)
+  const now = new Date()
+  const filled = content
+    .replace(/\{\{\s*date\s*\}\}/g, today())
+    .replace(/\{\{\s*time\s*\}\}/g, `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`)
+    .replace(/\{\{\s*title\s*\}\}/g, note.split("/").pop()!.replace(/\.md$/i, ""))
+  insert(view, from, to, filled)
 }
 
 export function slashCompletion(env: EditorEnv) {
@@ -114,15 +125,7 @@ export function slashCompletion(env: EditorEnv) {
         (tpl): Option => ({
           label: `${t("slashTemplate")}: ${tpl.title}`,
           type: "text",
-          apply: (v, _c, _f, to) =>
-            void api.file(tpl.path).then(({ content }) => {
-              const now = new Date()
-              const filled = content
-                .replace(/\{\{\s*date\s*\}\}/g, today())
-                .replace(/\{\{\s*time\s*\}\}/g, `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`)
-                .replace(/\{\{\s*title\s*\}\}/g, env.path.split("/").pop()!.replace(/\.md$/i, ""))
-              insert(v, from, to, filled)
-            }),
+          apply: (v, _c, _f, to) => void insertTemplate(v, tpl.path, env.path, from, to),
         }),
       ),
     ]

@@ -1,47 +1,57 @@
-import { type Backlink, type DueCard, decodeTarget } from "@fermate/core"
+import { type Backlink, type DueCard, apiUrl, decodeTarget, parseNote } from "@fermate/core"
 import { snippet } from "@codemirror/autocomplete"
-import { EditorSelection, EditorState, Text } from "@codemirror/state"
+import { EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { BookOpenText, Calendar, Ellipsis, FolderInput, List, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react"
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
-import { Link, useLocation, useSearchParams } from "wouter"
+import { BookOpenText, Calendar, Ellipsis, FolderInput, LayoutTemplate, Link as LinkIcon, List, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react"
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useLocation, useSearchParams } from "wouter"
 import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
 import { Note as Later } from "../components/Later"
 import { Generate, useSuggestions } from "../components/Generate"
-import { type Heading, NoteCards } from "../components/NoteCards"
+import { NoteCards } from "../components/NoteCards"
 import { Properties } from "../components/Properties"
 import { Refs } from "../components/Refs"
-import { textStart } from "../editor/blocks"
+import { Title } from "../components/Title"
+import { Cards } from "../components/icons"
+import { insertTemplate, loadTemplates } from "../editor/commands"
+import { firstWords, showHead, withLine } from "../editor/head"
 import { detectIndent } from "../editor/outliner"
 import { type Place, badgeFor, setBadges } from "../editor/preview"
+import { runTo } from "../editor/run"
 import { editorExtensions } from "../editor/setup"
 import { fromOutside, setText } from "../editor/sync"
 import { takeFresh, useActions } from "../lib/actions"
-import { ApiError, type Mention, api } from "../lib/api"
+import { ApiError, type Mention, api, known } from "../lib/api"
 import { base } from "../lib/base"
-import { openMenu, sure, tell } from "../lib/dialog"
+import { openMenu, say, sure, tell } from "../lib/dialog"
 import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
-import { examDay } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
-import { usePhone } from "../lib/media"
+import { keep } from "../lib/keep"
 import { nav } from "../lib/nav"
 import { goToPage, noteOpened } from "../lib/spot"
 import { drafts, useDrafts } from "../lib/unsaved"
 import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
 
+interface Heading {
+  level: number
+  text: string
+  line: number
+}
+
 const outlineOf = (doc: string): Heading[] => {
   const out: Heading[] = []
   let fence = false
-  doc.split(/\r?\n/).forEach((l, i) => {
+  doc.split("\n").forEach((l, i) => {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence
     const m = !fence && /^(#{1,6})\s+(.*?)(\s\^[\w-]+)?\s*$/.exec(l)
     if (m) out.push({ level: m[1].length, text: m[2], line: i })
   })
   // The title stands on the page already.
-  if (out[0]?.level === 1 && !out.slice(1).some((h) => h.level === 1)) return out.slice(1).map((h) => ({ ...h, level: h.level - 1 }))
-  return out
+  const rest = out[0]?.level === 1 ? out.slice(1) : out
+  const top = Math.min(...rest.map((h) => h.level))
+  return rest.map((h) => ({ ...h, level: h.level - top }))
 }
 
 /** On a phone the focus would open the keyboard over half of the note. */
@@ -53,6 +63,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const actions = useActions()
   const [, navigate] = useLocation()
   const [params] = useSearchParams()
+  const page = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const owner = useRef<Draft | null>(null)
@@ -62,17 +73,18 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const [failed, setFailed] = useState<"missing" | "offline" | null>(null)
   const changes = useDrafts()
   const missing = failed ?? (draft?.missing ? "missing" : null)
-  const [backlinks, setBacklinks] = useState<Backlink[]>([])
-  const [mentions, setMentions] = useState<Mention[]>([])
-  const [cards, setCards] = useState<DueCard[]>()
+  const [backlinks, setBacklinks] = useState(() => known<Backlink[]>(apiUrl("/api/backlinks", { path })) ?? [])
+  const [mentions, setMentions] = useState(() => known<Mention[]>(apiUrl("/api/unlinked", { path })) ?? [])
+  const [cards, setCards] = useState(() => known<DueCard[]>(apiUrl("/api/cards", { path })))
   /** How many of them a review would show now. */
-  const [waiting, setWaiting] = useState(0)
-  const [outline, setOutline] = useState<Heading[]>([])
+  const [waiting, setWaiting] = useState(() => known<DueCard[]>(apiUrl("/api/due", { path }))?.length ?? 0)
+  const [showsCards, setShowsCards] = useState(() => localStorage.getItem("fermate.cards") === "1")
+  const panel = useRef<HTMLElement>(null)
+  const [templates, setTemplates] = useState<{ path: string; title: string }[]>([])
   const [suggesting, setSuggesting] = useState(false)
   const [describing, setDescribing] = useState(false)
   const suggestions = useSuggestions()
   const side = pane === "side"
-  const phone = usePhone()
 
   useEffect(() => {
     filesRef.current = files
@@ -93,25 +105,34 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   useEffect(() => {
     if (!draft || draft.path === path) return
     // The note was moved, here or by another program.
-    if (view.current?.hasFocus) drafts.keepCursor(draft, view.current.state.selection.main)
     if (side) setSide(draft.path)
     else navigate(notePath(draft.path), { replace: true })
   }, [draft, changes, path, side, setSide, navigate])
 
+  // The view of a note that is moved goes and comes again. In a layout effect it still has the focus.
+  useLayoutEffect(() => () => void (view.current?.hasFocus && drafts.keepCursor(owner.current!, view.current.state.selection.main)), [])
+
   const version = draft?.base.hash
   useEffect(() => {
     if (!draft) return
-    setOutline(outlineOf(draft.text))
     loadMeta()
   }, [draft, version, loadMeta])
 
-  const jump = (line: number, focus = hasMouse()) => {
+  useEffect(() => keep("fermate.cards", showsCards ? "1" : ""), [showsCards])
+  useEffect(() => void loadTemplates().then(setTemplates), [])
+
+  const toText = useCallback(() => {
     const v = view.current
     if (!v) return
-    const l = v.state.doc.line(Math.min(v.state.doc.lines, line + 1))
-    v.dispatch({ selection: EditorSelection.cursor(l.to), effects: EditorView.scrollIntoView(l.from, { y: "center" }) })
-    if (focus) v.focus()
-  }
+    v.dispatch({ selection: { anchor: firstWords(v.state.doc) }, scrollIntoView: true })
+    v.focus()
+  }, [])
+  const toTitle = useCallback(() => {
+    const el = page.current?.querySelector<HTMLElement>(".title [contenteditable]")
+    el?.focus()
+    if (el) window.getSelection()?.selectAllChildren(el)
+    window.getSelection()?.collapseToEnd()
+  }, [])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -128,7 +149,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     return () => (close(), clearTimeout(timer))
   }, [path])
 
-  const show = useCallback((text: string, undoable: boolean) => view.current && setText(view.current, text, undoable), [])
+  const show = useCallback((text: string, undoable: boolean) => view.current && setText(view.current, withLine(text), undoable), [])
 
   const actionsRef = useRef(actions)
   useEffect(() => {
@@ -170,17 +191,19 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     let cancelled = false
     const open = (d: Draft) => {
       if (cancelled || !host.current) return
-      const content = d.text
+      const content = withLine(d.text)
+      const doc = EditorState.create({ doc: content }).doc
       const v = new EditorView({
         parent: host.current,
         state: EditorState.create({
-          doc: content,
-          selection: { anchor: textStart(Text.of(content.split("\n"))) },
+          doc,
+          selection: { anchor: firstWords(doc) },
           extensions: [
             editorExtensions({
               indent: detectIndent(content),
               placeholder: t("emptyNote"),
               env: { path, t: t as (k: string) => string },
+              onUp: toTitle,
               onLink: (...link) => void openRef.current(...link).catch(tell),
               names: () => [
                 ...filesRef.current
@@ -237,7 +260,9 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         : anchor
           ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
           : -1
-    if (line >= 0) jump(line)
+    if (line < 0 || !view.current) return
+    runTo(view.current, line)
+    if (hasMouse()) view.current.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, side, spot])
 
@@ -290,6 +315,8 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
 
   const isSaving = draft && !draft.theirs && !draft.failed && statusOf(draft) !== "saved"
   const course = courses.find((c) => c.path === path || (c.id && path.startsWith(`${c.id}/`)))
+  const own = course?.path === path ? course : undefined
+  const settings = own && `/courses?course=${encodeURIComponent(own.id)}`
   const pdfs = files
     .filter((f) => f.kind === "pdf" && (folderOf(f.path) === folderOf(path) || draft?.text.includes(nameOf(f.path))))
     .sort((a, b) => Number(name.startsWith(nameOf(b.path).replace(/\.pdf$/i, ""))) - Number(name.startsWith(nameOf(a.path).replace(/\.pdf$/i, ""))) || byPath(a, b))
@@ -297,7 +324,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
 
   const toEnd = (e: MouseEvent) => {
     const v = view.current
-    if (!v || !(e.target as HTMLElement).matches(".note, .note > .in, .refs, .in > :not(.warn)")) return
+    if (!v || !(e.target as HTMLElement).matches(".note, .note-in, .note-in > .in, .refs, .in > :not(.warn, .title)")) return
     e.preventDefault()
     v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })
     v.focus()
@@ -316,44 +343,53 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     v.focus()
   }
 
-  const own = course?.path === path ? course : undefined
-  const settings = own && `/courses?course=${encodeURIComponent(own.id)}`
-  const menu = (e: MouseEvent) =>
+  const toggleCards = () => {
+    setShowsCards(!showsCards)
+    // On a narrow page they come below the text, which can be far away.
+    requestAnimationFrame(() => {
+      const el = panel.current
+      if (showsCards || !el || el.offsetLeft > 0) return
+      el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    })
+  }
+
+  const menu = (e: MouseEvent) => {
+    const outline = outlineOf(draft?.text ?? "")
+    const v = view.current
     openMenu(e, [
       !!settings && { label: t("courseSettings"), icon: Calendar, run: () => navigate(settings) },
-      { label: t(pinned ? "unpin" : "pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(path) },
-      { label: t("rename"), icon: Pencil, run: () => void actions.rename(path) },
-      { label: t("move"), icon: FolderInput, run: () => void actions.move(path) },
-      outline.length > 1 && { label: t("outline"), icon: List, run: () => openMenu(e, outline.map((h) => ({ label: `${"\u2003".repeat(h.level - 1)}${h.text}`, run: () => jump(h.line) }))) },
-      !!draft && !draft.theirs && { label: t("properties"), icon: SlidersHorizontal, run: () => setDescribing(true) },
+      outline.length > 1 && !!v && { label: t("outline"), icon: List, run: () => openMenu(e, outline.map((h) => ({ label: `${"\u2003".repeat(h.level)}${h.text}`, run: () => runTo(v, h.line, true) }))) },
+      pdfs.length > 0 && !beside && { label: t("pdfBeside"), icon: BookOpenText, run: () => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) })))) },
+      templates.length > 0 && !!v && {
+        label: t("insertTemplate"),
+        icon: LayoutTemplate,
+        run: () =>
+          openMenu(e, templates.map((x) => ({ label: x.title, run: () => (v.focus(), void insertTemplate(v, x.path, path, v.state.selection.main.from, v.state.selection.main.to).catch(tell)) }))),
+      },
       suggestions && { label: t("suggest"), icon: Sparkles, run: () => setSuggesting(true) },
+      !!draft && !draft.theirs && { label: t("properties"), icon: SlidersHorizontal, run: () => setDescribing(true) },
+      "line",
+      { label: t(pinned ? "unpin" : "pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(path) },
+      { label: t("move"), icon: FolderInput, run: () => void actions.move(path) },
+      // Browsers have a clipboard only on a page that nobody can listen to.
+      !!navigator.clipboard && { label: t("copyLink"), icon: LinkIcon, run: () => void navigator.clipboard.writeText(location.origin + base + notePath(path)).then(() => say(t("linkCopied")), tell) },
       "line",
       { label: t("delete"), icon: Trash2, danger: true, run: () => void actions.remove(path) },
     ])
-  const openPdf = (e: MouseEvent) => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) }))))
+  }
 
-  const [day, left] = own?.exam ? examDay(t, locale, own.exam).split(/(?=, )/) : []
-  const exam = settings && (
-    <Link href={settings} className="btn bare" aria-label={t("courseSettings")}>
-      <Calendar className="icon" />
-      <span className="word">
-        {day ? t("examOf", { name: day }) : t("enterExam")}
-        {left}
-      </span>
-    </Link>
-  )
+  const title = draft && !draft.theirs ? parseNote(path, draft.text).title : titleOf(files, path)
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Bar title={titleOf(files, path)} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+      <Bar title={title} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
         {isSaving && <span className="m fine late">{t("saving")}</span>}
         {!side && (
           <>
-            {exam}
-            {pdfs.length > 0 && !beside && (
-              <button className="btn bare" onClick={openPdf} aria-label={t(phone ? "openPdf" : "pdfBeside")}>
-                <BookOpenText className="icon" />
-                <span className="word">{t("pdfBeside")}</span>
+            {cards && (
+              <button className="btn bare" onClick={toggleCards} aria-pressed={showsCards}>
+                <Cards className="icon" />
+                {t("nCards", { n: cards.length })}
               </button>
             )}
             <button className="btn bare" onClick={menu} aria-label={t("more")} aria-haspopup="menu">
@@ -383,22 +419,25 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
           </div>
         )
       )}
+      <Title title={title} draft={draft} onDown={toText} />
       <div ref={host} />
     </div>
   )
 
   if (side)
     return (
-      <div className="note alone" onMouseDown={toEnd}>
+      <div ref={page} className="note alone" onMouseDown={toEnd}>
         {text}
       </div>
     )
   return (
-    <div className="note" onMouseDown={toEnd}>
-      {text}
-      {cards && <NoteCards path={path} cards={cards} waiting={waiting} outline={outline} stateOf={stateOf} onJump={(line) => jump(line)} onWrite={writeCard} />}
-      <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
-      {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onClose={() => setDescribing(false)} />}
+    <div ref={page} className="note" onMouseDown={toEnd}>
+      <div className="note-in">
+        {text}
+        <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
+      </div>
+      {cards && <NoteCards ref={panel} path={path} cards={cards} waiting={waiting} open={showsCards} stateOf={stateOf} onJump={(line) => view.current && runTo(view.current, line, true)} onWrite={writeCard} />}
+      {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onText={() => view.current && showHead(view.current)} onClose={() => setDescribing(false)} />}
       {suggesting && <Generate path={path} onClose={() => setSuggesting(false)} />}
     </div>
   )

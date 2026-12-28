@@ -18,7 +18,7 @@ function Field({ label, hint, value, onChange, ...input }: { label: string; hint
 }
 
 /** What a note says about itself above its text. The exam of a course has a page of its own. */
-export function Properties({ text, course, onSave, onClose }: { text: string; course: boolean; onSave: (text: string) => void; onClose: () => void }) {
+export function Properties({ text, course, onSave, onText, onClose }: { text: string; course: boolean; onSave: (text: string) => void; onText: () => void; onClose: () => void }) {
   const { t } = useI18n()
   const [old] = useState(() => {
     const p = propertiesOf(text)
@@ -56,6 +56,9 @@ export function Properties({ text, course, onSave, onClose }: { text: string; co
           </p>
         )}
         <div className="acts">
+          <button type="button" className="btn bare" onClick={() => (onClose(), onText())}>
+            {t("asText")}
+          </button>
           <button type="button" className="btn alt" onClick={onClose}>
             {t("cancel")}
           </button>

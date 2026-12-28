@@ -4,8 +4,9 @@ import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } fr
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
 import { base } from "../lib/base"
-import { IMAGE, linkLabel, renderMarkdown } from "../lib/render"
-import { MathWidget, propertiesEnd, readNote } from "./blocks"
+import { IMAGE, linkLabel, renderNote } from "../lib/render"
+import { MathWidget, readNote } from "./blocks"
+import { propertiesEnd } from "./head"
 import { idLines } from "./ids"
 import { bulletDown } from "./outliner"
 
@@ -34,7 +35,7 @@ class EmbedWidget extends WidgetType {
     box.append(head, body)
     api.preview(this.target, view.state.facet(notePath)).then(
       (p) => {
-        body.innerHTML = renderMarkdown(p.markdown)
+        body.innerHTML = renderNote(p.markdown)
         view.requestMeasure()
       },
       () => (body.textContent = "…"),
@@ -187,8 +188,8 @@ class LinkWidget extends WidgetType {
 
 const hide = Decoration.replace({})
 const delimMark = Decoration.mark({ class: "cm-delim" })
-const cardMark = Decoration.mark({ class: "fc", inclusive: true })
-const clozeMark = Decoration.mark({ class: "fc cm-cloze", inclusive: true })
+const cardLine = Decoration.line({ class: "cm-card" })
+const clozeMark = Decoration.mark({ class: "cm-cloze", inclusive: true })
 const markMark = Decoration.mark({ class: "cm-mark" })
 const blankLine = Decoration.line({ class: "cm-blank" })
 const ruleLine = Decoration.line({ class: "cm-rule" })
@@ -231,14 +232,14 @@ const depths = (state: EditorState): Map<number, number> => {
 
 interface Drawn {
   text: DecorationSet
-  /** The colour behind cards. It goes around everything else, so that nothing cuts it into pieces. */
-  cards: DecorationSet
+  /** The colour behind gaps. It goes around everything else, so that nothing cuts it into pieces. */
+  gaps: DecorationSet
 }
 
 function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): Drawn {
   const { state } = view
   const out: Range<Decoration>[] = []
-  const cards: Range<Decoration>[] = []
+  const gaps: Range<Decoration>[] = []
   const active = activeLines(state, view.hasFocus)
   const fmEnd = propertiesEnd(state.doc)
   const tree = syntaxTree(state)
@@ -361,6 +362,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
 
       const isCloze = hasCloze(content)
       if (isCloze) {
+        out.push(cardLine.range(line.from))
         for (const m of masked.matchAll(/\{\{(?:c\d+::)?/g)) {
           const open = body + m.index!
           const close = text.indexOf("}}", open)
@@ -369,7 +371,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
             replace(open, open + m[0].length, hide)
             replace(close, close + 2, hide)
           }
-          cards.push(clozeMark.range(line.from + open, line.from + close + 2))
+          gaps.push(clozeMark.range(line.from + open, line.from + close + 2))
         }
       }
 
@@ -380,7 +382,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
         const below = d.delim.length > 2 || (depth.get(n + 1) ?? 0) > (depth.get(n) ?? 0)
         const isCard = content.slice(0, d.index).trim() && (below || content.slice(answer, end).trim())
         // Only what the parser takes for a card looks like one.
-        if (isCard) cards.push(cardMark.range(line.from + body, line.from + body + end))
+        if (isCard) out.push(cardLine.range(line.from))
         if (isCard && !isActive) {
           const [before, after] = [content.slice(0, d.index).trimEnd().length, content.slice(answer).search(/\S|$/)]
           replace(body + before, body + Math.min(answer + after, Math.max(end, answer)), Decoration.replace({ widget: new ArrowWidget(d.delim) }))
@@ -434,7 +436,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
       }
     }
   }
-  return { text: Decoration.set(out, true), cards: Decoration.set(cards, true) }
+  return { text: Decoration.set(out, true), gaps: Decoration.set(gaps, true) }
 }
 
 export const livePreview = ViewPlugin.fromClass(
@@ -458,7 +460,7 @@ export const livePreview = ViewPlugin.fromClass(
   },
   {
     decorations: (v) => v.drawn.text,
-    provide: (plugin) => Prec.lowest(EditorView.decorations.of((view) => view.plugin(plugin)?.drawn.cards ?? Decoration.none)),
+    provide: (plugin) => Prec.lowest(EditorView.decorations.of((view) => view.plugin(plugin)?.drawn.gaps ?? Decoration.none)),
     eventHandlers: {
       // A link in a table or an embedded note has an address of its own, which leads nowhere.
       click(e) {

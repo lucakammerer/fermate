@@ -3,6 +3,7 @@ import { foldEffect, foldService, foldable, foldedRanges, indentUnit, unfoldEffe
 import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state"
 import { type Command, Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view"
 import type { MarkdownConfig } from "@lezer/markdown"
+import { textStart } from "./head"
 
 const indentOf = (text: string) => {
   let w = 0
@@ -15,6 +16,8 @@ const indentOf = (text: string) => {
 }
 
 const isItem = (text: string) => /^\s*([-*+]|\d+[.)])(\s|$)/.test(text)
+
+const firstLine = (state: EditorState) => state.doc.lineAt(textStart(state.doc)).number
 
 function subtreeEnd(state: EditorState, lineNo: number): number {
   const base = state.doc.line(lineNo)
@@ -106,9 +109,9 @@ const moveItem =
     const block = state.doc.sliceString(state.doc.line(first).from, state.doc.line(last).to)
     const ind = indentOf(state.doc.line(first).text)
     if (dir === -1) {
-      if (first === 1) return true
+      if (first === firstLine(state)) return true
       let target = first - 1
-      while (target > 1 && indentOf(state.doc.line(target).text) > ind && state.doc.line(target).text.trim()) target--
+      while (target > firstLine(state) && indentOf(state.doc.line(target).text) > ind && state.doc.line(target).text.trim()) target--
       const from = state.doc.line(target).from
       const to = state.doc.line(last).to
       const above = state.doc.sliceString(from, state.doc.line(first).from - 1)
@@ -279,7 +282,7 @@ export function bulletDown(e: MouseEvent, view: EditorView, el: HTMLElement) {
     const line = view.state.doc.lineAt(pos)
     const box = view.coordsAtPos(line.from)
     const below = box && m.clientY > (box.top + box.bottom) / 2
-    target = below ? line.number + 1 : line.number
+    target = Math.max(below ? line.number + 1 : line.number, firstLine(view.state))
     const at = view.coordsAtPos(target <= view.state.doc.lines ? view.state.doc.line(target).from : view.state.doc.length)
     const rect = view.contentDOM.getBoundingClientRect()
     if (at) Object.assign(marker.style, { top: `${below && target > view.state.doc.lines ? at.bottom : at.top}px`, left: `${rect.left}px`, width: `${rect.width}px` })
