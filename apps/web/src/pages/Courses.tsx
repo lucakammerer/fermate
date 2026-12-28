@@ -1,111 +1,155 @@
 import type { Course, CourseStats } from "@gyrus/core"
-import { useEffect, useState } from "react"
-import { Link } from "wouter"
-import { Page } from "../components/Section"
-import { api } from "../lib/api"
-import { useVaultEvents } from "../lib/events"
-import { useI18n } from "../lib/i18n"
-import { notePath, useVault } from "../lib/vault"
-import { tell } from "../lib/dialog"
+import { Plus } from "lucide-react"
+import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { Link, useSearchParams } from "wouter"
+import { Empty } from "../components/Empty"
 import { useActions } from "../lib/actions"
+import { api } from "../lib/api"
+import { tell } from "../lib/dialog"
 import { examLabel } from "../lib/exam"
+import { useI18n } from "../lib/i18n"
+import { byPath, notePath, useVault } from "../lib/vault"
+import "./views.css"
 
-const field = "border-b border-line bg-transparent py-0.5 tabular-nums outline-none focus:border-signal"
+type Patch = Parameters<typeof api.updateCourse>[1]
 
-function CourseRow({ course, stats }: { course: Course; stats?: CourseStats }) {
-  const { t, locale } = useI18n()
-  const [retention, setRetention] = useState(String(Math.round(course.retention * 100)))
-  useEffect(() => setRetention(String(Math.round(course.retention * 100))), [course.retention])
-  const update = (patch: Parameters<typeof api.updateCourse>[1]) => void api.updateCourse(course.path, patch).catch(tell)
-  const date = course.exam ? new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(new Date(`${course.exam}T12:00:00`)) : "–"
-  const ready = stats?.readiness ?? null
+/** Shares of cards that can be the aim, in percent. */
+const AIMS = Array.from({ length: 23 }, (_, i) => 97 - i)
+
+/** While a year is typed, the field has the years 2, 20 and 202 on its way. */
+function DateField({ id, value, onChange }: { id: string; value?: string; onChange: (day: string | null) => void }) {
+  const [day, setDay] = useState(value ?? "")
+  const typing = useRef(false)
+  useEffect(() => {
+    if (!typing.current) setDay(value ?? "")
+  }, [value])
+  return (
+    <input
+      id={id}
+      type="date"
+      className="input"
+      value={day}
+      onFocus={() => void (typing.current = true)}
+      onChange={(e) => {
+        const now = e.target.value
+        setDay(now)
+        if (now >= "2000" && now < "3000" && now !== value) onChange(now)
+      }}
+      onBlur={(e) => {
+        typing.current = false
+        const { value: now, validity } = e.target
+        if (!now && !validity.badInput && value) onChange(null)
+        else if (now !== value) setDay(now >= "2000" && now < "3000" ? now : (value ?? ""))
+      }}
+    />
+  )
+}
+
+function Setting({ name, text, id, children }: { name: string; text?: string; id: string; children: ReactNode }) {
+  return (
+    <div className="row">
+      <div>
+        <label className="b" htmlFor={id}>
+          {name}
+        </label>
+        {text && (
+          <p className="m fine" id={`${id}-text`}>
+            {text}
+          </p>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function CourseCard({ course, stats, asked }: { course: Course; stats?: CourseStats; asked: boolean }) {
+  const { t } = useI18n()
+  const id = useId()
+  const card = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!asked) return
+    card.current!.scrollIntoView({ block: "center" })
+    card.current!.querySelector("input")!.focus({ preventScroll: true })
+  }, [asked])
+  const update = (patch: Patch) => void api.updateCourse(course.path, patch).catch(tell)
+  const aim = Math.round(course.retention * 100)
+  const known = stats?.readiness == null ? undefined : Math.round(stats.readiness * 100)
+  const ahead = stats?.daysLeft !== undefined && stats.daysLeft >= 0
 
   return (
-    <li className="grid gap-x-10 gap-y-1 border-t border-line pb-14 pt-6 sm:grid-cols-[11rem_1fr]">
-      <span className="tabular-nums text-muted sm:pt-[6px]">{date}</span>
-      <div className="min-w-0 max-w-[62ch]">
-        <h2 className="heading text-[clamp(1.5rem,4vw,1.75rem)] [overflow-wrap:anywhere]">
-          <Link href={notePath(course.path)} className="underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-signal">
-            {course.title}
-          </Link>
-        </h2>
-        {stats && <p className="mt-2 text-[17px]">{t("courseLine", { exam: examLabel(t, stats.daysLeft), due: stats.due, fresh: stats.new, total: stats.total })}</p>}
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[15px] text-muted">
-          <div className="relative h-[3px] w-48 bg-bar">
-            <div className="absolute inset-y-0 left-0 bg-fg" style={{ width: `${Math.round((ready ?? 0) * 100)}%` }} />
-          </div>
-          <span>
-            <span className="tabular-nums text-fg">{ready === null ? "–" : `${Math.round(ready * 100)}%`}</span> {t("readyToday")}
-          </span>
-          <Link href={`/review?course=${encodeURIComponent(course.id)}`} className="link">
+    <section ref={card} className="card">
+      <div className="split">
+        <div>
+          <h2>
+            <Link href={notePath(course.path)}>{course.title}</Link>
+          </h2>
+          {stats && <p className="m">{[stats.daysLeft !== undefined && t("examWhen", { when: examLabel(t, stats.daysLeft) }), stats.total ? t("courseLine", { due: stats.due, fresh: stats.new, total: stats.total }) : t("courseNoCards")].filter((x) => x).join(". ")}</p>}
+        </div>
+        {!!stats?.total && (
+          <Link href={`/review?course=${encodeURIComponent(course.id)}`} className="btn alt">
             {t("review")}
           </Link>
-        </div>
-
-        <div className="mt-8 flex flex-wrap items-baseline gap-x-10 gap-y-4 text-[15px]">
-          <label className="flex items-baseline gap-3">
-            <span className="label">{t("exam")}</span>
-            <input type="date" value={course.exam ?? ""} onChange={(e) => update({ exam: e.target.value || null })} className={field} />
-          </label>
-          <label className="flex items-baseline gap-3">
-            <span className="label">{t("targetRetention")}</span>
-            <input
-              inputMode="numeric"
-              value={retention}
-              onChange={(e) => setRetention(e.target.value.replace(/\D/g, ""))}
-              onBlur={() => {
-                const v = Number(retention) / 100
-                if (v >= 0.75 && v <= 0.97 && v !== course.retention) update({ retention: v })
-                else setRetention(String(Math.round(course.retention * 100)))
-              }}
-              className={`${field} w-10 text-right`}
-              aria-describedby={`${course.id}-pct`}
-            />
-            <span id={`${course.id}-pct`} className="text-muted">
-              %
-            </span>
-          </label>
-          <label className="flex cursor-pointer items-baseline gap-3">
-            <span className="label">{t("examMode")}</span>
-            <input type="checkbox" checked={course.examMode} onChange={(e) => update({ exam_mode: e.target.checked })} className="peer sr-only" />
-            <span className="underline decoration-line decoration-2 underline-offset-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-signal hover:decoration-signal">
-              {course.examMode ? t("on") : t("off")}
-            </span>
-          </label>
-        </div>
-        <p className="mt-2 text-[14px] text-muted">{t("examModeHint")}</p>
+        )}
       </div>
-    </li>
+      {ahead && known !== undefined && (
+        <div>
+          <div className="bar" aria-hidden>
+            <i style={{ width: `${known}%` }} />
+          </div>
+          <p className="m fine">{t("knownThen", { pct: `${known} %` })}</p>
+        </div>
+      )}
+      <div className="sets">
+        <Setting name={t("examDate")} id={`${id}-exam`}>
+          <DateField id={`${id}-exam`} value={course.exam} onChange={(exam) => update({ exam })} />
+        </Setting>
+        {course.exam && (
+          <Setting name={t("examMode")} text={t("examModeHint")} id={`${id}-mode`}>
+            <input id={`${id}-mode`} aria-describedby={`${id}-mode-text`} type="checkbox" role="switch" className="switch" checked={course.examMode} onChange={(e) => update({ exam_mode: e.target.checked })} />
+          </Setting>
+        )}
+        <Setting name={t("targetRetention")} text={t("targetText")} id={`${id}-aim`}>
+          <select id={`${id}-aim`} aria-describedby={`${id}-aim-text`} className="input" value={aim} onChange={(e) => update({ retention: Number(e.target.value) / 100 })}>
+            {[...new Set([...AIMS, aim])].sort((a, b) => b - a).map((n) => (
+              <option key={n} value={n}>
+                {n} %
+              </option>
+            ))}
+          </select>
+        </Setting>
+      </div>
+    </section>
   )
 }
 
 export function Courses() {
   const { t } = useI18n()
-  const { courses } = useVault()
+  const { courses, stats } = useVault()
   const actions = useActions()
-  const [stats, setStats] = useState<CourseStats[]>([])
-  const load = () => void api.stats().then((s) => setStats(s.courses), () => {})
-  useEffect(load, [])
-  useVaultEvents(load)
-
+  const [params] = useSearchParams()
+  const add = (
+    <button onClick={() => void actions.newCourse()} className="btn">
+      <Plus className="icon" />
+      {t("newCourse")}
+    </button>
+  )
+  if (!stats) return null
+  if (!courses.length)
+    return (
+      <Empty title={t("noCourses")} text={t("noCoursesYet")}>
+        {add}
+      </Empty>
+    )
   return (
-    <Page
-      title={t("courses")}
-      aside={
-        <button onClick={() => void actions.newCourse()} className="btn">
-          {t("newCourse")}
-        </button>
-      }
-    >
-      {courses.length ? (
-        <ul>
-          {courses.map((c) => (
-            <CourseRow key={c.path} course={c} stats={stats.find((s) => s.id === c.id)} />
-          ))}
-        </ul>
-      ) : (
-        <p className="max-w-[44ch] text-[22px] leading-snug">{t("noCourses")}</p>
-      )}
-    </Page>
+    <div className="in narrow courses">
+      <div className="head">
+        <h1>{t("courses")}</h1>
+        {add}
+      </div>
+      {[...courses].sort(byPath).map((c) => (
+        <CourseCard key={c.path} course={c} stats={stats.courses.find((s) => s.id === c.id)} asked={params.get("course") === c.id} />
+      ))}
+    </div>
   )
 }

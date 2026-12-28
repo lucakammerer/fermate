@@ -1,4 +1,4 @@
-import { parseBlocks } from "@gyrus/core"
+import { findDelimiter, parseBlocks } from "@gyrus/core"
 import katex from "katex"
 import { Marked } from "marked"
 
@@ -10,9 +10,16 @@ const math = (tex: string, display: boolean) => {
   }
 }
 
+export const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
+/** The server finds a picture by its name, like the target of a link. */
+const picture = (target: string, alt: string) => `<img src="/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
+
 const marked = new Marked({
   gfm: true,
   breaks: true,
+  renderer: {
+    image: ({ href, text }) => (/^([a-z]+:|\/)/i.test(href) ? false : picture(decode(href), text)),
+  },
   extensions: [
     {
       name: "mathBlock",
@@ -77,13 +84,21 @@ const marked = new Marked({
       level: "inline",
       start: (src) => src.indexOf("[["),
       tokenizer(src) {
-        const m = /^!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(src)
-        if (m) return { type: "wikilink", raw: m[0], target: m[1], label: m[2] ?? linkLabel(m[1]) }
+        const m = /^(!?)\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(src)
+        if (m) return { type: "wikilink", raw: m[0], target: m[2], label: m[3] ?? linkLabel(m[2]), image: m[1] === "!" && IMAGE.test(m[2]) }
       },
-      renderer: (t) => `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
+      renderer: (t) => t.image ? picture(t.target, t.target) : `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
     },
   ],
 })
+
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!)
 
@@ -100,13 +115,23 @@ export function renderInline(md: string): string {
   return sanitize(marked.parseInline(md, { async: false }))
 }
 
+/** The line of a card with an arrow in place of the signs between question and answer. */
+export function cardLine(line: string): string {
+  const d = findDelimiter(line)
+  if (!d) return line
+  const answer = line.slice(d.index + d.delim.length).trim()
+  return line.slice(0, d.index).trimEnd() + (answer && ` → ${answer}`)
+}
+
 export function renderSnippet(s: string): string {
   return renderInline(
     s
       .replace(/\[\[\[/g, "\u0002")
       .replace(/\]\]\]/g, "\u0003")
       .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
-      .replace(/!?\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+      .replace(/!(\u0002?)(?=\[\[)/g, "$1")
+      .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+      .replace(/\[\[|\]\]/g, "")
       .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
       .split("\u0002")
       .join("<b>")

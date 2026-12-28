@@ -5,7 +5,7 @@ import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { base } from "../lib/base"
 import { useI18n } from "../lib/i18n"
-import { renderSnippet } from "../lib/render"
+import { cardLine, renderSnippet } from "../lib/render"
 import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
 import { fileHref, folderOf, nameOf, notePath, useVault } from "../lib/vault"
@@ -34,14 +34,6 @@ function score(q: string, s: string): number {
 const isCard = (h: SearchHit) => {
   const line = h.snippet.replace(/\[\[\[|\]\]\]/g, "")
   return !!findDelimiter(line) || hasCloze(line)
-}
-
-/** The line of a card with an arrow in place of the signs between question and answer. */
-function cardLine(line: string): string {
-  const d = findDelimiter(line)
-  if (!d) return line
-  const answer = line.slice(d.index + d.delim.length).trim()
-  return line.slice(0, d.index).trimEnd() + (answer && ` → ${answer}`)
 }
 
 /** Finds notes, cards and commands. With `newTab` the plus of the tab row asks what the new tab shows. */

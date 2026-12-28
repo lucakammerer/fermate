@@ -1,4 +1,4 @@
-import { type DueCard, newId } from "@gyrus/core"
+import { type DueCard, dayKey, newId } from "@gyrus/core"
 import { ApiError, type api } from "./api"
 
 type Api = Pick<typeof api, "due" | "grade" | "undo">
@@ -6,6 +6,7 @@ type Api = Pick<typeof api, "due" | "grade" | "undo">
 /** What one card was graded with, once. */
 interface Answer {
   id: string
+  key: string
   rating: number
   from: number
   to: number
@@ -18,7 +19,15 @@ export interface ReviewState {
   /** The server did not say whether this one counts. */
   unsure?: Answer
   busy: boolean
+  /** In the words of the server, or "offline". */
   error: string
+}
+
+/** How many of the cards had an answer, and how many of these are due once more. */
+export function progress({ queue, done }: ReviewState): { done: number; total: number; back: number } {
+  const seen = new Set(done.map((a) => a.key))
+  const back = queue?.filter((c) => seen.has(c.key)).length ?? 0
+  return { done: seen.size, total: seen.size + (queue?.length ?? 0) - back, back }
 }
 
 const DOUBLE_TAP = 400
@@ -49,7 +58,10 @@ export class ReviewSession {
     if (this.state.busy || this.state.unsure) return
     const load = ++this.loads
     const queue = await this.due()
-    if (queue && load === this.loads) this.show(queue)
+    if (!queue || load !== this.loads) return
+    const last = this.state.done.at(-1)
+    if (last && dayKey(last.to) !== dayKey(Date.now())) this.set({ done: [] })
+    this.show(queue)
   }
 
   reveal = () => {
@@ -73,7 +85,7 @@ export class ReviewSession {
         await this.takeBack(answer)
         answer = undefined
       }
-      answer ??= { id: newId(), rating, from: this.shownAt, to: Date.now() }
+      answer ??= { id: newId(), key: card.key, rating, from: this.shownAt, to: Date.now() }
       this.set({ unsure: answer })
       try {
         await this.api.grade({ key: card.key, rating, ms: answer.to - answer.from, id: answer.id, reps: card.reps })
@@ -128,7 +140,7 @@ export class ReviewSession {
     this.chain = this.chain.then(async () => {
       this.loads++
       this.set({ busy: true, error: "" })
-      await action().catch((e: Error) => this.set({ error: e.message }))
+      await action().catch((e: Error) => this.set({ error: e instanceof ApiError ? e.message : "offline" }))
       this.set({ busy: false })
     })
     return this.chain

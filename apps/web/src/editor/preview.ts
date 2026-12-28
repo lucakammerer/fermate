@@ -3,7 +3,7 @@ import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/
 import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
-import { linkLabel, renderMarkdown } from "../lib/render"
+import { IMAGE, linkLabel, renderMarkdown } from "../lib/render"
 import { MathWidget, propertiesEnd, readNote } from "./blocks"
 import { idLines } from "./ids"
 import { bulletDown } from "./outliner"
@@ -117,8 +117,6 @@ class CheckboxWidget extends WidgetType {
     return true
   }
 }
-
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
 
 /** Takes the place of the spaces in front of an item. The line says how deep it is. */
 class IndentWidget extends WidgetType {

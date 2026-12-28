@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { linkLabel, renderMarkdown } from "./render"
+import { linkLabel, renderMarkdown, renderSnippet } from "./render"
 
 it("shows formulas and code whole and hides ids in a line of their own", () => {
   const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
@@ -19,4 +19,15 @@ it("shows formulas and code whole and hides ids in a line of their own", () => {
 
 it("names a link after the file and the place in it", () => {
   expect(["Caches", "Caches#Misses", "Caches#^id-1", "Slides.pdf#page=3", "Slides.pdf"].map(linkLabel)).toEqual(["Caches", "Caches › Misses", "Caches › id-1", "Slides › 3", "Slides.pdf"])
+})
+
+it("shows pictures of the vault, also on cards", () => {
+  expect(renderMarkdown("![[a b.svg]] and ![x](pics/a%20b.png)").match(/src="[^"]*"/g)).toEqual(['src="/api/embed?target=a%20b.svg"', 'src="/api/embed?target=pics%2Fa%20b.png"'])
+  expect(renderMarkdown("![x](https://example.org/a.png)")).toContain('src="https://example.org/a.png"')
+  expect(renderMarkdown("![[Caches]]")).toContain('data-wikilink="Caches"')
+})
+
+it("shows a hit in the name of a picture without the signs around it", () => {
+  expect(renderSnippet("See ![[[[[cache]]]-hierarchy.svg]] and [[Caches|the [[[cache]]] note]]")).toBe("See <b>cache</b>-hierarchy.svg and the <b>cache</b> note")
+  expect(renderSnippet("writes it back. [[[[[Caches]]] in a…")).toBe("writes it back. <b>Caches</b> in a…")
 })

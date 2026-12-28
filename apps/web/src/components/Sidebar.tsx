@@ -144,7 +144,7 @@ function CourseRow({ course, first, shared }: { course: Course; first: boolean; 
         items={[
           { label: t("newNote"), icon: Plus, run: () => void actions.newNote(course.id) },
           { label: t("review"), icon: Cards, run: () => navigate(`/review?course=${encodeURIComponent(course.id)}`) },
-          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate("/courses") },
+          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate(`/courses?course=${encodeURIComponent(course.id)}`) },
           !!course.id && { label: t("rename"), icon: Pencil, run: () => void actions.renameFolder(course.id, course) },
         ]}
       >

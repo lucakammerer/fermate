@@ -1,7 +1,7 @@
 import { type DueCard, type LogEntry, type Review, isUndo, undoneIds } from "@gyrus/core"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ApiError } from "./api"
-import { ReviewSession } from "./review"
+import { ReviewSession, progress } from "./review"
 
 /** A server with three cards. A graded card is not due again. */
 function server() {
@@ -70,7 +70,7 @@ it("counts an answer once when the reply of the server was lost", async () => {
   const session = await open(api)
   loseNext(api, "grade")
   await answer(session, 3)
-  expect([shown(session), session.state.error]).toEqual(["a", "Failed to fetch"])
+  expect([shown(session), session.state.error]).toEqual(["a", "offline"])
   // The event of the review can arrive although the reply did not.
   await session.refresh()
   await session.grade(3)
@@ -189,4 +189,29 @@ it("does not grade with the second tap on the button that shows the answer", asy
   vi.advanceTimersByTime(1000)
   await session.tap(1)
   expect(log).toHaveLength(1)
+})
+
+it("counts cards and not answers, and says how many come back", async () => {
+  const { api } = server()
+  const session = await open(api)
+  expect(progress(session.state)).toEqual({ done: 0, total: 3, back: 0 })
+  // Forgotten, so it is due again at the end.
+  const due = vi.spyOn(api, "due").mockResolvedValueOnce([{ key: "b", reps: 0 }, { key: "c", reps: 0 }, { key: "a", reps: 1 }] as DueCard[])
+  await answer(session, 1)
+  expect(progress(session.state)).toEqual({ done: 1, total: 3, back: 1 })
+  due.mockResolvedValue([{ key: "a", reps: 1 }] as DueCard[])
+  await answer(session, 3)
+  expect(progress(session.state)).toEqual({ done: 2, total: 2, back: 1 })
+})
+
+it("starts to count again on another day", async () => {
+  vi.setSystemTime(new Date(2026, 11, 28, 12))
+  const { api } = server()
+  const session = await open(api)
+  await answer(session, 3)
+  await session.refresh()
+  expect(progress(session.state).done).toBe(1)
+  vi.setSystemTime(new Date(2026, 11, 29, 12))
+  await session.refresh()
+  expect(progress(session.state)).toEqual({ done: 0, total: 2, back: 0 })
 })
