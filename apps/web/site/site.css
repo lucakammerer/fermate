@@ -565,7 +565,17 @@ footer a:hover {
   height: 100%;
   object-fit: cover;
   object-position: 0 0;
-  animation-duration: 0.2s;
+  animation-duration: 0.12s;
+}
+.coming .window iframe {
+  transition: none;
+}
+.coming::view-transition-old(window) {
+  animation: none;
+}
+.coming::view-transition-new(window) {
+  animation: none;
+  opacity: 0;
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {

@@ -7,7 +7,7 @@ export const isDemo = globalThis.document?.documentElement.hasAttribute("data-de
 export const isFramed = globalThis.window !== globalThis.window?.top
 
 // The window on the website goes on where the app was left.
-if (isDemo && !isFramed) window.addEventListener("pagehide", () => sessionStorage.setItem("fermate.left", nav.state.href))
+if (isDemo && !isFramed) window.addEventListener("pagehide", () => sessionStorage.setItem("fermate.left", JSON.stringify({ href: nav.state.href, top: document.querySelector(".view")?.scrollTop ?? 0 })))
 
 type End = "demo_over" | "demo_full"
 let end: End | undefined
