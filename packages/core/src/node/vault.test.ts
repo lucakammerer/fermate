@@ -1119,6 +1119,15 @@ aliases: ['${"`"}', DNA]
     expect(v.read("Linked/b.md").content).toBe(CARD)
   })
 
+  it("takes no file away from behind a link", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    await expect(v.rename("Linked/b.md", "b.md")).rejects.toThrow("Invalid path")
+    await expect(v.trash("Linked/b.md")).rejects.toThrow("Invalid path")
+    expect(readdirSync(outside)).toEqual(["b.md"])
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")

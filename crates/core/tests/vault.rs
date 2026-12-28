@@ -3466,6 +3466,23 @@ fn a_file_behind_a_link_is_read_but_never_written() {
     assert_eq!(content(&vault, "Linked/b.md"), CARD);
 }
 
+#[cfg(unix)]
+#[test]
+fn no_file_is_taken_away_from_behind_a_link() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.md"), CARD).unwrap();
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Linked")).unwrap();
+    let refused = [
+        vault.rename("Linked/b.md", "b.md").map(drop),
+        vault.trash("Linked/b.md").map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    }
+    assert!(outside.path().join("b.md").exists());
+}
+
 #[test]
 fn a_vault_answers_while_a_change_waits_for_another_program() {
     let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));
