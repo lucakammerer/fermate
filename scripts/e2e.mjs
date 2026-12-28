@@ -377,7 +377,7 @@ check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are
 
 {
   // A paper with two columns whose lines are not level.
-  const paper = await page.context().newPage()
+  const paper = await browser.newPage()
   const column = (name, left, top) => `<div style="position:absolute;width:260px;left:${left}px;top:${top}px">${Array.from({ length: 9 }, (_, i) => `<div>${name}${i + 1} alpha beta gamma end${name}${i + 1}</div>`).join("")}</div>`
   await paper.setContent(`<body style="font:16px/19.2px Times">${column("L", 40, 60)}${column("R", 340, 69.6)}`)
   writeFileSync(join(vault, "Columns.pdf"), await paper.pdf({ width: "680px", height: "400px" }))
