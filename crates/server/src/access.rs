@@ -1,7 +1,7 @@
 //! Who may use the server, and what other websites may do with its answers.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{ConnectInfo, Request};
@@ -93,7 +93,8 @@ fn has_password(login: &HeaderValue, password: &str) -> bool {
 }
 
 /// Where a request comes from. A proxy writes what it sees at the end of the header; what comes
-/// before that can be made up.
+/// before that can be made up. What comes straight from the internet has no proxy, so there the
+/// whole header is made up.
 fn address(request: &Request) -> String {
     let forwarded = request
         .headers()
@@ -103,9 +104,22 @@ fn address(request: &Request) -> String {
     let forwarded = forwarded.and_then(|list| list.to_str().ok()?.rsplit(',').next());
     let socket = request.extensions().get::<ConnectInfo<SocketAddr>>();
     match (forwarded, socket) {
-        (Some(address), _) => address.trim().to_owned(),
-        (None, Some(ConnectInfo(socket))) => socket.ip().to_string(),
-        (None, None) => String::new(),
+        (Some(address), socket) if socket.is_none_or(|ConnectInfo(from)| is_near(from.ip())) => {
+            address.trim().to_owned()
+        }
+        (_, Some(ConnectInfo(socket))) => socket.ip().to_string(),
+        (_, None) => String::new(),
+    }
+}
+
+/// On this computer or in the same network.
+fn is_near(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(ip) => {
+            let is_shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || is_shared
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
     }
 }
 

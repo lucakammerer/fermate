@@ -16,6 +16,7 @@ use axum::response::sse::{self, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use fermate_core::fsrs::{Rating, State as Learned};
 use fermate_core::markdown::basename;
 use fermate_core::new_cards::{self, NewCard};
@@ -30,6 +31,7 @@ use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
@@ -109,7 +111,10 @@ pub async fn serve(listener: TcpListener, app: Router) {
 fn files(web: &Path) -> Router {
     let index = web.join("index.html");
     let page = get(async move || match fs::read_to_string(index) {
-        Ok(page) => Html(page).into_response(),
+        Ok(page) => {
+            let policy = [(header::CONTENT_SECURITY_POLICY, own_scripts(&page))];
+            (policy, Html(page)).into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     });
     let files = ServeDir::new(web)
@@ -119,6 +124,18 @@ fn files(web: &Path) -> Router {
         .route("/index.html", page)
         .fallback_service(files)
         .layer(from_fn(cache))
+}
+
+/// Only the scripts of the app run in its page, and none that a note brings with it. pdf.js reads
+/// some pictures with WebAssembly. Vault files are at the same origin, so none of them may have the
+/// type of a script.
+fn own_scripts(page: &str) -> String {
+    let inline = page.split("<script>").skip(1);
+    let inline = inline.filter_map(|rest| Some(rest.split_once("</script>")?.0));
+    let hashes: String = inline
+        .map(|code| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(code))))
+        .collect();
+    format!("script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'")
 }
 
 /// The names of the files in `assets` change with their content.
@@ -423,6 +440,7 @@ fn file(vault: &Vault, path: &str) -> Result<Response, Error> {
 fn content_type(path: &Path) -> String {
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     match mime.type_() {
+        _ if mime.subtype() == mime_guess::mime::JAVASCRIPT => "application/octet-stream".into(),
         mime_guess::mime::TEXT => format!("{mime}; charset=utf-8"),
         _ => mime.to_string(),
     }

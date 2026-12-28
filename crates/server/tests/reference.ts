@@ -70,7 +70,8 @@ async function session(base: string, vault: string): Promise<unknown[]> {
       await get("preview", { target, ...from })
     }
   }
-  for (const target of ["cache-hierarchy.svg", "Caches in a Nutshell.pdf", "none.png"]) await get("embed", { target })
+  await get("raw", { path: "Script.js" })
+  for (const target of ["Script.js", "cache-hierarchy.svg", "Caches in a Nutshell.pdf", "none.png"]) await get("embed", { target })
 
   const { hash } = await get("file", { path: "Inbox.md" })
   const save = (path: string, content: string, baseHash?: string | null, save?: SaveId) => call("PUT", "/api/file", { path, content, baseHash, save }, saved)

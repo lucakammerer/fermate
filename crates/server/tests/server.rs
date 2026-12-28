@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -5,6 +6,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use fermate_core::vault::Vault;
 use fermate_core::watch::{self, Watcher};
@@ -44,11 +46,15 @@ async fn answers_events_and_notes_match_the_reference() {
     let [ours, theirs, web] = ["rust", "reference", "web"].map(|name| root.path().join(name));
     for dir in [&ours, &theirs] {
         copy_dir(&repository.join("demo-vault"), dir);
+        std::fs::write(dir.join("Script.js"), "alert(1)").unwrap();
         std::fs::write(dir.join("Latin.md"), b"- Gr\xf6\xdfe >> x\n").unwrap();
     }
     std::fs::create_dir_all(web.join("assets")).unwrap();
     for (path, content) in [
-        ("web/index.html", "<html data-base=\"/\"><i src=\"/i.svg\">"),
+        (
+            "web/index.html",
+            "<html data-base=\"/\"><i src=\"/i.svg\"><script>theme()</script>",
+        ),
         ("web/assets/app-1.js", "app()"),
         ("web/pdf.worker.mjs", "work()"),
         ("secret.txt", "secret"),
@@ -144,6 +150,31 @@ async fn an_address_that_guesses_waits_for_a_minute() {
     assert_eq!(login("203.0.113.1", right).await, 429);
     CLOCK.fetch_add(1, Ordering::Relaxed);
     assert_eq!(login("203.0.113.1", right).await, 200);
+}
+
+/// Who comes straight from the internet can write any address into the header.
+#[tokio::test]
+async fn only_a_proxy_that_is_near_says_who_asks() {
+    for (peer, expected) in [
+        ("203.0.113.9:1", 429),
+        ("172.18.0.2:1", 401),
+        ("[::ffff:10.0.0.2]:1", 401),
+        ("[2001:db8::1]:1", 429),
+    ] {
+        let (_dir, app) = guarded(Some("pw"));
+        let mut last = StatusCode::OK;
+        for n in 0..11 {
+            let mut request = Request::get("/api/files")
+                .header("x-forwarded-for", format!("198.51.100.{n}"))
+                .header("authorization", "Basic wrong")
+                .body(Body::empty())
+                .unwrap();
+            let peer: SocketAddr = peer.parse().unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer));
+            last = app.clone().oneshot(request).await.unwrap().status();
+        }
+        assert_eq!(last, expected, "{peer}");
+    }
 }
 
 /// Otherwise a website could reach the server through a name that leads to 127.0.0.1.
