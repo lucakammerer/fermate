@@ -384,7 +384,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
         } else out.push(delimMark.range(line.from + body + d.index, line.from + body + answer))
       }
 
-      for (const m of masked.matchAll(/(^|\s)(#[\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu)) {
+      for (const m of masked.matchAll(/(^|\s)(#[\p{L}\p{N}_][\p{L}\p{N}\p{M}_/-]*)/gu)) {
         const a = body + m.index! + m[1].length
         if (free(a, a + m[2].length)) out.push(Decoration.mark({ class: "cm-tag", attributes: { "data-tag": m[2].slice(1) } }).range(line.from + a, line.from + a + m[2].length))
       }

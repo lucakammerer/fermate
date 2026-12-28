@@ -32,8 +32,8 @@ use crate::edit::{
 use crate::frontmatter::to_js_string;
 use crate::fsrs::{Rating, State};
 use crate::markdown::{
-    BlockKind, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension, trim,
-    trim_end,
+    BlockKind, basename, is_letter_or_number, is_mark, is_unspaced, nfc, parse_blocks, parse_note,
+    relink, strip_extension, trim, trim_end,
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
@@ -46,7 +46,7 @@ use crate::stats::{
 };
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 23;
+const SCHEMA: i64 = 30;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -57,7 +57,7 @@ const TABLES: &str = "
     CREATE INDEX links_path ON links(path);
     CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
     CREATE INDEX cards_path ON cards(path);
-    CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE fts USING fts5(title, context, text, bid UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
 ";
 
 #[derive(Debug)]
@@ -1224,26 +1224,51 @@ impl Vault {
         }))
     }
 
-    /// Lines with words that start with those of the text, the best first.
+    /// Lines with words that start with those of the text, the best first. After them come lines
+    /// where some of the words are only in the names of the note.
     pub fn search(&self, text: &str, limit: u32) -> Result<Vec<SearchHit>> {
-        const SEARCH: &str = "SELECT path, title, line, bid,
-                snippet(fts, 1, '[[[', ']]]', '…', 14), bm25(fts, 4.0, 1.0) AS rank
-            FROM fts WHERE fts MATCH ?1 ORDER BY rank, path, line LIMIT ?2";
-        let words = text.split(|c| c != '_' && !is_letter_or_number(c));
-        let words = words.filter(|word| !word.is_empty());
-        let query: Vec<String> = words.map(|word| format!("\"{word}\"*")).collect();
-        if query.is_empty() {
+        let words = search_words(text).into_iter();
+        let words: Vec<String> = words.map(|word| format!("\"{word}\"*")).collect();
+        if words.is_empty() {
             return Ok(Vec::new());
         }
-        self.rows(SEARCH, params![query.join(" "), limit], |row| {
+        let (all, any) = (words.join(" "), words.join(" OR "));
+        let own = format!("{{title text}} : ({all})");
+        let mut hits = self.lines_with(&own, limit)?;
+        let left = limit.saturating_sub(hits.len() as u32);
+        if words.len() > 1 && left > 0 {
+            let rest = format!("({{title text}} : ({any}) AND {all}) NOT {own}");
+            hits.extend(self.lines_with(&rest, left)?);
+        }
+        Ok(hits)
+    }
+
+    fn lines_with(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>> {
+        const SEARCH: &str = "SELECT files.path, files.title, fts.rowid & 0xffffffff, bid,
+                snippet(fts, 2, '[[[', ']]]', '…', 14)
+            FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH ?1
+            ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT ?2";
+        self.rows(SEARCH, params![query, limit], |row| {
             Ok(SearchHit {
                 path: row.get(0)?,
                 title: row.get(1)?,
                 line: row.get(2)?,
                 block_id: row.get(3)?,
-                snippet: row.get(4)?,
+                snippet: row.get::<_, String>(4)?.replace('\u{200b}', ""),
             })
         })
+    }
+
+    /// The notes with these words next to each other in their text, as path and title.
+    pub(crate) fn notes_with(&self, words: &str) -> Result<Vec<(String, String)>> {
+        const NOTES: &str = "SELECT path, title FROM files
+            WHERE id IN (SELECT rowid >> 32 FROM fts WHERE fts MATCH ?1) ORDER BY path";
+        let phrase = search_words(words).join(" ");
+        if phrase.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = format!("text : \"{phrase}\"");
+        self.rows(NOTES, [query], |row| Ok((row.get(0)?, row.get(1)?)))
     }
 
     /// The file that a link in the note `from` points to.
@@ -1275,7 +1300,7 @@ impl Vault {
             format!("SELECT {PLACE}, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC");
         let mut targets = Targets::default();
         for path in self.rows(&files, [from, to], |row| row.get::<_, String>(0))? {
-            let key = path.to_lowercase();
+            let key = path_key(&path);
             let name = key.rsplit('/').next().unwrap_or(&key).to_owned();
             targets.paths.entry(key).or_insert_with(|| path.clone());
             targets.names.entry(name).or_default().push(path);
@@ -1284,7 +1309,7 @@ impl Vault {
             Ok((row.get::<_, String>(0)?, from_json(row, 1)?))
         })? {
             for alias in note_aliases(&frontmatter) {
-                targets.aliases.insert(alias, path.clone());
+                targets.aliases.insert(alias_key(&alias), path.clone());
             }
         }
         Ok(targets)
@@ -1295,7 +1320,7 @@ impl Vault {
         Ok(self.targets("", "")?.aliases)
     }
 
-    /// The links in other notes that point to this file.
+    /// The lines of other notes with links that point to this file.
     pub fn backlinks(&self, path: &str) -> Result<Vec<NoteLine>> {
         const LINKS: &str = "SELECT l.target, l.path, f.title, l.line, l.markdown
             FROM links l JOIN files f ON f.path = l.path WHERE l.path != ?1 ORDER BY l.path, l.line";
@@ -1316,7 +1341,11 @@ impl Vault {
             if lead.is_none_or(|(file, _)| file != path) {
                 continue;
             }
-            if backlinks.last().is_none_or(|last| last.path != link.path) {
+            let last = backlinks.last();
+            if last.is_some_and(|last| last.path == link.path && last.line == link.line) {
+                continue;
+            }
+            if last.is_none_or(|last| last.path != link.path) {
                 note = read_text(&self.root.join(&link.path))?;
             }
             let line = note.split('\n').nth(link.line);
@@ -1332,17 +1361,25 @@ impl Vault {
         Ok(tags.into_iter().next().unwrap_or_default())
     }
 
-    /// Every tag with the number of its notes, the most used first.
+    /// Every tag with the number of its notes, the most used first. Upper and lower case are the
+    /// same tag, which is written as in the first note.
     pub fn tags(&self) -> Result<Vec<TagCount>> {
         const TAGS: &str = "SELECT tags FROM files WHERE tags IS NOT NULL ORDER BY path";
         let notes: Vec<Vec<String>> = self.rows(TAGS, [], |row| from_json(row, 0))?;
         let mut counts: Vec<TagCount> = Vec::new();
         let mut places = HashMap::new();
-        for tag in notes.into_iter().flatten() {
-            let place = *places.entry(tag.clone()).or_insert(counts.len());
-            match counts.get_mut(place) {
-                Some(known) => known.count += 1,
-                None => counts.push(TagCount { tag, count: 1 }),
+        for tags in notes {
+            let mut counted = HashSet::new();
+            for tag in tags {
+                let key = tag.to_lowercase();
+                if !counted.insert(key.clone()) {
+                    continue;
+                }
+                let place = *places.entry(key).or_insert(counts.len());
+                match counts.get_mut(place) {
+                    Some(known) => known.count += 1,
+                    None => counts.push(TagCount { tag, count: 1 }),
+                }
             }
         }
         counts.sort_by_key(|tag| std::cmp::Reverse(tag.count));
@@ -1437,17 +1474,17 @@ impl Targets {
     fn find(&self, path: &str, is_relative: bool, from: Option<&str>) -> Option<&String> {
         let near = from.map_or("", folder_of);
         if path.split('/').any(|part| part == "..") {
-            return self.paths.get(&join(near, path)?.to_lowercase());
+            return self.paths.get(&path_key(&join(near, path)?));
         }
-        let wanted = path.to_lowercase();
-        let beside = is_relative.then(|| format!("{near}{path}").to_lowercase());
+        let wanted = path_key(path);
+        let beside = is_relative.then(|| path_key(&format!("{near}{path}")));
         let beside = beside.and_then(|path| self.paths.get(&path));
         if let Some(direct) = beside.or_else(|| self.paths.get(&wanted)) {
             return Some(direct);
         }
         let (folder, name) = wanted.rsplit_once('/').unzip();
         let is_below = |file: &&String| {
-            let file = file.to_lowercase();
+            let file = path_key(file);
             let place = file.strip_suffix(&wanted);
             folder.is_none() || place.is_some_and(|place| place.ends_with('/'))
         };
@@ -1604,7 +1641,13 @@ fn without_root(path: &str) -> &str {
 /// Aliases are found without extension and in any case.
 fn alias_key(name: &str) -> String {
     let name = strip_extension(name, "md").unwrap_or(name);
-    without_root(name).to_lowercase()
+    path_key(without_root(name))
+}
+
+/// Names are found in any case, and with letters whose accents are separate, as macOS may write
+/// them.
+fn path_key(path: &str) -> String {
+    nfc(path).to_lowercase()
 }
 
 fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
@@ -1616,7 +1659,29 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
     };
     let names = names.iter().map(|name| trim(name));
     let names = names.filter(|name| !name.is_empty());
-    names.map(alias_key).collect()
+    names.map(str::to_owned).collect()
+}
+
+/// SQLite splits text only between words, so every character of Chinese and Japanese becomes one.
+fn for_search(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for c in nfc(text).chars() {
+        if is_unspaced(c) {
+            result.extend(['\u{200b}', c, '\u{200b}']);
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn search_words(text: &str) -> Vec<String> {
+    let is_in_word =
+        |c: char| matches!(c, '_' | '\u{200b}') || is_letter_or_number(c) || is_mark(c);
+    let text = for_search(text);
+    let words = text.split(|c| !is_in_word(c));
+    let words = words.filter(|word| word.contains(is_letter_or_number));
+    words.map(str::to_owned).collect()
 }
 
 /// Keeps other programs from writing. Its databases never have any content, so a sync has no reason
@@ -1882,8 +1947,8 @@ fn remove_file(index: &Connection, path: &str) -> rusqlite::Result<()> {
 fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64) -> Result<()> {
     const SAME: &str = "UPDATE files SET mtime = ?2, size = ?3 WHERE path = ?1 AND hash IS ?4";
     const FILE: &str = "INSERT INTO files VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
-    const TEXT: &str = "INSERT INTO fts(rowid, title, text, path, line, bid)
-        VALUES (?1 << 32 | ?5, ?2, ?3, ?4, ?5, ?6)";
+    const TEXT: &str = "INSERT INTO fts(rowid, title, context, text, bid)
+        VALUES (?1 << 32 | ?2, ?3, ?4, ?5, ?6)";
     let kind = FileKind::of(path);
     let source = match kind {
         FileKind::Note => if_shared(read_text(&root.join(path)))?,
@@ -1897,7 +1962,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
     remove_file(index, path)?;
     let mut insert_file = index.prepare_cached(FILE)?;
     if kind != FileKind::Note {
-        let name = path.rsplit('/').next();
+        let name = path.rsplit('/').next().map(nfc);
         let kind = if kind == FileKind::Pdf {
             "pdf"
         } else {
@@ -1927,25 +1992,30 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
 
     let mut insert_id = index.prepare_cached("INSERT INTO ids VALUES (?1, ?2, ?3)")?;
     let mut insert_text = index.prepare_cached(TEXT)?;
-    let mut has_text = false;
+    let mut names = vec![note.title.clone(), basename(path).to_owned()];
+    names.extend(note_aliases(&note.frontmatter));
+    let mut seen = HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    let names = for_search(&names.join("\n"));
+    let mut texts: Vec<(usize, &str, Option<&str>)> = Vec::new();
     for block in &note.blocks {
         if let Some(id) = &block.id {
             insert_id.execute(params![id, path, block.line])?;
         }
-        if matches!(block.kind, BlockKind::Blank | BlockKind::Frontmatter) {
-            continue;
-        }
-        has_text = true;
-        let text = match block.text.as_str() {
-            "" => &source[block.start..block.end],
-            text => text,
+        let text = match block.kind {
+            BlockKind::Code | BlockKind::Math => &source[block.start..block.end],
+            _ => block.text.as_str(),
         };
-        if !trim(text).is_empty() {
-            insert_text.execute(params![file, note.title, text, path, block.line, block.id])?;
+        if !trim(text).is_empty() && !is_only_id(text) {
+            texts.push((block.line, text, block.id.as_deref()));
         }
     }
-    if !has_text {
-        insert_text.execute(params![file, note.title, "", path, 0, None::<String>])?;
+    if texts.is_empty() {
+        texts.push((0, "", None));
+    }
+    for (i, (line, text, id)) in texts.into_iter().enumerate() {
+        let (title, context) = if i == 0 { (&*names, "") } else { ("", &*names) };
+        insert_text.execute(params![file, line, title, context, for_search(text), id])?;
     }
     let mut insert_link = index.prepare_cached("INSERT INTO links VALUES (?1, ?2, ?3, ?4, ?5)")?;
     for link in &note.links {
@@ -1962,6 +2032,13 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         insert_card.execute(params![card.key, path, json!(card).to_string()])?;
     }
     Ok(())
+}
+
+/// Such a line belongs to the code or table above.
+fn is_only_id(text: &str) -> bool {
+    let id = trim(text).strip_prefix('^');
+    let is_id = |id: &str| id.bytes().all(|b| b == b'-' || b.is_ascii_alphanumeric());
+    id.is_some_and(|id| !id.is_empty() && is_id(id))
 }
 
 fn hash(text: &str) -> String {

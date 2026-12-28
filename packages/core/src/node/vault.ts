@@ -6,7 +6,7 @@ import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
-import { parseBlocks, parseNote, relink } from "../markdown"
+import { UNSPACED, basename, parseBlocks, parseNote, relink } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -36,7 +36,7 @@ export interface VaultOptions {
   now?: () => Date
 }
 
-const SCHEMA = 23
+const SCHEMA = 30
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -271,7 +271,7 @@ export class Vault extends EventEmitter {
       CREATE INDEX links_path ON links(path);
       CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
       CREATE INDEX cards_path ON cards(path);
-      CREATE VIRTUAL TABLE fts USING fts5(title, text, path UNINDEXED, line UNINDEXED, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
+      CREATE VIRTUAL TABLE fts USING fts5(title, context, text, bid UNINDEXED, tokenize = "unicode61 remove_diacritics 2");
       PRAGMA user_version = ${SCHEMA};
     `)
   }
@@ -385,7 +385,7 @@ export class Vault extends EventEmitter {
     const kind = noteKind(rel)
     this.removeFile(rel)
     if (kind !== "note") {
-      this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!, mtime, size)
+      this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!.normalize("NFC"), mtime, size)
       return
     }
     const text = content ?? ifShared(() => readFileSync(join(this.root, rel), "utf8"))
@@ -393,14 +393,19 @@ export class Vault extends EventEmitter {
     const note = parseNote(rel, text)
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
-    const fts = this.db.prepare("INSERT INTO fts(rowid, title, text, path, line, bid) VALUES (?1 << 32 | ?5, ?2, ?3, ?4, CAST(?5 AS INTEGER), ?6)")
+    const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (?1 << 32 | ?2, ?3, ?4, ?5, ?6)")
+    const names = forSearch([...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n"))
+    let isFirst = true
+    const addText = (line: number, body: string, id?: string) => {
+      fts.run(file.lastInsertRowid, line, isFirst ? names : "", isFirst ? "" : names, forSearch(body), id ?? null)
+      isFirst = false
+    }
     for (const b of note.blocks) {
       if (b.id) ids.run(b.id, rel, b.line)
-      if (b.kind === "blank" || b.kind === "frontmatter") continue
-      const body = b.text || text.slice(b.start, b.end)
-      if (body.trim()) fts.run(file.lastInsertRowid, note.title, body, rel, b.line, b.id ?? null)
+      const body = b.kind === "code" || b.kind === "math" ? text.slice(b.start, b.end) : b.text
+      if (body.trim() && !ONLY_ID.test(body)) addText(b.line, body, b.id)
     }
-    if (!note.blocks.some((b) => b.kind !== "blank" && b.kind !== "frontmatter")) fts.run(file.lastInsertRowid, note.title, "", rel, 0, null)
+    if (isFirst) addText(0, "")
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, l.target, l.line, l.embed ? 1 : 0, l.isMarkdown ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
@@ -1005,19 +1010,32 @@ export class Vault extends EventEmitter {
     return studyPlan(this.cards(), this.states, this.courses, now, Math.min(60, Math.max(14, last)))
   }
 
+  /** Lines with words that start with those of the text, the best first. After them come lines where some of the words are only in the names of the note. */
   search(q: string, limit = 30): SearchHit[] {
-    const terms = q
-      .split(/[^\p{L}\p{N}_]+/u)
-      .filter(Boolean)
-      .map((t) => `"${t.replace(/"/g, "")}"*`)
-    if (!terms.length) return []
+    const words = searchWords(q).map((word) => `"${word}"*`)
+    if (!words.length) return []
+    const own = `{title text} : (${words.join(" ")})`
+    const hits = this.linesWith(own, limit)
+    if (words.length === 1 || hits.length >= limit) return hits
+    return [...hits, ...this.linesWith(`({title text} : (${words.join(" OR ")}) AND ${words.join(" ")}) NOT ${own}`, limit - hits.length)]
+  }
+
+  private linesWith(match: string, limit: number): SearchHit[] {
     const rows = this.db
       .prepare(
-        `SELECT path, title, line, bid, snippet(fts, 1, '[[[', ']]]', '…', 14) AS snippet, bm25(fts, 4.0, 1.0) AS rank
-         FROM fts WHERE fts MATCH ? ORDER BY rank, path, line LIMIT ?`,
+        `SELECT files.path, files.title, fts.rowid & 0xffffffff AS line, bid, snippet(fts, 2, '[[[', ']]]', '…', 14) AS snippet
+         FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH ? ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT ?`,
       )
-      .all(terms.join(" "), limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
-    return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: r.snippet }))
+      .all(match, limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
+    return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: r.snippet.replaceAll("\u200b", "") }))
+  }
+
+  /** The notes with these words next to each other in their text. */
+  notesWith(words: string): { path: string; title: string }[] {
+    const phrase = searchWords(words).join(" ")
+    if (!phrase) return []
+    const notes = this.db.prepare("SELECT path, title FROM files WHERE id IN (SELECT rowid >> 32 FROM fts WHERE fts MATCH ?) ORDER BY path")
+    return notes.all(`text : "${phrase}"`) as { path: string; title: string }[]
   }
 
   resolve(target: string, from?: string): string | undefined {
@@ -1034,7 +1052,7 @@ export class Vault extends EventEmitter {
     const paths = new Map<string, string>()
     const names = new Map<string, string[]>()
     for (const { place } of this.db.prepare(`SELECT ${PLACE_AFTER} AS place FROM files ORDER BY place`).all(from, to) as { place: string }[]) {
-      const path = place.toLowerCase()
+      const path = pathKey(place)
       const name = path.slice(path.lastIndexOf("/") + 1)
       if (!paths.has(path)) paths.set(path, place)
       if (!names.get(name)?.push(place)) names.set(name, [place])
@@ -1043,11 +1061,11 @@ export class Vault extends EventEmitter {
 
     /** The path is without anchor. Other programs look for the target of a Markdown link next to its note. */
     const find = (path: string, dir: string, isRelative: boolean) => {
-      if (path.split("/").includes("..")) return paths.get(posix.join(dir, path).toLowerCase())
-      const wanted = path.toLowerCase()
-      const direct = (isRelative && paths.get((dir + path).toLowerCase())) || paths.get(wanted)
+      if (path.split("/").includes("..")) return paths.get(pathKey(posix.join(dir, path)))
+      const wanted = pathKey(path)
+      const direct = (isRelative && paths.get(pathKey(dir + path))) || paths.get(wanted)
       if (direct) return direct
-      const hits = (names.get(wanted.split("/").pop()!) ?? []).filter((p) => !wanted.includes("/") || p.toLowerCase().endsWith(`/${wanted}`))
+      const hits = (names.get(wanted.split("/").pop()!) ?? []).filter((p) => !wanted.includes("/") || pathKey(p).endsWith(`/${wanted}`))
       return hits.sort((a, b) => Number(!a.startsWith(dir)) - Number(!b.startsWith(dir)) || a.length - b.length)[0]
     }
     return (target, near, isMarkdown = false) => {
@@ -1075,9 +1093,7 @@ export class Vault extends EventEmitter {
     const out = new Map<string, string>()
     const notes = this.db.prepare(`SELECT ${PLACE_AFTER} AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC`).all(from, to)
     for (const { place, fm } of notes as { place: string; fm: string }[]) {
-      const properties = JSON.parse(fm) as Record<string, unknown>
-      const raw = properties.aliases ?? properties.alias
-      for (const a of Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : []) if (typeof a !== "object" && String(a).trim()) out.set(aliasKey(String(a).trim()), place)
+      for (const alias of aliasesOf(JSON.parse(fm))) out.set(aliasKey(alias), place)
     }
     return out
   }
@@ -1090,6 +1106,7 @@ export class Vault extends EventEmitter {
     const resolve = this.resolver()
     return rows
       .filter((r) => resolve(r.target, r.path, r.markdown === 1)?.path === rel)
+      .filter((r, i, all) => r.path !== all[i - 1]?.path || r.line !== all[i - 1].line)
       .map((r) => {
         if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
         return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
@@ -1101,21 +1118,47 @@ export class Vault extends EventEmitter {
     return r?.tags ? (JSON.parse(r.tags) as string[]) : []
   }
 
+  /** Upper and lower case are the same tag, which is written as in the first note. */
   tags(): { tag: string; count: number }[] {
-    const counts = new Map<string, number>()
+    const counts = new Map<string, { tag: string; count: number }>()
     for (const r of this.db.prepare("SELECT tags FROM files WHERE tags IS NOT NULL ORDER BY path").all() as { tags: string }[]) {
-      for (const t of JSON.parse(r.tags) as string[]) counts.set(t, (counts.get(t) ?? 0) + 1)
+      const counted = new Set<string>()
+      for (const tag of JSON.parse(r.tags) as string[]) {
+        const key = tag.toLowerCase()
+        if (counted.has(key)) continue
+        counted.add(key)
+        const known = counts.get(key)
+        if (known) known.count++
+        else counts.set(key, { tag, count: 1 })
+      }
     }
-    return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count)
+    return [...counts.values()].sort((a, b) => b.count - a.count)
   }
 }
 
 /** Aliases are found without extension and in any case. */
-const aliasKey = (name: string) =>
-  name
-    .replace(/\.md$/i, "")
-    .replace(/^\.?\//, "")
-    .toLowerCase()
+const aliasKey = (name: string) => pathKey(name.replace(/\.md$/i, "").replace(/^\.?\//, ""))
+
+/** Names are found in any case, and with letters whose accents are separate, as macOS may write them. */
+const pathKey = (path: string) => path.normalize("NFC").toLowerCase()
+
+const aliasesOf = ({ aliases, alias }: Record<string, unknown>): string[] => {
+  const names = aliases ?? alias
+  const list = Array.isArray(names) ? names.filter((name) => typeof name !== "object") : typeof names === "string" ? names.split(",") : []
+  return list.map((name) => String(name).trim()).filter(Boolean)
+}
+
+/** A line with only an id. It belongs to the code or table above. */
+const ONLY_ID = /^\s*\^[A-Za-z0-9-]+\s*$/
+
+/** SQLite splits text only between words, so every character of Chinese and Japanese becomes one. */
+const forSearch = (text: string) => text.normalize("NFC").replace(EACH_UNSPACED, "\u200b$&\u200b")
+const EACH_UNSPACED = new RegExp(`[${UNSPACED}]`, "gu")
+
+const searchWords = (text: string) =>
+  forSearch(text)
+    .split(/[^\p{L}\p{N}\p{M}_\u200b]+/u)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word))
 
 export function setFrontmatter(src: string, patch: Record<string, string | number | boolean | null>): string {
   const eol = lineEnding(src)
