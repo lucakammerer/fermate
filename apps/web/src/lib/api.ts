@@ -47,7 +47,7 @@ export function askAhead(href: string): void {
   const [path, search] = href.slice(base.length).split("?")
   for (const url of pageUrls(path, search)) {
     if ((ahead.get(url)?.until ?? 0) > Date.now()) continue
-    const entry = { value: undefined as unknown, answer: ask(url), until: Date.now() + AHEAD_MS }
+    const entry = { value: undefined as unknown, answer: ask(url, timed()), until: Date.now() + AHEAD_MS }
     ahead.set(url, entry)
     entry.answer.then((value) => void (entry.value = value), () => ahead.get(url) === entry && ahead.delete(url))
   }
@@ -79,7 +79,7 @@ function req<T>(method: string, url: string, body?: unknown, init?: RequestInit)
   }) as Promise<T>
 }
 
-/** For requests that `Drafts` sends one after the other, so that one without an answer does not hold up the rest for ever. */
+/** For requests that others wait for, so that one without an answer does not hold up the rest for ever. */
 const timed = (ms = 20_000): RequestInit => ({ signal: AbortSignal.timeout(ms) })
 /** Browsers send at most 64 KiB for a page that is closed. */
 const outlivesPage = (content: string) => new Blob([JSON.stringify(content)]).size < 60_000
