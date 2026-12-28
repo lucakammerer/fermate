@@ -2024,7 +2024,7 @@ pub(crate) fn canonical(path: &str) -> Result<String> {
     let is_visible = |name: &&str| {
         // On Windows a drive like `C:` would replace the path in front of it.
         let first = Path::new(name).components().next();
-        !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
+        !is_ignored(name) && !name.contains('\0') && matches!(first, Some(Component::Normal(_)))
     };
     if names.is_empty() || !names.iter().all(is_visible) {
         return Err(Error::InvalidPath(path.to_owned()));

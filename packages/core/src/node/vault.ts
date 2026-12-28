@@ -337,7 +337,7 @@ export class Vault extends EventEmitter {
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
-    if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
+    if (!inside || inside.startsWith("..") || clean.includes("\0") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
       throw new Error(`Invalid path: ${rel}`)
     }
     return full
