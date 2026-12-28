@@ -13,9 +13,11 @@ const { homedir } = await import("node:os")
 const { readdirSync } = await import("node:fs")
 const cache = join(homedir(), ".cache/ms-playwright")
 const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
+// With GYRUS_PASSWORD the browser logs in.
+const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
 // High enough for the editor to draw a whole note.
-const page = await browser.newPage({ viewport: { width: 1280, height: 1200 } })
+const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
@@ -90,7 +92,7 @@ const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")
   await pause()
   check(lost.logged().length === 1 && (await page.locator(".card-body").first().innerText()) === "question 1", "grading again after a lost answer counts once")
 
-  const other = await browser.newPage()
+  const other = await browser.newPage({ httpCredentials })
   const twice = await deck("twice")
   await other.goto(twice.url, { waitUntil: "networkidle" })
   await give(page, "3")
@@ -181,7 +183,7 @@ const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")
   await page.goto(`${base}/review`, { waitUntil: "networkidle" })
   const left = async () => {
     const [done, total] = (await top.innerText()).match(/\d+/g).map(Number)
-    return { total, left: total - done, sidebar: Number(await page.locator(".side a[href='/review'] small").innerText()) }
+    return { total, left: total - done, sidebar: Number(await page.locator(".side a[href$='/review'] small").innerText()) }
   }
   const first = await left()
   for (const key of ["3", "1", "3", "3", "2", "4"]) {
@@ -203,7 +205,7 @@ const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")
   check((await page.locator("[role=tab]", { hasText: "Study" }).count()) > 0, "a link on a card opens beside the review, in a tab of its own")
   await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs")))
 
-  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const touch = await browser.newPage({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const tap = await deck("tap", touch)
   const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
   await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
@@ -326,7 +328,7 @@ await page.keyboard.press("Delete")
 await page.waitForURL(/02%20Linear%20Maps/)
 await shown.focus()
 await page.keyboard.press("Delete")
-await page.waitForURL((u) => u.pathname === "/")
+await page.waitForURL(`${base}/`)
 check((await names()) === "Today", "the last tab leaves the start page")
 
 await fresh("Inbox.md")
@@ -479,8 +481,8 @@ check((await page.locator(".cm-line", { hasText: "- y" }).count()) === 1, "a for
 const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
-  await page.waitForFunction(async (p) => (await (await fetch("/api/files")).json()).some((f) => f.path === p), path)
-  const tab = await (context ?? (await browser.newContext())).newPage()
+  await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
+  const tab = await (context ?? (await browser.newContext({ httpCredentials }))).newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
@@ -570,7 +572,7 @@ check((await tab.locator("main .cm-content").innerText()).includes("start MINE")
 await tab.locator("button", { hasText: "Load theirs" }).click()
 check(await tab.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("THEIRS")), "their version can be loaded")
 
-const renameOutside = (from, to) => page.evaluate((body) => fetch("/api/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body }), JSON.stringify({ from, to }))
+const renameOutside = (from, to) => page.evaluate(([url, body]) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body }), [`${base}/api/rename`, JSON.stringify({ from, to })])
 tab = await typingIn("Saves/Moved.md")
 await tab.keyboard.type(" one")
 await renameOutside("Saves/Moved.md", "Saves/Moved elsewhere")
@@ -696,7 +698,7 @@ const folded = page.locator(".side .fold[aria-expanded=false]")
 for (let n = await folded.count(); n > 0; n--) await folded.first().click()
 await page.locator(".side-list").evaluate((el) => (el.scrollTop = el.scrollHeight))
 const inView = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= window.innerHeight)
-check((await page.locator(".side-list").evaluate((el) => el.scrollTop > 0)) && (await inView(".side .search")) && (await inView(".side a[href='/settings']")), "search and settings stay when the notes are scrolled")
+check((await page.locator(".side-list").evaluate((el) => el.scrollTop > 0)) && (await inView(".side .search")) && (await inView(".side a[href$='/settings']")), "search and settings stay when the notes are scrolled")
 await page.setViewportSize(tall)
 
 const opener = page.locator(".side .lab button[aria-label='New note']")
@@ -725,12 +727,12 @@ check(true, "renaming moves the note")
 
 const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
-const other = await browser.newPage()
+const other = await browser.newPage({ httpCredentials })
 await other.goto(`http://127.0.0.1:${website.address().port}`)
 const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".gyrus")).join("\n")
 const [filesBefore, reviewsBefore] = [files(), reviews()]
 const attacks = ["undo", "daily", "upload?name=attack.txt"].map((path) => `${base}/api/${path}`)
-await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", body: "attack" }))), attacks)
+await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", credentials: "include", body: "attack" }))), attacks)
 check(files() === filesBefore && reviews() === reviewsBefore, "another website cannot change the vault")
 await other.close()
 website.close()
@@ -754,10 +756,10 @@ const stop = () => {
   proxy.close()
   for (const c of connections) c.destroy()
 }
-const visitor = await browser.newContext()
+const visitor = await browser.newContext({ httpCredentials })
 const visit = async (path) => {
   const tab = await visitor.newPage()
-  await tab.goto(`http://127.0.0.1:${port}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
+  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
   await tab.waitForSelector(".cm-content")
   return tab
 }
@@ -781,7 +783,7 @@ for (const stops of [false, true]) {
   writeFileSync(join(vault, folder, "Conflict.md"), "- theirs\n")
   await tab.waitForSelector("text=This note changed on disk")
   if (stops) stop()
-  await tab.locator("aside a[href='/review']").click()
+  await tab.locator("aside a[href$='/review']").click()
   await tab.waitForSelector(".cm-content", { state: "detached" })
   await tab.waitForTimeout(300)
   if (stops) await start(port)
@@ -902,7 +904,7 @@ stop()
 
 // Somebody with a phone and a finger, from the first note to the study plan.
 {
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const phone = await browser.newContext({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const tab = await phone.newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))
@@ -965,7 +967,7 @@ stop()
 
 // Nothing is there yet: every page says what to do first, with one main button.
 {
-  const nothing = await browser.newPage()
+  const nothing = await browser.newPage({ httpCredentials })
   nothing.on("pageerror", (e) => errors.push(e.message))
   const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
   for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
@@ -980,6 +982,32 @@ for (const path of ["/", "/review", "/plan", "/courses", "/settings", "/note/Inb
   await page.goto(base + path, { waitUntil: "networkidle" })
   const n = await page.locator("main .btn:not(.alt, .bare)").count()
   check(n <= 1, `${path} has at most one main button`)
+}
+
+// Below /app there is a website above it, for people without the password.
+if (new URL(base).pathname.startsWith("/app")) {
+  for (const [colorScheme, width] of [["light", 1440], ["dark", 390]]) {
+    const visit = await browser.newPage({ colorScheme, viewport: { width, height: 900 } })
+    const wrong = []
+    visit.on("console", (m) => wrong.push(m.text()))
+    visit.on("requestfailed", (r) => wrong.push(r.url()))
+    visit.on("response", (r) => (r.status() !== 200 || new URL(r.url()).origin !== new URL(base).origin) && wrong.push(`${r.status()} ${r.url()}`))
+    await visit.goto(new URL("/", base).href, { waitUntil: "networkidle" })
+    for (const picture of await visit.locator("img").all()) {
+      await picture.scrollIntoViewIfNeeded()
+      await picture.evaluate((e) => e.decode())
+    }
+    check(!wrong.length, `the website loads all it needs from its own server (${colorScheme}) ${wrong.join(" ")}`)
+    const size = await visit.evaluate(() => window.performance.getEntries().reduce((sum, e) => sum + (e.encodedBodySize ?? 0), 0))
+    check(size > 100_000 && size < 600_000, `the website is small: ${size} bytes`)
+    check(await visit.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && !document.cookie), "it fits the screen and sets no cookie")
+    check((await visit.locator("h1").evaluate((e) => window.getComputedStyle(e).color)) === "rgb(25, 24, 22)", "the words on its photo are dark, also at night")
+    const middles = await visit.locator("nav a:visible").evaluateAll((all) => all.map((a) => a.getBoundingClientRect()).map((r) => r.top + r.height / 2))
+    check(middles.length > 1 && Math.max(...middles) - Math.min(...middles) < 1, "name, links and button in its header stand on one line")
+    const links = await visit.locator("a.btn").evaluateAll((all) => all.map((a) => a.getAttribute("href")))
+    check(links.length === 3 && links.every((href) => href === "/app/"), "its buttons lead to the app")
+    await visit.close()
+  }
 }
 
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)

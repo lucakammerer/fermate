@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { type Grade4, type Review, dayKey, nextCard, retrievability, scheduleOpts } from "../packages/core/src/index"
 import { Vault } from "../packages/core/src/node/index"
@@ -7,8 +7,10 @@ const args = process.argv.slice(2)
 const target = resolve(args.find((a) => !a.startsWith("--")) ?? ".run/demo-vault")
 const source = resolve(import.meta.dirname, "../demo-vault")
 
-if (args.includes("--reset") || !existsSync(target)) {
-  rmSync(target, { recursive: true, force: true })
+const isEmpty = !existsSync(target) || !readdirSync(target).length
+if (args.includes("--if-empty") && !isEmpty) process.exit(0)
+if (args.includes("--reset")) rmSync(target, { recursive: true, force: true })
+if (args.includes("--reset") || isEmpty) {
   mkdirSync(target, { recursive: true })
   cpSync(source, target, { recursive: true, filter: (s) => !s.includes(".gyrus") })
 }

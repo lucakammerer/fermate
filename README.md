@@ -40,7 +40,7 @@ node packages/cli/dist/gyrus.js serve --vault .run/demo-vault
 GYRUS_VAULT_DIR=~/Notes GYRUS_PASSWORD=change-me docker compose up -d
 ```
 
-The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. On Linux, make this folder first and give it to user id 1000, which the server runs as; Docker would make it for root. Every route except `/api/health` asks for user `gyrus` and `GYRUS_PASSWORD`; the server refuses to listen beyond localhost without it. Set `GYRUS_TOKEN` to use a bearer token on `/mcp` instead and `ANTHROPIC_API_KEY` to enable card suggestions. On a PaaS, build from the Dockerfile, expose port 4747, set `GYRUS_PASSWORD` and mount a persistent volume at `/vault`.
+The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. On Linux, make this folder first and give it to user id 1000, which the server runs as; Docker would make it for root. Every route except `/api/health` asks for user `gyrus` and `GYRUS_PASSWORD`; the server refuses to listen beyond localhost without it. Set `GYRUS_TOKEN` to use a bearer token on `/mcp` instead and `ANTHROPIC_API_KEY` to enable card suggestions. With `GYRUS_SITE=1` the website is on `/` and the app with its API on `/app/`.
 
 ## CLI
 

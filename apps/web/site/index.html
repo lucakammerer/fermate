@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="de" data-app="gyrus">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>%VITE_APP_NAME%: Notizen, die du dir merkst</title>
+    <meta name="description" content="%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung." />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="de_DE" />
+    <meta property="og:url" content="https://gyrus.example.com/" />
+    <meta property="og:title" content="%VITE_APP_NAME%: Notizen, die du dir merkst" />
+    <meta property="og:description" content="%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung." />
+    <meta property="og:image" content="https://gyrus.example.com/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1d1c1a" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://gyrus.example.com/" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="../src/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="../src/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./site.css" />
+  </head>
+  <body>
+    <header class="top">
+      <nav aria-label="Hauptmenü">
+        <a class="brand" href="/">
+          <span class="mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c5 0 8 3 8 8s-3 8-8 8-8-3-8-8 3-8 8-8zM8 12c1-3 3-3 4 0s3 3 4 0" /></svg>
+          </span>
+          %VITE_APP_NAME%
+        </a>
+        <a class="to" href="#funktionen">Funktionen</a>
+        <a class="to" href="/app/">Anmelden</a>
+        <a class="btn" href="/app/">App öffnen</a>
+      </nav>
+      <div class="lead">
+        <h1>Notizen, die<br />du dir merkst</h1>
+        <p>%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung.</p>
+        <a class="btn" href="/app/">App öffnen</a>
+      </div>
+      <picture>
+        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./shots/app-phone-dark.webp" width="780" height="1120" />
+        <source media="(max-width: 600px)" srcset="./shots/app-phone.webp" width="780" height="1120" />
+        <source media="(prefers-color-scheme: dark)" srcset="./shots/app-dark.webp" width="2244" height="1089" />
+        <img src="./shots/app.webp" width="2244" height="1089" alt="Die Seite „Heute“ der App: 34 Karten warten, zwei Prüfungen mit Termin und die zuletzt geöffneten Notizen." />
+      </picture>
+    </header>
+    <main id="funktionen">
+      <section class="part">
+        <div>
+          <h2>Karten entstehen beim Schreiben</h2>
+          <p>Schreib <code>&gt;&gt;</code> zwischen Frage und Antwort. Die Karte bleibt in deiner Notiz.</p>
+        </div>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="./shots/cards-dark.webp" />
+          <img class="lines" src="./shots/cards.webp" width="700" height="294" loading="lazy" alt="Ausschnitt einer Notiz: Frage, Pfeil und Antwort stehen als Karte in der Zeile." />
+        </picture>
+      </section>
+      <section class="part">
+        <div>
+          <h2>Bis zur Prüfung geplant</h2>
+          <p>Trag den Termin ein. Alle Wiederholungen liegen davor, neue Karten kommen im passenden Tempo dazu.</p>
+        </div>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="./shots/exams-dark.webp" />
+          <img src="./shots/exams.webp" width="668" height="502" loading="lazy" alt="Zwei Prüfungen mit Termin. Ein Balken zeigt, wie viel du am Prüfungstag noch wüsstest." />
+        </picture>
+      </section>
+      <section class="part">
+        <div>
+          <h2>Deine Notizen gehören dir</h2>
+          <p>Alles liegt als Markdown in einem normalen Ordner. Du kannst ihn auch in Obsidian öffnen.</p>
+        </div>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="./shots/folder-dark.webp" />
+          <img src="./shots/folder.webp" width="620" height="456" loading="lazy" alt="Der Kurs Rechnerarchitektur mit seinen vier Notizen in der Seitenleiste." />
+        </picture>
+      </section>
+      <section class="end">
+        <h2>Fang mit einer Notiz an</h2>
+        <a class="btn" href="/app/">App öffnen</a>
+      </section>
+    </main>
+    <footer>
+      <span>%VITE_APP_NAME%</span>
+      <a href="https://example.com">the second app</a>
+      <a href="https://lucakammerer.de/impressum">Impressum</a>
+      <a href="https://lucakammerer.de/datenschutz">Datenschutz</a>
+    </footer>
+  </body>
+</html>

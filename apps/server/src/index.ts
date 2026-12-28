@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
@@ -6,6 +6,7 @@ import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } fro
 import { ConflictError, GradedError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
 import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
+import { brake } from "./brake"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
 import { type Context, Hono } from "hono"
@@ -14,10 +15,13 @@ import { bearerAuth } from "hono/bearer-auth"
 import { HTTPException } from "hono/http-exception"
 import { secureHeaders } from "hono/secure-headers"
 import { streamSSE } from "hono/streaming"
+import { tryDecode } from "hono/utils/url"
 
 export interface ServerOptions {
   vault: Vault
   webDir?: string
+  /** Shows the website in the folder `site` of `webDir` on `/`, and the app with its API on `/app/`. */
+  site?: boolean
   extend?: (app: Hono) => void
 }
 
@@ -40,6 +44,25 @@ const MIME: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 }
 
+const IMMUTABLE = "public, max-age=31536000, immutable"
+
+/** One address for each file, open to everyone. There is no way to any other file. */
+function website(app: Hono, dir: string) {
+  for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    const file = join(dir, name)
+    if (statSync(file).isDirectory()) continue
+    const url = `/${name.replaceAll("\\", "/").replace(/^index\.html$/, "")}`
+    const content = new Uint8Array(readFileSync(file))
+    app.get(url, (c) =>
+      c.body(content, 200, {
+        "Content-Type": MIME[extname(name)] ?? "application/octet-stream",
+        "Content-Security-Policy": "default-src 'self'",
+        "Cache-Control": url.startsWith("/assets/") ? IMMUTABLE : "no-cache",
+      }),
+    )
+  }
+}
+
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
 
 /** Browsers say which website a request comes from, other programs like curl do not. */
@@ -52,25 +75,28 @@ function isFromOtherWebsite(c: Context): boolean {
   return !!origin && origin.replace(/^https?:\/\//, "") !== c.req.header("host")
 }
 
-export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
-  const app = new Hono()
+export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono {
+  const server = new Hono()
+  server.use("*", secureHeaders())
+  server.use("*", (c, next) => (isFromOtherWebsite(c) ? Promise.resolve(c.text("Forbidden origin", 403)) : next()))
+  server.get("/api/health", (c) => c.json({ ok: true }))
+  if (site) website(server, join(webDir ?? "", "site"))
 
-  app.use("*", secureHeaders())
-  app.use("*", (c, next) => (isFromOtherWebsite(c) ? Promise.resolve(c.text("Forbidden origin", 403)) : next()))
-  app.get("/api/health", (c) => c.json({ ok: true }))
-
+  const base = site ? "/app" : ""
+  const app = server.basePath(base || "/")
   const password = process.env.GYRUS_PASSWORD
   const token = process.env.GYRUS_TOKEN
+  if (password || token) app.use("*", brake())
   if (token) app.use("/mcp", bearerAuth({ token }))
   if (password) {
     const auth = basicAuth({ username: "gyrus", password, realm: APP_NAME })
-    app.use("*", (c, next) => (c.req.path === "/mcp" && token ? next() : auth(c, next)))
+    app.use("*", (c, next) => (c.req.path === `${base}/mcp` && token ? next() : auth(c, next)))
   } else {
     // Without a password the server only listens on loopback; checking Host blocks DNS rebinding from websites.
     app.use("*", (c, next) => (["localhost", "127.0.0.1", "[::1]"].includes(new URL(c.req.url).hostname) ? next() : Promise.resolve(c.text("Forbidden host", 403))))
   }
 
-  app.onError((err, c) => {
+  server.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
     if (err instanceof GradedError) return c.json({ error: "graded" }, 409)
@@ -218,17 +244,20 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   if (webDir && existsSync(webDir)) {
     const index = join(webDir, "index.html")
     app.get("*", (c) => {
-      const rel = normalize(decodeURIComponent(new URL(c.req.url).pathname)).replace(/^(\.\.[/\\])+/, "")
+      const { pathname } = new URL(c.req.url)
+      if (site && pathname === base) return c.redirect(`${base}/`, 307)
+      const rel = normalize(tryDecode(pathname.slice(base.length), decodeURIComponent)).replace(/^(\.\.[/\\])+/, "")
       let file = join(webDir, rel)
       if (!file.startsWith(webDir) || !existsSync(file) || !statSync(file).isFile()) file = index
-      const immutable = file.startsWith(join(webDir, "assets"))
-      return c.body(new Uint8Array(readFileSync(file)), 200, {
+      // The addresses in the page start at `/`, those in the other files at their own place.
+      const content = file === index ? readFileSync(file, "utf8").replaceAll('="/', `="${base}/`) : new Uint8Array(readFileSync(file))
+      return c.body(content, 200, {
         "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
-        "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
+        "Cache-Control": file.startsWith(join(webDir, "assets")) ? IMMUTABLE : "no-cache",
       })
     })
   }
-  return app
+  return server
 }
 
 export function startServer(opts: ServerOptions & { port: number; hostname?: string }): Promise<Server> {

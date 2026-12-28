@@ -1,6 +1,7 @@
 import { findDelimiter, parseBlocks } from "@gyrus/core"
 import katex from "katex"
 import { Marked } from "marked"
+import { base } from "./base"
 
 const math = (tex: string, display: boolean) => {
   try {
@@ -12,7 +13,7 @@ const math = (tex: string, display: boolean) => {
 
 export const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
 /** The server finds a picture by its name, like the target of a link. */
-const picture = (target: string, alt: string) => `<img src="/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
+const picture = (target: string, alt: string) => `<img src="${base}/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
 
 const marked = new Marked({
   gfm: true,

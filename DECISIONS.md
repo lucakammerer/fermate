@@ -477,6 +477,17 @@
 - **The side note is in the address (`?side=`).** It belongs to its tab and survives a reload.
 - **Heute instead of the dashboard.** The columns per day, the retention of 30 days and the streak go to the study plan. The bar at an exam is the expected recall if nothing more is learned, and the sentence below says so.
 
+## The website and the app under /app/
+
+- **One switch, one build.** With `GYRUS_SITE=1` the website is on `/` and the app on `/app/`, without it all stays as it was. The built files find each other by relative addresses. Only `index.html` has absolute ones, for pages like `/note/...`, and the server puts `/app` in front of them while it answers. It also writes `data-base`, from which the app takes its place. A second build or a `<base>` element would have been the other ways; the latter changes what `#` and relative links in notes mean.
+- **The website is a list, not a folder.** Both servers read its files at the start and know one address for each. Everything else on `/`, also `/api/...`, is 404, and everything under `/app` asks for the password, also `/app/api/health`, unknown addresses and `/app` itself. A test asks every route that the server knows, so a new one cannot be forgotten.
+- **The website allows nothing from elsewhere.** `Content-Security-Policy: default-src 'self'` also forbids inline styles and scripts.
+- **Ten wrong logins, then an address waits for the rest of the minute.** Also with the right password, as otherwise the answer would tell a guesser. Requests without a login do not count, because every first visit is one. The address is the last one in `X-Forwarded-For`, which the proxy writes itself. Without a proxy it can be made up; then only the length of the password helps. Both servers compared passwords in constant time before.
+- **The manifest is loaded with the login.** Browsers leave it out for a manifest unless the page asks for it, so the app could not be installed behind a password.
+- **The image is built by GitHub and only on demand.** main moves many times a day and each build costs minutes. It is started as on the server and asked for its pages, its 401s and a note after a restart before it is uploaded. The last stage is Alpine: smaller, and its `wget` does the health check in place of a new Node process every 30 seconds.
+- **`GYRUS_DEMO=1` fills only an empty folder.** One file of any kind is enough to leave it alone. The folder itself is never removed: in the container it is the volume, and the server may not change what lies around it.
+- **Left as it was: `/mcp` in the Rust server.** It does not exist there yet, so `/app/mcp` leads to the page of the app after the login.
+
 ## New design: the note (28 December)
 
 - **The id of a card is never shown, not even in the active line.** Shown, it was possible to type behind it, which made the id a part of the answer and the card a new one. The cursor stops in front of it, and what is typed, split or joined there leaves the id at its card. Text that comes from the file is taken as it is.
@@ -523,3 +534,11 @@
 - **A deleted note comes back with "Undo" in the message.** `.trash` stays hidden, as in Obsidian, and the question before deleting says where the file is. The note comes back as it was last typed, also what was not saved yet. That includes text that waited because another program had changed the file; what that program wrote stays in `.trash`.
 - **Opening a page puts the focus into it**, so that Tab goes on there and not at the top of the window.
 - **"Write a card" fills in a form in the line:** Tab or Enter goes from the question to the answer.
+
+## The website (28 December)
+
+- **The pictures are made by a script from the running app** (`pnpm screenshots site`), light and dark. The phone gets a picture of the app on a phone, as the wide one could not be read there.
+- **"App öffnen" and "Anmelden" lead to the same place.** There is no public demo, so nothing on the page promises one.
+- **Impressum and Datenschutz are links to lucakammerer.de.** One place for both sites, so that they cannot differ.
+- **The header is light also in dark mode**, because the photo is.
+- **`pnpm e2e` looks at the website too** when the app is below `/app`: only files from the own server, below 600 KB, no cookie, every button leads to the app.

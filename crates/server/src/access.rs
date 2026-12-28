@@ -1,28 +1,46 @@
 //! Who may use the server, and what other websites may do with its answers.
 
-use axum::extract::Request;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use gyrus_core::watch::lock;
 use subtle::ConstantTimeEq;
+
+/// After so many wrong logins an address has to wait for the rest of the minute.
+const MAX_WRONG: u32 = 10;
+const WAIT_MS: i64 = 60_000;
 
 #[derive(Clone)]
 pub enum Guard {
-    /// Asks for this `Authorization`.
-    Password(HeaderValue),
+    Password {
+        /// The `Authorization` that it asks for.
+        login: HeaderValue,
+        /// How many wrong logins came from an address, and until when they count.
+        wrong: Arc<Mutex<HashMap<String, (u32, i64)>>>,
+        now: fn() -> i64,
+    },
     /// Without a password the server only listens on this computer. A website could still reach it
     /// through a name of its own that leads here.
     Localhost,
 }
 
 impl Guard {
-    pub fn new(password: Option<&str>) -> Self {
+    pub fn new(password: Option<&str>, now: fn() -> i64) -> Self {
         match password {
             Some(password) => {
                 let login = STANDARD.encode(format!("gyrus:{password}"));
                 let login = HeaderValue::try_from(format!("Basic {login}"));
-                Self::Password(login.expect("base64 is ASCII"))
+                Self::Password {
+                    login: login.expect("base64 is ASCII"),
+                    wrong: Arc::default(),
+                    now,
+                }
             }
             None => Self::Localhost,
         }
@@ -31,9 +49,23 @@ impl Guard {
     pub async fn check(self, request: Request, next: Next) -> Response {
         let headers = request.headers();
         match self {
-            Self::Password(login) => {
+            Self::Password { login, wrong, now } => {
+                let (now, address) = (now(), address(&request));
+                let mut wrong = lock(&wrong);
+                wrong.retain(|_, (_, until)| *until > now);
+                if let Some((MAX_WRONG.., until)) = wrong.get(&address) {
+                    let wait = [(
+                        header::RETRY_AFTER,
+                        ((until - now + 999) / 1000).to_string(),
+                    )];
+                    let error = "Too many wrong logins";
+                    return (StatusCode::TOO_MANY_REQUESTS, wait, error).into_response();
+                }
                 let given = headers.get(header::AUTHORIZATION);
                 if !given.is_some_and(|given| given.as_bytes().ct_eq(login.as_bytes()).into()) {
+                    if given.is_some() {
+                        wrong.entry(address).or_insert((0, now + WAIT_MS)).0 += 1;
+                    }
                     let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
                     let realm = [(header::WWW_AUTHENTICATE, realm)];
                     return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
@@ -47,6 +79,23 @@ impl Guard {
             }
         }
         next.run(request).await
+    }
+}
+
+/// Where a request comes from. A proxy writes what it sees at the end of the header; what comes
+/// before that can be made up.
+fn address(request: &Request) -> String {
+    let forwarded = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back();
+    let forwarded = forwarded.and_then(|list| list.to_str().ok()?.rsplit(',').next());
+    let socket = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    match (forwarded, socket) {
+        (Some(address), _) => address.trim().to_owned(),
+        (None, Some(ConnectInfo(socket))) => socket.ip().to_string(),
+        (None, None) => String::new(),
     }
 }
 

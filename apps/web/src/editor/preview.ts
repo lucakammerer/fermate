@@ -3,6 +3,7 @@ import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/
 import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
+import { base } from "../lib/base"
 import { IMAGE, linkLabel, renderMarkdown } from "../lib/render"
 import { MathWidget, propertiesEnd, readNote } from "./blocks"
 import { idLines } from "./ids"
@@ -89,7 +90,7 @@ class ImageWidget extends WidgetType {
     const img = document.createElement("img")
     img.className = "cm-image"
     img.alt = this.target
-    img.src = `/api/embed?target=${encodeURIComponent(this.target)}`
+    img.src = `${base}/api/embed?target=${encodeURIComponent(this.target)}`
     return img
   }
 }
