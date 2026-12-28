@@ -5,11 +5,12 @@ import { Link, Router, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
 import { askAhead } from "../lib/api"
 import { base } from "../lib/base"
+import { openSettings } from "../lib/dialog"
 import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
 import { type Left, type Way, copyOf, leave, pageArrives, pageLeaves, play, slides, wasSeen } from "../lib/motion"
-import { inside, nav, parse, useNav } from "../lib/nav"
+import { inside, nav, pageOf, parse, useNav } from "../lib/nav"
 import { notePath, pdfPath, useVault } from "../lib/vault"
 import { BarPlaces } from "./Bar"
 import { Note, Pdf } from "./Later"
@@ -28,7 +29,7 @@ const isFull = (href: string) => parse(href).path === "/review"
 function depthOf(href: string, courses: Course[]): number {
   const { path, params, file } = parse(href)
   if (file) return courses.some((c) => c.path === file) || !courses.some((c) => c.id && file.startsWith(`${c.id}/`)) ? 2 : 3
-  return path.startsWith("/tag/") ? 2 : params.has("course") ? 3 : 1
+  return path.startsWith("/tag/") || path === "/plan" || params.has("course") ? 2 : 1
 }
 
 function wayFrom(from: string, to: string, courses: Course[]): Way {
@@ -103,7 +104,7 @@ function Side({ path }: { path: string }) {
 function Stage({ side, children }: { side: string | null; children: ReactNode }) {
   const { href, at, came } = useNav()
   const { courses } = useVault()
-  const { path } = parse(href)
+  const page = pageOf(href)
   const view = useRef<HTMLElement>(null)
   const last = useRef<{ from: string; side: string | null; page?: Left; text?: DOMRect } | null>(null)
 
@@ -113,7 +114,7 @@ function Stage({ side, children }: { side: string | null; children: ReactNode })
       const from = nav.state.href
       if (next === from) return
       nav.places.set(nav.state.at, el.scrollTop)
-      last.current ??= { from, side: nav.beside, text: el.querySelector(".in")?.getBoundingClientRect(), page: parse(next).path === parse(from).path ? undefined : pageLeaves(el) }
+      last.current ??= { from, side: nav.beside, text: el.querySelector(".in")?.getBoundingClientRect(), page: pageOf(next) === pageOf(from) ? undefined : pageLeaves(el) }
     }
   }, [])
 
@@ -122,7 +123,7 @@ function Stage({ side, children }: { side: string | null; children: ReactNode })
     const before = last.current
     last.current = null
     const el = view.current!
-    const isOther = !!before && parse(before.from).path !== path
+    const isOther = !!before && pageOf(before.from) !== page
     const top = nav.places.get(at) ?? 0
     const stop = came !== "link" || isOther ? returnTo(el, came === "link" ? 0 : top) : undefined
     onScroll()
@@ -135,18 +136,18 @@ function Stage({ side, children }: { side: string | null; children: ReactNode })
   }, [at, href])
 
   // What had the focus is gone with the page before.
-  const were = useRef({ path, side })
+  const were = useRef({ page, side })
   useEffect(() => {
     const old = were.current
-    were.current = { path, side }
-    if (old.path !== path) toPage()
+    were.current = { page, side }
+    if (old.page !== page) toPage()
     else if (old.side !== side) toPage({ ifLost: true, beside: !!side })
-  }, [path, side])
+  }, [page, side])
 
   return (
     <Router {...inside} base={base}>
       <div className={side ? "stage two" : "stage"}>
-        <main key={path} ref={view} className={isFull(href) ? "view full" : "view"} tabIndex={-1} onScroll={onScroll}>
+        <main key={page} ref={view} className={isFull(href) ? "view full" : "view"} tabIndex={-1} onScroll={onScroll}>
           {children}
           <Unsaved />
         </main>
@@ -183,12 +184,16 @@ function Dock({ onSearch, hidden }: { onSearch: () => void; hidden: boolean }) {
 export function Frame({ children, onSearch }: { children: ReactNode; onSearch: () => void }) {
   const { t } = useI18n()
   const { href, at, last } = useNav()
+  const { courses } = useVault()
   const actions = useActions()
   const [wide, setWide] = useState(() => localStorage.getItem("fermate.wide") === "1")
   const [path, setPath] = useState<Element | null>(null)
   const [tools, setTools] = useState<Element | null>(null)
   const places = useMemo(() => ({ path, tools }), [path, tools])
   const full = isFull(href)
+  const { file, params } = parse(href)
+  /** A new note goes into the course that is shown. */
+  const folder = courses.find((c) => c.id && (c.id === params.get("course") || file?.startsWith(`${c.id}/`)))?.id
   useEffect(() => keep("fermate.wide", wide ? "1" : ""), [wide])
   useEffect(() => {
     // In a note the same keys zoom into a line.
@@ -225,13 +230,13 @@ export function Frame({ children, onSearch }: { children: ReactNode; onSearch: (
           <nav ref={setPath} className="path" aria-label={t("path")} />
           <div className="tools">
             <div ref={setTools} style={{ display: "contents" }} />
-            <button className="btn bare" onClick={() => void actions.newNote()} aria-label={t("newNote")}>
+            <button className="btn bare" onClick={() => void actions.newNote(folder)} aria-label={t("newNote")}>
               <Pencil className="icon" />
               <span className="word">{t("newNote")}</span>
             </button>
-            <Link href="/settings" className="btn bare phone" aria-label={t("settings")}>
+            <button className="btn bare phone" aria-haspopup="dialog" aria-label={t("settings")} onClick={openSettings}>
               <SlidersHorizontal className="icon" />
-            </Link>
+            </button>
           </div>
         </header>
         <BarPlaces value={places}>

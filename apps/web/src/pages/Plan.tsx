@@ -9,8 +9,8 @@ import { api, known } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { dayOf, examLabel } from "../lib/exam"
 import { percent, useI18n } from "../lib/i18n"
-import { useVault } from "../lib/vault"
-import "./lists.css"
+import { coursePath, useVault } from "../lib/vault"
+import "./courses.css"
 
 /** How many days are shown at first. */
 const FIRST = 14
@@ -51,7 +51,7 @@ export function Plan() {
   const load = () => void api.plan().then(setPlan, () => {})
   useEffect(load, [])
   useVaultEvents(load)
-  const bar = <Bar title={t("planner")} />
+  const bar = <Bar title={t("planner")} path={[{ href: "/", name: t("today") }]} />
   if (!plan || !stats)
     return offline ? (
       <Empty title={t("offlineTitle")} text={t("noAnswer")}>
@@ -98,7 +98,7 @@ export function Plan() {
         </div>
         {due > 0 && (
           <Link href="/review" className="btn">
-            {t("startReview")}
+            {t("review")}
           </Link>
         )}
       </div>
@@ -121,7 +121,7 @@ export function Plan() {
             <div key={c.id} className="row">
               <div>
                 <div className="split">
-                  <Link href={`/courses?course=${encodeURIComponent(c.id)}`} className="b cut">
+                  <Link href={coursePath(c.id)} className="b cut">
                     {c.title}
                   </Link>
                   <span className="m">{c.exam ? `${new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(dayOf(c.exam))}, ${examLabel(t, c.daysLeft)}` : t("noExam")}</span>

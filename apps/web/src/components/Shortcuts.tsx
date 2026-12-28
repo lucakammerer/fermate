@@ -1,12 +1,13 @@
 import { Fragment } from "react"
-import { useI18n } from "../lib/i18n"
+import { type Lang, useI18n } from "../lib/i18n"
 import { Modal } from "./Dialog"
 
 const keys: [keys: string, en: string, de: string][] = [
-  ["⌘K", "Search, commands, note to Inbox", "Suchen, Befehle, Notiz in die Inbox"],
+  ["⌘K  ⌘Enter", "Search and commands, open what was found in a new tab", "Suchen und Befehle, Treffer in neuem Tab öffnen"],
   ["⌘.", "Hide the sidebar", "Seitenleiste ausblenden"],
   ["⇧ click", "Open a link beside the note", "Link neben der Notiz öffnen"],
-  ["Space  1 to 4  U  E", "Show answer, grade, undo, edit the card", "Antwort zeigen, bewerten, rückgängig, Karte bearbeiten"],
+  ["Space  1 to 4", "Show the answer, grade it", "Antwort zeigen, bewerten"],
+  ["⌘Z  U  E", "While studying: take back the grade, edit the card", "Beim Lernen: Bewertung zurücknehmen, Karte bearbeiten"],
   ["↑ ↓  in a PDF", "Mark a line, with ⇧ more of them, ← → by word, Enter keeps it", "Zeile markieren, mit ⇧ mehrere, ← → wortweise, Eingabe behält sie"],
   ["Esc  Tab", "Leave the text of a note", "Den Text einer Notiz verlassen"],
   ["/", "Insert something in a note", "In einer Notiz etwas einfügen"],
@@ -20,16 +21,22 @@ const keys: [keys: string, en: string, de: string][] = [
   ["⌘S", "Save now", "Sofort speichern"],
   ["?", "This list", "Diese Liste"],
 ]
-const german: Record<string, string> = { click: "Klick", "in a line": "in einer Zeile", "in a PDF": "in einem PDF", Enter: "Eingabe", Space: "Leertaste", to: "bis" }
+const german: Record<string, string> = { click: "Klick", "in a line": "in einer Zeile", "in a PDF": "in einem PDF", Enter: "Eingabe", Space: "Leertaste", to: "bis", Ctrl: "Strg", Shift: "Umschalt" }
+const isMac = /Mac|iP/.test(navigator.platform)
 
-export function KeyList() {
+/** The name of a key in the language of the app, and as it stands on the keyboard. */
+export function keyWords(keys: string, lang: Lang): string {
+  const own = isMac ? keys : keys.replace(/⌘ ?/g, "Ctrl ").replaceAll("⌥", "Alt ").replaceAll("⇧", "Shift ")
+  return lang === "de" ? own.replace(/click|in a line|in a PDF|Enter|Space|\bto\b|Ctrl|Shift/g, (w) => german[w]) : own
+}
+
+function KeyList() {
   const { lang } = useI18n()
-  const words = (s: string) => (lang === "de" ? s.replace(/click|in a line|in a PDF|Enter|Space|\bto\b/g, (w) => german[w]) : s)
   return (
     <dl className="keys">
       {keys.map(([k, en, de]) => (
         <Fragment key={k}>
-          <dt>{words(k)}</dt>
+          <dt>{keyWords(k, lang)}</dt>
           <dd>{lang === "de" ? de : en}</dd>
         </Fragment>
       ))}

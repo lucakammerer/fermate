@@ -58,6 +58,8 @@ export const useVault = () => useContext(Ctx)
 
 export const notePath = (path: string) => `/note/${path.split("/").map(encodeURIComponent).join("/")}`
 export const pdfPath = (path: string) => `/pdf/${path.split("/").map(encodeURIComponent).join("/")}`
+/** The page of a course: its numbers, notes and settings. With `exam` it opens at those. */
+export const coursePath = (id: string, exam = false) => `/courses?course=${encodeURIComponent(id)}${exam ? "&exam" : ""}`
 export const fileHref = (f: Pick<FileInfo, "path" | "kind">) => (f.kind === "pdf" ? pdfPath(f.path) : notePath(f.path))
 
 /** Where a file belongs, in a few words. */

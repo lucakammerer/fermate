@@ -6,19 +6,19 @@ import { Empty } from "./components/Empty"
 import { Frame } from "./components/Frame"
 import { Note, Pdf } from "./components/Later"
 import { Palette } from "./components/Palette"
+import { Settings } from "./components/Settings"
 import { Shortcuts } from "./components/Shortcuts"
 import { base } from "./lib/base"
 import { useDemoEnd } from "./lib/demo"
-import { helps, openHelp } from "./lib/dialog"
+import { helps, openHelp, openSettings, settings } from "./lib/dialog"
 import { I18nProvider, useI18n } from "./lib/i18n"
-import { decodePath, outside } from "./lib/nav"
+import { decodePath, nav, outside } from "./lib/nav"
 import { VaultProvider } from "./lib/vault"
 import { Courses } from "./pages/Courses"
 import { Notes } from "./pages/Notes"
 import { Plan } from "./pages/Plan"
 import { Review } from "./pages/Review"
 import { Search } from "./pages/Search"
-import { Settings } from "./pages/Settings"
 import { Tag } from "./pages/Tag"
 import { Today } from "./pages/Today"
 
@@ -36,6 +36,15 @@ function Missing() {
   )
 }
 
+/** They are a layer and no page. The address still opens them. */
+function ToSettings() {
+  useEffect(() => {
+    nav.instead(`${base}/`)
+    openSettings()
+  }, [])
+  return null
+}
+
 function Pages() {
   return (
     <Switch>
@@ -45,7 +54,7 @@ function Pages() {
       <Route path="/courses" component={Courses} />
       <Route path="/plan" component={Plan} />
       <Route path="/search" component={Search} />
-      <Route path="/settings" component={Settings} />
+      <Route path="/settings" component={ToSettings} />
       <Route path="/tag/:tag">{(p) => <Tag tag={decodeURIComponent(p.tag)} />}</Route>
       <Route path="/note/*">{(p) => <Note path={decodePath(p["*"])} />}</Route>
       <Route path="/pdf/*">{(p) => <Pdf path={decodePath(p["*"])} />}</Route>
@@ -58,6 +67,7 @@ function Fermate() {
   const { t } = useI18n()
   const [searching, setSearching] = useState(false)
   const help = helps.use()
+  const setting = settings.use()
   const end = useDemoEnd()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -84,6 +94,7 @@ function Fermate() {
         <Pages />
       </Frame>
       {searching && <Palette onClose={() => setSearching(false)} />}
+      {setting && <Settings onClose={() => settings.drop(setting)} />}
       {help && <Shortcuts onClose={() => helps.drop(help)} />}
       <Dialogs />
     </VaultProvider>

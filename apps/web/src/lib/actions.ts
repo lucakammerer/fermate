@@ -7,7 +7,7 @@ import { useI18n } from "./i18n"
 import { base } from "./base"
 import { nav, withSide } from "./nav"
 import { drafts } from "./unsaved"
-import { folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
+import { coursePath, folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
 
 let fresh: string | undefined
 /** True once for a note that was just made. Its editor takes the focus, so that the first words go into it. */
@@ -63,7 +63,7 @@ export function useActions() {
       if (!r) return
       refresh()
       // The date of the exam is what a new course needs next.
-      nav.go(`${base}/courses?course=${encodeURIComponent(folderOf(r.path))}`)
+      nav.go(base + coursePath(folderOf(r.path), true))
     },
     async today(place?: Place) {
       const r = await api.daily().catch(failed)
@@ -108,7 +108,7 @@ export function useActions() {
       const wasOpen = nav.file === path
       const course = courses.find((c) => c.id && c.path !== path && path.startsWith(`${c.id}/`))
       const back = () => wasOpen && nav.go(base + notePath(path))
-      if (wasOpen) nav.instead(base + (course ? notePath(course.path) : "/"))
+      if (wasOpen) nav.instead(base + (course ? coursePath(course.id) : "/"))
       const old = await drafts.trash(path).catch(failed)
       if (!old) return back()
       follow((p) => (p === path ? null : p))

@@ -1,0 +1,24 @@
+/* A course and the study plan. */
+
+.stats { display: flex; margin-bottom: 22px; border: 1px solid var(--line); border-radius: 14px; }
+.stats div { flex: 1; min-width: 0; padding: 14px 18px; }
+.stats div + div { border-left: 1px solid var(--line); }
+.stats :is(dt, dd + dd) { color: var(--mute); font-size: 13px; }
+.stats dt + dd { font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+.row .input { width: auto; flex: none; }
+
+.day > :first-child { flex: 0 0 104px; }
+.day > div { flex: 1; min-width: 0; }
+.day .bar + p { margin-top: 5px; }
+.day > .m { flex: 0 0 116px; text-align: right; }
+
+@media (max-width: 820px) {
+  .stats div { padding: 12px; }
+  .stats dt + dd { font-size: 17px; }
+  .stats :is(dt, dd + dd) { font-size: 12px; }
+  .day { flex-wrap: wrap; gap: 4px 12px; }
+  .day > :first-child { flex: 1; }
+  .day > .m { flex: none; }
+  .day > div { order: 1; flex: 1 0 100%; }
+  .day > div:empty { display: none; }
+}

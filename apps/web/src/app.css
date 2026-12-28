@@ -132,6 +132,10 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .head p { margin-top: 5px; color: var(--mute); }
 .sec { margin-top: 36px; }
 .sec > h2 { margin-bottom: 10px; }
+:is(.sec, .lines) > h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* The way on from a section stands at its right. */
+.sec > h2.split { align-items: baseline; }
+.sec > h2.split a { color: var(--mute); font-size: 14px; font-weight: 400; letter-spacing: 0; }
 .dock { display: none; }
 
 /* Buttons: the same answer to a press everywhere. One dark one per view. */
@@ -206,6 +210,10 @@ textarea.input { resize: vertical; }
 .dialog.big { width: min(620px, calc(100vw - 24px)); }
 .dialog h2 { margin-bottom: 8px; overflow-wrap: anywhere; }
 .dialog > form > p, .dialog > p { color: var(--mute); }
+.dialog h3 { margin: 20px 0 4px; }
+.dialog .row + .btn { margin-top: 12px; }
+.dialog .split { align-items: center; margin: -6px -6px 6px 0; }
+.dialog .split h2 { margin: 0; }
 .dialog .acts { justify-content: flex-end; margin-top: 22px; }
 .menu { min-width: 210px; max-width: calc(100vw - 16px); margin: 0; padding: 5px; border-radius: 13px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); -webkit-backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow); font-size: 14px; overflow: auto; }
 .menu::backdrop { background: none; }

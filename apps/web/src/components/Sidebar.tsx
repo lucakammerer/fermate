@@ -1,17 +1,19 @@
-import { APP_NAME, type Course, type FileInfo, daysUntil } from "@fermate/core"
+import { APP_NAME, type Course, type FileInfo } from "@fermate/core"
 import { BookOpenText, Calendar, ChevronLeft, ChevronRight, Columns2, Ellipsis, FileText, Folder, FolderInput, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
 import { endDemo, isDemo, isFramed } from "../lib/demo"
-import { type Menu, openMenu } from "../lib/dialog"
+import { type Menu, openMenu, openSettings } from "../lib/dialog"
+import { byExam } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
 import { folds } from "../lib/motion"
 import { parse, useNav } from "../lib/nav"
-import { byPath, fileHref, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
+import { byPath, coursePath, fileHref, folderOf, nameOf, titleOf, useVault } from "../lib/vault"
 import { Flip } from "./Flip"
 import { Mark } from "./Mark"
+import { keyWords } from "./Shortcuts"
 import { Thumb } from "./Thumb"
 import { Cards } from "./icons"
 
@@ -179,7 +181,8 @@ function CourseRow({ course, files, first, shared }: { course: Course; files: Fi
   const [, navigate] = useLocation()
   const actions = useActions()
   const mine = course.id ? inside(files, course.id).filter((f) => f.path !== course.path) : []
-  const on = shared.shown === course.path
+  const { path, params } = parse(useNav().href)
+  const on = shared.shown === course.path || (path === "/courses" && params.get("course") === course.id)
   const holds = mine.some((f) => f.path === shared.shown)
   const open = shared.set[course.id] ?? (first || on || holds)
   return (
@@ -192,11 +195,11 @@ function CourseRow({ course, files, first, shared }: { course: Course; files: Fi
         items={[
           { label: t("newNote"), icon: Plus, run: () => void actions.newNote(course.id) },
           { label: t("review"), icon: Cards, run: () => navigate(`/review?course=${encodeURIComponent(course.id)}`) },
-          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate(`/courses?course=${encodeURIComponent(course.id)}`) },
+          { label: t("courseSettings"), icon: SlidersHorizontal, run: () => navigate(coursePath(course.id, true)) },
           !!course.id && { label: t("rename"), icon: Pencil, run: () => void actions.renameFolder(course.id, course) },
         ]}
       >
-        <Link href={notePath(course.path)} title={course.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}`} onClick={() => shared.fold(course.id, true)}>
+        <Link href={coursePath(course.id)} title={course.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}`} onClick={() => shared.fold(course.id, true)}>
           <GraduationCap className="icon" />
           <span className="cut">{course.title}</span>
         </Link>
@@ -209,7 +212,7 @@ function CourseRow({ course, files, first, shared }: { course: Course; files: Fi
 }
 
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const { files: all, courses, tags, due, pins } = useVault()
   const [location] = useLocation()
   const actions = useActions()
@@ -219,13 +222,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   // Its rows slide only when there are others or they have another order.
   const order = useMemo(() => [...files.map((f) => f.path), ...pins].join("\n"), [files, pins])
   const shared = { set, fold, shown }
-  // The next exam comes first, courses without one follow.
-  const next = (c: Course) => (c.exam && daysUntil(c.exam, new Date()) >= 0 ? daysUntil(c.exam, new Date()) : 1e6)
-  const sorted = [...courses].sort((a, b) => next(a) - next(b) || byPath(a, b))
   const rest = files.filter((f) => !courses.some((c) => f.path === c.path || (c.id && f.path.startsWith(`${c.id}/`))))
 
-  const page = (href: string, Icon: LucideIcon | null, title: string, count = 0) => {
-    const on = location === href
+  const page = (href: string, Icon: LucideIcon | null, title: string, count = 0, on = location === href) => {
     return (
       <Row key={href} id={href} on={on}>
         <Link href={href} className={`nav${on ? " on" : ""}${Icon ? "" : " sub"}`} aria-current={on ? "page" : undefined}>
@@ -249,16 +248,15 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <button className="search" onClick={onSearch}>
           <Search className="icon" />
           {t("search")}
-          <kbd>{/Mac|iP/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
+          <kbd>{keyWords("⌘K", lang)}</kbd>
         </button>
         <Flip of={order} className="tree">
-          {page("/", House, t("today"))}
+          {page("/", House, t("today"), 0, location === "/" || location === "/plan")}
           {page("/review", Cards, t("review"), due)}
-          {page("/plan", Calendar, t("planner"))}
 
           {pins.length > 0 && <div className="lab">{t("pinned")}</div>}
           {pins.map((p) => (
-            <FileRow key={p} file={files.find((f) => f.path === p) ?? { path: p, kind: "note", title: titleOf(files, p), mtime: 0, size: 0 }} icon={Pin} shared={shared} list="pin " />
+            <FileRow key={p} file={files.find((f) => f.path === p) ?? { path: p, kind: "note", title: titleOf(files, p), mtime: 0, size: 0, cards: 0 }} icon={Pin} shared={shared} list="pin " />
           ))}
 
           <div className="lab">
@@ -278,7 +276,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               <Plus className="icon" />
             </button>
           </div>
-          {sorted.map((c, i) => (
+          {[...courses].sort(byExam).map((c, i) => (
             <CourseRow key={c.path} course={c} files={files} first={i === 0} shared={shared} />
           ))}
           <Files dir="" files={rest} depth={0} top shared={shared} />
@@ -294,7 +292,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </>
           )}
         </Flip>
-        {page("/settings", SlidersHorizontal, t("settings"))}
+        <button className="nav" aria-haspopup="dialog" onClick={openSettings}>
+          <SlidersHorizontal className="icon" />
+          <span className="cut">{t("settings")}</span>
+        </button>
         {isDemo && !isFramed && (
           <button className="nav" onClick={endDemo}>
             <ChevronLeft className="icon" />

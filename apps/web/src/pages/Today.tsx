@@ -1,41 +1,20 @@
 import type { FileInfo } from "@fermate/core"
-import { BookOpenText, FileText } from "lucide-react"
 import { useEffect } from "react"
 import { Link } from "wouter"
 import { Bar } from "../components/Bar"
+import { CourseTiles } from "../components/CourseTiles"
 import { Empty } from "../components/Empty"
+import { FileRow } from "../components/FileRow"
 import { Wait } from "../components/Wait"
 import { useActions } from "../lib/actions"
 import { askAhead } from "../lib/api"
 import { base } from "../lib/base"
-import { examLabel } from "../lib/exam"
+import { minutesFor } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
 import { useNav } from "../lib/nav"
-import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
+import { usePlaceOf, useVault } from "../lib/vault"
 import photo from "../photo.jpg"
 import "./today.css"
-
-/** How long a card takes on the average, in seconds. */
-const CARD_S = 20
-
-function Courses() {
-  const { t } = useI18n()
-  const { stats, courses } = useVault()
-  if (!stats?.courses.length) return null
-  return (
-    <section className="sec">
-      <h2>{t("courses")}</h2>
-      <div className="tiles">
-        {stats.courses.map((c) => (
-          <Link key={c.id} href={notePath(courses.find((x) => x.id === c.id)?.path ?? "")} className="tile">
-            <b className="cut">{c.title}</b>
-            <span className="m">{[t("examWhen", { when: examLabel(t, c.daysLeft) }), c.due ? t("cardsDue", { n: c.due }) : t("nothingDue")].join(", ")}</span>
-          </Link>
-        ))}
-      </div>
-    </section>
-  )
-}
 
 /** The last opened files, and as long as there are few those that were changed last. */
 function Recent() {
@@ -53,11 +32,7 @@ function Recent() {
       <h2>{t("recent")}</h2>
       <div className="entries">
         {shown.map((f) => (
-          <Link key={f.path} href={fileHref(f)} className="entry">
-            {f.kind === "pdf" ? <BookOpenText className="icon" /> : <FileText className="icon" />}
-            <span className="cut">{f.kind === "pdf" ? nameOf(f.path) : f.title}</span>
-            <small>{placeOf(f.path)}</small>
-          </Link>
+          <FileRow key={f.path} file={f} about={placeOf(f.path)} />
         ))}
       </div>
     </section>
@@ -66,7 +41,7 @@ function Recent() {
 
 export function Today() {
   const { t, locale } = useI18n()
-  const { stats, offline, refresh } = useVault()
+  const { stats, courses, offline, refresh } = useVault()
   const actions = useActions()
   // The first card is there when somebody starts to study.
   useEffect(() => askAhead(`${base}/review`), [stats])
@@ -103,14 +78,14 @@ export function Today() {
         <Link href="/review" className="hero" data-card>
           {picture}
           <strong>{t("nCards", { n: queue })}</strong>
-          <span>{t("dueToday", { min: Math.max(1, Math.round((queue * CARD_S) / 60)) })}</span>
+          <span>{t("dueToday", { n: minutesFor(queue) })}</span>
           <em>{t("review")}</em>
         </Link>
       ) : (
         <div className="hero">
           {picture}
           <strong>{t(stats.total ? "allDone" : "noCardsYet")}</strong>
-          <span>{stats.total ? (tomorrow ? t("tomorrowDue", { n: tomorrow }) : t("allDoneText")) : t("noCardsYetText")}</span>
+          <span>{stats.total ? `${t("allDoneText")} ${tomorrow ? t("tomorrowDue", { n: tomorrow }) : ""}` : t("noCardsYetText")}</span>
           {!stats.total && (
             <button className="btn" onClick={() => void actions.newNote()}>
               {t("newNote")}
@@ -118,7 +93,22 @@ export function Today() {
           )}
         </div>
       )}
-      <Courses />
+      <section className="sec">
+        <h2 className="split">
+          {t("courses")}
+          {stats.total > 0 && <Link href="/plan">{t("planner")}</Link>}
+        </h2>
+        {courses.length ? (
+          <CourseTiles />
+        ) : (
+          <div className="card row">
+            <p className="m">{t("noCoursesYet")}</p>
+            <button className="btn alt" onClick={() => void actions.newCourse()}>
+              {t("newCourse")}
+            </button>
+          </div>
+        )}
+      </section>
       <Recent />
     </div>
   )

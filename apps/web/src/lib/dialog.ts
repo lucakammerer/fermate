@@ -82,6 +82,10 @@ export function openMenu(e: { currentTarget: EventTarget; clientX: number; clien
 export const helps = queue<object>()
 export const openHelp = (): void => helps.add({})
 
+/** Appearance and language, a layer above whatever page is shown. */
+export const settings = queue<object>()
+export const openSettings = (): void => settings.add({})
+
 export interface Note {
   id: number
   text: string

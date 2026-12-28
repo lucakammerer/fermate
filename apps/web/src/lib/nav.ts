@@ -44,6 +44,12 @@ export function parse(href: string): { path: string; params: URLSearchParams; fi
   return { path: path || "/", params: new URLSearchParams(search), file: file && decodePath(file) }
 }
 
+/** What makes an address another page. The rest of it only says where to begin. */
+export function pageOf(href: string): string {
+  const { path, params } = parse(href)
+  return path === "/courses" ? `${path} ${params.get("course") ?? ""}` : path
+}
+
 /** The address with another file at its side, or with none. */
 export function withSide(href: string, side: string | null): string {
   const [path, search = ""] = href.split("?")
