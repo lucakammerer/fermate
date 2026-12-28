@@ -38,6 +38,8 @@ interface NoteState {
 interface SyncState {
   notes: Record<string, NoteState>
   reviews: Record<string, number>
+  /** What was not read when the vault still had every card of `notes`. */
+  leftOut?: string[]
 }
 
 interface NoteInfo {
@@ -147,7 +149,13 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   for (const d of need) if (!decks.includes(d)) await anki.call("createDeck", { deck: d })
 
   const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL && !n.pulled)
-  if (stale.length) {
+  // A deleted note loses its schedule in Anki, so the card has to be gone for certain.
+  const leftOut = vault.leftOut()
+  const atRisk = stale.filter(([, n]) => infos.has(n.noteId))
+  const unsure = atRisk.length ? leftOut.filter((path) => !state.leftOut?.includes(path)) : []
+  if (unsure.length) report.skipped.push(`${atRisk.length} notes not deleted in Anki, as their cards may be in what could not be read: ${unsure.slice(0, 3).join(", ")}`)
+  else state.leftOut = leftOut.length ? leftOut : undefined
+  if (stale.length && !unsure.length) {
     await anki.call("deleteNotes", { notes: stale.map(([, n]) => n.noteId) })
     for (const [k] of stale) delete state.notes[k]
     report.deleted += stale.length

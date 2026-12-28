@@ -33,6 +33,7 @@ What still holds and is not obvious from the code.
 - **SQLite of Node** instead of a native module. The whole server is one file without `node_modules`.
 - **MCP over HTTP has no state.** Every request gets a new server.
 - **Fermate decides in the Anki sync** which cards exist and when they are due. Edits of simple cards and reviews go both ways. A second sync changes nothing.
+- **The Anki sync deletes only what is gone for certain**, as a deleted note loses its schedule there. A card that is not in the index can still be in a note or folder that could not be read. Then the sync names the place and deletes nothing at all. What was already closed when the vault last had every card is remembered in `anki.json` and stops nothing.
 - **Imports are plans.** They are shown first, never overwrite, and can be applied again.
 - **Basic auth is the login.** The browser sends it with every request, also with server-sent events, so the app needs no login page. The name does not matter. Without a password the server only listens on this computer.
 - **The demo has no way to a real vault.** With `FERMATE_DEMO=1` the server ignores every configured folder. What visitors upload is sent in a sandbox and never runs as a page of the website.

@@ -358,6 +358,23 @@ export class Vault extends EventEmitter {
     return out
   }
 
+  /** The notes on the disk that are not in the index, and what may not be read. A card that the index does not have can still be there. */
+  leftOut(): string[] {
+    const known = new Set(this.files().map((f) => f.path))
+    const closed: string[] = []
+    const orClosed = <T>(read: () => T): T | undefined => {
+      try {
+        return ifPresent(read)
+      } catch (e) {
+        closed.push(relative(this.root, (e as NodeJS.ErrnoException).path!).split(sep).join("/"))
+      }
+    }
+    const notes = this.walk(this.root, orClosed).filter((rel) => noteKind(rel) === "note" && !known.has(rel))
+    // Node lists files whose names are not valid UTF-8, but does not find them.
+    const found = notes.filter((rel) => orClosed(() => statSync(join(this.root, rel))))
+    return [...closed, ...found]
+  }
+
   sync(): void {
     this.repaired(() => this.tx(() => this.readChanges()))
     this.loadCourses()
