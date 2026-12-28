@@ -535,6 +535,13 @@ export class Vault extends EventEmitter {
     return [...foldersOf(rel), rel].some((path) => ifPresent(() => lstatSync(join(this.root, path)))?.isSymbolicLink())
   }
 
+  /** A link would lead a write out of the vault, and a file cannot hold another one. */
+  expectFolders(rel: string): void {
+    for (const folder of foldersOf(rel)) {
+      if (ifPresent(() => lstatSync(join(this.root, folder)))?.isDirectory() === false) throw new Error(`Invalid path: ${rel}, because ${folder} is a link or a file`)
+    }
+  }
+
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     const st = ifShared(() => lstatSync(full))

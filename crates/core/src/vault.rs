@@ -493,6 +493,19 @@ impl Vault {
         places.any(|place| self.root.join(place).is_symlink())
     }
 
+    /// A link would lead a write out of the vault, and a file cannot hold another one.
+    pub(crate) fn expect_folders(&self, path: &str) -> Result<()> {
+        for folder in folders_above(path) {
+            let full = self.root.join(folder);
+            let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+            if metadata.is_some_and(|metadata| !metadata.is_dir()) {
+                let reason = format!("{path}, because {folder} is a link or a file");
+                return Err(Error::InvalidPath(reason));
+            }
+        }
+        Ok(())
+    }
+
     /// Returns what the index has of them now.
     fn index_files(&self, paths: &[String]) -> Result<Vec<Option<Seen>>> {
         let mut files = Vec::new();
