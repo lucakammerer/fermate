@@ -79,11 +79,9 @@ pub fn app(
             .nest_service("/app/", app);
     }
     app.route("/api/health", get(async || Json(json!({ "ok": true }))))
-        .layer(
-            CsrfLayer::new().with_rejection_response(|_| {
-                (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
-            }),
-        )
+        .layer(CsrfLayer::new().with_rejection_response(|_| {
+            (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
+        }))
         .layer(from_fn(access::protect))
         // A PDF may be larger than the 2 MB that axum allows.
         .layer(DefaultBodyLimit::disable())
