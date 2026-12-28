@@ -21,7 +21,7 @@ const goOn = () => {
   if (!href || !shown) return
   sessionStorage.removeItem("fermate.left")
   shown.history.replaceState(shown.history.state, "", href)
-  shown.dispatchEvent(new PopStateEvent("popstate"))
+  shown.dispatchEvent(new PopStateEvent("popstate", { state: "website" }))
 }
 const loaded = () => {
   const isApp = !!app()

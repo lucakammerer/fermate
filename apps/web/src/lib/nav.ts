@@ -100,14 +100,14 @@ export class Nav {
   /** Another page takes the place of the one that is shown, as its file goes. */
   readonly instead = (href: string) => this.show(href, true, "link")
 
-  /** The browser went back or forward. */
-  readonly moved = () => {
+  /** The browser went back or forward, or the website shows another page in its window, which has no way to it. */
+  readonly moved = ({ state }: { state?: unknown } = {}) => {
     const at = (this.page.history.state as { at?: number } | null)?.at ?? this.state.at
     const href = this.moves.reduce((now, to) => this.follow(now, to) ?? now, this.here())
     this.leaving(href)
     // Without need this would stop a second step back that is on its way.
     if (href !== this.here()) this.page.history.replaceState({ at }, "", href)
-    this.set({ href, at, came: "history" })
+    this.set({ href, at, came: state === "website" ? "same" : "history" })
   }
 
   /** Files have other paths now. Without one the file is gone, and its page leads to `parent`. */
