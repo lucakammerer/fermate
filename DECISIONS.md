@@ -468,6 +468,9 @@
 - **What is marked in a PDF goes into the note next to it.** Without one it goes into "X highlights.md" as before. The list beside the PDF collects the marks from every note that links to a page of it, so there is no second place where they are kept.
 - **The words "saved" and "unsaved" are gone.** "Saving" appears only after 1.5 seconds. A conflict and a failed save keep their notices, which stay in sight while scrolling.
 - **An item of a menu runs after the menu has closed.** The browser gives the focus back when a dialog closes, and took it from the editor again.
+
+## One answer counts as one review (27 December)
+
 - **Bugs in the reference: reviews that nobody gave.** The review page graded the next card, whose answer was never open, when a grade was pressed twice on a slow network or "Show answer" was tapped twice. It graded cards behind the side pane, the phone menu, the search and the list of shortcuts, graded Good when Enter was pressed on a focused Again, and logged a review twice when its reply was lost. U took back reviews of earlier visits and of the course before, although the button was grey.
 - **A tap on a grade within 0.4 seconds after the answer opened does nothing.** On a phone the grades appear where "Show answer" was. Keys have no such pause, because Space and then 3 are never pressed by accident.
 - **The page draws the id of a review and says what it showed.** `POST /api/grade` takes two more fields: `id` for the review and `reps`, the number of reviews the card had on the screen. A known id adds nothing to the log, and other `reps` are refused with 409 and `{"error":"graded"}`, so a page cannot grade a card that another tab, a phone or an agent has graded since. Programs that send no `reps`, as the CLI and MCP, still add a review to whatever came before. The check is in both cores, right before the line is written, and both servers take the fields. The log has no new field, and pages from before the update, which send neither, work as before.
@@ -476,3 +479,16 @@
 - **A card that another window grades leaves the screen at once.** Live events now load the queue again. The card on the screen stays as long as it is due, also when others are due before it. It can also leave without a grade, when another window used up the new cards of the day or its text or id changed. The open answer then closes, and nothing is logged. If the event did not arrive, the server refuses the grade, and the page says so and goes on.
 - **Keys belong to what lies on top.** The page looks which element is in the middle of its area, so this also holds for panes and windows that are still to come. Enter and Space belong to a focused button, except when it was only clicked: after a click on "Undo", Space should show the next answer. `:focus-visible` cannot tell the two apart, because Chrome also sets it on a clicked button as soon as a key is pressed.
 - **The logic of a review is a class without React.** `apps/web/src/lib/review.ts` is tested in `pnpm test`. The keys, the layers and the double tap are checked in the browser by `pnpm e2e`.
+
+## New design: learning and the other pages (28 December)
+
+- **The progress counts cards, not presses.** A forgotten card comes back at the end and made the total run away. When only such cards are left, the line says how many come once more. On another day the count starts again.
+- **Going back to a review goes on where it was**, as after a look into the note of a card. A new visit starts anew, so U never takes back what an older one did.
+- **Links and pictures work on cards.** A link opens a tab of its own, so that the review stays as it is. Pictures go through `/api/embed`, as in the editor.
+- **The kind of a card and "before the exam" are gone from the page.** Both answered nothing that the person asks there. The second one is the title of the grade.
+- **The columns per day are gone.** The study plan says in words what was done, and its days show what comes. Days without cards are left out.
+- **The study plan is about courses, as before.** Cards outside a course are reviewed, but stand in no plan. Both cores and the MCP tools agree on that, so it stays.
+- **A new course opens its settings, with the cursor in the exam date.** The date is what a course is made for. Its empty note opened before.
+- **The date is saved when its year is whole.** The field sends every digit, and the year 2 was written into the file. The aim is a list from 75 to 97 %, so nothing can be typed that the app refuses.
+- **The search page finds while typing** and shows of a note only the lines with the words in them. A note whose title fits was listed with every line it has.
+- **Tailwind is gone.** Pictures of 32 views before and after are the same but for 2 pixels at a date field. `design.css` got the few resets that were missing. The lock file lost the packages that nothing needs any more, by a script, as `pnpm install` was not to be run.

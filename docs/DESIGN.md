@@ -7,7 +7,7 @@ The goal is a familiar app that nobody has to explain. When in doubt, take the p
 ## Rules
 
 1. **One dark main button per view** (`.btn`). Everything else is quiet (`.btn.alt`) or plain text. A dialog on top counts as its own view.
-2. **An empty view names the next step**: one sentence, one button (`.empty`).
+2. **An empty view names the next step**: one sentence, one button (`.empty`). `pnpm e2e` checks both rules on every page, also with an empty vault.
 3. No hints, tours, badges, counters or adverts that nobody asked for. A number is there because somebody acts on it, a chart too.
 4. Icons come with text. An icon alone needs an `aria-label` and has to be one everybody knows: plus, cross, three dots, menu.
 5. What is needed rarely goes into the "..." menu of the thing it belongs to, with words.
@@ -80,10 +80,16 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
 <div class="note alone"><div class="in">a note or PDF without a column</div></div>
 <button class="btn bare"><svg class="icon"/>PDF daneben</button> <!-- quiet, above a note -->
 <span class="fc">Eigenwert<span class="arr">→</span>Faktor λ</span>
-<div class="rev"><div class="q"><p class="m">Linear Algebra</p><h1>Frage</h1><div class="ans">Antwort</div></div><div class="rate"><button>Gut<span>5 Tage</span></button></div></div>
+<div class="rev">
+  <div class="top"><div class="bar"><i style="width: 27%"></i></div><span class="m">9 von 33</span><button class="btn bare icon-only" aria-label="Mehr"><svg class="icon"/></button></div>
+  <div class="q"><p class="m">Linear Algebra, Eigenvalues</p><h1>Frage</h1><div class="ans">Antwort</div></div>
+  <div class="act"><div class="rate"><button>Gut<span>5 Tage</span></button></div></div> <!-- stays in view below a long card -->
+</div>
 
 <!-- Fields -->
 <label class="field"><span>Name</span><input class="input" /></label>
+<select class="input"><option>90 %</option></select>
+<div class="row"><label class="b" for="exam">Prüfungstermin</label><input id="exam" type="date" class="input" style="width: auto" /></div> <!-- a setting: words on the left, field on the right -->
 <div class="pick" role="group"><button aria-pressed="true">Hell</button><button aria-pressed="false">Dunkel</button></div>
 <input type="checkbox" role="switch" class="switch" />
 

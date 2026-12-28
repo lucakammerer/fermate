@@ -7,7 +7,7 @@ import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { tell } from "../lib/dialog"
 import { examLabel } from "../lib/exam"
-import { useI18n } from "../lib/i18n"
+import { percent, useI18n } from "../lib/i18n"
 import { byPath, notePath, useVault } from "../lib/vault"
 import "./views.css"
 
@@ -64,7 +64,7 @@ function Setting({ name, text, id, children }: { name: string; text?: string; id
 }
 
 function CourseCard({ course, stats, asked }: { course: Course; stats?: CourseStats; asked: boolean }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const id = useId()
   const card = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -97,7 +97,7 @@ function CourseCard({ course, stats, asked }: { course: Course; stats?: CourseSt
           <div className="bar" aria-hidden>
             <i style={{ width: `${known}%` }} />
           </div>
-          <p className="m fine">{t("knownThen", { pct: `${known} %` })}</p>
+          <p className="m fine">{t("knownThen", { pct: percent(known / 100, locale) })}</p>
         </div>
       )}
       <div className="sets">
@@ -113,7 +113,7 @@ function CourseCard({ course, stats, asked }: { course: Course; stats?: CourseSt
           <select id={`${id}-aim`} aria-describedby={`${id}-aim-text`} className="input" value={aim} onChange={(e) => update({ retention: Number(e.target.value) / 100 })}>
             {[...new Set([...AIMS, aim])].sort((a, b) => b - a).map((n) => (
               <option key={n} value={n}>
-                {n} %
+                {percent(n / 100, locale)}
               </option>
             ))}
           </select>

@@ -61,7 +61,10 @@ export function useActions() {
       const name = await ask({ title: t("newCourse"), text: t("newCourseText"), label: t("name"), action: t("create") })
       if (!name) return
       const r = await api.create(`${name}/course.md`, `---\ntitle: ${yaml(name)}\nexam_mode: true\n---\n# ${name}\n\n`).catch(failed)
-      if (r) show(r.path)
+      if (!r) return
+      refresh()
+      // The date of the exam is what a new course needs next.
+      tabs.go(`${base}/courses?course=${encodeURIComponent(folderOf(r.path))}`)
     },
     async today(place?: Place) {
       const r = await api.daily().catch(failed)

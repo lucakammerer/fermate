@@ -72,8 +72,8 @@ export const theme = EditorView.theme({
   ".cm-quote-title": { color: "var(--ink)", fontWeight: "600" },
   ".cm-rule": { height: "22px", lineHeight: "22px", background: "linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat" },
   // Beside the text, which it does not push into another line.
-  ".cm-badge": { position: "absolute", marginLeft: "12px", padding: "0 6px", fontSize: "13px", lineHeight: "2", whiteSpace: "nowrap", textIndent: "0", color: mute, backgroundColor: "var(--panel)", userSelect: "none", pointerEvents: "none", visibility: "hidden" },
-  ".cm-line:hover .cm-badge": { visibility: "visible" },
+  ".cm-badge": { position: "absolute", marginLeft: "12px", padding: "0 6px", fontSize: "13px", lineHeight: "2", whiteSpace: "nowrap", textIndent: "0", color: mute, backgroundColor: "var(--panel)", userSelect: "none", pointerEvents: "none", display: "none" },
+  ".cm-line:hover .cm-badge": { display: "inline" },
   ".cm-foldPlaceholder": { background: "transparent", border: "0", color: mute, padding: "0 6px" },
 
   ".cm-codeblock, .cm-frontmatter": { fontFamily: mono, fontSize: "13.5px", lineHeight: "1.6", padding: "0 14px", backgroundColor: "var(--soft)" },

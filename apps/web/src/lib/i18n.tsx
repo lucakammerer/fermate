@@ -224,12 +224,11 @@ const en = {
   planHint: "How many cards come on the next days",
   planNoNew: "All cards have been studied at least once",
   noPlan: "No study plan yet",
-  noPlanText: "Create a course for a lecture and give it an exam date. Your cards are then spread over the time until then.",
+  noPlanText: "With a course and its exam date your cards are spread over the time until then.",
   nDue: "{n} due",
   nNew: "{n} new",
   free: "free",
   examOf: "Exam: {name}",
-  showAll: "Show all {n} days",
   past: "So far",
   weekLine: "You studied {n} cards in the last 7 days.",
   weekLine_one: "You studied 1 card in the last 7 days.",
@@ -240,6 +239,8 @@ const en = {
   examWhen: "Exam {when}",
   due: "Due",
   new: "New",
+  showMore: "Show {n} more days",
+  showMore_one: "Show 1 more day",
 }
 
 type Dict = typeof en
@@ -469,12 +470,11 @@ const de: Dict = {
   planHint: "So viele Karten kommen an den nächsten Tagen",
   planNoNew: "Alle Karten waren schon einmal dran",
   noPlan: "Noch kein Lernplan",
-  noPlanText: "Leg für eine Vorlesung einen Kurs mit Prüfungstermin an. Deine Karten verteilen sich dann auf die Zeit bis dahin.",
+  noPlanText: "Mit einem Kurs und seinem Prüfungstermin verteilen sich deine Karten auf die Zeit bis dahin.",
   nDue: "{n} fällig",
   nNew: "{n} neu",
   free: "frei",
   examOf: "Prüfung: {name}",
-  showAll: "Alle {n} Tage zeigen",
   past: "Bisher",
   weekLine: "In den letzten 7 Tagen hast du {n} Karten gelernt.",
   weekLine_one: "In den letzten 7 Tagen hast du 1 Karte gelernt.",
@@ -485,6 +485,8 @@ const de: Dict = {
   examWhen: "Prüfung {when}",
   due: "Fällig",
   new: "Neu",
+  showMore: "{n} weitere Tage zeigen",
+  showMore_one: "1 weiteren Tag zeigen",
 }
 
 export type Lang = "en" | "de"
@@ -523,6 +525,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     </Ctx.Provider>
   )
 }
+
+/** 0.58 as "58 %" or "58%", never with a line break in it. */
+export const percent = (share: number, locale: string) => new Intl.NumberFormat(locale, { style: "percent" }).format(share)
 
 export function useI18n(): I18n {
   const v = useContext(Ctx)

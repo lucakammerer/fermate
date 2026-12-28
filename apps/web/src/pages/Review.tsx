@@ -9,7 +9,7 @@ import { api } from "../lib/api"
 import { base } from "../lib/base"
 import { type MenuItem, openMenu } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
-import { type T, useI18n } from "../lib/i18n"
+import { type T, percent, useI18n } from "../lib/i18n"
 import { renderMarkdown } from "../lib/render"
 import { ReviewSession, progress } from "../lib/review"
 import { tabs } from "../lib/tabs"
@@ -195,7 +195,7 @@ export function Review() {
 
 /** Nothing is left to study: what was done, and the one thing that comes next. */
 function End({ answers, course, path }: { answers: ReviewSession["state"]["done"]; course?: string; path?: string }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { stats, due, files } = useVault()
   const actions = useActions()
   if (!stats) return null
@@ -222,7 +222,7 @@ function End({ answers, course, path }: { answers: ReviewSession["state"]["done"
   return (
     <Empty
       title={course || path ? (n ? t("done") : t("allDoneText")) : t("allDone")}
-      text={n ? t("doneLine", { n, min: minutes, pct: `${Math.round((known / n) * 100)} %` }) : tomorrow ? t("tomorrowDue", { n: tomorrow }) : course || path ? undefined : t("allDoneText")}
+      text={n ? t("doneLine", { n, min: minutes, pct: percent(known / n, locale) }) : tomorrow ? t("tomorrowDue", { n: tomorrow }) : course || path ? undefined : t("allDoneText")}
     >
       {path ? go(notePath(path), t("backTo", { name: titleOf(files, path) }), <FileText className="icon" />) : course && due ? go("/review", t("learnRest", { n: due })) : go("/", t("toToday"))}
     </Empty>

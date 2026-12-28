@@ -1,4 +1,3 @@
-import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { type Plugin, defineConfig } from "vite"
 import brand from "../../brand.json"
@@ -26,7 +25,7 @@ const webmanifest: Plugin = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), webmanifest],
+  plugins: [react(), webmanifest],
   server: { port: 5173, proxy: { "/api": "http://127.0.0.1:4748", "/mcp": "http://127.0.0.1:4748" } },
   build: { chunkSizeWarningLimit: 1500 },
 })

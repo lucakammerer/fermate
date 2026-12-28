@@ -1,35 +1,8 @@
-@import "tailwindcss";
-@import "./design.css" layer(components);
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* In a layer, so that what the app adds comes behind it. */
+@import "./design.css" layer(design);
 
 [data-app="gyrus"] { --photo: url(./gyrus.jpg); }
 html, body, #root { height: 100%; }
-
-/* Old names on the new colours, for views that still have the classes of Tailwind. A view that is rebuilt uses only design.css.
-   When the last one is done, this part goes, and Tailwind with it. */
-@theme {
-  --font-sans: var(--sans);
-  --color-ink: var(--ink);
-  --color-signal: var(--accent);
-  --color-bg: var(--panel);
-  --color-fg: var(--ink);
-  --color-muted: var(--mute);
-  --color-line: var(--line);
-  --color-wash: var(--soft);
-  --color-bar: var(--line);
-}
-[data-app] {
-  --g-bg: var(--panel);
-  --g-fg: var(--ink);
-  --g-muted: var(--mute);
-  --g-line: var(--line);
-  --g-wash: var(--soft);
-  --g-bar: var(--line);
-  --color-signal: var(--accent);
-}
-.display { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
-.heading { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015em; line-height: 1.15; }
-.label { color: var(--mute); font-size: 13px; }
 
 /* What notes and cards show: Markdown from lib/render.ts */
 
@@ -58,4 +31,3 @@ mark.hl { background: color-mix(in srgb, var(--accent) 26%, transparent); color:
 .katex { font-size: 1.1em; }
 .katex-error { color: var(--bad) !important; }
 [data-theme="dark"] img[src*=".svg"] { filter: invert(0.88) hue-rotate(180deg); }
-.bar-fill { background: var(--g-bar); }

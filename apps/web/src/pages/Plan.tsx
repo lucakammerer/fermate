@@ -6,11 +6,11 @@ import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { dayOf, examLabel } from "../lib/exam"
-import { useI18n } from "../lib/i18n"
+import { percent, useI18n } from "../lib/i18n"
 import { useVault } from "../lib/vault"
 import "./views.css"
 
-/** The days to an exam can be many. */
+/** How many days are shown at first. */
 const FIRST = 14
 
 function Day({ day, max, exams, several }: { day: PlanDay; max: number; exams: PlanCourse[]; several: boolean }) {
@@ -75,14 +75,14 @@ export function Plan() {
     )
 
   const max = Math.max(1, ...plan.days.map((d) => d.items.reduce((s, i) => s + i.reviews + i.new, 0)))
-  const last = Math.max(0, plan.days.findLastIndex((d) => d.items.length || plan.courses.some((c) => c.exam === d.day)))
-  const days = plan.days.slice(0, last + 1)
+  // Days without anything to do are left out, except today.
+  const days = plan.days.filter((d, i) => !i || d.items.length || plan.courses.some((c) => c.exam === d.day))
   const shown = all ? days : days.slice(0, FIRST)
   const week = stats.heatmap.slice(-7).reduce((s, d) => s + d.count, 0)
   const past = [
     t("weekLine", { n: week }),
     stats.streak > 1 && t("streakLine", { n: stats.streak }),
-    stats.retention === null ? t("retentionNone") : t("retentionLine", { pct: `${Math.round(stats.retention * 100)} %` }),
+    stats.retention === null ? t("retentionNone") : t("retentionLine", { pct: percent(stats.retention, locale) }),
   ]
 
   return (
@@ -106,7 +106,7 @@ export function Plan() {
       </ol>
       {shown.length < days.length && (
         <button className="btn alt" onClick={() => setAll(true)}>
-          {t("showAll", { n: days.length })}
+          {t("showMore", { n: days.length - FIRST })}
         </button>
       )}
 

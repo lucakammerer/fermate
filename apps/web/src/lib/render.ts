@@ -126,10 +126,10 @@ export function cardLine(line: string): string {
 export function renderSnippet(s: string): string {
   return renderInline(
     s
+      .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
       .replace(/\[\[\[/g, "\u0002")
       .replace(/\]\]\]/g, "\u0003")
       .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
-      .replace(/!(\u0002?)(?=\[\[)/g, "$1")
       .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
       .replace(/\[\[|\]\]/g, "")
       .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
