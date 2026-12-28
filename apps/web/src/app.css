@@ -175,6 +175,8 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .row > :first-child { flex: 1; min-width: 0; }
 .split { display: flex; justify-content: space-between; gap: 12px; }
 .split > .m { white-space: nowrap; }
+.card.split { flex-wrap: wrap; align-items: center; }
+.card.split > .m { white-space: normal; }
 .bar { height: 6px; border-radius: 9px; background: var(--press); overflow: hidden; }
 .bar i { display: block; width: 100%; height: 100%; border-radius: 9px; background: var(--accent); transform-origin: 0 0; transform: scaleX(var(--part, 0)); transition: transform 0.6s var(--sm); }
 .keys { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px 28px; }
