@@ -25,8 +25,8 @@ export type LogEntry = Review | Undo
 
 export interface ScheduleOpts {
   retention: number
-  exam?: Date
-  examMode?: boolean
+  /** When the day before the exam starts, if the course is in exam mode. */
+  lastDay?: Date
 }
 
 export interface ReviewRecord {
@@ -64,6 +64,8 @@ function isEntry(e: unknown): e is LogEntry {
   const { id, undo, key, rating, ts } = e as Record<string, unknown>
   if (undo !== undefined) return typeof undo === "string"
   if (typeof id !== "string" || typeof key !== "string" || ![1, 2, 3, 4].includes(rating as number) || typeof ts !== "string") return false
+  // Programs that know no time write the year 1 or 9999.
+  if (ts < "1970" || ts >= "9999") return false
   return isDay(ts.slice(0, 10)) && TIME.test(ts.slice(10)) && !Number.isNaN(Date.parse(ts))
 }
 
@@ -83,7 +85,7 @@ export function parseLog(...logs: string[]): LogEntry[] {
   const lines = logs.flatMap((log) => log.split("\n"))
   const entries = lines.flatMap((line) => {
     try {
-      const e: unknown = JSON.parse(line)
+      const e: unknown = JSON.parse(line.replace(/^\uFEFF/, ""))
       return isEntry(e) ? [e] : []
     } catch {
       return []
@@ -94,16 +96,19 @@ export function parseLog(...logs: string[]): LogEntry[] {
 }
 
 export function examClamp(due: Date, now: Date, opts: ScheduleOpts): Date {
-  if (!opts.examMode || !opts.exam) return due
-  const exam = opts.exam.getTime()
-  if (now.getTime() >= exam - 1.5 * DAY) return due
-  const last = exam - DAY
-  return due.getTime() > last ? new Date(last) : due
+  const last = opts.lastDay
+  // Any later, the last review would come back forever.
+  if (!last || now.getTime() >= last.getTime() - DAY / 2) return due
+  return due > last ? last : due
 }
 
 /** Never before the previous review, which may come from a device whose clock is ahead. */
+export function reviewTime(prev: FsrsCard | undefined, now: Date): Date {
+  return prev?.last_review && prev.last_review > now ? prev.last_review : now
+}
+
 export function nextCard(prev: FsrsCard | undefined, rating: Grade4, now: Date, opts: ScheduleOpts): FsrsCard {
-  const at = prev?.last_review && prev.last_review > now ? prev.last_review : now
+  const at = reviewTime(prev, now)
   const f = scheduler(opts.retention)
   const card = f.next(prev ?? createEmptyCard(at), at, rating as Grade).card
   return { ...card, due: examClamp(card.due, at, opts) }
@@ -115,14 +120,14 @@ export function preview(prev: FsrsCard | undefined, at: Date, opts: ScheduleOpts
   return out
 }
 
-export function undoneIds(entries: LogEntry[]): Set<string> {
+export function undoneIds(entries: readonly LogEntry[]): Set<string> {
   const s = new Set<string>()
   for (const e of entries) if (isUndo(e)) s.add(e.undo)
   return s
 }
 
 /** The review that undo takes back. */
-export function lastReview(entries: LogEntry[]): Review | undefined {
+export function lastReview(entries: readonly LogEntry[]): Review | undefined {
   const undone = undoneIds(entries)
   return entries.findLast((e): e is Review => !isUndo(e) && !undone.has(e.id))
 }

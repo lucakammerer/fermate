@@ -40,7 +40,7 @@ node packages/cli/dist/gyrus.js serve --vault .run/demo-vault
 GYRUS_VAULT_DIR=~/Notes GYRUS_PASSWORD=change-me docker compose up -d
 ```
 
-The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. Every route except `/api/health` asks for user `gyrus` and `GYRUS_PASSWORD`; the server refuses to listen beyond localhost without it. Set `GYRUS_TOKEN` to use a bearer token on `/mcp` instead and `ANTHROPIC_API_KEY` to enable card suggestions. On a PaaS, build from the Dockerfile, expose port 4747, set `GYRUS_PASSWORD` and mount a persistent volume at `/vault`.
+The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder. On Linux, make this folder first and give it to user id 1000, which the server runs as; Docker would make it for root. Every route except `/api/health` asks for user `gyrus` and `GYRUS_PASSWORD`; the server refuses to listen beyond localhost without it. Set `GYRUS_TOKEN` to use a bearer token on `/mcp` instead and `ANTHROPIC_API_KEY` to enable card suggestions. On a PaaS, build from the Dockerfile, expose port 4747, set `GYRUS_PASSWORD` and mount a persistent volume at `/vault`.
 
 ## CLI
 
@@ -56,7 +56,7 @@ The container serves on 127.0.0.1:4747 and keeps the vault in the mounted folder
 | `gyrus cards generate <note> [--apply]` | card suggestions with `claude-sonnet-5-5` |
 | `gyrus doctor` | duplicate ids, broken links, orphaned reviews |
 
-Every command takes `--vault <dir>` or reads `GYRUS_VAULT`, defaulting to the current folder.
+Every command takes `--vault <dir>` or reads `GYRUS_VAULT`, defaulting to the current folder. `review`, `mcp`, `anki sync` and `cards generate --apply` write card ids into notes, so they take the current folder only if it has a `.gyrus`, which `gyrus init` makes.
 
 ## Obsidian plugin
 
@@ -70,7 +70,7 @@ Enable "Gyrus" under Community plugins. It shows the due count in the status bar
 
 ## Anki
 
-With Anki running and AnkiConnect installed, `gyrus anki sync` pushes every card into `Gyrus::<course>` decks, pulls edits to simple cards back into your notes, imports reviews you did in Anki (for example on your phone) and pushes the FSRS due dates back. Notes you create in the Gyrus decks in Anki land in `Anki Inbox.md`. Running it twice in a row changes nothing.
+With Anki running and AnkiConnect installed, `gyrus anki sync` pushes every card into `Gyrus::<course>` decks, pulls edits to simple cards back into your notes, imports reviews you did in Anki (for example on your phone) and pushes the FSRS due dates back. Notes you create in the Gyrus decks in Anki land in `Anki Inbox.md`. Running it twice in a row changes nothing. If a card changed on both sides, the text from Gyrus counts and the sync prints the other one.
 
 ## Development
 

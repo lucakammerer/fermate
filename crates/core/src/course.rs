@@ -1,19 +1,23 @@
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::fsrs::DAY;
 use crate::markdown::trim;
 use crate::schedule::ScheduleOpts;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Course {
     /// The folder of the course.
     pub id: String,
     pub path: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub exam: Option<Date>,
     pub exam_mode: bool,
     pub retention: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub new_per_day: Option<f64>,
 }
 
@@ -35,7 +39,7 @@ pub fn course_from_note(path: &str, frontmatter: &Map<String, Value>, title: &st
         exam,
         exam_mode: exam_mode.unwrap_or(exam.is_some()),
         retention: number("retention")
-            .filter(|&retention| retention > 0.7 && retention < 0.99)
+            .filter(|retention| (0.7..=0.99).contains(retention))
             .unwrap_or(0.9),
         new_per_day: number("new_per_day"),
     }
@@ -56,13 +60,14 @@ pub fn course_of<'a>(path: &str, courses: &'a [Course]) -> Option<&'a Course> {
 pub fn schedule_opts(course: Option<&Course>, tz: &TimeZone) -> ScheduleOpts {
     ScheduleOpts {
         retention: course.map_or(0.9, |course| course.retention),
-        exam: course.and_then(|course| exam_in_exam_mode(course, tz)),
+        last_day: course.and_then(|course| last_day(course, tz)),
     }
 }
 
-fn exam_in_exam_mode(course: &Course, tz: &TimeZone) -> Option<i64> {
+/// The start of the last day before the exam. That may be 23 or 25 hours before the exam day.
+fn last_day(course: &Course, tz: &TimeZone) -> Option<i64> {
     let exam = course.exam.filter(|_| course.exam_mode)?;
-    Some(day_start(exam, tz))
+    Some(day_start(exam.saturating_sub(1.day()), tz))
 }
 
 /// The first moment of the day in milliseconds. That is one o'clock where the clocks change at

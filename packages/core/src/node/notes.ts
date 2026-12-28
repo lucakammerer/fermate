@@ -14,11 +14,11 @@ const PREVIEW_LINES = 40
 const wordRe = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
 
 export function preview(vault: Vault, target: string, from?: string): Preview {
-  const [name, anchor = ""] = target.split("#")
-  const path = vault.resolve(name, from)
-  if (!path || !/\.md$/i.test(path)) throw new NotFoundError(`Not found: ${target}`)
+  const { path, anchor: rest } = vault.lead(target, from) ?? { path: "", anchor: "" }
+  if (!/\.md$/i.test(path)) throw new NotFoundError(`Not found: ${target}`)
+  const anchor = rest.split("#")[1] ?? ""
   const source = vault.read(path).content
-  const title = vault.files().find((f) => f.path === path)?.title ?? name
+  const title = vault.files().find((f) => f.path === path)?.title ?? basename(path)
   const blocks = parseBlocks(source)
   let start = blocks[0]?.kind === "frontmatter" ? blocks[0].end : 0
   let end = source.length

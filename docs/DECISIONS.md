@@ -15,7 +15,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **Courses are folders.** A folder with a `course.md` is a course; its frontmatter holds `exam`, `exam_mode`, `retention` and `new_per_day`. Exam mode defaults to on when an exam date is set.
 - **Exam mode.** The daily new card limit (`new_per_day`, default 20) is raised when needed so that all new cards are introduced two days before the exam; it is never lowered, so a distant exam does not throttle learning. In addition, and any interval that would end after the day before the exam is clamped to that day. Within 36 hours of the exam no clamping happens, otherwise the last review would loop.
 - **Conflict-safe writes.** Writes go to a temp file in the same directory, are fsynced and renamed into place. A per-file mutex serializes writers in one process, and full-file writes carry the hash they were based on and fail with 409 on mismatch. Block updates re-read the file and splice by block id, so concurrent edits to different blocks never conflict.
-- **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path.
+- **Wikilinks resolve like Obsidian.** Exact path first, then the basename match closest to the linking note's folder, then the shortest path. A Markdown link looks next to its note before that.
 
 ## Milestone 2: Web
 
@@ -37,7 +37,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **`quiz` hides the answer.** The agent asks the user, then calls `grade_card`. `reveal: true` returns the answer when the agent should judge a free-form reply.
 - **Trimmed `stats` for agents.** The MCP `stats` tool returns 30 days of activity and a 14 day forecast instead of the full year, to save tokens.
 - **Optional bearer token.** `GYRUS_TOKEN` protects `/mcp` when the server is exposed beyond localhost. The default bind address is 127.0.0.1.
-- **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.parse` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
+- **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.create` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason before it parses the answer. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
 - **CLI commands arrive with their milestone.** `import`, `export apkg` and `anki sync` are added in milestones 4 and 5 together with the code they call.
 
 ## Milestone 4: Anki

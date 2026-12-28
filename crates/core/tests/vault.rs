@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use gyrus_core::fsrs::Rating;
+use gyrus_core::markdown::extract_links;
 use gyrus_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
 use gyrus_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use gyrus_core::schedule::Review;
@@ -357,6 +358,17 @@ fn a_rename_keeps_every_link_to_the_note_and_leaves_those_to_others_with_its_nam
 }
 
 #[test]
+fn the_notes_of_a_folder_are_forgotten_when_a_file_has_taken_its_place() {
+    let (dir, mut vault) = vault_with(&[("Bio/Sub/Cell.md", CARD), ("a.md", "")]);
+    std::fs::remove_dir_all(dir.path().join("Bio")).unwrap();
+    std::fs::write(dir.path().join("Bio"), "").unwrap();
+    assert!(vault.ensure_ids("Bio/Sub/Cell.md", &[]).unwrap().is_empty());
+    let files = vault.files().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(vault.cards().unwrap().is_empty());
+}
+
+#[test]
 fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     let (dir, mut vault) = vault_with(&[
         ("Bio/course.md", ""),
@@ -378,8 +390,9 @@ fn links_are_kept_that_a_move_would_break_or_give_to_another_file() {
     std::fs::remove_file(dir.path().join("Gone.md")).unwrap();
     let before = snapshot(dir.path());
     // The second one would make the text without quotes a mapping, and YAML could read none of the
-    // properties.
-    for name in ["Chem/a|b", "Chem/the: cell"] {
+    // properties. Other programs would take the third one for the file `C` in the links of
+    // Chem/Acid.md.
+    for name in ["Chem/a|b", "Chem/the: cell", "Chem/C# cell"] {
         let refused = vault.rename("Bio/Cell.md", name);
         assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
         assert_eq!(snapshot(dir.path()), before);
@@ -555,6 +568,306 @@ aliases: ['`', DNA]
         lines(&vault, "Bio/Crohn's.md"),
         ["a.md:2", "a.md:5", "b.md:3"]
     );
+}
+
+#[test]
+fn links_to_names_with_a_hash_stay_when_another_note_moves() {
+    const LINK: &str = "[[C#/Basics]] [b](C#/Basics.md)\n";
+    const OTHER: &str = "[[C# generics]] [[C# generics|g]]\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("C#/Arrays.md", ""),
+        ("C#/Basics.md", ""),
+        ("Java/Basics.md", ""),
+        ("Java/a.md", LINK),
+    ]);
+    vault.rename("C#/Arrays.md", "Java/Arrays.md").unwrap();
+    assert_eq!(content(&vault, "Java/a.md"), LINK);
+
+    let (_dir, mut vault) = vault_with(&[
+        ("C# basics.md", ""),
+        ("C# generics.md", ""),
+        ("b.md", OTHER),
+    ]);
+    vault.rename("C# basics.md", "Intro.md").unwrap();
+    assert_eq!(content(&vault, "b.md"), OTHER);
+
+    let (_dir, mut vault) = vault_with(&[
+        ("C.md", ""),
+        ("C# basics.md", ""),
+        ("a.md", "[[C]] [[C#Pointers]]\n"),
+    ]);
+    vault.rename("C# basics.md", "Basics.md").unwrap();
+    assert_eq!(content(&vault, "a.md"), "[[C]] [[C#Pointers]]\n");
+}
+
+#[test]
+fn properties_stay_readable_when_a_new_name_has_a_quotation_mark() {
+    let course = |single: &str, double: &str, link: &str| {
+        let double = double.replace(' ', "%20");
+        format!(
+            "---\nup: '[[{single}]]'\nsee: [Bio's, \"[a](../{double}.md#Core)\"]\naliases: [Neuro]\n---\n[[{link}]]\n"
+        )
+    };
+    for (name, in_single, in_double) in [
+        (
+            "Alzheimer's disease",
+            "Alzheimer''s disease",
+            "Alzheimer's disease",
+        ),
+        (
+            "The \"good\" one",
+            "The \"good\" one",
+            r#"The \"good\" one"#,
+        ),
+    ] {
+        let before = course("Alzheimer", "Alzheimer", "Alzheimer");
+        let (_dir, mut vault) = vault_with(&[
+            ("Alzheimer.md", ""),
+            ("Bio/course.md", before.as_str()),
+            ("a.md", "[[Neuro]]\n"),
+        ]);
+        vault.rename("Alzheimer.md", name).unwrap();
+        let expected = course(in_single, in_double, name);
+        assert_eq!(content(&vault, "Bio/course.md"), expected);
+        let lead = vault.resolve("Neuro", Some("a.md")).unwrap();
+        assert_eq!(lead.as_deref(), Some("Bio/course.md"), "{name}");
+        vault.rename(&format!("{name}.md"), "Dementia").unwrap();
+        let expected = course("Dementia", "Dementia", "Dementia");
+        assert_eq!(content(&vault, "Bio/course.md"), expected);
+    }
+}
+
+#[test]
+fn a_name_that_yaml_would_read_as_something_else_is_refused() {
+    for (property, name) in [
+        ("up: [[Cell]]", "'Big five' traits"),
+        ("title: Notes on [[Cell]] for the exam", "Lecture #3"),
+        ("see:\n  - about [[Cell]] now", "Lecture #3"),
+        ("title: On [[Cell]]", "Part 1: Cell"),
+    ] {
+        let note = format!("---\n{property}\nexam: 2027-02-01\n---\n[[Cell]]\n");
+        let (dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", note.as_str())]);
+        let before = snapshot(dir.path());
+        let refused = vault.rename("Cell.md", name);
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{property}");
+        assert_eq!(snapshot(dir.path()), before);
+    }
+    let note = |name| {
+        format!(
+            "---\n# [[{name}]]\ntitle: \"On [[{name}]], once\"\nnote: |\n  '[[{name}]]' is\nup: [[Cells]]\n---\n[[{name}]]\n"
+        )
+    };
+    let (_dir, mut vault) = vault_with(&[("Cell.md", String::new()), ("a.md", note("Cell"))]);
+    vault.rename("Cell.md", "Lecture #3's").unwrap();
+    assert_eq!(content(&vault, "a.md"), note("Lecture #3's"));
+    // YAML reads two links here, but the name is whole for Gyrus.
+    let note = "---\nup: [[Cell]]\nsee: 'It''s [[Cell]]'\n---\n[[Cell]]\n";
+    let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", note)]);
+    vault.rename("Cell.md", "Newton's, laws").unwrap();
+    assert_eq!(
+        content(&vault, "a.md"),
+        "---\nup: [[Newton's, laws]]\nsee: 'It''s [[Newton''s, laws]]'\n---\n[[Newton's, laws]]\n"
+    );
+}
+
+#[test]
+fn markdown_links_stay_right_for_other_programs_when_a_folder_is_renamed() {
+    const FILES: &[(&str, &str)] = &[
+        ("Bio/README.md", "[a](A.md)\n"),
+        ("Bio/A.md", "[up](README.md) [z](Z.md) [[README]]\n"),
+        ("Bio/Z.md", "[up](README.md#Top)\n"),
+        ("Bio/Sub/README.md", ""),
+        ("Bio/Sub/B.md", "[up](README.md)\n"),
+    ];
+    const TOP: (&str, &str) = ("README.md", "[a](Bio/A.md) [r](Bio/README.md)\n");
+    const THERE: &[(&str, &str)] = &[("Alt/README.md", ""), ("Alt/A.md", "")];
+    const NONE: &[(&str, &str)] = &[];
+    for (to, there) in [("Neu", NONE), ("Alt/Neu", THERE)] {
+        let (_dir, mut vault) = vault_with(&[FILES, &[TOP], there].concat());
+        let moved = vault.rename_folder("Bio", to).unwrap();
+        assert_eq!(moved.len(), FILES.len());
+        for (path, text) in FILES {
+            let path = path.replacen("Bio", to, 1);
+            assert_eq!(content(&vault, &path), *text, "{path}");
+        }
+        let expected = format!("[a]({to}/A.md) [r]({to}/README.md)\n");
+        assert_eq!(content(&vault, "README.md"), expected);
+    }
+}
+
+#[test]
+fn a_markdown_link_gets_a_relative_path_when_its_note_moves_next_to_the_file() {
+    const LINK: &str = "[b](Neu/B.md#Top) [[Neu/B.md]]\n";
+    let (_dir, mut vault) = vault_with(&[("Neu/B.md", ""), ("Neu/C.md", LINK), ("Alt/A.md", LINK)]);
+    // Only in the note that moves to another folder.
+    vault.rename("Neu/C.md", "Neu/D").unwrap();
+    let renamed = vault.rename("Alt/A.md", "Neu/A").unwrap();
+    assert_eq!(renamed.updated, ["Neu/A.md"]);
+    let expected = "[b](B.md#Top) [[Neu/B.md]]\n";
+    assert_eq!(content(&vault, "Neu/A.md"), expected);
+    assert_eq!(content(&vault, "Neu/D.md"), LINK);
+}
+
+#[test]
+fn a_markdown_link_to_a_file_next_to_its_note_is_written_without_the_folder() {
+    let (_dir, mut vault) = vault_with(&[
+        ("README.md", ""),
+        ("Bio/Start.md", ""),
+        ("Bio/A.md", "[up](Start.md#Top) [[Start]]\n"),
+    ]);
+    vault.rename("Bio/Start.md", "Bio/README").unwrap();
+    let expected = "[up](README.md#Top) [[Bio/README]]\n";
+    assert_eq!(content(&vault, "Bio/A.md"), expected);
+    // From the one at the top, the path begins at the folder of the note.
+    let (_dir, mut vault) = vault_with(&[
+        ("Start.md", ""),
+        ("Bio/README.md", ""),
+        ("Bio/A.md", "[up](Start.md#Top)\n"),
+    ]);
+    vault.rename("Start.md", "README").unwrap();
+    assert_eq!(content(&vault, "Bio/A.md"), "[up](../README.md#Top)\n");
+    assert_eq!(vault.backlinks("README.md").unwrap().len(), 1);
+}
+
+#[test]
+fn a_hash_in_the_target_of_a_markdown_link_is_no_part_of_the_name() {
+    let (_dir, mut vault) = vault_with(&[
+        ("C.md", ""),
+        ("C# basics.md", ""),
+        ("a.md", "[x](C#.md) [y](C#%20basics.md) [z](C.md#Types)\n"),
+    ]);
+    let count = |path| vault.backlinks(path).unwrap().len();
+    assert_eq!([count("C.md"), count("C# basics.md")], [1, 0]);
+    vault.rename("C.md", "D").unwrap();
+    let expected = "[x](C#.md) [y](C#%20basics.md) [z](D.md#Types)\n";
+    assert_eq!(content(&vault, "a.md"), expected);
+    let refused = vault.rename("D.md", "D# intro");
+    assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+}
+
+#[test]
+fn a_link_leads_to_a_file_and_the_rest_of_it_is_the_anchor() {
+    let (_dir, vault) = vault_with(&[
+        ("README.md", ""),
+        ("Bio/README.md", "# Bio\n"),
+        ("Bio/a.md", "---\naliases: ['C# sharp']\n---\n"),
+        ("C# basics.md", "# C\n## Types\nint\n## Loops\nfor\n"),
+    ]);
+    for (link, is_markdown, from, path, anchor) in [
+        ("README.md#Top", true, "Bio/a.md", "Bio/README.md", "#Top"),
+        ("README.md", false, "Bio/a.md", "README.md", ""),
+        ("/README.md", true, "Bio/a.md", "README.md", ""),
+        (
+            "C# basics#Types",
+            false,
+            "Bio/a.md",
+            "C# basics.md",
+            "#Types",
+        ),
+        ("c# SHARP#Types", false, "README.md", "Bio/a.md", "#Types"),
+    ] {
+        let lead = vault.lead(link, is_markdown, Some(from)).unwrap();
+        assert_eq!(lead, Some((path.to_owned(), anchor.to_owned())), "{link}");
+    }
+    assert_eq!(vault.lead("C", false, None).unwrap(), None);
+    assert_eq!(vault.lead("C# basics.md", true, None).unwrap(), None);
+    let shown = preview(&vault, "C# basics", None).unwrap();
+    assert_eq!([shown.path, shown.title], ["C# basics.md", "C"]);
+    assert_eq!(shown.markdown, "## Types\nint\n## Loops\nfor");
+    let shown = preview(&vault, "C# basics#Types", Some("Bio/a.md")).unwrap();
+    assert_eq!(shown.markdown, "int");
+}
+
+#[test]
+fn a_markdown_link_means_the_file_next_to_its_note() {
+    const LINKS: &str = "[up](README.md) [up](./README.md)\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("README.md", ""),
+        ("Bio/README.md", ""),
+        ("Bio/Cell.md", LINKS),
+    ]);
+    let count = |path| vault.backlinks(path).unwrap().len();
+    assert_eq!([count("README.md"), count("Bio/README.md")], [0, 2]);
+    let renamed = vault.rename("README.md", "Start.md").unwrap();
+    assert_eq!(renamed.updated, [] as [&str; 0]);
+    assert_eq!(content(&vault, "Bio/Cell.md"), LINKS);
+    // Nor does a new file at the top take the link.
+    let renamed = vault.rename("Start.md", "README.md").unwrap();
+    assert_eq!(renamed.updated, [] as [&str; 0]);
+    assert_eq!(content(&vault, "Bio/Cell.md"), LINKS);
+}
+
+#[test]
+fn a_link_to_a_note_stays_when_a_file_with_its_name_but_for_md_is_renamed() {
+    let (_dir, mut vault) = vault_with(&[
+        ("Paper.pdf", ""),
+        ("Paper.pdf.md", ""),
+        ("a.md", "[notes](Paper.pdf.md) ![[Paper.pdf]]\n"),
+    ]);
+    vault.rename("Paper.pdf", "Script.pdf").unwrap();
+    let expected = "[notes](Paper.pdf.md) ![[Script.pdf]]\n";
+    assert_eq!(content(&vault, "a.md"), expected);
+    vault.rename("Paper.pdf.md", "Notes").unwrap();
+    let expected = "[notes](Notes.md) ![[Script.pdf]]\n";
+    assert_eq!(content(&vault, "a.md"), expected);
+    // Without an ending the note comes first.
+    let (_dir, vault) = vault_with(&[("v1.2/LICENSE", ""), ("v1.2/LICENSE.md", "")]);
+    for link in ["LICENSE", "v1.2/LICENSE"] {
+        let lead = vault.resolve(link, None).unwrap();
+        assert_eq!(lead.as_deref(), Some("v1.2/LICENSE.md"));
+    }
+}
+
+#[test]
+fn a_link_in_the_target_of_another_one_does_not_mix_up_the_note() {
+    let (dir, mut vault) = vault_with(&[
+        ("Bio/Cell.md", ""),
+        ("Bio/[[Bio/Cell]].md", ""),
+        ("a.md", "[x](Bio/[[Bio/Cell]].md)\n"),
+    ]);
+    let before = snapshot(dir.path());
+    let refused = vault.rename_folder("Bio", "Neu");
+    assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    assert_eq!(snapshot(dir.path()), before);
+}
+
+#[test]
+fn a_link_to_a_heading_of_its_own_note_is_none_and_an_anchor_may_have_a_percent_sign() {
+    let targets = |text| {
+        let links = extract_links(text, 0).into_iter();
+        links.map(|link| link.target).collect::<Vec<_>>()
+    };
+    assert_eq!(targets("[[#Top]] [[Cell#Top]]"), ["Cell#Top"]);
+    assert_eq!(targets("[x](My%20Cell.md#100%)"), ["My Cell.md#100%"]);
+}
+
+#[test]
+fn a_note_gets_a_name_with_a_hash_and_its_links_find_it() {
+    let (_dir, mut vault) = vault_with(&[
+        ("C.md", ""),
+        ("Intro.md", "[[Intro#Loops]]\n"),
+        (
+            "a.md",
+            "[[C]]\n[[C#Intro]]\n[[Intro]]\n[[Intro #Loops|x]]\n",
+        ),
+    ]);
+    vault.rename("Intro.md", "C#Intro").unwrap();
+    assert_eq!(
+        content(&vault, "a.md"),
+        "[[C]]\n[[C.md#Intro]]\n[[C#Intro]]\n[[C#Intro#Loops|x]]\n"
+    );
+    let count = |path| vault.backlinks(path).unwrap().len();
+    assert_eq!([count("C#Intro.md"), count("C.md")], [2, 2]);
+    vault.rename("C#Intro.md", "Start").unwrap();
+    assert_eq!(content(&vault, "Start.md"), "[[Start#Loops]]\n");
+    assert_eq!(
+        content(&vault, "a.md"),
+        "[[C]]\n[[C.md#Intro]]\n[[Start]]\n[[Start#Loops|x]]\n"
+    );
+    // The name now has the heading of the link in it.
+    let (_dir, mut vault) = vault_with(&[("C.md", ""), ("a.md", "[[C#Intro]]\n")]);
+    vault.rename("C.md", "C#Intro").unwrap();
+    assert_eq!(content(&vault, "a.md"), "[[C#Intro#Intro]]\n");
 }
 
 #[test]
@@ -925,6 +1238,83 @@ fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
 }
 
 #[test]
+fn every_line_counts_with_a_byte_order_mark_and_without_a_last_line_ending() {
+    let line = |id, day| review_line(id, &format!("2026-10-0{day}T08:00:00Z"));
+    let log = format!("\u{feff}{}{}", line("a", 1), line("b", 2).trim_end());
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    assert_eq!(history(&vault, KEY), ["a", "b"]);
+
+    let path = dir.path().join(LOG);
+    let append = |text: &str| {
+        let mut log = std::fs::File::options().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut log, text.as_bytes()).unwrap();
+    };
+    append("\n");
+    vault.load_reviews().unwrap();
+    let (half, rest) = (line("c", 3), line("d", 4));
+    append(&half[..40]);
+    assert!(!vault.load_reviews().unwrap());
+    append(half[40..].trim_end());
+    assert!(vault.load_reviews().unwrap());
+    assert_eq!(history(&vault, KEY), ["a", "b", "c"]);
+    append(&format!("\r\n{rest}"));
+    vault.load_reviews().unwrap();
+    append(line("e", 5).trim_end());
+    assert_eq!(vault.undo(0).unwrap().as_deref(), Some(KEY));
+    assert_eq!(history(&vault, KEY), ["a", "b", "c", "d"]);
+    // Another program that adds to a line breaks it.
+    append(line("f", 6).trim_end());
+    vault.load_reviews().unwrap();
+    append(&line("g", 7));
+    vault.load_reviews().unwrap();
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
+fn undo_and_import_know_what_another_program_has_just_logged() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let mut other = open(dir.path());
+    for now in [1, 2] {
+        vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    }
+    other.load_reviews().unwrap();
+    vault.undo(3).unwrap();
+    other.undo(3).unwrap();
+    assert!(history(&other, KEY).is_empty());
+
+    let review = Review {
+        id: "anki-1".to_owned(),
+        key: KEY.to_owned(),
+        rating: Rating::Good,
+        at: 0,
+        ms: None,
+        src: None,
+    };
+    let added = vault.import_reviews(std::slice::from_ref(&review)).unwrap();
+    assert_eq!(added, 1);
+    assert_eq!(other.import_reviews(&[review]).unwrap(), 0);
+}
+
+#[test]
+fn a_card_is_due_when_the_button_said_also_after_a_clock_that_was_ahead() {
+    // The phone is five minutes ahead.
+    let phone = |id, ts| review_line(id, ts).replace(":3", ":1");
+    let log = phone("phone", "2026-10-19T10:05:00Z");
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &log)]);
+    let now = time("2026-10-19T10:02:00Z");
+    let shown = vault.due(now, None, None, 1).unwrap()[0].intervals[2];
+    let graded = vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(graded.due, Some(shown));
+    // Also when the phone has only just logged.
+    let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+    let log = log + &phone("later", "2026-10-19T10:20:00Z");
+    std::fs::write(dir.path().join(LOG), log).unwrap();
+    vault.grade(KEY, Rating::Good, now, None, "").unwrap();
+    assert_eq!(history(&vault, KEY)[2], "later");
+    assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
 fn an_append_schedules_the_same_as_opening() {
     let first = review_line("first", "2026-10-19T09:00:00Z");
     let undo = "{\"id\":\"u\",\"undo\":\"later\",\"ts\":\"2026-10-21T09:00:00Z\"}\n";
@@ -1080,6 +1470,111 @@ fn exam_mode_keeps_every_due_date_before_the_exam() {
             .unwrap();
         assert_eq!(graded.due, Some(card.intervals[3]));
     }
+}
+
+/// The cards `g-0` to `g-9`, one per line.
+fn ten_cards() -> String {
+    (0..10).map(|n| format!("- a{n} >> b ^g-{n}\n")).collect()
+}
+
+#[test]
+fn all_new_cards_come_before_the_exam_while_they_are_learned_one_after_the_other() {
+    let course = "---\nexam: 2026-10-22\nnew_per_day: 1\n---\n";
+    let (_dir, mut vault) =
+        vault_with(&[("Bio/course.md", course), ("Bio/Cards.md", &ten_cards())]);
+    let now = time("2026-10-19T10:00:00Z");
+    for learned in 0..10 {
+        let queue = vault.due(now, None, None, 10).unwrap();
+        let new = queue.iter().filter(|card| card.reps == 0).count();
+        assert_eq!(new, 10 - learned);
+        assert_eq!(vault.plan(now).unwrap().days[0].items[0].new, new);
+        let key = &queue[0].row.card.key;
+        vault.grade(key, Rating::Easy, now, None, "").unwrap();
+    }
+}
+
+#[test]
+fn new_cards_still_come_after_reviews_on_a_device_whose_clock_is_years_ahead() {
+    let ahead = |n| review_line(&format!("r{n}"), "2099-01-01T08:00:00Z").replace("aaaaaa", n);
+    let (_dir, vault) = vault_with(&[
+        ("Bio/course.md", "---\nnew_per_day: 2\n---\n"),
+        ("Bio/Cards.md", &ten_cards()),
+        (LOG, &["0", "1", "2"].map(ahead).concat()),
+    ]);
+    let now = time("2026-10-19T10:00:00Z");
+    assert_eq!(vault.due(now, None, None, 10).unwrap().len(), 2);
+    assert_eq!(vault.plan(now).unwrap().days[0].items[0].new, 2);
+}
+
+/// The button in a note asks for its cards alone.
+#[test]
+fn a_note_has_as_many_new_cards_as_its_course_needs_before_the_exam() {
+    let other: String = (0..90).map(|n| format!("- c{n} >> d ^g-c{n}\n")).collect();
+    let (_dir, mut vault) = vault_with(&[
+        (
+            "Bio/course.md",
+            "---\nexam: 2026-10-31\nnew_per_day: 1\n---\n",
+        ),
+        ("Bio/Cards.md", &ten_cards()),
+        ("Bio/Other.md", &other),
+    ]);
+    let now = time("2026-10-19T12:00:00Z");
+    let count = |vault: &Vault, path| vault.due(now, None, path, 50).unwrap().len();
+    assert_eq!(count(&vault, None), 10);
+    assert_eq!(count(&vault, Some("Bio/Cards.md")), 10);
+    // Whoever opens a note asks for its cards, whatever was learned in others.
+    for key in ["g-c0:f", "g-c1:f", "g-c2:f"] {
+        vault.grade(key, Rating::Easy, now, None, "").unwrap();
+    }
+    assert_eq!(count(&vault, None), 7);
+    assert_eq!(count(&vault, Some("Bio/Cards.md")), 10);
+}
+
+#[test]
+fn the_statistics_of_a_course_count_only_its_reviews() {
+    let other = |id, ts| review_line(id, ts).replace("aaaaaa", "bbbbbb");
+    let (first, today) = ("2026-10-01T08:00:00Z", "2026-10-15T08:00:00Z");
+    let log = [
+        review_line("a", first).replace(":3", ":4"),
+        other("b", first).replace(":3", ":4"),
+        review_line("c", today).replace(":3", ":1"),
+        other("d", today),
+    ];
+    let (_dir, vault) = vault_with(&[
+        ("Bio/course.md", ""),
+        ("Bio/Cell.md", CARD),
+        ("Physics.md", "- Proton >> positive ^g-bbbbbb\n"),
+        (LOG, &log.concat()),
+    ]);
+    let stats = |course| {
+        let stats = vault.stats(course, time("2026-10-15T09:00:00Z")).unwrap();
+        (stats.reviews_today, stats.retention)
+    };
+    assert_eq!(stats(None), (2, Some(0.5)));
+    assert_eq!(stats(Some("Bio")), (1, Some(0.0)));
+}
+
+#[test]
+fn the_highest_and_the_lowest_retention_are_kept() {
+    for retention in [0.7, 0.99] {
+        let course = format!("---\nretention: {retention}\n---\n");
+        let (_dir, vault) = vault_with(&[("Bio/course.md", &course)]);
+        assert_eq!(vault.courses[0].retention, retention);
+    }
+}
+
+#[test]
+fn a_card_waits_for_the_day_before_the_exam_when_the_clocks_change_on_it() {
+    let (dir, _) = vault_with(&[
+        ("Bio/course.md", "---\nexam: 2026-03-30\n---\n"),
+        ("Bio/Cell.md", CARD),
+    ]);
+    let berlin = TimeZone::get("Europe/Berlin").unwrap();
+    let mut vault = Vault::open(dir.path(), berlin).unwrap();
+    let now = time("2026-03-28T08:00:00Z");
+    let graded = vault.grade(KEY, Rating::Easy, now, None, "").unwrap();
+    assert_eq!(graded.due, Some(time("2026-03-28T23:00:00Z")));
+    assert!(vault.due(now, None, None, 1).unwrap().is_empty());
 }
 
 #[test]

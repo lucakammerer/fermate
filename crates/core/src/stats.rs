@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use serde::{Serialize, Serializer};
 
 use crate::course::{Course, day_start};
 use crate::fsrs::{DAY, Rating, State};
@@ -14,13 +15,14 @@ pub struct CardRef<'a> {
     pub course: Option<&'a str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct DayCount {
     pub day: Date,
     pub count: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Stats<'a> {
     pub total: usize,
     pub new: usize,
@@ -29,6 +31,7 @@ pub struct Stats<'a> {
     /// Days with reviews in a row, up to today or yesterday.
     pub streak: usize,
     /// How many cards in review were remembered in the last 30 days, from 0 to 1.
+    #[serde(serialize_with = "as_share")]
     pub retention: Option<f64>,
     /// Reviews of the last 365 days, today included.
     pub heatmap: Vec<DayCount>,
@@ -37,40 +40,62 @@ pub struct Stats<'a> {
     pub courses: Vec<CourseStats<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CourseStats<'a> {
-    pub course: &'a Course,
+    pub id: &'a str,
+    pub title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exam: Option<Date>,
+    pub exam_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub days_left: Option<i32>,
     pub total: usize,
     pub new: usize,
     pub due: usize,
     /// The share of cards that will be remembered in the exam, or now without one.
+    #[serde(serialize_with = "as_share")]
     pub readiness: Option<f64>,
 }
 
-#[derive(Clone, Debug)]
+/// 0 and 1 without a decimal point, as JavaScript writes them.
+fn as_share<S: Serializer>(share: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    match share {
+        Some(share) if share.fract() == 0.0 => serializer.serialize_u8(*share as u8),
+        share => share.serialize(serializer),
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct StudyPlan<'a> {
     pub courses: Vec<PlanCourse<'a>>,
     pub days: Vec<PlanDay<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanCourse<'a> {
-    pub course: &'a Course,
+    pub id: &'a str,
+    pub title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exam: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub days_left: Option<i32>,
     pub new_remaining: usize,
     pub new_per_day: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PlanDay<'a> {
     pub day: Date,
     pub items: Vec<PlanItem<'a>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct PlanItem<'a> {
-    pub course: &'a Course,
+    /// The id of the course.
+    pub course: &'a str,
+    pub title: &'a str,
     pub reviews: usize,
     pub new: usize,
 }
@@ -119,7 +144,10 @@ pub fn compute_stats<'a>(
         });
         let recall: f64 = recall.sum();
         CourseStats {
-            course,
+            id: &course.id,
+            title: &course.title,
+            exam: course.exam,
+            exam_mode: course.exam_mode,
             days_left: days_left(course, today),
             total: cards.len(),
             new: count_new(&cards, states),
@@ -167,8 +195,8 @@ pub fn study_plan<'a>(
         let cards_of_course = cards_of(cards, course);
         let due = due_by_day(&cards_of_course, states, now, tz);
         let new_remaining = count_new(&cards_of_course, states);
-        let per_day = new_per_day(Some(course), new_remaining, today);
-        let introduced = introduced_since(day_start(today, tz), cards, states, &course.id);
+        let introduced = introduced_on(today, tz, cards, states, &course.id);
+        let per_day = new_per_day(Some(course), new_remaining + introduced, today);
         let mut left = new_remaining;
         for PlanDay { day, items } in &mut days {
             if course.exam.is_some_and(|exam| exam <= *day) {
@@ -180,14 +208,17 @@ pub fn study_plan<'a>(
             let reviews = due.get(day).copied().unwrap_or(0);
             if reviews > 0 || new > 0 {
                 items.push(PlanItem {
-                    course,
+                    course: &course.id,
+                    title: &course.title,
                     reviews,
                     new,
                 });
             }
         }
         PlanCourse {
-            course,
+            id: &course.id,
+            title: &course.title,
+            exam: course.exam,
             days_left: days_left(course, today),
             new_remaining,
             new_per_day: per_day.min(new_remaining),
@@ -199,9 +230,12 @@ pub fn study_plan<'a>(
     }
 }
 
-/// What to study at `now`: overdue cards, then new ones, then those due later today.
+/// What to study at `now`: overdue cards, then new ones, then those due later today. `all` are the
+/// cards of the whole vault if `cards` are only those of a note or a folder. An exam sets the pace
+/// for its whole course.
 pub fn due_queue<'a>(
     cards: &[CardRef<'a>],
+    all: &[CardRef],
     states: &HashMap<String, CardState>,
     courses: &[Course],
     now: i64,
@@ -209,7 +243,6 @@ pub fn due_queue<'a>(
     course: Option<&str>,
 ) -> Vec<CardRef<'a>> {
     let today = day_of(now, tz);
-    let start = day_start(today, tz);
     let end = day_start(today.tomorrow().expect("not the last day of 9999"), tz);
 
     let mut scheduled = Vec::new();
@@ -234,8 +267,12 @@ pub fn due_queue<'a>(
     let later = queue.split_off(overdue);
     for (id, new) in new {
         let course = courses.iter().find(|course| course.id == id);
-        let introduced = introduced_since(start, cards, states, id);
-        let allowed = new_per_day(course, new.len(), today).saturating_sub(introduced);
+        let in_course = |card: &&CardRef| card.course.unwrap_or_default() == id;
+        let is_new = |card: &&CardRef| !states.contains_key(card.key);
+        let remaining = all.iter().filter(in_course).filter(is_new).count();
+        let introduced = introduced_on(today, tz, all, states, id);
+        let per_day = new_per_day(course, remaining + introduced, today);
+        let allowed = per_day.saturating_sub(introduced_on(today, tz, cards, states, id));
         queue.extend(new.into_iter().take(allowed));
     }
     queue.extend(later);
@@ -278,9 +315,10 @@ fn due_by_day(
     counts
 }
 
-/// How many cards of a course had their first review since `start`.
-fn introduced_since(
-    start: i64,
+/// How many cards of a course had their first review on this day.
+fn introduced_on(
+    day: Date,
+    tz: &TimeZone,
     cards: &[CardRef],
     states: &HashMap<String, CardState>,
     course: &str,
@@ -289,10 +327,12 @@ fn introduced_since(
         .iter()
         .filter(|card| card.course.unwrap_or_default() == course);
     let states = cards.filter_map(|card| states.get(card.key));
-    states.filter(|state| state.history[0].at >= start).count()
+    let is_first = |state: &&CardState| day_of(state.history[0].at, tz) == day;
+    states.filter(is_first).count()
 }
 
-/// In exam mode enough to have seen every card two days before the exam.
+/// In exam mode enough to have seen every card two days before the exam. `new` are the cards that
+/// were new when the day began.
 fn new_per_day(course: Option<&Course>, new: usize, today: Date) -> usize {
     let per_day = course.and_then(|course| course.new_per_day);
     let per_day = per_day.map_or(DEFAULT_NEW_PER_DAY, |per_day| per_day as usize);

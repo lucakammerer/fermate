@@ -1,4 +1,4 @@
-import type { DueCard } from "@gyrus/core"
+import { type DueCard, dayBeforeExam } from "@gyrus/core"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { api } from "../lib/api"
@@ -128,8 +128,7 @@ export function Review() {
   const cardCourse = courses.find((c) => c.id === card?.course)
   const capped = (iso: string) => {
     if (!cardCourse?.examMode || !cardCourse.exam) return false
-    const [y, m, d] = cardCourse.exam.split("-").map(Number)
-    return Math.abs(new Date(iso).getTime() - (new Date(y, m - 1, d).getTime() - 86_400_000)) < 60_000
+    return Math.abs(new Date(iso).getTime() - dayBeforeExam(cardCourse.exam).getTime()) < 60_000
   }
   const done = ratings.length
   const total = done + (queue?.length ?? 0)

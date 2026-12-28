@@ -4,7 +4,7 @@ import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
 import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
-import { cardMarkdown, handleHttp } from "@gyrus/mcp"
+import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
@@ -42,10 +42,21 @@ const MIME: Record<string, string> = {
 
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
 
+/** Browsers say which website a request comes from, other programs like curl do not. */
+function isFromOtherWebsite(c: Context): boolean {
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return false
+  const site = c.req.header("sec-fetch-site")
+  if (site) return site !== "same-origin" && site !== "none"
+  const origin = c.req.header("origin")
+  // A proxy may have the certificate, so the scheme can differ.
+  return !!origin && origin.replace(/^https?:\/\//, "") !== c.req.header("host")
+}
+
 export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   const app = new Hono()
 
   app.use("*", secureHeaders())
+  app.use("*", (c, next) => (isFromOtherWebsite(c) ? Promise.resolve(c.text("Forbidden origin", 403)) : next()))
   app.get("/api/health", (c) => c.json({ ok: true }))
 
   const password = process.env.GYRUS_PASSWORD
@@ -64,7 +75,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
     if (err instanceof EncodingError) return c.json({ error: err.message }, 422)
-    if (err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
+    if (err instanceof CardError || err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
     console.error(err)
     return c.json({ error: err.message }, 500)
   })
@@ -96,7 +107,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   })
   app.get("/api/search", (c) => c.json(vault.search(q(c, "q"), Number(q(c, "limit")) || 30)))
   app.get("/api/backlinks", (c) => c.json(vault.backlinks(path(c))))
-  app.get("/api/resolve", (c) => c.json({ path: vault.resolve(q(c, "target"), q(c, "from") || undefined) ?? null }))
+  app.get("/api/resolve", (c) => c.json(vault.lead(q(c, "target"), q(c, "from") || undefined, q(c, "markdown") === "true") ?? { path: null, anchor: "" }))
   app.get("/api/tags", (c) => c.json(vault.tags()))
   app.get("/api/cards", (c) => {
     const p = q(c, "path")
@@ -151,8 +162,8 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   })
   app.get("/api/stats", (c) => {
     const course = c.req.query("course")
-    const queue = vault.due({ course })
-    return c.json({ ...vault.stats(course), queue: queue.length, newToday: queue.filter((x) => x.state === 0).length })
+    const queue = vault.queue({ course })
+    return c.json({ ...vault.stats(course), queue: queue.length, newToday: queue.filter((x) => !vault.state(x.key)).length })
   })
   app.get("/api/courses", (c) => c.json(vault.courses))
   app.patch("/api/courses", async (c) => {
@@ -167,7 +178,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     const one = (s: string) => s.replace(/\s+/g, " ").trim()
     const blockId = newBlockId()
     const link = `[[${name}#page=${page}]]`
-    const block = card ? `- ${one(card.front)} >> ${one(card.back)} ^${blockId}\n  - ${link}` : `- ${one(text)} ${link} ^${blockId}`
+    const block = card ? `${cardMarkdown({ type: "basic", front: one(card.front), back: one(card.back) }, blockId)}\n  - ${link}` : `- ${literal(one(text))} ${link} ^${blockId}`
     const exists = vault.files().some((f) => f.path === target)
     const head = exists ? "" : `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
     await vault.append(target, head + block)
@@ -192,8 +203,8 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     return c.json(await generateCards(source))
   })
   app.post("/api/cards", async (c) => {
-    const { path: p, cards } = await c.req.json<{ path: string; cards: { front: string; back?: string; type?: "basic" | "reverse" | "concept" | "cloze" | "multiline" }[] }>()
-    await vault.append(p, cards.map((x) => cardMarkdown(x)).join("\n"))
+    const { path: p, cards } = await c.req.json<{ path: string; cards: CardInput[] }>()
+    await addCards(vault, p, cards)
     return c.json({ ok: true })
   })
 

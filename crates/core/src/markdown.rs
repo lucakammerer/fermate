@@ -70,8 +70,11 @@ impl Block {
 
 #[derive(Clone, Debug)]
 pub struct Link {
+    /// With the anchor. In a wikilink the name of a file may have a `#` as well, so only the vault
+    /// knows where it ends.
     pub target: String,
     pub embed: bool,
+    pub is_markdown: bool,
     pub line: usize,
 }
 
@@ -150,7 +153,8 @@ pub fn basename(path: &str) -> &str {
     strip_extension(name, "md").unwrap_or(name)
 }
 
-pub(crate) fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
+/// The path without this extension, in upper or lower case, if it has it.
+pub fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
     let (stem, found) = path.rsplit_once('.')?;
     found.eq_ignore_ascii_case(extension).then_some(stem)
 }
@@ -753,7 +757,7 @@ pub(crate) fn children(blocks: &[Block], i: usize) -> impl Iterator<Item = &Bloc
 }
 
 /// The end of a block with everything below it in its list.
-pub(crate) fn subtree_end(blocks: &[Block], i: usize) -> usize {
+pub fn subtree_end(blocks: &[Block], i: usize) -> usize {
     let below = blocks[i + 1..].iter();
     let below = below
         .filter(|block| block.kind != BlockKind::Blank)
@@ -772,19 +776,20 @@ pub(crate) fn strip_eol(line: &str) -> &str {
 }
 
 /// `\s` in JavaScript, which counts the byte order mark but not U+0085.
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     c == '\u{feff}' || c.is_whitespace() && c != '\u{85}'
 }
 
-pub(crate) fn trim_start(s: &str) -> &str {
+pub fn trim_start(s: &str) -> &str {
     s.trim_start_matches(is_space)
 }
 
-pub(crate) fn trim_end(s: &str) -> &str {
+pub fn trim_end(s: &str) -> &str {
     s.trim_end_matches(is_space)
 }
 
-pub(crate) fn trim(s: &str) -> &str {
+/// Trims what JavaScript trims.
+pub fn trim(s: &str) -> &str {
     trim_start(trim_end(s))
 }
 
@@ -936,6 +941,7 @@ fn with_line(links: Vec<FoundLink>, text: &str, line: usize) -> impl Iterator<It
     links.into_iter().map(move |link| Link {
         target: link.target,
         embed: link.embed,
+        is_markdown: link.is_markdown,
         line: line + text[..link.place.start].matches('\n').count(),
     })
 }
@@ -943,6 +949,8 @@ fn with_line(links: Vec<FoundLink>, text: &str, line: usize) -> impl Iterator<It
 struct FoundLink {
     /// Where its target is in the text.
     place: Range<usize>,
+    /// Where each `#` of the target is.
+    hashes: Vec<usize>,
     target: String,
     embed: bool,
     is_markdown: bool,
@@ -969,6 +977,7 @@ fn property_links(raw: &str) -> Vec<FoundLink> {
         let place = |at: usize| start + places[at];
         links.extend(find_links(&text, &text).into_iter().map(|link| FoundLink {
             place: place(link.place.start)..place(link.place.end),
+            hashes: link.hashes.iter().map(|at| place(*at)).collect(),
             quote: raw[start..].chars().next(),
             ..link
         }));
@@ -988,17 +997,22 @@ fn mask_spans(text: &str) -> String {
 /// over some of it, has them.
 fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
     let is_embed = |start: usize| code[start..].starts_with('!');
+    let hashes = |place: &Range<usize>| {
+        let found = text[place.clone()].match_indices('#');
+        found.map(|(at, _)| place.start + at).collect()
+    };
     let mut links = Vec::new();
     for link in find_all(code, wikilink) {
         let start = link.start + if is_embed(link.start) { 3 } else { 2 };
         let inside = &code[start..link.end - 2];
-        let (name, rest) = inside.split_at(inside.find(['|', '#']).unwrap_or(inside.len()));
+        let (name, rest) = inside.split_at(inside.find('|').unwrap_or(inside.len()));
         // In a table, a backslash keeps the `|` from starting a new cell.
-        let escaped = name.strip_suffix('\\').filter(|_| rest.starts_with('|'));
+        let escaped = name.strip_suffix('\\').filter(|_| !rest.is_empty());
         let end = start + escaped.unwrap_or(name).len();
         let target = trim(&text[start..end]);
-        if !target.is_empty() {
+        if !target.is_empty() && !target.starts_with('#') {
             links.push(FoundLink {
+                hashes: hashes(&(start..end)),
                 place: start..end,
                 target: target.to_owned(),
                 embed: is_embed(link.start),
@@ -1010,11 +1024,12 @@ fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
     for link in find_all(code, |s| markdown_link(s).map(|(_, len)| len)) {
         let found = &code[link.clone()];
         if let Some((target, _)) = markdown_link(found)
-            && is_file(&found[target.clone()])
+            && is_file(found[target.clone()].split('#').next().unwrap_or_default())
         {
             let place = link.start + target.start..link.start + target.end;
             links.push(FoundLink {
-                target: decode_uri(&text[place.clone()]),
+                target: decode_target(&text[place.clone()]),
+                hashes: hashes(&place),
                 place,
                 embed: is_embed(link.start),
                 is_markdown: true,
@@ -1025,39 +1040,106 @@ fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
     links
 }
 
-/// Replaces the targets of the links in a note, also in its properties, by the paths that
-/// `change` returns. It is told the target and whether the link is a Markdown link.
-pub(crate) fn relink(note: &str, mut change: impl FnMut(&str, bool) -> Option<String>) -> String {
+/// Replaces the names in the links of a note, also in its properties, by those that `change` returns
+/// with the anchor that stays. If the properties would then be read as others, their links stay.
+pub(crate) fn relink(
+    note: &str,
+    mut change: impl FnMut(&str, bool) -> Option<(String, String)>,
+) -> String {
+    struct Change {
+        place: Range<usize>,
+        name: String,
+        quote: Option<char>,
+    }
     let mut relinked = String::new();
     let mut at = 0;
     for block in parse_blocks(note) {
         if !block.has_links() {
             continue;
         }
-        let mut links = links_of(&block, &note[block.start..block.end]);
+        let text = &note[block.start..block.end];
+        let mut links = links_of(&block, text);
         links.sort_by_key(|link| link.place.start);
+        let mut changes: Vec<Change> = Vec::new();
         for link in links {
-            let path = change(&link.target, link.is_markdown);
-            let start = block.start + link.place.start;
+            let start = link.place.start;
+            let changed = change(&link.target, link.is_markdown);
             // A link can be in the target of another one.
-            let Some(path) = path.filter(|_| start >= at) else {
+            let is_free = changes.last().is_none_or(|last| start >= last.place.end);
+            let Some((name, anchor)) = changed.filter(|_| is_free) else {
                 continue;
             };
-            relinked += &note[at..start];
-            let path = if link.is_markdown {
-                encode_path(&path)
-            } else {
-                path
+            let anchors = anchor.matches('#').count();
+            let end = match anchors {
+                0 => link.place.end,
+                _ => link.hashes[link.hashes.len() - anchors],
             };
-            relinked += &match link.quote {
-                Some('\'') => path.replace('\'', "''"),
-                Some(_) => path.replace('\\', r"\\").replace('"', "\\\""),
-                None => path,
-            };
-            at = block.start + link.place.end;
+            changes.push(Change {
+                place: start..end,
+                name: match link.is_markdown {
+                    true => encode_path(&name),
+                    false => name,
+                },
+                quote: link.quote,
+            });
         }
+        let written = |names: &[String]| {
+            let mut written = String::new();
+            let mut end = 0;
+            for (change, name) in changes.iter().zip(names) {
+                written += &text[end..change.place.start];
+                written += name;
+                end = change.place.end;
+            }
+            written + &text[end..]
+        };
+        let names = changes
+            .iter()
+            .map(|change| quoted(&change.name, change.quote));
+        let changed = written(&names.collect::<Vec<_>>());
+        if block.kind == BlockKind::Frontmatter && !changes.is_empty() {
+            let marks = (0..changes.len()).map(|i| format!("\u{e000}{i}\u{e001}"));
+            let marks: Vec<String> = marks.collect();
+            let mut expected = property_values(&written(&marks));
+            for (change, mark) in changes.iter().zip(&marks) {
+                let name = Value::from(change.name.as_str()).to_string();
+                expected = expected.replace(mark, &name[1..name.len() - 1]);
+            }
+            if property_values(&changed) != expected {
+                continue;
+            }
+        }
+        relinked += &note[at..block.start];
+        relinked += &changed;
+        at = block.end;
     }
     relinked + &note[at..]
+}
+
+/// The properties as JSON. For YAML `[[Cell]]` is a list in a list, which no text can be read from,
+/// so what is in one does not count.
+fn property_values(yaml: &str) -> String {
+    fn without_nested(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|item| match item {
+                Value::Array(_) => *item = Value::Null,
+                _ => without_nested(item),
+            }),
+            Value::Object(properties) => properties.values_mut().for_each(without_nested),
+            _ => {}
+        }
+    }
+    let mut properties = Value::Object(parse_frontmatter(yaml));
+    without_nested(&mut properties);
+    properties.to_string()
+}
+
+fn quoted(text: &str, quote: Option<char>) -> String {
+    match quote {
+        Some('\'') => text.replace('\'', "''"),
+        Some(_) => text.replace('\\', r"\\").replace('"', "\\\""),
+        None => text.to_owned(),
+    }
 }
 
 /// Only what would end the target of a Markdown link or be decoded in it.
@@ -1229,14 +1311,13 @@ fn after_title(s: &str) -> Option<&str> {
     ends.find_map(|(at, _)| skip_blanks(&rest[at + 2..]).strip_prefix(')'))
 }
 
-/// The target without its anchor and the length of a Markdown link.
+/// The target and the length of a Markdown link.
 fn markdown_link(s: &str) -> Option<(Range<usize>, usize)> {
     let label = s.strip_prefix('!').unwrap_or(s).strip_prefix('[')?;
     let at = closed(s, label, |c| matches!(c, ']' | '\n'), "](")? - 2;
     let (place, len) = link_target(&s[at..])?;
     let start = at + place.start;
-    let target = s[start..at + place.end].split('#').next()?;
-    Some((start..start + target.len(), at + len))
+    Some((start..at + place.end, at + len))
 }
 
 /// Without an extension it can also be `P[X](t)` in a formula.
@@ -1273,6 +1354,12 @@ fn html_tag(s: &str) -> Option<usize> {
         return None;
     }
     closed(s, name, |c| matches!(c, '<' | '>' | '\n'), ">")
+}
+
+/// An anchor with a broken escape does not keep the name from being decoded.
+fn decode_target(target: &str) -> String {
+    let parts: Vec<String> = target.split('#').map(decode_uri).collect();
+    parts.join("#")
 }
 
 /// `decodeURI` in JavaScript: escaped URI syntax stays escaped. Broken escapes leave all as it is.

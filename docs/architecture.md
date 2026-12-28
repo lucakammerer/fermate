@@ -42,11 +42,14 @@
 
 **Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `gyrus mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
+**Typing.** `apps/web/src/lib/drafts.ts` owns the text of every open note, the editors only show it. It has one queue for saves, renames and looks at the disk, so a note never conflicts with its own save. After a rename the note is read again, as its own links can have changed. Text that is not saved outlives its editor: it is sent again until there is an answer, a page that closes puts it into `localStorage`, and the next page goes on with it once the first one is gone. A note that moves takes its text along, found by the hash of its last saved version when another program moved it.
+
 **Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review. Undo appends a tombstone.
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` and `anki.json` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens or a search or write fails because of it; `anki.json` only makes the next Anki sync slower (notes are matched by their `Key` field).
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens or a search or write fails because of it.
+- `anki.json` remembers what the last Anki sync saw. Without it the next sync finds the notes again, by their `Key` field or, for notes that were made in Anki, by the id in the vault that is made from their number. It cannot tell which side changed since, so sync before you delete it: where the texts differ, the one from Gyrus replaces the one in Anki, and the sync prints what was replaced. Only notes of another note type than Gyrus keep the text that they have in Anki. Cards deleted in Gyrus since the last sync stay in Anki, and notes from Anki whose line was deleted in the vault can come back to the inbox.
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.

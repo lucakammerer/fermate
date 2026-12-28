@@ -12,7 +12,7 @@ Gyrus reads flashcards straight out of your Markdown, using RemNote's syntax. A 
 | `Term :: Definition` | 2 | a concept, tested in both directions |
 | `Property ;; Value` | 1 | a descriptor; the front shows the parent item, as in `Mitochondria › Function` |
 
-Spaces around the delimiter are optional.
+Spaces around the delimiter are optional. Lines without an empty line between them are one paragraph and so one card, so write several cards as list items.
 
 ## Multi-line answers
 
@@ -83,7 +83,7 @@ new_per_day: 20
 | --- | --- | --- |
 | `exam` | none | exam date, `YYYY-MM-DD` |
 | `exam_mode` | on when `exam` is set | keep every review before the exam and introduce all new cards in time |
-| `retention` | 0.9 | FSRS target retention for this course |
+| `retention` | 0.9 | FSRS target retention for this course, from 0.7 to 0.99 |
 | `new_per_day` | 20 | daily new card limit. Exam mode raises it when needed, never lowers it |
 
 ## Reviews

@@ -1,3 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+
+# Saves 140 MB of 800 in the build folder.
+[profile.dev.package."*"]
+debug = false

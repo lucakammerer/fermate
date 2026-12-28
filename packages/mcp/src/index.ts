@@ -1,9 +1,12 @@
-import { type DueCard, type Grade4, newBlockId } from "@gyrus/core"
+import { type DueCard, type Grade4, parseBlocks, subtreeEnd } from "@gyrus/core"
 import type { Vault } from "@gyrus/core/node"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { z } from "zod"
+import { addCards } from "./cards"
+
+export { CardError, type CardInput, addCards, cardMarkdown, literal } from "./cards"
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 1) }] })
 const fail = (message: string) => ({ content: [{ type: "text" as const, text: message }], isError: true })
@@ -22,25 +25,8 @@ const brief = (c: DueCard, withBack = true) => ({
   due: c.due ?? null,
 })
 
-const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ").trim()
-
-export type CardInput = { front: string; back?: string; type?: "basic" | "reverse" | "concept" | "descriptor" | "cloze" | "multiline" }
-
-export function cardMarkdown(card: CardInput, id = newBlockId()): string {
-  const type = card.type ?? (card.back ? "basic" : "cloze")
-  const front = oneLine(card.front)
-  const back = card.back ?? ""
-  if (type === "cloze") return `- ${front} ^${id}`
-  if (type === "multiline") {
-    const lines = back.split(/\r?\n/).map((l) => l.replace(/^\s*[-*]\s+/, "").trim()).filter(Boolean)
-    return [`- ${front} >>> ^${id}`, ...lines.map((l) => `  - ${l}`)].join("\n")
-  }
-  const delim = { basic: ">>", reverse: "<>", concept: "::", descriptor: ";;" }[type]
-  return `- ${front} ${delim} ${oneLine(back)} ^${id}`
-}
-
 export function createMcpServer(vault: Vault): McpServer {
-  const server = new McpServer({ name: "gyrus", version: "0.1.0" }, { instructions: "Gyrus is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are lines like `Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
+  const server = new McpServer({ name: "gyrus", version: "0.1.0" }, { instructions: "Gyrus is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
 
   server.registerTool(
     "search",
@@ -55,16 +41,22 @@ export function createMcpServer(vault: Vault): McpServer {
   server.registerTool(
     "read",
     {
-      description: "Read a note by vault-relative path, or a single block by its id (without the ^). Also lists the cards in the note.",
+      description: "Read a note by vault-relative path, or a single block by its id (without the ^). Also lists the cards in the note. The text of a block is what update_block takes: all of its lines without list marker and id. The items below it are in children.",
       inputSchema: { path: z.string().optional(), blockId: z.string().optional() },
       annotations: { readOnlyHint: true },
     },
     async ({ path, blockId }) => {
       if (blockId) {
-        const loc = vault.locateBlock(blockId.replace(/^\^/, ""))
-        if (!loc) return fail(`Block ^${blockId} not found`)
-        const lines = vault.read(loc.path).content.split(/\r?\n/)
-        return json({ path: loc.path, line: loc.line, text: lines[loc.line] })
+        const id = blockId.replace(/^\^/, "")
+        const loc = vault.locateBlock(id)
+        if (!loc) return fail(`Block ^${id} not found`)
+        const { content } = vault.read(loc.path)
+        const blocks = parseBlocks(content)
+        const at = blocks.findIndex((b) => b.id === id)
+        if (at < 0) return fail(`Block ^${id} not found`)
+        const { line, marker, text, end } = blocks[at]
+        const children = content.slice(end, subtreeEnd(blocks, at)).trimEnd()
+        return json({ path: loc.path, line, marker: marker.trim(), text, ...(children ? { children } : {}) })
       }
       if (!path) return fail("Pass a path or a blockId")
       const resolved = vault.resolve(path) ?? path
@@ -86,7 +78,7 @@ export function createMcpServer(vault: Vault): McpServer {
   server.registerTool(
     "update_block",
     {
-      description: "Replace the text of one block (list item, paragraph or heading) by its block id. Indentation, list marker, children and the id are kept.",
+      description: "Replace the text of one block (list item, paragraph or heading) by its block id. The new text takes the place of all of its lines, so read the block first. Indentation, list marker, children and the id are kept.",
       inputSchema: { blockId: z.string().min(1), text: z.string() },
     },
     async ({ blockId, text }) => json(await vault.updateBlock(blockId.replace(/^\^/, ""), text)),
@@ -96,7 +88,7 @@ export function createMcpServer(vault: Vault): McpServer {
     "create_cards",
     {
       description:
-        "Append flashcards to a note (created if missing). Types: basic (front >> back), reverse (both directions), concept (term :: definition), descriptor, cloze (put {{answers}} in front, no back) and multiline (back lines become an answer list).",
+        "Append flashcards to a note (created if missing). Types: basic (front >> back), reverse (both directions), concept (term :: definition), descriptor, cloze (put {{answers}} in front; a back becomes a note below it) and multiline (back lines become an answer list). Delimiters and braces in the text of other types are written as code. If one card cannot be made, nothing is written.",
       inputSchema: {
         path: z.string().min(1),
         cards: z
@@ -113,12 +105,8 @@ export function createMcpServer(vault: Vault): McpServer {
       },
     },
     async ({ path, cards, heading }) => {
-      const target = /\.md$/i.test(path) ? path : `${path}.md`
-      const ids = cards.map(() => newBlockId())
-      const body = cards.map((c, i) => cardMarkdown(c, ids[i])).join("\n")
-      await vault.append(target, heading ? `\n## ${heading}\n\n${body}` : body)
-      const created = vault.cards().filter((c) => c.blockId && ids.includes(c.blockId))
-      return json({ path: target, cards: created.map((c) => ({ key: c.key, front: c.front, back: c.back })) })
+      const added = await addCards(vault, path, cards, heading)
+      return json({ path: added.path, cards: added.cards.map((c) => ({ key: c.key, front: c.front, back: c.back })) })
     },
   )
 
@@ -140,9 +128,9 @@ export function createMcpServer(vault: Vault): McpServer {
       annotations: { readOnlyHint: true },
     },
     async ({ course, reveal }) => {
-      const queue = vault.due({ course })
-      if (!queue.length) return json({ done: true, message: "Nothing due right now." })
-      return json({ remaining: queue.length, card: brief(queue[0], !!reveal) })
+      const [card] = vault.due({ course, limit: 1 })
+      if (!card) return json({ done: true, message: "Nothing due right now." })
+      return json({ remaining: vault.queue({ course }).length, card: brief(card, !!reveal) })
     },
   )
 

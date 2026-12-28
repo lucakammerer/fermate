@@ -16,7 +16,7 @@ use rusqlite::{
     ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
 };
 use serde::{
-    Serialize,
+    Serialize, Serializer,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value, json};
@@ -32,13 +32,13 @@ use crate::edit::{
 use crate::frontmatter::to_js_string;
 use crate::fsrs::{Rating, State};
 use crate::markdown::{
-    BlockKind, basename, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension,
-    trim,
+    BlockKind, is_letter_or_number, parse_blocks, parse_note, relink, strip_extension, trim,
+    trim_end,
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
-    CardState, LogEntry, Review, ScheduleOpts, counting_reviews, last_review, new_id, preview,
-    replay, review_line, undo_line,
+    CardState, LogEntry, Review, ScheduleOpts, counting_reviews, format_time, last_review, new_id,
+    preview, replay, review_line, review_time, undo_line,
 };
 use crate::stats::{
     CardRef, Stats, StudyPlan, compute_stats, day_of, days_left, due_queue, is_in_course,
@@ -46,13 +46,13 @@ use crate::stats::{
 };
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 22;
+const SCHEMA: i64 = 23;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
     CREATE INDEX ids_bid ON ids(bid);
     CREATE INDEX ids_path ON ids(path);
-    CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER);
+    CREATE TABLE links (path TEXT, target TEXT, line INTEGER, embed INTEGER, markdown INTEGER);
     CREATE INDEX links_target ON links(target);
     CREATE INDEX links_path ON links(path);
     CREATE TABLE cards (key TEXT, path TEXT, data TEXT);
@@ -75,6 +75,8 @@ pub enum Error {
         current: String,
         hash: String,
     },
+    /// What is wrong with a card that was to be added.
+    NoCard(String),
 }
 
 impl std::fmt::Display for Error {
@@ -90,6 +92,7 @@ impl std::fmt::Display for Error {
                 "{path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first."
             ),
             Self::Conflict { path, .. } => write!(f, "Conflict: {path} changed on disk"),
+            Self::NoCard(reason) => write!(f, "{reason}"),
         }
     }
 }
@@ -174,15 +177,37 @@ pub struct CardRow {
 }
 
 /// A card with its schedule. Times are milliseconds since 1970.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct DueCard {
+    #[serde(flatten)]
     pub row: CardRow,
+    #[serde(serialize_with = "as_number")]
     pub state: State,
     /// None for a new card.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "as_time")]
     pub due: Option<i64>,
     pub reps: u32,
     /// When it is due after each rating.
+    #[serde(serialize_with = "by_rating")]
     pub intervals: [i64; 4],
+}
+
+fn as_number<S: Serializer>(state: &State, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_u8(*state as u8)
+}
+
+fn as_time<S: Serializer>(
+    time: &Option<i64>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    time.map(format_time).serialize(serializer)
+}
+
+fn by_rating<S: Serializer>(
+    times: &[i64; 4],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_map((1..).zip(times.map(format_time)))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -254,6 +279,7 @@ pub enum Event {
         /// Only notes have one.
         #[serde(skip_serializing_if = "Option::is_none")]
         hash: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
         deleted: bool,
     },
     Reviews,
@@ -333,7 +359,7 @@ impl Vault {
         self.listener = Box::new(listener);
     }
 
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
@@ -658,13 +684,15 @@ impl Vault {
                 rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         };
+        let all: Vec<CardRef> = self.cards()?.iter().map(card_ref).collect();
         let rows: Vec<&CardRow> = self.cards()?.iter().filter(is_below).collect();
         let cards: Vec<CardRef> = rows.iter().map(|row| card_ref(row)).collect();
         let rows: HashMap<&str, &CardRow> = rows
             .into_iter()
             .map(|row| (row.card.key.as_str(), row))
             .collect();
-        let queue = due_queue(&cards, &self.states, &self.courses, now, &self.tz, course);
+        let (states, courses) = (&self.states, &self.courses);
+        let queue = due_queue(&cards, &all, states, courses, now, &self.tz, course);
         let queue = queue.iter().take(limit);
         Ok(queue.map(|card| self.to_due(rows[card.key], now)).collect())
     }
@@ -691,11 +719,14 @@ impl Vault {
             };
             row = with_id.ok_or_else(conflict)?.clone();
         }
+        self.load_reviews()?;
+        let card = self.state(&row.card.key).map(|state| &state.card);
+        let at = review_time(card, now);
         self.log(&review_line(&Review {
             id: new_id('r', now),
             key: row.card.key.clone(),
             rating,
-            at: now,
+            at,
             ms,
             src: Some(src.to_owned()),
         }))?;
@@ -704,6 +735,7 @@ impl Vault {
 
     /// Adds the reviews with new ids to the log. Returns how many there were.
     pub fn import_reviews(&mut self, reviews: &[Review]) -> Result<usize> {
+        self.load_reviews()?;
         let known = review_log::reviews(&self.log.entries).map(|review| review.id.as_str());
         let known: HashSet<&str> = known.collect();
         let new = reviews.iter();
@@ -718,6 +750,7 @@ impl Vault {
 
     /// Takes back the last review and returns the key of its card.
     pub fn undo(&mut self, now: i64) -> Result<Option<String>> {
+        self.load_reviews()?;
         let Some(last) = last_review(&self.log.entries).cloned() else {
             return Ok(None);
         };
@@ -725,7 +758,7 @@ impl Vault {
         Ok(Some(last.key))
     }
 
-    /// Of all of the vault, or only of the cards and the exam of one course.
+    /// Of all of the vault, or only of the cards, their reviews and the exam of one course.
     pub fn stats(&self, course: Option<&str>, now: i64) -> Result<Stats<'_>> {
         let cards = self.cards()?.iter().map(card_ref);
         let cards: Vec<CardRef> = cards.filter(|card| is_in_course(card, course)).collect();
@@ -736,7 +769,15 @@ impl Vault {
                 course.map(std::slice::from_ref).unwrap_or_default()
             }
         };
-        Ok(compute_stats(&cards, &self.states, courses, now, &self.tz))
+        if course.is_none() {
+            return Ok(compute_stats(&cards, &self.states, courses, now, &self.tz));
+        }
+        // Reviews of deleted cards have no course.
+        let states = cards.iter();
+        let states = states.filter_map(|card| self.states.get_key_value(card.key));
+        let states = states.map(|(key, state)| (key.clone(), state.clone()));
+        let states = states.collect();
+        Ok(compute_stats(&cards, &states, courses, now, &self.tz))
     }
 
     /// Up to the last exam, but at least two weeks and at most 60 days.
@@ -800,10 +841,17 @@ impl Vault {
 
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
-        let bytes = self.bytes(&canonical(path)?)?;
+        let bytes = self.read_raw(path).map_err(|error| match error {
+            Error::NotFound(_) => Error::NotFound(path.to_owned()),
+            error => error,
+        })?;
         let content = String::from_utf8_lossy(&bytes).into_owned();
         let hash = hash(&content);
         Ok(Content { content, hash })
+    }
+
+    pub fn read_raw(&self, path: &str) -> Result<Vec<u8>> {
+        self.bytes(&canonical(path)?)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -1049,9 +1097,11 @@ impl Vault {
                 let after = links.relinked(note, &before)?;
                 Ok((before, after))
             };
-            let notes = vault.rows("SELECT path, target FROM links", [], |row| {
+            const LINKS: &str = "SELECT path, target, markdown FROM links";
+            let notes = vault.rows(LINKS, [], |row| {
                 let (note, target) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
-                Ok(links.lost(target, note).map(|_| note.to_owned()))
+                let lost = links.lost(target, row.get(2)?, note);
+                Ok(lost.map(|_| note.to_owned()))
             })?;
             let notes: BTreeSet<String> = notes.into_iter().flatten().collect();
             for note in &notes {
@@ -1231,8 +1281,20 @@ impl Vault {
 
     /// The file that a link in the note `from` points to.
     pub fn resolve(&self, link: &str, from: Option<&str>) -> Result<Option<String>> {
+        let lead = self.lead(link, false, from)?;
+        Ok(lead.map(|(path, _)| path))
+    }
+
+    /// The same, and what follows the name of the file in the link, with its `#`.
+    pub fn lead(
+        &self,
+        link: &str,
+        is_markdown: bool,
+        from: Option<&str>,
+    ) -> Result<Option<(String, String)>> {
         let targets = self.targets("", "")?;
-        Ok(targets.resolve(&link_target(link), from).map(str::to_owned))
+        let lead = targets.resolve(link, is_markdown, from);
+        Ok(lead.map(|(path, anchor)| (path.to_owned(), anchor.to_owned())))
     }
 
     /// What links can point to, now or once the file or folder `from` has moved to `to`.
@@ -1246,9 +1308,9 @@ impl Vault {
             format!("SELECT {PLACE}, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC");
         let mut targets = Targets::default();
         for path in self.rows(&files, [from, to], |row| row.get::<_, String>(0))? {
-            let name = link_target(basename(&path));
-            let paths = targets.paths.entry(link_target(&path));
-            paths.or_insert_with(|| path.clone());
+            let key = path.to_lowercase();
+            let name = key.rsplit('/').next().unwrap_or(&key).to_owned();
+            targets.paths.entry(key).or_insert_with(|| path.clone());
             targets.names.entry(name).or_default().push(path);
         }
         for (path, frontmatter) in self.rows(&aliases, [from, to], |row| {
@@ -1261,16 +1323,16 @@ impl Vault {
         Ok(targets)
     }
 
+    /// The path of the note that each alias stands for.
+    pub fn aliases(&self) -> Result<HashMap<String, String>> {
+        Ok(self.targets("", "")?.aliases)
+    }
+
     /// The links in other notes that point to this file.
     pub fn backlinks(&self, path: &str) -> Result<Vec<NoteLine>> {
-        const LINKS: &str = "SELECT l.target, l.path, f.title, l.line
+        const LINKS: &str = "SELECT l.target, l.path, f.title, l.line, l.markdown
             FROM links l JOIN files f ON f.path = l.path WHERE l.path != ?1 ORDER BY l.path, l.line";
         let targets = self.targets("", "")?;
-        let name = link_target(basename(path));
-        let may_point_here = |target: &str| {
-            target.rsplit('/').next() == Some(&name)
-                || targets.aliases.get(target).is_some_and(|to| to == path)
-        };
         let links = self.rows(LINKS, [path], |row| {
             let link = NoteLine {
                 path: row.get(1)?,
@@ -1278,13 +1340,13 @@ impl Vault {
                 line: row.get(3)?,
                 text: String::new(),
             };
-            Ok((row.get::<_, String>(0)?, link))
+            Ok((row.get::<_, String>(0)?, row.get(4)?, link))
         })?;
         let mut backlinks: Vec<NoteLine> = Vec::new();
         let mut note = String::new();
-        for (target, mut link) in links {
-            if !may_point_here(&target) || targets.resolve(&target, Some(&link.path)) != Some(path)
-            {
+        for (target, is_markdown, mut link) in links {
+            let lead = targets.resolve(&target, is_markdown, Some(&link.path));
+            if lead.is_none_or(|(file, _)| file != path) {
                 continue;
             }
             if backlinks.last().is_none_or(|last| last.path != link.path) {
@@ -1357,6 +1419,7 @@ fn indexed(index: &Connection, path: Option<&str>) -> rusqlite::Result<HashMap<S
 /// What links can point to.
 #[derive(Default)]
 struct Targets {
+    /// By their lower case letters.
     paths: HashMap<String, String>,
     /// The paths of all files with a name, in order.
     names: HashMap<String, Vec<String>>,
@@ -1364,32 +1427,66 @@ struct Targets {
 }
 
 impl Targets {
-    /// The exact path, then the same name close to the note `from`, then an alias.
-    fn resolve<'a>(&'a self, target: &str, from: Option<&'a str>) -> Option<&'a str> {
-        if target.is_empty() {
-            return from;
-        }
-        if target.split('/').any(|part| part == "..") {
-            let path = join(from.map_or("", folder_of), target)?;
-            return self.paths.get(&path.to_lowercase()).map(String::as_str);
-        }
-        if let Some(path) = self.paths.get(target) {
-            return Some(path);
-        }
-        let (folder, name) = target.rsplit_once('/').unzip();
-        let is_below = |path: &&String| {
-            let is_end = |full: &str| {
-                let place = full.strip_suffix(target);
-                place.is_some_and(|place| place.ends_with('/'))
+    /// The file that a link in the note `from` leads to, and what follows the name in the link.
+    fn resolve<'a, 'b>(
+        &'a self,
+        link: &'b str,
+        is_markdown: bool,
+        from: Option<&'a str>,
+    ) -> Option<(&'a str, &'b str)> {
+        // The name of a file may have a `#` itself, so as much as possible counts as its name. A
+        // Markdown link is an address, where the anchor begins at the first one.
+        let first = link.find('#').unwrap_or(link.len());
+        let ends = link.rmatch_indices('#').map(|(at, _)| at);
+        let ends = std::iter::once(link.len()).chain(ends);
+        for end in ends.filter(|end| !is_markdown || *end == first) {
+            let (name, anchor) = link.split_at(end);
+            let is_relative = is_markdown && !name.starts_with('/');
+            let name = match anchor {
+                "" => without_root(name),
+                _ => without_root(trim_end(name)),
             };
-            folder.is_none() || is_end(&link_target(path))
-        };
+            if name.is_empty() {
+                return from.map(|path| (path, anchor));
+            }
+            let note = format!("{name}.md");
+            // `Cell` is a note rather than a file without an ending, `Cell.pdf` the file rather
+            // than `Cell.pdf.md`.
+            let files = match name.rsplit('/').next() {
+                Some(last) if last.contains('.') => [name, note.as_str()],
+                _ => [note.as_str(), name],
+            };
+            let mut files = files.into_iter();
+            let path = files.find_map(|path| self.find(path, is_relative, from));
+            if let Some(path) = path.or_else(|| self.aliases.get(&alias_key(name))) {
+                return Some((path.as_str(), anchor));
+            }
+        }
+        None
+    }
+
+    /// The exact path, then the same name close to the note `from`. Other programs look for the
+    /// target of a Markdown link next to its note.
+    fn find(&self, path: &str, is_relative: bool, from: Option<&str>) -> Option<&String> {
         let near = from.map_or("", folder_of);
-        let distance = |path: &&String| (!path.starts_with(near), path.encode_utf16().count());
-        let files = self.names.get(name.unwrap_or(target)).into_iter().flatten();
-        let closest = files.filter(is_below).min_by_key(distance);
-        let path = closest.or_else(|| self.aliases.get(target));
-        path.map(String::as_str)
+        if path.split('/').any(|part| part == "..") {
+            return self.paths.get(&join(near, path)?.to_lowercase());
+        }
+        let wanted = path.to_lowercase();
+        let beside = is_relative.then(|| format!("{near}{path}").to_lowercase());
+        let beside = beside.and_then(|path| self.paths.get(&path));
+        if let Some(direct) = beside.or_else(|| self.paths.get(&wanted)) {
+            return Some(direct);
+        }
+        let (folder, name) = wanted.rsplit_once('/').unzip();
+        let is_below = |file: &&String| {
+            let file = file.to_lowercase();
+            let place = file.strip_suffix(&wanted);
+            folder.is_none() || place.is_some_and(|place| place.ends_with('/'))
+        };
+        let distance = |file: &&String| (!file.starts_with(near), file.encode_utf16().count());
+        let files = self.names.get(name.unwrap_or(&wanted))?.iter();
+        files.filter(is_below).min_by_key(distance)
     }
 }
 
@@ -1409,55 +1506,79 @@ impl LinksAfter<'_> {
         Cow::Owned(format!("{}{}", self.to, &path[self.from.len()..]))
     }
 
-    /// The new path of the file that this link leads to.
-    fn lead<'a>(&'a self, target: &str, note: &'a str) -> Option<Cow<'a, str>> {
-        let file = self.before.resolve(target, Some(note));
-        file.map(|file| self.moved(file))
+    /// The new path of the file that this link leads to, and the anchor of the link.
+    fn lead<'a, 'b>(
+        &'a self,
+        link: &'b str,
+        is_markdown: bool,
+        note: &'a str,
+    ) -> Option<(Cow<'a, str>, &'b str)> {
+        let lead = self.before.resolve(link, is_markdown, Some(note));
+        lead.map(|(file, anchor)| (self.moved(file), anchor))
     }
 
-    /// The same if the link no longer leads there.
-    fn lost<'a>(&'a self, target: &str, note: &'a str) -> Option<Cow<'a, str>> {
+    /// The same if the link no longer leads there, or not in other programs.
+    fn lost<'a, 'b>(
+        &'a self,
+        link: &'b str,
+        is_markdown: bool,
+        note: &'a str,
+    ) -> Option<(Cow<'a, str>, &'b str)> {
         let place = self.moved(note);
-        let now = self.after.resolve(target, Some(&place));
-        self.lead(target, note).filter(|lead| now != Some(lead))
+        let now = self.after.resolve(link, is_markdown, Some(&place));
+        let is_own = is_markdown && note == self.from;
+        self.lead(link, is_markdown, note).filter(|(file, anchor)| {
+            now != Some((file, anchor)) || is_own && self.is_near(link, file)
+        })
+    }
+
+    /// Gyrus still finds a file in the new folder of the note by the old path, but other programs
+    /// need the one from there.
+    fn is_near(&self, link: &str, file: &str) -> bool {
+        let (old, new) = (folder_of(self.from), folder_of(self.to));
+        let name = link.split('#').next().unwrap_or_default();
+        let was_exact = file == name || file.strip_prefix(old) == Some(name);
+        old != new && !new.is_empty() && file.starts_with(new) && was_exact
     }
 
     fn relinked(&self, note: &str, source: &str) -> Result<String> {
         let place = &*self.moved(note);
         let mut leads = Vec::new();
         let relinked = relink(source, |target, is_markdown| {
-            let target = link_target(target);
-            leads.push(self.lead(&target, note));
-            let lead = self.lost(&target, note)?;
-            let (path, short) = if is_markdown {
+            let lead = self.lead(target, is_markdown, note);
+            leads.push(lead.map(|(file, anchor)| (file.into_owned(), anchor.to_owned())));
+            let (lead, anchor) = self.lost(target, is_markdown, note)?;
+            let lead = &*lead;
+            if is_markdown {
                 // Other programs take the path as relative to the note.
-                (&*lead, relative(&lead, place))
-            } else {
-                let path = strip_extension(&lead, "md").unwrap_or(&lead);
-                (path, basename_of(path).to_owned())
+                return Some((relative(lead, place), anchor.to_owned()));
+            }
+            let path = strip_extension(lead, "md").unwrap_or(lead);
+            let names = [basename_of(path), path, lead];
+            let leads_there = |name: &&&str| {
+                let link = format!("{name}{anchor}");
+                self.after.resolve(&link, false, Some(place)) == Some((lead, anchor))
             };
             // If the rename is killed before the file moves, the next one takes the file that the
             // link leads to until then for the right one.
-            let target = link_target(&short);
-            let until_then = self.lead(&target, note);
-            let is_safe = self.after.resolve(&target, Some(place)) == Some(&*lead)
-                && until_then.is_none_or(|file| file == lead);
-            Some(if is_safe { short } else { path.to_owned() })
+            let is_safe = |name: &&&str| {
+                let link = format!("{name}{anchor}");
+                let until_then = self.lead(&link, false, note);
+                leads_there(name) && until_then.is_none_or(|(file, _)| file == lead)
+            };
+            let name = names.iter().find(is_safe);
+            let name = name.or_else(|| names[1..].iter().find(leads_there));
+            Some((name.unwrap_or(&path).to_string(), anchor.to_owned()))
         });
         let mut now = Vec::new();
-        relink(&relinked, |target, _| {
-            now.push(self.after.resolve(&link_target(target), Some(place)));
+        relink(&relinked, |target, is_markdown| {
+            let lead = self.after.resolve(target, is_markdown, Some(place));
+            now.push(lead.map(|(file, anchor)| (file.to_owned(), anchor.to_owned())));
             None
         });
         // A link that is gone would move the ones after it.
-        let is_kept = now.len() == leads.len()
-            && leads
-                .iter()
-                .zip(&now)
-                .all(|(lead, now)| lead.is_none() || lead.as_deref() == *now);
-        // A quote in the new name can end a text in the properties, and YAML then reads none.
-        let has_properties = |text| !parse_note(note, text).frontmatter.is_empty();
-        if !is_kept || has_properties(source) && !has_properties(&relinked) {
+        let mut both = leads.iter().zip(&now);
+        if now.len() != leads.len() || both.any(|(lead, now)| lead.is_some() && lead != now) {
             let error = format!("{} would break a link in {note}", self.to);
             return Err(Error::InvalidPath(error));
         }
@@ -1508,12 +1629,15 @@ fn join(folder: &str, path: &str) -> Option<String> {
     is_file.then(|| parts.join("/"))
 }
 
-/// How links and files are compared: without anchor, extension and case.
-fn link_target(link: &str) -> String {
-    let target = link.split('#').next().unwrap_or_default();
-    let target = strip_extension(target, "md").unwrap_or(target);
-    let relative = target.strip_prefix("./").or(target.strip_prefix('/'));
-    relative.unwrap_or(target).to_lowercase()
+fn without_root(path: &str) -> &str {
+    let relative = path.strip_prefix("./").or(path.strip_prefix('/'));
+    relative.unwrap_or(path)
+}
+
+/// Aliases are found without extension and in any case.
+fn alias_key(name: &str) -> String {
+    let name = strip_extension(name, "md").unwrap_or(name);
+    without_root(name).to_lowercase()
 }
 
 fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
@@ -1525,7 +1649,7 @@ fn note_aliases(frontmatter: &Map<String, Value>) -> Vec<String> {
     };
     let names = names.iter().map(|name| trim(name));
     let names = names.filter(|name| !name.is_empty());
-    names.map(link_target).collect()
+    names.map(alias_key).collect()
 }
 
 /// Keeps other programs from writing. Its databases never have any content, so a sync has no reason
@@ -1889,13 +2013,14 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
     if !has_text {
         insert_text.execute(params![file, note.title, "", path, 0, None::<String>])?;
     }
-    let mut insert_link = index.prepare_cached("INSERT INTO links VALUES (?1, ?2, ?3, ?4)")?;
+    let mut insert_link = index.prepare_cached("INSERT INTO links VALUES (?1, ?2, ?3, ?4, ?5)")?;
     for link in &note.links {
         insert_link.execute(params![
             path,
-            link_target(&link.target),
+            link.target,
             link.line,
-            link.embed
+            link.embed,
+            link.is_markdown
         ])?;
     }
     let mut insert_card = index.prepare_cached("INSERT INTO cards VALUES (?1, ?2, ?3)")?;

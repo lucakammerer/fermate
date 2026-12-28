@@ -5,6 +5,7 @@ pub mod edit;
 mod frontmatter;
 pub mod fsrs;
 pub mod markdown;
+pub mod new_cards;
 pub mod notes;
 pub mod plan;
 mod review_log;

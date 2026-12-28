@@ -5,6 +5,7 @@ import { Link, useLocation } from "wouter"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
 import { useTheme } from "../lib/theme"
+import { drafts } from "../lib/unsaved"
 import { fileHref, notePath, useVault } from "../lib/vault"
 
 const SideNote = lazy(() => import("../pages/Note").then((m) => ({ default: m.Note })))
@@ -35,22 +36,14 @@ const isCourse = (f: FileInfo) => f.path === "course.md" || f.path.endsWith("/co
 const label = (f: FileInfo) => f.path.split("/").pop()!.replace(/\.md$/i, "")
 
 function useMove() {
-  const { refresh, side, setSide } = useVault()
-  const [location, navigate] = useLocation()
+  const { refresh } = useVault()
   return (e: DragEvent, folder: string) => {
     const from = e.dataTransfer.getData("text/gyrus-path")
     if (!from) return
     e.preventDefault()
     const to = folder ? `${folder}/${from.split("/").pop()}` : from.split("/").pop()!
     if (to === from) return
-    void api.rename(from, to).then(
-      (r) => {
-        refresh()
-        if (side === from) setSide(r.path)
-        if (decodeURI(location) === decodeURI(notePath(from))) navigate(notePath(r.path), { replace: true })
-      },
-      (err: Error) => alert(err.message),
-    )
+    void drafts.rename(from, to).then(refresh, (err: Error) => alert(err.message))
   }
 }
 
@@ -79,7 +72,7 @@ function TreeView({ tree, depth, onNavigate }: { tree: Tree; depth: number; onNa
   const renameDir = async (dir: string) => {
     const to = prompt(t("renamePrompt"), dir)?.trim()
     if (!to || to === dir) return
-    await api.renameFolder(dir, to).catch((e: Error) => alert(e.message))
+    await drafts.renameFolder(dir, to).catch((e: Error) => alert(e.message))
     refresh()
   }
   const indent = { paddingLeft: `${1.25 + depth * 0.9}rem` }

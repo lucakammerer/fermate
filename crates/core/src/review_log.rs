@@ -55,15 +55,19 @@ impl ReviewLog {
         let copies = conflict_copies(&self.dir)?;
         let mut start = self.read - self.tail.len() as u64;
         let mut bytes = read_from(&log, start)?;
-        let is_replaced = copies != self.copies || !bytes.starts_with(&self.tail);
+        let is_continued = !self.has_ending() && bytes.len() > self.tail.len();
+        let is_replaced = copies != self.copies || !bytes.starts_with(&self.tail) || is_continued;
         if is_replaced && start > 0 {
             start = 0;
             bytes = read_from(&log, 0)?;
         }
-        // The last line may not be complete yet.
-        let line_ending = bytes.iter().rposition(|byte| *byte == b'\n');
-        bytes.truncate(line_ending.map_or(0, |at| at + 1));
         let known = if is_replaced { 0 } else { self.tail.len() };
+        // The last line may not be complete yet.
+        let line_ending = bytes[known..].iter().rposition(|byte| *byte == b'\n');
+        let last_line = known + line_ending.map_or(0, |at| at + 1);
+        if parse_log(&[&String::from_utf8_lossy(&bytes[last_line..])]).is_empty() {
+            bytes.truncate(last_line);
+        }
         let added = String::from_utf8_lossy(&bytes[known..]);
 
         let change = if is_replaced {
@@ -105,6 +109,11 @@ impl ReviewLog {
         Change::Cards(changed.map(|review| review.key.clone()).collect())
     }
 
+    /// Whether the last line that was read is complete. What follows may change it otherwise.
+    fn has_ending(&self) -> bool {
+        self.tail.last().is_none_or(|byte| *byte == b'\n')
+    }
+
     /// Writes complete lines to the end of the log, which has to be loaded.
     pub fn append(&self, lines: &str) -> Result<()> {
         let path = self.dir.join(NAME);
@@ -112,7 +121,8 @@ impl ReviewLog {
             let mut log = File::options().append(true).create(true).open(&path)?;
             // A crash can leave half a line, which would take the first new one with it.
             let is_torn = log.metadata()?.len() > self.read;
-            let start = if is_torn { "\n" } else { "" };
+            let is_open = is_torn || !self.has_ending();
+            let start = if is_open { "\n" } else { "" };
             log.write_all(format!("{start}{lines}").as_bytes())
         };
         write().map_err(file_error(&path))

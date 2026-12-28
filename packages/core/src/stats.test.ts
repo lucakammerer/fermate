@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { courseFromNote } from "./course"
+import { courseFromNote, scheduleOpts } from "./course"
 import { type Review, replay } from "./schedule"
 import { computeStats, dueQueue, studyPlan } from "./stats"
 import type { CardRow } from "./types"
@@ -25,6 +25,43 @@ it("plans as many new cards for today as the queue has", () => {
   const queued = dueQueue(cards, learned, [course], now).filter((c) => !learned.has(c.key)).length
   expect(queued).toBe(3)
   expect(studyPlan(cards, learned, [course], now).days.map((d) => d.items[0]?.new ?? 0).slice(0, 3)).toEqual([queued, 3, 0])
+})
+
+it("brings all new cards before the exam while they are learned one after the other", () => {
+  const now = new Date(2026, 9, 19, 12)
+  const soon = courseFromNote("Bio/course.md", { exam: "2026-10-22", new_per_day: 1 }, "Bio")
+  for (const learned of [0, 5, 9]) {
+    const done = states(Array(learned).fill(new Date(2026, 9, 19, 9).toISOString()))
+    const queued = dueQueue(cards, done, [soon], now).filter((c) => !done.has(c.key)).length
+    expect(queued).toBe(10 - learned)
+    expect(studyPlan(cards, done, [soon], now).days[0].items[0].new).toBe(queued)
+  }
+})
+
+it("still gives new cards after reviews on a device whose clock is years ahead", () => {
+  const now = new Date(2026, 9, 19, 12)
+  const ahead = states(Array(7).fill("2099-01-01T08:00:00Z"))
+  expect(dueQueue(cards, ahead, [course], now)).toHaveLength(3)
+  expect(studyPlan(cards, ahead, [course], now).days[0].items[0].new).toBe(3)
+})
+
+it("keeps a card for the day before the exam when the clocks change on it", () => {
+  vi.stubEnv("TZ", "Europe/Berlin")
+  const exam = courseFromNote("Bio/course.md", { exam: "2026-03-30" }, "Bio")
+  const review: Review = { id: "r", key: "k0", rating: 4, ts: "2026-03-28T08:00:00Z" }
+  expect(replay([review], () => scheduleOpts(exam)).get("k0")?.card.due).toEqual(new Date(2026, 2, 29))
+})
+
+it("keeps the highest and the lowest retention", () => {
+  for (const retention of [0.7, 0.99]) expect(courseFromNote("Bio/course.md", { retention }, "Bio").retention).toBe(retention)
+})
+
+it("makes a queue of 150,000 new cards at once", () => {
+  const many = Array.from({ length: 150_000 }, (_, i) => ({ key: `n${i}`, course: "Bio" }) as CardRow)
+  const soon = courseFromNote("Bio/course.md", { exam: "2026-10-20" }, "Bio")
+  const start = performance.now()
+  expect(dueQueue(many, new Map(), [soon], new Date(2026, 9, 19, 12))).toHaveLength(150_000)
+  expect(performance.now() - start).toBeLessThan(2000)
 })
 
 it("counts more than a year of studying without a pause", () => {

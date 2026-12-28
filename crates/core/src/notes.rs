@@ -3,13 +3,15 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::edit::new_block_id;
 use crate::markdown::{
     Block, BlockKind, basename, find_all, is_letter_or_number, is_space, mask, mask_inline,
     masked_tags, parse_blocks, strip_eol, strip_extension, subtree_end, trim, unlinkable,
     without_id,
 };
+use crate::new_cards::{NewCard, NewCardKind, card_markdown, literal};
 use crate::schedule::timestamp;
 use crate::vault::{Base, Error, NoteLine, Result, Vault, split_extension};
 
@@ -25,14 +27,12 @@ pub struct Preview {
 /// The start of what a link in the note `from` points to: a note, or a block or heading in it.
 pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Preview> {
     let not_found = || Error::NotFound(target.to_owned());
-    let mut parts = target.split('#');
-    let name = parts.next().unwrap_or_default();
-    let anchor = parts.next().unwrap_or_default();
-    let path = vault.resolve(name, from)?;
-    let path = path.filter(|path| strip_extension(path, "md").is_some());
-    let path = path.ok_or_else(not_found)?;
+    let lead = vault.lead(target, false, from)?;
+    let lead = lead.filter(|(path, _)| strip_extension(path, "md").is_some());
+    let (path, anchor) = lead.ok_or_else(not_found)?;
+    let anchor = anchor.split('#').nth(1).unwrap_or_default();
     let source = vault.read(&path)?.content;
-    let title = title_of(vault, &path)?.unwrap_or_else(|| name.to_owned());
+    let title = title_of(vault, &path)?.unwrap_or_else(|| basename(&path).to_owned());
 
     let blocks = parse_blocks(&source);
     let first = blocks.first();
@@ -307,15 +307,10 @@ fn fill_template(template: &str, day: &str, time: &str) -> String {
 /// Returns the path that the file got.
 pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<String> {
     let name = name.replace(|c| r#"\/:*?"<>|#^[]"#.contains(c), "-");
-    let words: Vec<&str> = name
-        .split(is_space)
-        .filter(|word| !word.is_empty())
-        .collect();
-    let name = if words.is_empty() {
-        "file".to_owned()
-    } else {
-        words.join(" ")
-    };
+    let mut name = single_spaced(&name);
+    if name.is_empty() {
+        name = "file".to_owned();
+    }
     let (stem, extension) = split_extension(&name);
     let mut path = format!("Attachments/{name}");
     let mut n = 2;
@@ -325,4 +320,63 @@ pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<
     }
     vault.write_binary(&path, content)?;
     Ok(path)
+}
+
+fn single_spaced(text: &str) -> String {
+    let words = text.split(is_space).filter(|word| !word.is_empty());
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// What was marked in a PDF, as it is or as a card.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Highlight {
+    pub pdf: String,
+    pub page: u32,
+    pub text: String,
+    /// Where it goes if not to the note with the highlights of the PDF.
+    pub note: Option<String>,
+    pub card: Option<HighlightCard>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct HighlightCard {
+    pub front: String,
+    pub back: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlighted {
+    pub path: String,
+    pub block_id: String,
+}
+
+pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlighted> {
+    let pdf = &highlight.pdf;
+    let stem = strip_extension(pdf, "pdf").unwrap_or(pdf);
+    let default = || format!("{stem} highlights.md");
+    let note = highlight.note.clone().unwrap_or_else(default);
+    let name = pdf.rsplit('/').next().unwrap_or(pdf);
+    let link = format!("[[{name}#page={}]]", highlight.page);
+    let id = new_block_id();
+    let mut markdown = match &highlight.card {
+        Some(HighlightCard { front, back }) => {
+            let card = NewCard {
+                kind: Some(NewCardKind::Basic),
+                front: single_spaced(front),
+                back: single_spaced(back),
+            };
+            format!("{}\n  - {link}", card_markdown(&card, &id)?)
+        }
+        None => {
+            let text = literal(&single_spaced(&highlight.text));
+            format!("- {text} {link} ^{id}")
+        }
+    };
+    if !vault.root().join(&note).exists() {
+        let title = basename(stem);
+        markdown = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n{markdown}");
+    }
+    let path = vault.append(&note, &markdown)?.path;
+    Ok(Highlighted { path, block_id: id })
 }
