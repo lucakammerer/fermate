@@ -47,4 +47,4 @@ export function createApp({ vault, webDir }: ServerOptions): Hono {
   return server
 }
 
-export const startServer = ({ port, hostname, ...opts }: ServerOptions & { port: number; hostname?: string }) => listen(createApp(opts), port, hostname)
+export const startServer = ({ port, hostname, ...opts }: ServerOptions & { port: number; hostname?: string }) => listen(createApp(opts).fetch, port, hostname)

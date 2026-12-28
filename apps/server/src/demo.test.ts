@@ -208,6 +208,16 @@ it("deletes what an earlier run left behind and everything when it stops", async
   demo = await createDemo(options)
 })
 
+it("leaves the copies of a server alone that has the same port", async () => {
+  vi.useRealTimers()
+  const { server, close } = await startDemo({ ...options, dir: join(root, "shared"), port: 0 })
+  writeFileSync(join(root, "shared/Copy.md"), "a")
+  await expect(startDemo({ ...options, dir: join(root, "shared"), port: (server.address() as AddressInfo).port })).rejects.toThrow("EADDRINUSE")
+  expect(existsSync(join(root, "shared/Copy.md"))).toBe(true)
+  server.close()
+  await close()
+})
+
 it("has the exams and reviews relative to today in Germany", async () => {
   const exam = async (v: Visitor) => ((await (await v.api("GET", "courses")).json()) as Course[])[0].exam
   const a = await visit()

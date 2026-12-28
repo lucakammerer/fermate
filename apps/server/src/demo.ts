@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { cardsFromNote, dayKey, parseNote } from "@fermate/core"
 import { Vault, addDemoHistory } from "@fermate/core/node"
 import type { HttpBindings } from "@hono/node-server"
-import type { Context, Hono } from "hono"
+import { type Context, Hono } from "hono"
 import { getCookie, setCookie } from "hono/cookie"
 import { HTTPException } from "hono/http-exception"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
@@ -448,11 +448,14 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
 }
 
 export async function startDemo({ port, hostname, ...opts }: DemoOptions & { port: number; hostname?: string }): Promise<{ server: Server; close: () => Promise<void> }> {
-  const { app, close } = await createDemo(opts)
-  const server = await listen(app, port, hostname)
+  let app = new Hono().notFound((c) => c.text(CLOSED, 503))
+  // The port comes first, as another server on it still uses the folder.
+  const server = await listen((...request) => app.fetch(...request), port, hostname)
+  const demo = await createDemo(opts)
+  app = demo.app
   // Who sends or reads nothing for so long is gone.
   server.requestTimeout = MINUTE
   server.timeout = 2 * MINUTE
   server.maxConnections = 2 * LIMITS.running
-  return { server, close }
+  return { server, close: demo.close }
 }

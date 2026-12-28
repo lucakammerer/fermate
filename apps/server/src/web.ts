@@ -117,8 +117,8 @@ export async function withStart(html: string, c: Context, base: string, ask: (ur
   return html.replace("</body>", () => `${block}</body>`)
 }
 
-export function listen(app: Hono, port: number, hostname = "127.0.0.1"): Promise<Server> {
-  return new Promise((resolve) => {
-    const server = serve({ fetch: app.fetch, port, hostname }, () => resolve(server as Server))
+export function listen(fetch: Hono["fetch"], port: number, hostname = "127.0.0.1"): Promise<Server> {
+  return new Promise((resolve, reject) => {
+    const server = serve({ fetch, port, hostname }, () => resolve(server as Server)).once("error", reject)
   })
 }
