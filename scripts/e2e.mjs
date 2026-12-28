@@ -518,6 +518,25 @@ for (const stops of [false, true]) {
     await tab.close()
   }
 }
+
+{
+  writeFileSync(join(vault, "Two tabs.md"), "- a\n")
+  await page.waitForTimeout(500)
+  const first = await visit("Two tabs.md")
+  await typeInto(first, "- mine")
+  writeFileSync(join(vault, "Two tabs.md"), "- theirs\n")
+  await first.waitForSelector("text=This note changed on disk")
+  const second = await visit("Two tabs.md")
+  check((await conflicts(second)) === 0 && (await second.locator("main .cm-content").innerText()).includes("theirs"), "another tab shows the note on the disk")
+  await second.locator("main .cm-content").click()
+  await second.keyboard.press("ControlOrMeta+a")
+  await second.keyboard.type("- a\nmine")
+  check(await until(() => read("Two tabs.md").trim() === "- a\n- mine"), "and can save the text of the first one")
+  await first.waitForTimeout(1500)
+  check((await conflicts(first)) === 0, "then the conflict is gone in the first one")
+  await second.close()
+  await first.close()
+}
 await visitor.close()
 stop()
 

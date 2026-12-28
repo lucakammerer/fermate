@@ -1319,6 +1319,8 @@ const VAULT_PATHS: &[&str] = &[
     "Zebra.md",
     "a_b-c.md",
     "Straße/Größe.md",
+    "Bio/U\u{308}bung.md",
+    "细胞.md",
     "C#.md",
     "C# basics.md",
     "C#/Cell.md",
@@ -1328,6 +1330,7 @@ const VAULT_PATHS: &[&str] = &[
     "Bio/Cell.pdf",
     "Bio/Cell.pdf.md",
     "Bio/cell.png",
+    "a\u{308}.pdf",
     "Cell",
     "course.md",
     "Bio/course.md",
@@ -1356,6 +1359,9 @@ const LINKS: &[&str] = &[
     "42",
     "null",
     "Größe",
+    "Gro\u{308}ße",
+    "Übung",
+    "细胞",
     "course",
     "C",
     "C#",
@@ -1379,6 +1385,8 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "title: Cell",
         "title: äpfel",
         "title: 42",
+        "title: \" \"",
+        "aliases: [Zellkern, 细胞]",
         "aliases: DNA, dna 2",
         "aliases: [DNA, 42, null, [dna 2], {a: b}]",
         "aliases:\n  -",
@@ -1406,6 +1414,11 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "- Äpfel und apfel #a",
         "cell membrane #b #ä/c",
         "a_b-c 42 cells",
+        "U\u{308}bung zu 细胞分裂 #U\u{308}bung #B",
+        "DNA复制 の細胞 हिन्दी ^cell",
+        "2细胞x, die U\u{308}bung und Zellkerne\u{301} zu Gro\u{308}ße",
+        "^cell",
+        "# ",
         "The cell, `cell` and DNA.",
         "[a cell](Cell.md) #cell ^cell",
         "[cell `a` #C cell\t^g-a ^cell",
@@ -1503,7 +1516,26 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 const SEARCHES: &[&str] = &[
-    "cell", "CELL mem", "apfel", "gro", "a_b", "4", "a\"b*", "ä🧠x", "nucleus", " ",
+    "cell",
+    "CELL mem",
+    "apfel",
+    "gro",
+    "a_b",
+    "4",
+    "a\"b*",
+    "ä🧠x",
+    "nucleus",
+    " ",
+    "细胞",
+    "分",
+    "a复 dna",
+    "Übung",
+    "u\u{308}b",
+    "Zellkern",
+    "zebra cell",
+    "हिन्",
+    "🧠 cell NOT",
+    "カ\u{3099}",
 ];
 
 const PREVIEWS: &[&str] = &[
@@ -1522,7 +1554,7 @@ const PREVIEWS: &[&str] = &[
     "Nowhere",
 ];
 
-const TAGS: &[&str] = &["a", "#B", "Ä/c", "ä", ""];
+const TAGS: &[&str] = &["a", "#B", "Ä/c", "ä", "Übung", ""];
 
 const BLOCK_IDS: &[&str] = &["g-a", "g-b", "g-1a", "id", "none"];
 
