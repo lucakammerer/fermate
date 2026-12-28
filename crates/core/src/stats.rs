@@ -88,6 +88,7 @@ pub struct PlanCourse<'a> {
 #[derive(Clone, Debug, Serialize)]
 pub struct PlanDay<'a> {
     pub day: Date,
+    /// Cards without a course come last, with an empty id and title.
     pub items: Vec<PlanItem<'a>>,
 }
 
@@ -173,7 +174,8 @@ pub fn compute_stats<'a>(
     }
 }
 
-/// What to study on each of the next `horizon` days. A course ends the day before its exam.
+/// What to study on each of the next `horizon` days. Today it is what the queue has. A course ends
+/// the day before its exam, and what is still due after the exam is planned from then on.
 pub fn study_plan<'a>(
     cards: &[CardRef],
     states: &HashMap<String, CardState>,
@@ -191,15 +193,17 @@ pub fn study_plan<'a>(
             items: Vec::new(),
         })
         .collect();
-    let courses = courses.iter().map(|course| {
-        let cards_of_course = cards_of(cards, course);
-        let due = due_by_day(&cards_of_course, states, now, tz);
-        let new_remaining = count_new(&cards_of_course, states);
-        let introduced = introduced_on(today, tz, cards, states, &course.id);
-        let per_day = new_per_day(Some(course), new_remaining + introduced, today);
+    // How many cards are new, and how many of them come on a day.
+    let mut plan = |mine: &[CardRef], id: &'a str, title: &'a str, course: Option<&Course>| {
+        let due = due_by_day(mine, states, now, tz);
+        let new_remaining = count_new(mine, states);
+        let introduced = introduced_on(today, tz, cards, states, id);
+        let per_day = new_per_day(course, new_remaining + introduced, today);
+        let exam = course.and_then(|course| course.exam);
+        let exam = exam.filter(|exam| *exam > today);
         let mut left = new_remaining;
         for PlanDay { day, items } in &mut days {
-            if course.exam.is_some_and(|exam| exam <= *day) {
+            if exam.is_some_and(|exam| exam <= *day) {
                 break;
             }
             let introduced = if *day == today { introduced } else { 0 };
@@ -208,24 +212,32 @@ pub fn study_plan<'a>(
             let reviews = due.get(day).copied().unwrap_or(0);
             if reviews > 0 || new > 0 {
                 items.push(PlanItem {
-                    course: &course.id,
-                    title: &course.title,
+                    course: id,
+                    title,
                     reviews,
                     new,
                 });
             }
         }
+        (new_remaining, per_day.min(new_remaining))
+    };
+    let planned = courses.iter().map(|course| {
+        let mine = cards_of(cards, course);
+        let (new_remaining, new_per_day) = plan(&mine, &course.id, &course.title, Some(course));
         PlanCourse {
             id: &course.id,
             title: &course.title,
             exam: course.exam,
             days_left: days_left(course, today),
             new_remaining,
-            new_per_day: per_day.min(new_remaining),
+            new_per_day,
         }
     });
+    let planned = planned.collect();
+    let rest = cards.iter().filter(|card| card.course.is_none());
+    plan(&rest.copied().collect::<Vec<_>>(), "", "", None);
     StudyPlan {
-        courses: courses.collect(),
+        courses: planned,
         days,
     }
 }

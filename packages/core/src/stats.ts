@@ -49,6 +49,7 @@ export interface PlanCourse {
 
 export interface PlanDay {
   day: string
+  /** Cards without a course come last, with an empty id and title. */
   items: { course: string; title: string; reviews: number; new: number }[]
 }
 
@@ -171,35 +172,30 @@ export function computeStats(cards: CardRef[], states: Map<string, CardState>, c
   }
 }
 
+/** What to study on each of the next `horizon` days. Today it is what the queue has. A course ends the day before its exam, and what is still due after the exam is planned from then on. */
 export function studyPlan(cards: CardRef[], states: Map<string, CardState>, courses: Course[], now: Date, horizon = 14) {
-  const planned = courses.map((c) => {
-    const mine = cards.filter((x) => x.course === c.id)
+  const planOf = (mine: CardRef[], id: string, title: string, c?: Course) => {
     const newRemaining = mine.filter((x) => !states.has(x.key)).length
-    const introduced = newIntroducedToday(cards, states, now, c.id)
-    const perDay = newPerDay(c, newRemaining + introduced, now)
-    const course: PlanCourse = {
-      id: c.id,
-      title: c.title,
-      exam: c.exam,
-      daysLeft: c.exam ? daysUntil(c.exam, now) : undefined,
-      newRemaining,
-      newPerDay: Math.min(newRemaining, perDay),
-    }
-    return { course, due: dueByDay(mine, states, now), left: newRemaining, perDay, introduced }
-  })
+    const introduced = newIntroducedToday(cards, states, now, id)
+    const daysLeft = c?.exam ? daysUntil(c.exam, now) : undefined
+    return { id, title, daysLeft, due: dueByDay(mine, states, now), newRemaining, left: newRemaining, perDay: newPerDay(c, newRemaining + introduced, now), introduced }
+  }
+  const planned = courses.map((c) => planOf(cards.filter((x) => x.course === c.id), c.id, c.title, c))
+  const rest = planOf(cards.filter((x) => x.course === undefined), "", "")
   const days: PlanDay[] = Array.from({ length: horizon }, (_, i) => {
     const day = dayAfter(now, i)
-    const items = planned
-      .filter(({ course }) => course.daysLeft === undefined || course.daysLeft > i)
+    const items = [...planned, rest]
+      .filter(({ daysLeft = 0 }) => daysLeft <= 0 || daysLeft > i)
       .map((p) => {
         const fresh = Math.min(p.left, Math.max(0, p.perDay - (i === 0 ? p.introduced : 0)))
         p.left -= fresh
-        return { course: p.course.id, title: p.course.title, reviews: p.due.get(day) ?? 0, new: fresh }
+        return { course: p.id, title: p.title, reviews: p.due.get(day) ?? 0, new: fresh }
       })
       .filter((x) => x.reviews || x.new)
     return { day, items }
   })
-  return { courses: planned.map((p) => p.course), days }
+  const plans = planned.map((p, i): PlanCourse => ({ id: p.id, title: p.title, exam: courses[i].exam, daysLeft: p.daysLeft, newRemaining: p.newRemaining, newPerDay: Math.min(p.newRemaining, p.perDay) }))
+  return { courses: plans, days }
 }
 
 export function inCourse(c: CardRef, course?: string): boolean {
