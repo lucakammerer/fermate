@@ -78,9 +78,6 @@ export function goes(el: HTMLElement, to: Keyframe, ms: number): HTMLElement | u
 export const rises = (all: Iterable<Element>, { from = "translateY(10px)", ms = 460, ease = "sm" as Ease, delay = 0, step = 22 } = {}): void =>
   [...all].slice(0, 14).forEach((x, i) => play(x, { opacity: 0, transform: from }, { opacity: 1, transform: "none" }, ms, ease, { delay: delay + i * step }))
 
-/** The parts of a view. */
-const rise = (view: Element) => rises([...view.querySelectorAll(".head, .hero, .stats, .tile, .entry, .row, .card, .in > .btn, .sec > h2, .empty > *")].filter((x) => !x.parentElement!.closest(".tile, .entry, .row, .card")))
-
 /** How one page follows another: deeper comes from the right, back from the left. Learning opens above everything. */
 export type Way = "push" | "pop" | "swap" | "open" | "close"
 
@@ -121,11 +118,8 @@ export function pageArrives(view: HTMLElement, { copy, top }: Left, way: Way): v
   const side = { push: 1, pop: -1, swap: 0 }[way]
   // Its words are gone before those of the new one can be read.
   leave(copy, { opacity: 0, transform: side ? `translateX(${side * -36}px)` : "none" }, 110, "ease-out")
-  if (side) play(view, { opacity: 0, transform: `translateX(${side * 44}px)` }, { opacity: 1, transform: "none" }, 480)
-  else {
-    play(view, { opacity: 0 }, { opacity: 1 }, 200, "ease-out")
-    rise(view)
-  }
+  // A page comes as a whole, never line by line.
+  play(view, { opacity: 0, transform: side ? `translateX(${side * 44}px)` : "translateY(10px)" }, { opacity: 1, transform: "none" }, side ? 480 : 320)
 }
 
 const isInView = (el: HTMLElement) => {
