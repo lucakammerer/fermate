@@ -140,13 +140,13 @@ function Stage({ side, children }: { side: string | null; children: ReactNode })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, href])
 
-  // What had the focus is gone with the page before.
+  // What had the focus is gone with the page before. What somebody opens beside a page gets it.
   const were = useRef({ page, side })
   useEffect(() => {
     const old = were.current
     were.current = { page, side }
     if (old.page !== page) toPage()
-    else if (old.side !== side) toPage({ ifLost: true, beside: !!side })
+    else if (old.side !== side) toPage({ ifLost: !side, beside: !!side })
   }, [page, side])
 
   return (
