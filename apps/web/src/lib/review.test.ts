@@ -10,7 +10,7 @@ function server() {
     const undone = undoneIds(log)
     return log.filter((e): e is Review => !isUndo(e) && !undone.has(e.id))
   }
-  const card = (key: string) => ({ key, reps: counting().filter((r) => r.key === key).length }) as DueCard
+  const card = (key: string) => ({ key, reps: counting().filter((r) => r.key === key).length, intervals: {} }) as DueCard
   const api = {
     due: async () => ["a", "b", "c"].map(card).filter((c) => !c.reps),
     grade: async ({ key, rating, id, reps }: { key: string; rating: number; id: string; reps: number }) => {
@@ -87,6 +87,25 @@ it("counts an answer once when the reply of the server was lost", async () => {
   await session.undo()
   expect(graded()).toEqual([["a", 3], ["b", 1]])
   expect([shown(session), session.state.revealed, session.state.done.length]).toEqual(["c", true, 2])
+})
+
+it("shows the next card at once, and brings back all that was graded after an answer that got lost", async () => {
+  const { api, log, graded } = server()
+  const session = await open(api)
+  session.reveal()
+  void session.grade(4)
+  expect([shown(session), session.state.revealed, progress(session.state).done]).toEqual(["b", false, 1])
+  await session.settled()
+  loseNext(api, "grade")
+  session.reveal()
+  void session.grade(2)
+  await answer(session, 1)
+  expect(session.state.queue!.map((c) => c.key)).toEqual(["b", "c"])
+  expect([session.state.revealed, session.state.error, session.state.done.length]).toEqual([true, "offline", 1])
+  await session.grade(2)
+  await answer(session, 3)
+  expect(graded()).toEqual([["a", 4], ["b", 2], ["c", 3]])
+  expect(log.filter((e) => "rating" in e && e.key === "c")).toHaveLength(1)
 })
 
 it.each(["undo", "another grade"])("counts the next grade when the replies to a grade and to %s were lost", async (way) => {

@@ -51,11 +51,35 @@ export function leave(copy: HTMLElement, to: Keyframe, ms: number, ease: Ease = 
   void over(play(copy, now(copy), to, ms, ease, { fill: "forwards" })).then(() => copy.remove())
 }
 
-/** The parts of a view come up one after the other. */
-function rise(view: Element): void {
-  const parts = [...view.querySelectorAll(".head, .hero, .tile, .entry, .row, .card, .sec > h2, .empty > *")].filter((x) => !x.parentElement!.closest(".tile, .entry, .row, .card"))
-  parts.slice(0, 14).forEach((x, i) => play(x, { opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }, 460, "sm", { delay: i * 22 }))
+/** A picture of an element at its place on the screen, as it looks now. */
+function pictureOf(el: HTMLElement): HTMLElement {
+  const start = now(el)
+  const { transformOrigin } = getComputedStyle(el)
+  for (const a of el.getAnimations()) a.cancel()
+  const { left, top, width, height } = el.getBoundingClientRect()
+  const copy = copyOf(el)
+  Object.assign(copy.style, { position: "fixed", inset: "auto", left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, margin: "0", translate: "none", transformOrigin, ...start })
+  return copy
 }
+
+/** Something in a page goes away, and what comes in its place is there already. */
+export function goes(el: HTMLElement, to: Keyframe, ms: number): HTMLElement | undefined {
+  if (el.getAnimations({ subtree: true }).some((a) => a.pending)) return
+  const copy = pictureOf(el)
+  delete copy.dataset.card
+  const { scrollTop } = el
+  el.before(copy)
+  copy.scrollTop = scrollTop
+  leave(copy, to, ms, "ease-out")
+  return copy
+}
+
+/** Things come up one after the other. */
+export const rises = (all: Iterable<Element>, { from = "translateY(10px)", ms = 460, ease = "sm" as Ease, delay = 0, step = 22 } = {}): void =>
+  [...all].slice(0, 14).forEach((x, i) => play(x, { opacity: 0, transform: from }, { opacity: 1, transform: "none" }, ms, ease, { delay: delay + i * step }))
+
+/** The parts of a view. */
+const rise = (view: Element) => rises([...view.querySelectorAll(".head, .hero, .stats, .tile, .entry, .row, .card, .in > .btn, .sec > h2, .empty > *")].filter((x) => !x.parentElement!.closest(".tile, .entry, .row, .card")))
 
 /** How one page follows another: deeper comes from the right, back from the left. Learning opens above everything. */
 export type Way = "push" | "pop" | "swap" | "open" | "close"
@@ -188,12 +212,8 @@ globalThis.document?.addEventListener(
 function closes(el: HTMLElement, scrim: boolean, to: Keyframe, ms: number): void {
   if (!wasSeen(el)) return
   const host = [...document.querySelectorAll<HTMLElement>("dialog[open]")].filter((x) => x !== el).at(-1) ?? document.querySelector<HTMLElement>(".app")!
-  const start = now(el)
-  const origin = getComputedStyle(el).transformOrigin
-  for (const a of el.getAnimations()) a.cancel()
-  const { left, top, width, height } = el.getBoundingClientRect()
-  const copy = copyOf(el)
-  Object.assign(copy.style, { position: "fixed", zIndex: "70", inset: "auto", left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, margin: "0", transformOrigin: origin, ...start })
+  const copy = pictureOf(el)
+  copy.style.zIndex = "70"
   if (scrim) {
     const shade = Object.assign(document.createElement("div"), { className: "scrim", inert: true })
     shade.style.zIndex = "70"
@@ -226,9 +246,7 @@ export function shows(el: HTMLElement): () => void {
   play(el, { opacity: 0, transform: "translateY(24px) scale(0.95)" }, { opacity: 1, transform: "none" }, 420, "sp")
   return () => {
     if (!wasSeen(el)) return
-    const { left, top } = el.getBoundingClientRect()
-    const copy = copyOf(el)
-    Object.assign(copy.style, { left: `${left}px`, top: `${top}px`, bottom: "auto", translate: "none", ...now(el) })
+    const copy = pictureOf(el)
     document.querySelector(".app")!.append(copy)
     leave(copy, { opacity: 0, transform: "translateY(12px)" }, 180)
   }
@@ -261,4 +279,33 @@ export function slides(el: Element, from: DOMRect): void {
   const to = el.getBoundingClientRect()
   const [x, y] = [from.left - to.left, from.top - to.top]
   if (Math.abs(x) + Math.abs(y) > 1) play(el, { transform: `translate(${x}px, ${y}px)` }, { transform: "none" }, 450)
+}
+
+/** Beside the pile, where the graded cards go. */
+const beside = (side: number) => `translateX(${side * 110}%) rotate(${side * 7}deg)`
+
+/** A card to study comes up from the pile, or with a side from there. */
+export function cardComes(el: HTMLElement, side: number): void {
+  if (!side) return void play(el, { opacity: 0.4, transform: "translateY(13px) scale(0.955)" }, { opacity: 1, transform: "none" }, 420, "sp")
+  play(el, { transform: beside(side) }, { transform: "none" }, 460)
+  play(el, { opacity: 0 }, { opacity: 1 }, 120, "ease-out")
+}
+
+/** A graded card flies to its side and fades when it is off the pile. Without a side it is covered by the one that comes back. */
+export function cardGoes(el: HTMLElement, side: number): void {
+  const copy = goes(el, side ? { transform: beside(side) } : { opacity: 0, transform: "translateY(13px) scale(0.955)" }, side ? 340 : 300)
+  if (!copy || !side) return
+  copy.style.zIndex = "1"
+  play(copy, { opacity: 1 }, { opacity: 0 }, 200, "ease-out", { delay: 140, fill: "both" })
+}
+
+/** The question makes room, and the answer comes up below it. */
+export function answerComes(card: HTMLElement, question: HTMLElement, answer: HTMLElement): void {
+  answer.hidden = true
+  const [before, top] = [card.offsetHeight, question.getBoundingClientRect().top]
+  answer.hidden = false
+  const height = card.offsetHeight
+  if (height !== before) play(card, { height: `${before}px`, overflow: "hidden" }, { height: `${height}px`, overflow: "hidden" }, 460)
+  play(question, { transform: `translateY(${top - question.getBoundingClientRect().top}px)` }, { transform: "none" }, 460)
+  play(answer, { opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }, 420, "sm", { delay: 70 })
 }
