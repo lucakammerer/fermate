@@ -15,6 +15,7 @@ cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo
 pnpm demo --reset                                        # fresh demo vault in .run/demo-vault
 node packages/cli/dist/gyrus.js serve --vault .run/demo-vault --port 4747
 pnpm e2e .run/demo-vault                                 # browser checks against a running server
+pnpm gates /tmp/gates --release                          # release gates of SPEC.md on 10,000 notes, both cores
 pnpm screenshots                                         # docs/screenshots, light and dark, desktop and mobile
 ```
 

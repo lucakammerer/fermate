@@ -16,7 +16,8 @@
     "gyrus": "node packages/cli/dist/gyrus.js",
     "screenshots": "node scripts/screenshots.mjs",
     "demo": "tsx scripts/demo.ts",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "gates": "tsx scripts/gates.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

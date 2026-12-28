@@ -445,6 +445,7 @@ version = "0.1.0"
 dependencies = [
  "fastrand",
  "icu_collator",
+ "icu_normalizer",
  "jiff",
  "libc",
  "libm",

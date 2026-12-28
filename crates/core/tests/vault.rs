@@ -441,7 +441,7 @@ fn links_as_other_programs_write_them_are_found_and_kept() {
         let links = vault.backlinks(path).unwrap().into_iter();
         links.map(|link| link.line).collect()
     };
-    assert_eq!(lines(&vault, "Bio/Cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Bio/Cell.md"), [0, 1, 3]);
     assert_eq!(lines(&vault, "Bio/My cell.md"), [2]);
     assert_eq!(lines(&vault, "Bio/Cell.pdf"), [4]);
     assert_eq!(lines(&vault, "Bio/My cell (1).pdf"), [4]);
@@ -463,7 +463,7 @@ fn links_as_other_programs_write_them_are_found_and_kept() {
 ([g](../../Cell.pdf#page=2)) ![h](../My%20cell%20%281%29.pdf (x))
 [web](https://example.com/Cell.pdf) $P[X](t)$"#;
     assert_eq!(content(&vault, "Life/Notes/a.md"), expected);
-    assert_eq!(lines(&vault, "Life/Notes/<b> cell.md"), [0, 1, 1, 3, 3]);
+    assert_eq!(lines(&vault, "Life/Notes/<b> cell.md"), [0, 1, 3]);
     assert_eq!(lines(&vault, "Chem/My cell.md"), [2]);
     assert_eq!(lines(&vault, "Cell.pdf"), [4]);
     assert_eq!(lines(&vault, "Life/My cell (1).pdf"), [4]);
@@ -536,10 +536,7 @@ up:
         ["a.md:2", "a.md:5", "b.md:4"]
     );
     assert_eq!(lines(&vault, "Bio/Äpfel und Zellen.md"), ["b.md:2"]);
-    assert_eq!(
-        lines(&vault, "Cell.md"),
-        ["a.md:3", "a.md:3", "a.md:3", "a.md:4"]
-    );
+    assert_eq!(lines(&vault, "Cell.md"), ["a.md:3", "a.md:4"]);
 
     vault.rename("Cell.md", r#"The "cell's" core"#).unwrap();
     vault.rename("Bio/Crohn's disease.md", "Bio/Crohn").unwrap();
@@ -780,7 +777,7 @@ fn a_link_leads_to_a_file_and_the_rest_of_it_is_the_anchor() {
 
 #[test]
 fn a_markdown_link_means_the_file_next_to_its_note() {
-    const LINKS: &str = "[up](README.md) [up](./README.md)\n";
+    const LINKS: &str = "[up](README.md)\n[up](./README.md)\n";
     let (_dir, mut vault) = vault_with(&[
         ("README.md", ""),
         ("Bio/README.md", ""),
@@ -1666,6 +1663,222 @@ fn the_ids_tags_and_links_on_a_line_are_kept_when_a_mention_is_linked() {
     assert_eq!(content(&vault, "b.md"), without_mention);
 }
 
+fn found(vault: &Vault, text: &str) -> Vec<(String, usize)> {
+    let hits = vault.search(text, 30).unwrap().into_iter();
+    hits.map(|hit| (hit.path, hit.line)).collect()
+}
+
+fn snippets(vault: &Vault, text: &str) -> Vec<String> {
+    let hits = vault.search(text, 30).unwrap().into_iter();
+    hits.map(|hit| hit.snippet).collect()
+}
+
+#[test]
+fn words_in_chinese_and_japanese_which_have_no_spaces_and_in_hindi_are_found() {
+    let text = "细胞分裂是生物学的基础\n\nDNA复制\n\n東京タワーに登った\n\nहिन्दी भाषा\n";
+    let notes = [("Zellen.md", text), ("分裂.md", ""), ("其他.md", "没有\n")];
+    let (_dir, mut vault) = vault_with(&notes);
+    let division = "细胞[[[分裂]]]是生物学的基础";
+    assert_eq!(snippets(&vault, "分裂"), ["", division]);
+    assert_eq!(snippets(&vault, "分 细胞").len(), 1);
+    assert_eq!(snippets(&vault, "dna复"), ["[[[DNA复]]]制"]);
+    assert_eq!(snippets(&vault, "タワー"), ["東京[[[タワー]]]に登った"]);
+    assert_eq!(snippets(&vault, "裂分"), [""; 0]);
+    assert_eq!(snippets(&vault, "हिन्").len(), 1);
+
+    let mentions = unlinked(&vault, "分裂.md").unwrap();
+    assert_eq!(mentions.len(), 1);
+    link_mention(&mut vault, "Zellen.md", 0, "分裂.md").unwrap();
+    let linked = text.replace("分裂", "[[分裂]]");
+    assert_eq!(content(&vault, "Zellen.md"), linked);
+}
+
+/// Names of files on macOS often have separate accents.
+#[test]
+fn letters_with_separate_accents_are_the_same() {
+    let separate = "U\u{308}bung";
+    let file = format!("{separate}.md");
+    let neighbor = format!("Bio/{separate}/e.md");
+    let (_dir, vault) = vault_with(&[
+        (&*file, &*format!("[[{separate}]] #{separate}\n")),
+        (
+            "a.md",
+            "---\naliases: Größe\n---\nDie Übung [[Übung]] #Übung\n",
+        ),
+        ("b.md", &*format!("---\ntags: {separate}\n---\n")),
+        (&*format!("Bio/{separate}/c/d.md"), "[e](../e.md)\n"),
+        (&*neighbor, ""),
+        ("e.md", ""),
+    ]);
+    for text in ["Übung", separate] {
+        let paths: HashSet<_> = found(&vault, text).into_iter().map(|hit| hit.0).collect();
+        assert_eq!(paths, HashSet::from([file.clone(), "a.md".to_owned()]));
+        let linked = vault.resolve(text, Some("a.md")).unwrap();
+        assert_eq!(linked.as_ref(), Some(&file));
+        let tagged = tagged(&vault, text).unwrap();
+        assert_eq!(tagged.notes.len(), 1);
+        assert_eq!(tagged.lines.len(), 2);
+    }
+    let files = vault.files().unwrap();
+    assert!(files.iter().any(|note| note.title == "Übung"));
+    let alias = vault.resolve("Gro\u{308}ße", None).unwrap();
+    assert_eq!(alias.as_deref(), Some("a.md"));
+    assert_eq!(vault.backlinks(&file).unwrap().len(), 1);
+    assert_eq!(vault.backlinks(&neighbor).unwrap().len(), 1);
+    let below = vault.resolve("Übung/e", None).unwrap();
+    assert_eq!(below.as_ref(), Some(&neighbor));
+    let new = format!("Bio/{separate}/new.md");
+    let (beside, _) = vault.lead("e.md", true, Some(&new)).unwrap().unwrap();
+    assert_eq!(beside, neighbor);
+    let tags = json!(vault.tags().unwrap());
+    assert_eq!(tags, json!([{ "tag": "Übung", "count": 3 }]));
+}
+
+#[test]
+fn mentions_can_have_separate_accents_and_in_chinese_be_right_next_to_other_letters() {
+    let cafe = "Cafe\u{301}";
+    let file = &*format!("{cafe}.md");
+    let text =
+        "- He\u{301}, das Cafe\u{301}, café\n- Cafés, Cafe\u{301}\u{30c}\n- Ein CAFE\u{301}\n";
+    let chinese = "在DNA复制中\n\n复制2次\n\nmDNA复\n\n制复\n";
+    let (_dir, mut vault) = vault_with(&[
+        (file, ""),
+        ("复制.md", ""),
+        ("DNA.md", ""),
+        ("a.md", text),
+        ("b.md", chinese),
+    ]);
+    let lines = |path| -> Vec<_> {
+        let mentions = unlinked(&vault, path).unwrap().into_iter();
+        mentions
+            .map(|mention| (mention.path, mention.line))
+            .collect()
+    };
+    let line = |path: &str, line| (path.to_owned(), line);
+    assert_eq!(lines(file), [line("a.md", 0), line("a.md", 2)]);
+    assert_eq!(lines("复制.md"), [line("b.md", 0), line("b.md", 2)]);
+    assert_eq!(lines("DNA.md"), [line("b.md", 0)]);
+
+    for line in 0..3 {
+        link_mention(&mut vault, "a.md", line, file).unwrap();
+    }
+    let linked = text.replacen(cafe, "[[Cafe\u{301}]]", 1);
+    let linked = linked.replace("CAFE\u{301}", "[[Café|CAFE\u{301}]]");
+    assert_eq!(content(&vault, "a.md"), linked);
+    assert_eq!(vault.backlinks(file).unwrap().len(), 2);
+    link_mention(&mut vault, "b.md", 0, "复制.md").unwrap();
+    assert!(content(&vault, "b.md").starts_with("在DNA[[复制]]中\n"));
+}
+
+#[test]
+fn a_note_is_found_by_its_names_and_its_lines_by_one_of_them_and_a_word_of_their_own() {
+    let lines: Vec<String> = (0..80).map(|i| format!("- Zeile {i}\n")).collect();
+    let note = "---\naliases: [DNS, Erbgut]\n---\n# Desoxyribonukleinsäure\n\n".to_owned();
+    let (_dir, vault) = vault_with(&[
+        ("Bio/DNA.md", &*(note + &lines.concat())),
+        ("Mention.md", "- Viren mit Desoxyribonukleinsäure\n"),
+        ("Leer.md", "---\naliases: Vakuum\n---\n"),
+    ]);
+    let found = |text| found(&vault, text);
+    let title = ("Bio/DNA.md".to_owned(), 3);
+    for name in ["DNA", "dns", "Erbgut"] {
+        assert_eq!(found(name), std::slice::from_ref(&title), "{name}");
+    }
+    let mention = ("Mention.md".to_owned(), 0);
+    assert_eq!(found("Desoxy"), [title, mention]);
+    assert_eq!(found("Erbgut 42"), [("Bio/DNA.md".to_owned(), 47)]);
+    assert!(found("42 Viren").is_empty());
+    assert_eq!(found("Vakuum"), [("Leer.md".to_owned(), 0)]);
+    let mentions = unlinked(&vault, "Bio/DNA.md").unwrap();
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].path, "Mention.md");
+}
+
+#[test]
+fn lines_that_have_all_words_come_before_those_that_have_one_only_in_the_name_of_their_note() {
+    let lines: String = (0..40).map(|i| format!("- helix {i}\n")).collect();
+    let long = "- A long line about many other things, a helix and in the end also DNA\n";
+    let (_dir, vault) = vault_with(&[("DNA.md", &*lines), ("Long.md", long)]);
+    let mut expected = vec![("DNA.md".to_owned(), 0), ("Long.md".to_owned(), 0)];
+    expected.extend((1..29).map(|line| ("DNA.md".to_owned(), line)));
+    assert_eq!(found(&vault, "DNA helix"), expected);
+    assert_eq!(vault.search("DNA helix", 2).unwrap().len(), 2);
+}
+
+#[test]
+fn a_line_that_links_to_a_note_twice_is_one_backlink() {
+    let (_dir, vault) = vault_with(&[
+        ("DNA.md", "---\naliases: DNS\n---\n"),
+        ("a.md", "[[DNA]] or [[dns]]\n\n[[DNA]]\n"),
+        ("b.md", "[[DNA]]\n"),
+    ]);
+    let backlinks = vault.backlinks("DNA.md").unwrap().into_iter();
+    let lines: Vec<_> = backlinks.map(|link| (link.path, link.line)).collect();
+    let line = |path: &str, line| (path.to_owned(), line);
+    assert_eq!(lines, [line("a.md", 0), line("a.md", 2), line("b.md", 0)]);
+}
+
+#[test]
+fn block_ids_are_not_found() {
+    let note = "- cell ^block-a\n\n| b |\n\n^block-b\n\n```\n^block-c\n```\n";
+    let (_dir, vault) = vault_with(&[("a.md", note)]);
+    assert_eq!(found(&vault, "block"), [("a.md".to_owned(), 6)]);
+}
+
+#[test]
+fn a_note_without_a_title_is_called_by_its_file_name() {
+    let (_dir, vault) = vault_with(&[
+        ("a.md", "---\ntitle: \"\"\n---\ntext\n"),
+        ("b.md", "# \n\n# B\n"),
+        ("c.md", "---\ntitle: \" \"\n---\n#  \n"),
+    ]);
+    let titles = vault.files().unwrap().into_iter().map(|file| file.title);
+    assert_eq!(titles.collect::<Vec<_>>(), ["a", "B", "c"]);
+}
+
+#[test]
+fn a_tag_counts_once_however_it_is_written() {
+    let (_dir, vault) = vault_with(&[
+        ("a.md", "#bio #Bio #chemie\n"),
+        ("b.md", "---\ntags: [BIO, Chemie]\n---\n"),
+        ("c.md", "#Bio\n"),
+    ]);
+    let tags = json!(vault.tags().unwrap());
+    let expected = json!([{ "tag": "bio", "count": 3 }, { "tag": "chemie", "count": 2 }]);
+    assert_eq!(tags, expected);
+}
+
+#[test]
+fn operators_quotes_and_any_other_characters_in_a_search_are_what_they_are() {
+    let notes = [("a.md", "NEAR(cell) OR title AND x*\n"), ("b.md", "cell\n")];
+    let (_dir, vault) = vault_with(&notes);
+    let count = |text| found(&vault, text).len();
+    for text in [
+        "NEAR(cell",
+        "cell OR",
+        "\"cell\" AND",
+        "title:x",
+        "-x ^near",
+    ] {
+        assert_eq!(count(text), 1, "{text}");
+    }
+    for text in [
+        "",
+        " ",
+        "\"",
+        "*",
+        "_",
+        "🙂",
+        "\0",
+        "\u{308}",
+        "cell NOT* near",
+    ] {
+        assert_eq!(count(text), 0, "{text}");
+    }
+    assert_eq!(count("cell \0 🙂 _"), 2);
+    assert_eq!(count(&"cell ".repeat(3000)), 2);
+}
+
 #[test]
 fn all_of_a_note_that_is_short_enough_is_previewed() {
     let lines: Vec<String> = (0..40).map(|i| i.to_string()).collect();
@@ -1929,7 +2142,7 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
 #[test]
 fn damage_that_only_shows_in_use_stops_neither_the_search_nor_an_edit() {
     let notes = [
-        ("Bio.md", "- Nucleus >> DNA\n"),
+        ("Bio.md", "- Nucleus >> DNA of a heart\n"),
         ("Cell.md", "- Cell >> small\n"),
     ];
     let (dir, mut vault) = vault_with(&notes);
@@ -1965,6 +2178,8 @@ fn damage_that_only_shows_in_use_stops_neither_the_search_nor_an_edit() {
     vault.sync().unwrap();
     assert_eq!(found(&vault).len(), 3);
     assert_eq!(found(&other).len(), 3);
+    damage();
+    assert_eq!(unlinked(&other, "Heart.md").unwrap().len(), 1);
     // The new index is kept, not made again for each search.
     std::fs::remove_file(dir.path().join(".gyrus/index.db")).unwrap();
     assert_eq!(found(&other).len(), 3);
@@ -2091,10 +2306,12 @@ fn an_index_whose_tables_are_from_different_times_is_made_again() {
         ("Cell.md", "- Cell >> small\n"),
     ];
     let (dir, _) = vault_with(&notes);
-    for table in ["files", "fts"] {
+    for sql in [
+        "DELETE FROM files WHERE path = 'Bio.md'",
+        "DELETE FROM fts WHERE rowid >> 32 = (SELECT id FROM files WHERE path = 'Bio.md')",
+    ] {
         let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
-        let sql = format!("DELETE FROM {table} WHERE path = 'Bio.md'");
-        index.execute(&sql, []).unwrap();
+        assert!(index.execute(sql, []).unwrap() > 0);
         drop(index);
         let vault = open(dir.path());
         assert_eq!(card_paths(&vault), ["Bio.md", "Cell.md"]);
