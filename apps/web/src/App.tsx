@@ -54,7 +54,7 @@ function Pages() {
   )
 }
 
-function Fermate() {
+function Shell() {
   const { t } = useI18n()
   const [searching, setSearching] = useState(false)
   const help = helps.use()
@@ -93,7 +93,7 @@ function Fermate() {
 export const App = () => (
   <I18nProvider>
     <Router {...outside} base={base}>
-      <Fermate />
+      <Shell />
     </Router>
   </I18nProvider>
 )
