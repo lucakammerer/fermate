@@ -1,8 +1,8 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Vault } from "@fermate/core/node"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import { AnkiConnect, syncAnki } from "./connect"
 import { MockAnki } from "./mock"
 
@@ -119,6 +119,49 @@ it("loses and doubles nothing when anki.json is gone", async () => {
   await vault.trash("Anki Inbox.md")
   expect((await sync()).deleted).toBe(0)
   expect(mock.notes.has(own)).toBe(true)
+})
+
+it.skipIf(process.getuid?.() === 0 || process.platform === "win32")("deletes nothing in Anki while the cards may be in a note that was not read", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
+  for (const [folder, text] of [["Bio", "- a >> b\n- c >> d\n"], ["Chem", "- e >> f\n"]]) {
+    mkdirSync(join(dir, folder))
+    writeFileSync(join(dir, folder, "a.md"), text)
+  }
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  // The vault belongs to another user, who has synced too and can take the right to read the notes.
+  await (await Vault.open(dir)).close()
+  writeFileSync(join(dir, ".fermate/anki.json"), "")
+  mkdirSync(join(dir, "lost+found"), 0)
+  const user = vi.spyOn(process, "geteuid").mockReturnValue(process.geteuid!() + 1)
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => mock.close(), () => user.mockRestore())
+  cleanup.push(() => chmodSync(join(dir, "lost+found"), 0o700))
+  const sync = async (opened?: Vault) => {
+    const vault = opened ?? (await Vault.open(dir))
+    return syncAnki(vault, { client: new AnkiConnect(url) }).finally(() => vault.close())
+  }
+  expect(await sync()).toMatchObject({ added: 3 })
+  const openedBefore = await Vault.open(dir)
+  chmodSync(join(dir, "Bio"), 0)
+  try {
+    expect(await sync()).toMatchObject({ added: 0, deleted: 0, skipped: [expect.stringContaining("Bio")] })
+  } finally {
+    chmodSync(join(dir, "Bio"), 0o700)
+  }
+  // All programs of a user share the index, which does not have the folder yet.
+  await openedBefore.write("b.md", "")
+  expect(await sync(openedBefore)).toMatchObject({ added: 0, deleted: 0, skipped: [expect.stringContaining("Bio/a.md")] })
+  expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0, skipped: [] })
+  // What was closed all along has none of the cards.
+  rmSync(join(dir, "Bio/a.md"))
+  expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
+  expect(mock.notes.size).toBe(1)
+  // If a folder stays closed for good, its notes can be deleted by hand.
+  chmodSync(join(dir, "Chem"), 0)
+  cleanup.push(() => chmodSync(join(dir, "Chem"), 0o700))
+  expect(await sync()).toMatchObject({ deleted: 0, skipped: [expect.stringContaining("Chem")] })
+  mock.notes.clear()
+  expect(await sync()).toMatchObject({ added: 0, skipped: [] })
 })
 
 it("goes on with the notes from when Fermate was called Gyrus", async () => {
