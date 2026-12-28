@@ -17,7 +17,7 @@ const VERSIONS: [&str; 5] = [
     "2024-11-05",
     "2024-10-07",
 ];
-const INSTRUCTIONS: &str = "Gyrus is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are lines like `Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session.";
+const INSTRUCTIONS: &str = "Gyrus is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session.";
 
 /// The JSON-RPC answer to one message, whatever way it came. Notifications and answers have none.
 /// `now` is in milliseconds since 1970.

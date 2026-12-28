@@ -11,7 +11,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         [option, dir] if option == "--vault" || option == "-v" => dir.clone(),
         _ => return Err("Usage: gyrus-mcp [--vault <dir>]".into()),
     };
-    // Without a name it is the current folder.
-    let vault = Vault::open(env::current_dir()?.join(vault), TimeZone::system())?;
+    // Without a name it is the current folder, which can be any other project.
+    let root = env::current_dir()?.join(&vault);
+    if vault.is_empty() && !root.join(".gyrus").exists() {
+        let root = root.display();
+        return Err(format!("{root} is not a vault, and this command would write card ids into its notes. Name your vault with --vault or GYRUS_VAULT.").into());
+    }
+    let vault = Vault::open(root, TimeZone::system())?;
     Ok(gyrus_mcp::serve_stdio(vault)?)
 }

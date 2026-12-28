@@ -16,7 +16,7 @@
   },
   {
     "name": "read",
-    "description": "Read a note by vault-relative path, or a single block by its id (without the ^). Also lists the cards in the note.",
+    "description": "Read a note by vault-relative path, or a single block by its id (without the ^). Also lists the cards in the note. The text of a block is what update_block takes: all of its lines without list marker and id. The items below it are in children.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -44,7 +44,7 @@
   },
   {
     "name": "update_block",
-    "description": "Replace the text of one block (list item, paragraph or heading) by its block id. Indentation, list marker, children and the id are kept.",
+    "description": "Replace the text of one block (list item, paragraph or heading) by its block id. The new text takes the place of all of its lines, so read the block first. Indentation, list marker, children and the id are kept.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -58,7 +58,7 @@
   },
   {
     "name": "create_cards",
-    "description": "Append flashcards to a note (created if missing). Types: basic (front >> back), reverse (both directions), concept (term :: definition), descriptor, cloze (put {{answers}} in front, no back) and multiline (back lines become an answer list).",
+    "description": "Append flashcards to a note (created if missing). Types: basic (front >> back), reverse (both directions), concept (term :: definition), descriptor, cloze (put {{answers}} in front; a back becomes a note below it) and multiline (back lines become an answer list). Delimiters and braces in the text of other types are written as code. If one card cannot be made, nothing is written.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",

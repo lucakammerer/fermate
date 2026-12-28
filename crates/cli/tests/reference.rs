@@ -269,9 +269,15 @@ fn init_matches() {
     assert_eq!(answer.stdout, "Vault ready at ~/b/notes\n");
     assert!(files["b/notes/Welcome.md"].contains(">> Canberra\n"));
 
-    // The variable is for the other commands.
-    let (_, files) = compare(&["init"], &[("GYRUS_VAULT", "~/other")], nothing);
-    assert_eq!(files.keys().collect::<Vec<_>>(), ["Welcome.md"]);
+    let env = [("GYRUS_VAULT", "~/other")];
+    for (args, place) in [
+        (&["init"][..], "other/Welcome.md"),
+        (&["init", "--vault", "b"], "b/Welcome.md"),
+        (&["init", ".", "--vault", "b"], "Welcome.md"),
+    ] {
+        let (_, files) = compare(args, &env, nothing);
+        assert_eq!(files.keys().collect::<Vec<_>>(), [place]);
+    }
 
     let (_, files) = compare(&["init", "~"], &[], |root| {
         write(&root.join("Welcome.md"), "mine");
@@ -310,10 +316,17 @@ fn vaults_are_found_the_same_way() {
     compare(&["doctor"], &[("GYRUS_VAULT", "")], demo);
 
     let (answer, files) = compare(&["doctor", "--vault", "no/vault"], &[], |_| {});
-    let expected = "gyrus: No vault at ~/no/vault. Run \"gyrus init no/vault\" first.\n";
+    let expected = "gyrus: No vault at ~/no/vault. Run gyrus init \"~/no/vault\" first.\n";
     assert_eq!((answer.stderr.as_str(), answer.code), (expected, Some(1)));
     assert_eq!(files, Files::new());
     compare(&["review"], &[("GYRUS_VAULT", "no")], |_| {});
+    // Ids of cards would get into a project that is no vault.
+    let project = |root: &Path| write(&root.join("README.md"), "Call std::sort to sort.\n");
+    let (answer, files) = compare(&["review"], &[], project);
+    assert!(answer.stderr.contains(" is not a vault, "), "{answer:?}");
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["README.md"]);
+    let (answer, _) = compare(&["review", "--vault", "."], &[], project);
+    assert_eq!(answer.code, Some(0));
     compare(&["doctor", "--vault", "file"], &[], |root| {
         write(&root.join("file"), "");
     });
@@ -327,7 +340,7 @@ fn doctor_matches() {
     assert!(answer.stdout.contains("warn  1 reviewed cards no longer"));
 
     let broken = "# Broken\r\n- a >> b ^g-x4cc5k\r\n- c >> d ^same \t\r\ntext ^same\n^same\nx^same\n\
-        ```\n[[in code]] ^same\n``` [[ Nowhere |alias]] [[]] [[#Broken]] ![[no.png]]\n\
+        ```\n[[in code]] ^same\n```\n[[ Nowhere |alias]] [[]] [[#Broken]] ![[no.png]]\n\
         [[01 Vector Spaces#x]] [[[odd]] [[a]b]] [[open\n]] [[\u{feff}Welcome\u{a0}]] [[../up]]\n\
         [[LA]] ^two words ^la-st\n```` [[after|\n```\n[[Broken#a|b]] [[never closed ^s\u{f6}me\n\
         ```\n[[in open code]] ^last\r";
@@ -342,12 +355,18 @@ fn doctor_matches() {
         // Two different notes.
         write(&root.join("vault/AC\\DC.md"), "[[nowhere]] ^back");
         write(&root.join("vault/AC/DC.md"), "[[no]] ^slash");
+        let links = "---\nup: '[[Lost#Top]]'\n---\n[a](Bio/Gone.md#a) [b](mailto:a@b.org) `[[code]]`\n\
+            [c](http://b.org/a.md) [[http://b.org]] [[Bio: a]] [d](/Welcome.md) [e](../Welcome.md)\n\
+            ~~~\n[[code]] ^same\n~~~\n<!-- [[hidden]] -->\n";
+        write(&root.join("vault/Links.md"), links);
     });
     assert_eq!(answer.code, Some(1));
     let expected = [
         "error Duplicate block id ^same in Broken.md and latin.md\n",
-        "warn  Broken link [[Nowhere]] in Broken.md\n",
-        "warn  Broken link [[nowhere]] in AC\\DC.md\n",
+        "warn  Broken link to Nowhere in Broken.md\n",
+        "warn  Broken link to nowhere in AC\\DC.md\n",
+        "warn  Broken link to Lost#Top in Links.md\n",
+        "warn  Broken link to Bio/Gone.md#a in Links.md\n",
         "info  Course \"Later\" has no exam date\n",
     ];
     for line in expected {
@@ -358,7 +377,7 @@ fn doctor_matches() {
 /// As in `gyrus doctor | head -1`.
 #[test]
 fn a_reader_that_stops_early_is_no_error() {
-    for (last, code) in [("", 0), ("a ^same\nb ^same\n", 1)] {
+    for (last, code) in [("", 0), ("- a ^same\n- b ^same\n", 1)] {
         for mut program in programs() {
             let dir = TempDir::new().unwrap();
             // More than fits into a pipe.
@@ -480,7 +499,7 @@ fn compare_sessions(keys: &[&str]) -> (String, Files) {
         write(&vault.join("Session/course.md"), "# Session\n");
         let note = "# Cards\n\n\
             - First <b>one</b> >> Answer <i>1</i>\n\
-            - The capital of {{France}} is {{Paris}}, 1 < 2.\n\
+            - The capital of {{France}} is {{Paris,\n  Lutetia}}, 1 < 2.\n\
             - List >>>\n  - a\n  - b\n\
             - Known >> yes ^known1\n";
         write(&vault.join("Session/Cards.md"), note);
@@ -514,7 +533,7 @@ fn without_days(text: &str) -> String {
 #[test]
 fn review_in_a_terminal_matches() {
     let keys = [
-        // Again, undone, then the last review of the demo vault too. Now any key reveals.
+        // Again, undone, but not the last review of the demo vault. Now any key reveals.
         " ",
         "1",
         "u",
@@ -541,15 +560,21 @@ fn review_in_a_terminal_matches() {
         "4",
     ];
     let (output, files) = compare_sessions(&keys);
-    assert!(output.contains("\x1b[1mFirst one\x1b[0m\r\n"), "{output}");
+    assert!(
+        output.contains("\x1b[1mFirst <b>one</b>\x1b[0m\r\n"),
+        "{output}"
+    );
+    let answer = "\x1b[38;5;202mParis,\r\nLutetia\x1b[0m, 1 < 2.";
+    assert!(output.contains(answer), "{output}");
+    assert_eq!(output.matches("nothing to undo").count(), 1);
     assert!(output.contains("\x1b[38;5;202m[…]\x1b[0m"), "{output}");
     assert!(
         output.ends_with("\r\n9 cards reviewed, 0 left.\r\n"),
         "{output}"
     );
     let log = &files[".gyrus/reviews.jsonl"];
-    // Four of the demo vault, ten new ones and two undos.
-    assert_eq!(log.lines().count(), 16, "{log}");
+    // Four of the demo vault, ten new ones and one undo.
+    assert_eq!(log.lines().count(), 15, "{log}");
     assert_eq!(files["Session/Cards.md"].matches("^g-id6").count(), 3);
 }
 
@@ -614,20 +639,9 @@ fn card_properties(body: &str) -> [&'static str; 3] {
     names
 }
 
-/// The SDK of the reference moves the kinds of cards from the `enum` of the schema into a
-/// description, where the API does not enforce them.
-fn remove_choices(value: &mut Value) {
-    if let Some(object) = value.as_object_mut() {
-        object.retain(|name, _| name != "enum" && name != "description");
-        object.values_mut().for_each(remove_choices);
-    } else if let Some(items) = value.as_array_mut() {
-        items.iter_mut().for_each(remove_choices);
-    }
-}
-
 /// As `compare`, but both run in the demo vault and ask an API with these answers.
 fn compare_generate(args: &[&str], answers: &[ApiAnswer]) -> (Answer, Files, Vec<Value>) {
-    let [mut reference, mut rust] = programs().map(|mut program| {
+    let [reference, rust] = programs().map(|mut program| {
         let dir = TempDir::new().unwrap();
         let root = dir.path().canonicalize().unwrap();
         demo(&root);
@@ -643,14 +657,6 @@ fn compare_generate(args: &[&str], answers: &[ApiAnswer]) -> (Answer, Files, Vec
         let requests: Vec<Value> = requests.try_iter().collect();
         (answer, files(&vault), requests)
     });
-    for request in &rust.2 {
-        let card = &request[2]["output_config"]["format"]["schema"]["properties"]["cards"]["items"];
-        let kinds = ["basic", "reverse", "concept", "cloze", "multiline"];
-        assert_eq!(card["properties"]["type"]["enum"], json!(kinds));
-    }
-    for requests in [&mut reference.2, &mut rust.2] {
-        requests.iter_mut().for_each(remove_choices);
-    }
     assert_eq!(reference.0, rust.0, "{args:?}");
     assert_eq!(reference.1, rust.1, "{args:?}");
     assert_eq!(reference.2, rust.2, "{args:?}");
@@ -688,6 +694,10 @@ fn cards_generate_matches() {
     assert!(files["Linear Algebra/course.md"].ends_with(&printed.stdout));
 
     compare_generate(&["Inbox.md", "-nx"], &[message(NO_CARDS, "end_turn")]);
+    let (none, files, _) = compare_generate(&["--apply", "la"], &[message(NO_CARDS, "end_turn")]);
+    assert_eq!(none.stdout, "Added 0 cards to Linear Algebra/course.md\n");
+    let course = fs::read(repository().join("demo-vault/Linear Algebra/course.md")).unwrap();
+    assert_eq!(files["Linear Algebra/course.md"].len(), course.len());
 }
 
 #[test]
@@ -755,7 +765,7 @@ fn a_broken_answer_adds_no_cards() {
         let output = program.current_dir(dir.path()).output().unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.starts_with("gyrus: Failed to parse structured output: "),
+            error.starts_with("gyrus: Failed to parse structured output"),
             "{error}"
         );
         assert_eq!(output.status.code(), Some(1));

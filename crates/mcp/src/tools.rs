@@ -1,15 +1,13 @@
 use std::error::Error;
 
-use gyrus_core::course::Course;
-use gyrus_core::edit::new_block_id;
 use gyrus_core::fsrs::{Rating, State};
-use gyrus_core::markdown::{trim, trim_start};
-use gyrus_core::stats::{DayCount, Stats, StudyPlan};
+use gyrus_core::markdown::{parse_blocks, subtree_end, trim, trim_end};
+use gyrus_core::new_cards::{NewCard, add_cards};
 use gyrus_core::vault::{DueCard, Error as VaultError, Vault};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::ser::PrettyFormatter;
-use serde_json::{Serializer, Value, json};
+use serde_json::{Serializer, Value};
 
 use crate::schema;
 
@@ -18,8 +16,6 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 /// The same as in the TypeScript server, each line of the file is part of the definition.
 const TOOLS: &str = include_str!("tools.json");
 const RATINGS: [&str; 4] = ["again", "hard", "good", "easy"];
-/// The queue of the TypeScript core ends here if nobody asks for more.
-const MAX_QUEUE: usize = 500;
 
 /// On one line, as stdio needs it, and in the order of the file.
 pub fn definitions() -> String {
@@ -60,8 +56,13 @@ pub fn call(vault: &mut Vault, name: &str, args: &Value, now: i64) -> Result<Str
         }
         "quiz" => quiz(vault, course, args["reveal"] == true, now),
         "grade_card" => grade(vault, text("key"), &args["rating"], now),
-        "get_study_plan" => to_text(&PlanView::of(&vault.plan(now)?)),
-        "stats" => to_text(&StatsView::of(&vault.stats(course, now)?)),
+        "get_study_plan" => to_text(&vault.plan(now)?),
+        "stats" => {
+            let mut stats = vault.stats(course, now)?;
+            stats.heatmap.drain(..stats.heatmap.len() - 30);
+            stats.forecast.truncate(14);
+            to_text(&stats)
+        }
         _ => unreachable!("every tool of tools.json is above"),
     }
 }
@@ -87,21 +88,28 @@ fn without_caret(id: &str) -> &str {
 
 fn read_block(vault: &Vault, id: &str) -> Result<String> {
     #[derive(Serialize)]
-    struct Block<'a> {
+    struct Found<'a> {
         path: &'a str,
         line: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        text: Option<&'a str>,
+        marker: &'a str,
+        text: &'a str,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        children: &'a str,
     }
-    let Some(place) = vault.locate_block(without_caret(id))? else {
-        return Err(format!("Block ^{id} not found").into());
-    };
-    let note = vault.read(&place.path)?.content;
-    let line = note.split('\n').nth(place.line);
-    to_text(&Block {
-        path: &place.path,
-        line: place.line,
-        text: line.map(|line| line.strip_suffix('\r').unwrap_or(line)),
+    let id = without_caret(id);
+    let not_found = || format!("Block ^{id} not found");
+    let path = vault.locate_block(id)?.ok_or_else(not_found)?.path;
+    let note = vault.read(&path)?.content;
+    let blocks = parse_blocks(&note);
+    let at = blocks.iter().position(|b| b.id.as_deref() == Some(id));
+    let at = at.ok_or_else(not_found)?;
+    let block = &blocks[at];
+    to_text(&Found {
+        path: &path,
+        line: block.line,
+        marker: trim(&block.marker),
+        text: &block.text,
+        children: trim_end(&note[block.end..subtree_end(&blocks, at)]),
     })
 }
 
@@ -152,78 +160,17 @@ fn create_cards(vault: &mut Vault, path: &str, cards: &Value, heading: &str) -> 
         front: &'a str,
         back: &'a str,
     }
-    let path = match path.to_ascii_lowercase().ends_with(".md") {
-        true => path,
-        false => &format!("{path}.md"),
-    };
-    let cards = cards.as_array().map(Vec::as_slice).unwrap_or_default();
-    let mut ids: Vec<String> = Vec::new();
-    while ids.len() < cards.len() {
-        let id = new_block_id();
-        if !ids.contains(&id) && vault.locate_block(&id)?.is_none() {
-            ids.push(id);
-        }
-    }
-    let cards = cards.iter().zip(&ids);
-    let cards: Vec<String> = cards.map(|(card, id)| card_markdown(card, id)).collect();
-    let mut markdown = cards.join("\n");
-    if !heading.is_empty() {
-        markdown = format!("\n## {heading}\n\n{markdown}");
-    }
-    vault.append(path, &markdown)?;
-    let created = vault.cards()?.iter().map(|row| &row.card).filter(|card| {
-        let id = card.block_id.as_ref();
-        id.is_some_and(|id| ids.contains(id))
-    });
-    let created = created.map(|card| CreatedCard {
+    let cards: Vec<NewCard> = serde_json::from_value(cards.clone())?;
+    let (path, created) = add_cards(vault, path, &cards, heading)?;
+    let created = created.iter().map(|card| CreatedCard {
         key: &card.key,
         front: &card.front,
         back: &card.back,
     });
     to_text(&Created {
-        path,
+        path: &path,
         cards: created.collect(),
     })
-}
-
-/// `card` is as in the schema of `create_cards`.
-fn card_markdown(card: &Value, id: &str) -> String {
-    let text = |name: &str| card[name].as_str().unwrap_or_default();
-    let (front, back) = (one_line(text("front")), text("back"));
-    let kind = match text("type") {
-        "" if back.is_empty() => "cloze",
-        "" => "basic",
-        kind => kind,
-    };
-    let delimiter = match kind {
-        "cloze" => return format!("- {front} ^{id}"),
-        "multiline" => {
-            let back = back.replace("\r\n", "\n");
-            let lines = back.split('\n').map(without_bullet);
-            let lines = lines.filter(|line| !line.is_empty());
-            let lines: String = lines.map(|line| format!("\n  - {line}")).collect();
-            return format!("- {front} >>> ^{id}{lines}");
-        }
-        "reverse" => "<>",
-        "concept" => "::",
-        "descriptor" => ";;",
-        _ => ">>",
-    };
-    format!("- {front} {delimiter} {} ^{id}", one_line(back))
-}
-
-fn one_line(text: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').map(trim).collect();
-    let lines: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-    lines.join(" ")
-}
-
-fn without_bullet(line: &str) -> &str {
-    let line = trim_start(line);
-    match line.strip_prefix(['-', '*']) {
-        Some(rest) if trim_start(rest).len() < rest.len() => trim(rest),
-        _ => trim(line),
-    }
 }
 
 fn quiz(vault: &Vault, course: Option<&str>, reveal: bool, now: i64) -> Result<String> {
@@ -237,7 +184,7 @@ fn quiz(vault: &Vault, course: Option<&str>, reveal: bool, now: i64) -> Result<S
         remaining: usize,
         card: CardView,
     }
-    let queue = vault.due(now, course, None, MAX_QUEUE)?;
+    let queue = vault.due(now, course, None, usize::MAX)?;
     let Some(first) = queue.first() else {
         return to_text(&Done {
             done: true,
@@ -311,158 +258,5 @@ impl CardView {
                 format!("{due:.3}")
             }),
         }
-    }
-}
-
-/// The names of a course and its exam.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CourseView<'a> {
-    id: &'a str,
-    title: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    exam: Option<String>,
-}
-
-impl<'a> CourseView<'a> {
-    fn of(course: &'a Course) -> Self {
-        Self {
-            id: &course.id,
-            title: &course.title,
-            exam: course.exam.map(|exam| exam.to_string()),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct PlanView<'a> {
-    courses: Vec<PlanCourseView<'a>>,
-    days: Vec<PlanDayView<'a>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PlanCourseView<'a> {
-    #[serde(flatten)]
-    course: CourseView<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    days_left: Option<i32>,
-    new_remaining: usize,
-    new_per_day: usize,
-}
-
-#[derive(Serialize)]
-struct PlanDayView<'a> {
-    day: String,
-    items: Vec<PlanItemView<'a>>,
-}
-
-#[derive(Serialize)]
-struct PlanItemView<'a> {
-    course: &'a str,
-    title: &'a str,
-    reviews: usize,
-    new: usize,
-}
-
-impl<'a> PlanView<'a> {
-    fn of(plan: &StudyPlan<'a>) -> Self {
-        let courses = plan.courses.iter().map(|planned| PlanCourseView {
-            course: CourseView::of(planned.course),
-            days_left: planned.days_left,
-            new_remaining: planned.new_remaining,
-            new_per_day: planned.new_per_day,
-        });
-        let days = plan.days.iter().map(|day| {
-            let items = day.items.iter().map(|item| PlanItemView {
-                course: &item.course.id,
-                title: &item.course.title,
-                reviews: item.reviews,
-                new: item.new,
-            });
-            PlanDayView {
-                day: day.day.to_string(),
-                items: items.collect(),
-            }
-        });
-        Self {
-            courses: courses.collect(),
-            days: days.collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StatsView<'a> {
-    total: usize,
-    new: usize,
-    due: usize,
-    reviews_today: usize,
-    streak: usize,
-    retention: Value,
-    heatmap: Vec<DayView>,
-    forecast: Vec<DayView>,
-    courses: Vec<CourseStatsView<'a>>,
-}
-
-#[derive(Serialize)]
-struct DayView {
-    day: String,
-    count: usize,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CourseStatsView<'a> {
-    #[serde(flatten)]
-    course: CourseView<'a>,
-    exam_mode: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    days_left: Option<i32>,
-    total: usize,
-    new: usize,
-    due: usize,
-    readiness: Value,
-}
-
-impl<'a> StatsView<'a> {
-    /// The last 30 days and the next 14.
-    fn of(stats: &Stats<'a>) -> Self {
-        let days = |days: &[DayCount]| {
-            let days = days.iter().map(|day| DayView {
-                day: day.day.to_string(),
-                count: day.count,
-            });
-            days.collect()
-        };
-        let courses = stats.courses.iter().map(|stats| CourseStatsView {
-            course: CourseView::of(stats.course),
-            exam_mode: stats.course.exam_mode,
-            days_left: stats.days_left,
-            total: stats.total,
-            new: stats.new,
-            due: stats.due,
-            readiness: number(stats.readiness),
-        });
-        Self {
-            total: stats.total,
-            new: stats.new,
-            due: stats.due,
-            reviews_today: stats.reviews_today,
-            streak: stats.streak,
-            retention: number(stats.retention),
-            heatmap: days(&stats.heatmap[stats.heatmap.len() - 30..]),
-            forecast: days(&stats.forecast[..14]),
-            courses: courses.collect(),
-        }
-    }
-}
-
-/// 0 and 1 without a decimal point, as JavaScript writes them.
-fn number(share: Option<f64>) -> Value {
-    match share {
-        Some(share) if share.fract() == 0.0 => json!(share as i64),
-        share => json!(share),
     }
 }
