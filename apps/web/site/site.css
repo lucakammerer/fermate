@@ -7,10 +7,10 @@
   --frame: light-dark(#efeeec, #181716);
   --wash: light-dark(#f6f3ef, #1b1a19);
   /* On the photo. */
-  --haze: light-dark(#4b4139, #ded5cc);
+  --haze: light-dark(#4b4139, #e4ddd7);
   /* The photo is multiplied with these. */
-  --dusk: light-dark(#fff, #54506a);
-  --glow: light-dark(#fff, #8d716c);
+  --dusk: light-dark(#fff, #3f3e52);
+  --glow: light-dark(#fff, #75666d);
   --hover: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.06));
   --press: light-dark(rgb(0 0 0 / 0.085), rgb(255 255 255 / 0.11));
   --accent: light-dark(#935708, #f0b765);
@@ -18,7 +18,7 @@
   /* One spring for everything, the second without overshoot. */
   --spring: linear(0, 0.063, 0.204, 0.37, 0.531, 0.669, 0.781, 0.865, 0.925, 0.966, 0.991, 1.006, 1.013, 1.015, 1.015, 1.013, 1.01, 1.008, 1.005, 1.004, 1.002, 1.001, 1.001, 1, 1);
   --smooth: linear(0, 0.055, 0.173, 0.31, 0.442, 0.559, 0.657, 0.737, 0.801, 0.85, 0.888, 0.917, 0.939, 0.955, 0.967, 0.976, 0.983, 0.987, 0.991, 0.993, 0.995, 0.997, 0.998, 0.998, 1);
-  --shadow: 0 0 0 0.5px var(--line), 0 30px 80px light-dark(rgb(74 46 28 / 0.24), rgb(0 0 0 / 0.4));
+  --shadow: 0 0 0 0.5px var(--line), 0 24px 60px -10px light-dark(rgb(74 46 28 / 0.22), rgb(0 0 0 / 0.42));
   --shadow-card: 0 0 0 0.5px var(--line), 0 10px 34px light-dark(rgb(74 46 28 / 0.13), rgb(0 0 0 / 0.28));
   --radius: 14px;
   --code: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -95,9 +95,21 @@ h2 {
   position: sticky;
   z-index: 2;
   top: 0;
-  background: color-mix(in srgb, var(--page) 58%, transparent);
-  backdrop-filter: blur(22px) saturate(1.5);
+  background: color-mix(in srgb, var(--page) 72%, transparent);
+  backdrop-filter: blur(22px) saturate(1.4);
   font-size: 15px;
+}
+@supports (animation-timeline: scroll()) {
+  .top {
+    animation: clear linear both;
+    animation-timeline: scroll();
+    animation-range: 0 160px;
+  }
+}
+@keyframes clear {
+  from {
+    background: transparent;
+  }
 }
 .top div,
 .top nav {
@@ -138,8 +150,8 @@ h2 {
   inset: 0;
   overflow: hidden;
   isolation: isolate;
-  background: linear-gradient(var(--dusk), var(--glow) 40%, var(--dusk) 90%);
-  mask-image: linear-gradient(#000 42%, rgb(0 0 0 / 0.86) 54%, rgb(0 0 0 / 0.58) 66%, rgb(0 0 0 / 0.28) 78%, rgb(0 0 0 / 0.09) 88%, transparent 97%);
+  background: linear-gradient(var(--dusk) 6%, var(--glow) 46%, var(--dusk) 90%);
+  mask-image: linear-gradient(#000 40%, rgb(0 0 0 / 0.84) 52%, rgb(0 0 0 / 0.52) 64%, rgb(0 0 0 / 0.23) 76%, rgb(0 0 0 / 0.07) 87%, transparent 96%);
 }
 .hills img {
   display: block;
@@ -327,6 +339,7 @@ h1 {
   text-wrap: pretty;
 }
 .scene {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 440px);
   align-content: center;
@@ -381,7 +394,7 @@ h1 {
   transform: scale(1.25);
 }
 #try {
-  min-height: 34px;
+  min-height: 56px;
   cursor: text;
 }
 .line:focus-visible {
@@ -393,7 +406,7 @@ h1 {
   align-content: center;
   gap: 6px;
   width: 78%;
-  min-height: 116px;
+  min-height: 124px;
   margin: 18px auto 0;
   text-align: center;
   text-wrap: balance;
@@ -464,6 +477,42 @@ h1 {
   left: calc(var(--part) * 100%);
   transform: translateX(calc(var(--part) * -100%));
   color: var(--ink);
+}
+input[type="range"] {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  margin: 8px 0 4px;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+}
+input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9px;
+  background: var(--press);
+}
+input::-moz-range-track {
+  height: 5px;
+  border-radius: 9px;
+  background: var(--press);
+}
+input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 2px 7px rgb(0 0 0 / 0.22);
+}
+input::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 2px 7px rgb(0 0 0 / 0.22);
 }
 #plan p {
   font-size: 13px;
@@ -603,9 +652,6 @@ h1 {
   color: var(--mute);
 }
 
-#pdf {
-  position: relative;
-}
 /* A PDF stays white, also in the dark. */
 .page {
   padding: 34px 34px 110px;
@@ -793,9 +839,9 @@ footer::after {
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: var(--glow) url("./ridge.webp") 50% 100% / cover;
+  background: var(--glow) url("./hills.webp") 50% 100% / cover;
   background-blend-mode: multiply;
-  mask-image: linear-gradient(transparent 24%, rgb(0 0 0 / 0.22) 48%, rgb(0 0 0 / 0.75) 76%, #000);
+  mask-image: linear-gradient(transparent 20%, rgb(0 0 0 / 0.14) 44%, rgb(0 0 0 / 0.5) 74%, rgb(0 0 0 / 0.8));
 }
 footer div {
   display: flex;
@@ -854,7 +900,7 @@ footer a:hover {
   .js .features::after {
     content: "";
     z-index: -1;
-    background: var(--glow) url("./ridge.webp") 60% 50% / cover;
+    background: var(--glow) url("./far.webp") 50% 100% / cover;
     background-blend-mode: multiply;
   }
   .js .features > ul > li {
@@ -870,9 +916,25 @@ footer a:hover {
     position: relative;
     width: 100%;
     min-height: 48px;
-    padding: 11px 0 11px 20px;
+    padding: 11px 0;
     color: var(--mute);
     transition: color 0.2s;
+  }
+  /* In the margin, so that all titles stand below the heading. */
+  .features h3 button::before {
+    content: "";
+    position: absolute;
+    left: -16px;
+    top: 14px;
+    width: 3px;
+    height: 20px;
+    border-radius: 9px;
+    background: var(--accent);
+    transform: scaleY(0);
+    transition: transform 0.4s var(--spring);
+  }
+  .on h3 button::before {
+    transform: none;
   }
   .features h3 button:hover,
   .on h3 button {
@@ -881,12 +943,16 @@ footer a:hover {
   .js .says {
     display: grid;
     grid-template-rows: 0fr;
-    padding-left: 20px;
     visibility: hidden;
     transition: grid-template-rows 0.45s var(--smooth), visibility 0.45s;
   }
   .js .says p {
     overflow: hidden;
+  }
+  .js .says p::after {
+    content: "";
+    display: block;
+    height: 14px;
   }
   .js .on > .says {
     grid-template-rows: 1fr;
@@ -927,8 +993,11 @@ footer a:hover {
     width: calc(100% - 32px);
   }
   .caption {
+    align-items: center;
     line-height: 1.4;
-    margin-top: 16px;
+  }
+  .caption a {
+    line-height: 44px;
   }
   .features {
     padding-top: 48px;
@@ -949,7 +1018,7 @@ footer a:hover {
   .scene {
     margin-top: 22px;
     padding: 28px 16px;
-    background: var(--glow) url("./ridge.webp") 60% 50% / cover;
+    background: var(--glow) url("./far.webp") 50% 100% / cover;
     background-blend-mode: multiply;
   }
   .rate {
@@ -980,6 +1049,12 @@ footer a:hover {
   }
   footer {
     padding-bottom: 200px;
+  }
+  footer::after {
+    background-image: url("./hills-tall.webp");
+  }
+  footer span {
+    width: 100%;
   }
 }
 

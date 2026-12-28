@@ -94,7 +94,7 @@ for (const path of ["/", "/en"]) {
       await calm.waitForTimeout(200)
       await calm.screenshot({ path: `${out}/${name}-full.jpg`, fullPage: true, ...jpeg })
       if (path === "/") {
-        for (const s of [".top a", ".lead h1", ".lead p", ".more", ".caption span", ".caption a", ".done span", "footer span", "footer a", ".says p", ".rate span"]) await contrast(calm, s)
+        for (const s of [".top nav a", ".lead h1", ".lead p", ".more", ".caption span", ".caption a", ".done span", "footer span", "footer a", ".says p", ".rate span"]) await contrast(calm, s)
         const small = await calm.evaluate(() => [...document.querySelectorAll("a, button, input")].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 44).map((e) => `${e.textContent.trim()} ${e.getBoundingClientRect().height}`))
         if (small.length) console.log("  SMALL", small.join(" | "))
       }
@@ -114,7 +114,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
           console.log(`reveal ${location.pathname} ${!!e.viewTransition}`)
           if (!e.viewTransition || !part) return
           await e.viewTransition.ready
-          const held = document.getAnimations()
+          const held = document.getAnimations().filter((a) => a.timeline === document.timeline && a.effect.getComputedTiming().endTime !== Infinity)
           held.forEach((a) => a.pause())
           const end = Math.max(...held.map((a) => a.effect.getComputedTiming().endTime))
           held.forEach((a) => (a.currentTime = end * part))

@@ -138,9 +138,10 @@ play(
 
 /* Studying: the intervals come from the scheduler of the app. */
 
-const words: Record<Parameters<Parameters<typeof interval>[0]>[0], string> = isGerman
-  ? { soon: "gleich", minutes: "in {n} Min.", hours: "in {n} Std.", days: "in {n} Tagen", months: "in {n} Monaten", years: "in {n} Jahren" }
-  : { soon: "right away", minutes: "in {n} min", hours: "in {n} h", days: "in {n} days", months: "in {n} months", years: "in {n} years" }
+const words: Record<string, string> = isGerman
+  ? { soon: "gleich", minutes: "in {n} Min.", hours: "in {n} Std.", days: "in {n} Tagen", days_one: "in 1 Tag", months: "in {n} Monaten", months_one: "in 1 Monat", years: "in {n} Jahren", years_one: "in 1 Jahr" }
+  : { soon: "right away", minutes: "in {n} min", hours: "in {n} h", days: "in {n} days", days_one: "in 1 day", months: "in {n} months", months_one: "in 1 month", years: "in {n} years", years_one: "in 1 year" }
+const word = (key: string, vars?: { n: string | number }) => ((vars?.n === 1 && words[`${key}_one`]) || words[key]).replace("{n}", `${vars?.n}`)
 const grades = [1, 2, 3, 4] as const
 const pile = all("#learn article")
 const reveal = $<HTMLButtonElement>("#learn .act > .btn")
@@ -167,7 +168,7 @@ function showCard(card: number, isOpen: boolean) {
   const now = learned[at]?.due ?? new Date()
   const due = preview(learned[at], now, scheduleOpts())
   rates.forEach((button, i) => {
-    button.querySelector("span")!.textContent = interval((key, vars) => words[key].replace("{n}", `${vars?.n}`), say("de-DE", "en-GB"), due[grades[i]], false, now.getTime())
+    button.querySelector("span")!.textContent = interval(word, say("de-DE", "en-GB"), due[grades[i]], false, now.getTime())
   })
 }
 async function press(wait: Wait, button: HTMLElement) {
@@ -204,7 +205,7 @@ play(
   },
   () => {
     $(".pile").ariaLive = "polite"
-    showCard(at, reveal.hidden)
+    showCard(at, !!reveal.hidden)
   },
 )
 

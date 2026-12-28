@@ -30,7 +30,7 @@ jobs:
       - run: |
           sudo apt-get install -y fonts-inter
           mkdir -p ~/.config/fontconfig
-          echo '<fontconfig><match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="prepend" binding="strong"><string>Inter</string></edit></match></fontconfig>' > ~/.config/fontconfig/fonts.conf
+          echo '<fontconfig>'"$(for f in system-ui sans-serif sans 'DejaVu Sans'; do echo "<match target=\"pattern\"><test name=\"family\"><string>$f</string></test><edit name=\"family\" mode=\"prepend\" binding=\"strong\"><string>Inter</string></edit></match>"; done)"'</fontconfig>' > ~/.config/fontconfig/fonts.conf
           fc-cache -f; fc-match system-ui
       - run: pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
       - run: ls -l apps/web/dist/site apps/web/dist/site/assets && gzip -k apps/web/dist/site/assets/*.{js,css} && ls -l apps/web/dist/site/assets/*.gz
