@@ -148,7 +148,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await call("DELETE", `/api/file?path=Biology/Cell.md`)
   await get("files")
 
-  for (const path of ["/", "/note/Inbox.md", "/note/a%20b/%C3%84.md", "/review", "/assets/app-1.js", "/assets/gone.js", "/pdf.worker.mjs", "/%2e%2e/secret.txt", "/..%2fsecret.txt"]) await call("GET", path)
+  for (const path of ["/", "/note/Inbox.md", "/note/a%20b/%C3%84.md", "/note/50%.md", "/%C3/%zz", "/review", "/assets/app-1.js", "/assets/gone.js", "/pdf.worker.mjs", "/%2e%2e/secret.txt", "/..%2fsecret.txt"]) await call("GET", path)
 
   writeFileSync(join(vault, "Outside.md"), "- a >> b\n")
   const events = await eventsUntil(live, "Outside.md")

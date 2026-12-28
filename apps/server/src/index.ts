@@ -15,6 +15,7 @@ import { bearerAuth } from "hono/bearer-auth"
 import { HTTPException } from "hono/http-exception"
 import { secureHeaders } from "hono/secure-headers"
 import { streamSSE } from "hono/streaming"
+import { tryDecode } from "hono/utils/url"
 
 export interface ServerOptions {
   vault: Vault
@@ -245,7 +246,7 @@ export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono 
     app.get("*", (c) => {
       const { pathname } = new URL(c.req.url)
       if (site && pathname === base) return c.redirect(`${base}/`, 307)
-      const rel = normalize(decodeURIComponent(pathname.slice(base.length))).replace(/^(\.\.[/\\])+/, "")
+      const rel = normalize(tryDecode(pathname.slice(base.length), decodeURIComponent)).replace(/^(\.\.[/\\])+/, "")
       let file = join(webDir, rel)
       if (!file.startsWith(webDir) || !existsSync(file) || !statSync(file).isFile()) file = index
       // The addresses in the page start at `/`, those in the other files at their own place.

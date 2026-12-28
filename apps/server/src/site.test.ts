@@ -76,7 +76,7 @@ it("shows nothing but the website and its health without the password", async ()
 it("serves the app below /app/ after the login", async () => {
   const res = await ask("/app", { headers: login })
   expect([res.status, res.headers.get("location")]).toEqual([307, "/app/"])
-  for (const path of ["/app/", "/app/index.html", "/app/note/Deep/Link.md"]) {
+  for (const path of ["/app/", "/app/index.html", "/app/note/Deep/Link.md", "/app/note/50%.md"]) {
     const page = await ask(path, { headers: login })
     expect(await page.text()).toBe('<html data-base="/app/"><link href="/app/icon.svg"><script src="/app/assets/app-1.js"></script>')
     expect(page.headers.get("cache-control")).toBe("no-cache")
