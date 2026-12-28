@@ -120,6 +120,9 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   const highlight = { pdf: "Rechnerarchitektur/Some paper.pdf", page: 3, text: " two\n  lines " }
   await post("highlight", highlight)
   await post("highlight", { ...highlight, card: { front: "a\nb", back: " c " } })
+  await post("highlight", { ...highlight, text: "std::move is a cast", card: { front: "What does std::move do?", back: "casts" } })
+  await post("highlight", { ...highlight, text: "std::move is a cast" })
+  await post("highlight", { ...highlight, card: { front: "a", back: " " } })
   await get("file", { path: "Rechnerarchitektur/Some paper highlights.md" })
   await post("highlight", { ...highlight, note: "Inbox.md" })
   const cards = [
@@ -131,7 +134,8 @@ async function session(base: string, vault: string): Promise<unknown[]> {
     { front: "a", back: "b" },
     { front: "{{a}}" },
   ]
-  await call("POST", "/api/cards", { path: "Inbox.md", cards }, () => "added")
+  await post("cards", { path: "Inbox", cards })
+  await post("cards", { path: "Inbox.md", cards: [cards[0], { front: "no gap" }] })
   await get("file", { path: "Inbox.md" })
   await call("DELETE", `/api/file?path=Biology/Cell.md`)
   await call("DELETE", `/api/file?path=Biology/Cell.md`)

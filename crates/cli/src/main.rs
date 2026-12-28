@@ -1,6 +1,5 @@
 mod args;
 mod doctor;
-mod generate;
 mod review;
 
 use std::env;
@@ -9,12 +8,15 @@ use std::io::{self, ErrorKind, StdoutLock, Write};
 use std::path::{Component, PathBuf};
 use std::process::ExitCode;
 
+use gyrus_core::edit::new_block_id;
+use gyrus_core::new_cards::{add_cards, card_markdown};
 use gyrus_core::vault::{Error, Vault};
+use gyrus_server::ai::Ai;
 use jiff::{Timestamp, tz::TimeZone};
+use tokio::runtime::Builder;
 
 use args::{Command, Matches, Opt, Stop, parse};
 use doctor::{Level, doctor};
-use generate::{Client, card_markdown, generate};
 use review::review;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -39,7 +41,7 @@ const PROGRAM: Command = Command {
             name: "init",
             args: "[dir]",
             about: "create a new vault",
-            options: &[],
+            options: &[VAULT],
             commands: &[],
         },
         Command {
@@ -93,7 +95,7 @@ const PROGRAM: Command = Command {
 
 const WELCOME: &str = "# Welcome
 
-Notes are plain Markdown files in this folder. Any line with card syntax becomes a flashcard:
+Notes are plain Markdown files in this folder. Any list item with card syntax becomes a flashcard:
 
 ```markdown
 - Question >> Answer
@@ -136,7 +138,8 @@ fn run(matches: &Matches) -> Result<ExitCode> {
     let mut out = Output(io::stdout().lock());
     match matches.command.as_slice() {
         ["init"] => {
-            let root = resolve(matches.args.first().map_or(".", String::as_str))?;
+            let dir = matches.args.first().cloned();
+            let root = resolve(&dir.unwrap_or_else(|| vault_name(matches)))?;
             let data = root.join(".gyrus");
             fs::create_dir_all(&data).map_err(|error| Error::File(data, error))?;
             let welcome = root.join("Welcome.md");
@@ -146,7 +149,7 @@ fn run(matches: &Matches) -> Result<ExitCode> {
             writeln!(out, "Vault ready at {}", root.display())?;
         }
         ["doctor"] => {
-            let findings = doctor(&open_vault(matches)?)?;
+            let findings = doctor(&open_vault(matches, false)?)?;
             for finding in &findings {
                 let level = finding.level.name();
                 writeln!(out, "{level:<5} {}", finding.message)?;
@@ -156,24 +159,32 @@ fn run(matches: &Matches) -> Result<ExitCode> {
             }
         }
         ["review"] => review(
-            &mut open_vault(matches)?,
+            &mut open_vault(matches, true)?,
             matches.option("--course"),
             &mut out,
         )?,
         ["cards", "generate"] => {
-            let client = Client::from_env()?;
-            let mut vault = open_vault(matches)?;
+            let ai = Ai::from_env()?.ok_or("Set ANTHROPIC_API_KEY to generate cards")?;
+            let is_applied = matches.option("--apply").is_some();
+            let mut vault = open_vault(matches, is_applied)?;
             let note = &matches.args[0];
             let path = vault.resolve(note, None)?.unwrap_or_else(|| note.clone());
             let max = matches.option("--max").unwrap_or_default();
-            let cards = generate(&client, &vault.read(&path)?.content, max)?;
-            let markdown: Vec<String> = cards.iter().map(card_markdown).collect();
-            let markdown = markdown.join("\n");
-            if matches.option("--apply").is_some() {
-                vault.append(&path, &markdown)?;
+            let max = max.trim().parse().unwrap_or(f64::NAN);
+            let note = vault.read(&path)?.content;
+            let runtime = Builder::new_current_thread().enable_all().build()?;
+            let cards = runtime.block_on(ai.cards(&note, max))?;
+            if is_applied {
+                if !cards.is_empty() {
+                    add_cards(&mut vault, &path, &cards, "")?;
+                }
                 writeln!(out, "Added {} cards to {path}", cards.len())?;
             } else {
-                writeln!(out, "{markdown}")?;
+                let cards = cards
+                    .iter()
+                    .map(|card| card_markdown(card, &new_block_id()));
+                let cards = cards.collect::<std::result::Result<Vec<_>, _>>()?;
+                writeln!(out, "{}", cards.join("\n"))?;
             }
         }
         command => unreachable!("{command:?} is in the table without an action"),
@@ -222,13 +233,24 @@ fn resolve(dir: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn open_vault(matches: &Matches) -> Result<Vault> {
-    let option = matches.option("--vault");
-    let from_env = env::var_os("GYRUS_VAULT").unwrap_or_default();
-    let root = resolve(option.unwrap_or(&from_env.to_string_lossy()))?;
+/// Empty if nobody names one, which is the current folder.
+fn vault_name(matches: &Matches) -> String {
+    let from_env = || env::var_os("GYRUS_VAULT").unwrap_or_default();
+    let name = matches.option("--vault").map(str::to_owned);
+    name.unwrap_or_else(|| from_env().to_string_lossy().into_owned())
+}
+
+/// `adds_ids` is for commands that write into the notes.
+fn open_vault(matches: &Matches, adds_ids: bool) -> Result<Vault> {
+    let name = vault_name(matches);
+    let root = resolve(&name)?;
+    let shown = root.display();
     if !root.exists() {
-        let (root, dir) = (root.display(), option.unwrap_or("."));
-        return Err(format!("No vault at {root}. Run \"gyrus init {dir}\" first.").into());
+        return Err(format!("No vault at {shown}. Run gyrus init \"{shown}\" first.").into());
+    }
+    // Without a name it can be any other project.
+    if adds_ids && name.is_empty() && !root.join(".gyrus").exists() {
+        return Err(format!("{shown} is not a vault, and this command would write card ids into its notes. Name your vault with --vault or GYRUS_VAULT, or run gyrus init here first.").into());
     }
     if !root.is_dir() {
         return Err(format!("Vault not found: {}", root.display()).into());

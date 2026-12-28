@@ -17,7 +17,8 @@ use axum::{Json, Router};
 use futures_util::{Stream, stream};
 use gyrus_core::fsrs::{Rating, State as Learned};
 use gyrus_core::markdown::basename;
-use gyrus_core::notes::{self, Highlight, NewCard};
+use gyrus_core::new_cards::{self, NewCard};
+use gyrus_core::notes::{self, Highlight};
 use gyrus_core::vault::{Base, Error, Event, FileInfo, FileKind, Vault};
 use gyrus_core::watch::lock;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -147,7 +148,7 @@ fn failure(error: Error) -> Response {
         }
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
-        Error::InvalidPath(_) => StatusCode::BAD_REQUEST,
+        Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
         Error::File(..) | Error::Index(_) | Error::Watch(_) => {
             eprintln!("{error}");
             StatusCode::INTERNAL_SERVER_ERROR
@@ -391,9 +392,11 @@ async fn cards(State(api): Api, Query(of): Query<Among>) -> Response {
 }
 
 async fn add_cards(State(api): Api, Json(new): Json<NewCards>) -> Response {
-    let markdown: Vec<String> = new.cards.iter().map(notes::card_markdown).collect();
-    api.json(move |vault| vault.append(&new.path, &markdown.join("\n")))
-        .await
+    let add = move |vault: &mut Vault| {
+        new_cards::add_cards(vault, &new.path, &new.cards, "")?;
+        Ok(json!({ "ok": true }))
+    };
+    api.json(add).await
 }
 
 async fn due(State(api): Api, Query(of): Query<Among>) -> Response {
@@ -550,7 +553,7 @@ async fn suggest_cards(State(api): Api, Json(of): Json<OfPath>) -> Response {
         Ok(note) => note,
         Err(failure) => return failure,
     };
-    match ai.cards(&note.content).await {
+    match ai.cards(&note.content, 12.0).await {
         Ok(cards) => Json(cards).into_response(),
         Err(error) => {
             eprintln!("{error}");

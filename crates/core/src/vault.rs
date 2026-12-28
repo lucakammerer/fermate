@@ -75,6 +75,8 @@ pub enum Error {
         current: String,
         hash: String,
     },
+    /// What is wrong with a card that was to be added.
+    NoCard(String),
 }
 
 impl std::fmt::Display for Error {
@@ -90,6 +92,7 @@ impl std::fmt::Display for Error {
                 "{path} is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first."
             ),
             Self::Conflict { path, .. } => write!(f, "Conflict: {path} changed on disk"),
+            Self::NoCard(reason) => write!(f, "{reason}"),
         }
     }
 }

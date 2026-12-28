@@ -116,6 +116,8 @@ async fn requests_and_suggestions_match_the_reference_and_the_key_is_in_no_log()
         { "type": "multiline", "front": "a", "back": "b\nc" },
     ]);
     let cards = json!({ "cards": suggested }).to_string();
+    let no_gap = json!({ "type": "cloze", "front": "a star", "back": "" });
+    let some = json!({ "cards": [no_gap, suggested[3]] }).to_string();
     let unknown = r#"{"cards":[{"type":"essay","front":"a","back":"b"}]}"#;
     let error = |status: u16, kind: &str| {
         let error = json!({ "type": kind, "message": "no" });
@@ -137,6 +139,11 @@ async fn requests_and_suggestions_match_the_reference_and_the_key_is_in_no_log()
     let cases = [
         (vec![done.clone()], (200, suggested.clone())),
         (vec![message("end_turn", &[])], (200, json!([]))),
+        // What cannot be asked is left out.
+        (
+            vec![message("end_turn", &[&some])],
+            (200, json!([suggested[3]])),
+        ),
         (vec![message("refusal", &[])], declined.clone()),
         (vec![message("refusal", &[r#"{"cards":[{"ty"#])], declined),
         (

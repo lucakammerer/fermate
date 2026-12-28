@@ -119,17 +119,20 @@ fn the_program_sees_changes_of_others_and_survives_a_broken_line() {
 #[test]
 fn a_vault_without_a_name_is_the_current_folder() {
     let dir = tempfile::tempdir().unwrap();
-    for args in [&[][..], &["--vault", ""]] {
-        let status = Command::new(env!("CARGO_BIN_EXE_gyrus-mcp"))
+    // The first use needs a name, as the folder can be any other project.
+    for (args, is_vault) in [(&[][..], false), (&["--vault", "."], true), (&[], true)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gyrus-mcp"))
             .args(args)
             .env("GYRUS_VAULT", "")
             .current_dir(dir.path())
             .stdin(Stdio::null())
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "{args:?}");
+        assert_eq!(output.status.success(), is_vault, "{args:?}");
+        assert_eq!(dir.path().join(".gyrus").is_dir(), is_vault);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(error.contains(" is not a vault, "), !is_vault, "{error}");
     }
-    assert!(dir.path().join(".gyrus").is_dir());
 }
 
 #[test]
@@ -262,6 +265,16 @@ fn every_tool_answers_like_the_reference() {
         session.call("read", json!({ "path": "Inbox", "blockId": id }));
     }
 
+    let blocks = "- [x] Parent,\r\n      more ^p-1\r\n  - a\r\n\r\n    - b ^p-2\r\n  \r\n- next\r\n\r\n\
+        ## Head ^p-3\r\n\r\none\r\n two ^p-4\r\n\r\n- ```c ^p-5\r\n  a >> 1;\r\n    b;\r\n  ```\r\n";
+    session.call("create", json!({ "path": "Blocks", "content": blocks }));
+    for id in ["p-1", "^p-2", "p-3", "p-4", "p-5"] {
+        let block = session.call("read", json!({ "blockId": id }));
+        let same = json!({ "blockId": id, "text": block["text"] });
+        session.call("update_block", same);
+    }
+    assert_eq!(session.vault.read("Blocks.md").unwrap().content, blocks);
+
     let text = "Write-back *delays*\r\n\r\nthe store";
     for id in ["g-hl0002", "^g-hl0003", "nope", "^nope"] {
         session.call("update_block", json!({ "blockId": id, "text": text }));
@@ -301,6 +314,12 @@ fn every_tool_answers_like_the_reference() {
         "a {{b}} c",
         "- dash",
         "\u{a0}x\u{feff}",
+        "What does std::move, or **a::b**, do?",
+        "x::: a>>b.. {{ name }}! {{open >> ;;\u{85}z",
+        "a ` or $ or `a >> b`",
+        "x <!-- hidden",
+        "f(x) ^2",
+        "",
     ];
     let backs = [
         "dog",
@@ -308,6 +327,8 @@ fn every_tool_answers_like_the_reference() {
         "- one\r\n* two\n\n  -  - three \n-four\n-\n- \n",
         " x\n y ",
         "- one\n-\r",
+        "see std::forward ^2\n- {{x\u{1}y}} a`b$ ^id",
+        "T&&, <!-- a >> 1 -->",
     ];
     let kinds = [
         "",
@@ -319,25 +340,27 @@ fn every_tool_answers_like_the_reference() {
         "multiline",
     ];
     for (i, kind) in kinds.into_iter().enumerate() {
-        let mut cards = Vec::new();
+        let path = ["New/Note", "Inbox.md", "Linear Algebra/New"][i % 3];
         for (front, back) in texts.iter().flat_map(|text| backs.map(|back| (text, back))) {
             let mut card = json!({ "front": front, "back": back });
             if !kind.is_empty() {
                 card["type"] = json!(kind);
             }
-            cards.push(card);
+            let mut arguments = json!({ "path": path, "cards": [card, { "front": "{{a}}" }] });
+            if i % 2 == 0 {
+                arguments["heading"] = json!(front);
+            }
+            session.call("create_cards", arguments);
         }
-        let path = ["New/Note", "Inbox.md", "Linear Algebra/New"][i % 3];
-        let mut arguments = json!({ "path": path, "cards": cards });
-        if i % 2 == 0 {
-            arguments["heading"] = json!("Cards");
-        }
+    }
+    let card = json!([{ "front": "a", "back": "b" }]);
+    for path in ["../x", "./New//Note.md", "New/Open", "Templates/Day"] {
+        let arguments = json!({ "path": path, "cards": card });
+        session.call("create_cards", arguments.clone());
+        let open = json!({ "path": "New/Open", "content": "```\nnever closed" });
+        session.call("create", open);
         session.call("create_cards", arguments);
     }
-    session.call(
-        "create_cards",
-        json!({ "path": "../x", "cards": [{ "front": "a" }] }),
-    );
     session.call("search", json!({ "query": "three" }));
     session.overview();
 

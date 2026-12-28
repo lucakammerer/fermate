@@ -757,7 +757,7 @@ pub(crate) fn children(blocks: &[Block], i: usize) -> impl Iterator<Item = &Bloc
 }
 
 /// The end of a block with everything below it in its list.
-pub(crate) fn subtree_end(blocks: &[Block], i: usize) -> usize {
+pub fn subtree_end(blocks: &[Block], i: usize) -> usize {
     let below = blocks[i + 1..].iter();
     let below = below
         .filter(|block| block.kind != BlockKind::Blank)

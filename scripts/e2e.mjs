@@ -55,6 +55,21 @@ await page.unroute("**/api/file")
 check((await page.locator("text=This note changed on disk").count()) === 0, "a slow save is not taken for an edit by another program")
 check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed before and during a slow save"), "what is typed during a slow save is saved")
 
+// The event of the first save now comes when the next one already waits, and more is typed until that is done.
+await page.route("**/api/file", async (route) => {
+  await page.waitForTimeout(1200)
+  await route.continue()
+})
+await page.keyboard.type("\nTyped before")
+await page.waitForTimeout(900)
+await page.keyboard.type(" and during")
+await page.waitForTimeout(1600)
+await page.keyboard.type(" two slow saves")
+await page.waitForTimeout(3500)
+await page.unroute("**/api/file")
+check((await page.locator("text=This note changed on disk").count()) === 0, "a save is not taken for an edit by another program while the next one runs")
+check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed before and during two slow saves"), "what is typed during two slow saves is saved")
+
 const disk = readFileSync(join(vault, "Inbox.md"), "utf8")
 writeFileSync(join(vault, "Inbox.md"), `${disk}- Edited outside the app\n`)
 await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("Edited outside the app"), null, { timeout: 5000 })
@@ -72,6 +87,11 @@ const until = async (fn, ms = 6000) => {
   const end = Date.now() + ms
   while (!fn() && Date.now() < end) await page.waitForTimeout(100)
   return fn()
+}
+/** Fills the only field of the open dialog. */
+const answer = async (tab, text) => {
+  await tab.locator("dialog[open] input").fill(text)
+  await tab.keyboard.press("Enter")
 }
 const fresh = async (path) => {
   await page.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
@@ -155,6 +175,29 @@ await page.keyboard.press("Escape")
 await page.waitForSelector(".cm-zoom-crumb", { state: "detached" })
 check(true, "escape zooms out")
 
+writeFileSync(join(vault, "Windows.md"), "- a\r\n- b\r\n")
+await page.waitForTimeout(300)
+await fresh("Windows.md")
+await page.locator(".cm-content").click()
+await page.keyboard.press("ControlOrMeta+End")
+await page.keyboard.type("- c")
+check(await until(() => read("Windows.md") === "- a\r\n- b\r\n- c"), "typing keeps the line breaks of the other lines")
+writeFileSync(join(vault, "Windows.md"), "- a\r\n- new\r\n")
+await page.locator(".cm-line", { hasText: "new" }).waitFor()
+check(true, "a shorter note with the cursor at its end appears live")
+
+writeFileSync(join(vault, "Conflict.md"), "- a\n")
+await page.waitForTimeout(300)
+await fresh("Conflict.md")
+await page.locator(".cm-content").click()
+await page.keyboard.type("mine")
+writeFileSync(join(vault, "Conflict.md"), "- theirs\n")
+await page.waitForSelector("text=This note changed on disk")
+await page.locator("main button[aria-label='Rename']").click()
+await answer(page, "Moved")
+await page.waitForTimeout(1000)
+check((await page.locator(".cm-content").innerText()).includes("mine") && read("Conflict.md") === "- theirs\n", "a note with a conflict is not renamed, which would lose what was typed")
+
 writeFileSync(join(vault, "Drag.md"), "- a\n- b\n- c\n")
 await page.waitForTimeout(300)
 await fresh("Drag.md")
@@ -189,11 +232,6 @@ const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   await tab.locator("main .cm-line", { hasText: "start" }).first().click()
   await tab.keyboard.press("End")
   return tab
-}
-/** Fills the only field of the open dialog. */
-const answer = async (tab, text) => {
-  await tab.locator("dialog[open] input").fill(text)
-  await tab.keyboard.press("Enter")
 }
 const has = (path, text) => existsSync(join(vault, path)) && read(path).includes(text)
 const openInbox = async (tab) => {
@@ -273,10 +311,6 @@ await openInbox(tab)
 await tab.locator("main [role=alert] a[title='Saves/Conflict.md']").click()
 await tab.waitForSelector("text=Keep mine")
 check((await tab.locator("main .cm-content").innerText()).includes("start MINE") && has("Saves/Conflict.md", "THEIRS"), "leaving a note in conflict keeps both versions")
-await tab.locator("main button[aria-label='Rename']").click()
-await answer(tab, "Saves/Conflict renamed")
-await tab.waitForURL(/Conflict%20renamed/)
-check((await tab.locator("main .cm-content").innerText()).includes("start MINE") && has("Saves/Conflict renamed.md", "THEIRS"), "a rename in a conflict keeps both versions")
 await tab.locator("button", { hasText: "Load theirs" }).click()
 check(await tab.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("THEIRS")), "their version can be loaded")
 

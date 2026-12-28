@@ -489,7 +489,7 @@ test("a moved note does not take the place of another open one", async () => {
   expect([a, b].map((e) => e.text)).toEqual(["start one", "other two"])
 })
 
-test("a rename in the middle of a conflict keeps both versions", async () => {
+test("a note with a conflict is renamed only after the choice", async () => {
   server.files.set("a.md", "start")
   const page = start()
   const a = await open(page, "a.md")
@@ -498,10 +498,11 @@ test("a rename in the middle of a conflict keeps both versions", async () => {
   await pass(1000)
   void page.rename("a.md", "b.md")
   await pass(2000)
-  expect([...server.files]).toEqual([["b.md", "theirs"]])
+  expect([...server.files]).toEqual([["a.md", "theirs"]])
   expect(statusOf(a.draft)).toBe("conflict")
   page.keepMine(a.draft)
-  await pass(100)
+  void page.rename("a.md", "b.md")
+  await pass(2000)
   expect([...server.files]).toEqual([["b.md", "start mine"]])
 })
 
@@ -649,7 +650,7 @@ test("a moved note and a new one with its old name are both kept", async () => {
   a.type(" mine")
   server.write("a.md", "theirs")
   await pass(1000)
-  void page.rename("a.md", "b.md")
+  server.mv("a.md", "b.md")
   await pass(2000)
   server.files.set("a.md", "new")
   const b = await open(page, "a.md")
@@ -673,24 +674,22 @@ test("a note in both panes is one text", async () => {
   expect(statusOf(right.draft)).toBe("saved")
 })
 
-test("line endings of Windows stay", async () => {
-  server.files.set("a.md", "one\r\ntwo\r\n")
-  const page = start()
-  const a = await open(page, "a.md")
-  expect(a.text).toBe("one\ntwo\n")
-  a.type("three\n")
+test("typing changes no other line break, also on the page after a closed one", async () => {
+  server.files.set("a.md", "one\r\ntwo\nthree\r\n")
+  const first = start()
+  const a = await open(first, "a.md")
+  expect(a.text).toBe("one\ntwo\nthree\n")
+  a.type("four\n")
   await pass(1000)
-  expect(server.files.get("a.md")).toBe("one\r\ntwo\r\nthree\r\n")
+  expect(server.files.get("a.md")).toBe("one\r\ntwo\nthree\r\nfour\r\n")
   expect(statusOf(a.draft)).toBe("saved")
-})
-
-test("a note with both line endings gets the one that most of its lines have", async () => {
-  server.files.set("a.md", "one\ntwo\nthree\r\n")
-  const page = start()
-  const a = await open(page, "a.md")
-  a.type("four")
+  server.offline = true
+  a.type("five")
+  close(first)
+  server.offline = false
+  start()
   await pass(1000)
-  expect(server.files.get("a.md")).toBe("one\ntwo\nthree\nfour")
+  expect(server.files.get("a.md")).toBe("one\r\ntwo\nthree\r\nfour\r\nfive")
 })
 
 test("the title in a note follows its new name, and only the title", async () => {
