@@ -2143,13 +2143,18 @@ fn a_damaged_index_is_made_again_and_the_one_of_another_user_stays() {
 #[cfg(unix)]
 #[test]
 fn a_file_of_the_write_lock_that_links_to_a_note_leaves_the_note_as_it_is() {
-    for name in ["turn.db", "lock.db"] {
+    let link = |note: &Path, file: &Path, is_hard| match is_hard {
+        true => std::fs::hard_link(note, file),
+        false => std::os::unix::fs::symlink(note, file),
+    };
+    let names = ["turn.db", "lock.db"];
+    for (name, is_hard) in names.iter().flat_map(|name| [(name, false), (name, true)]) {
         let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
         drop(vault);
         let note = dir.path().join("Bio.md");
         let file = dir.path().join(".gyrus").join(name);
         std::fs::remove_file(&file).unwrap();
-        std::os::unix::fs::symlink(&note, &file).unwrap();
+        link(&note, &file, is_hard).unwrap();
         let opened = Vault::open(dir.path(), TimeZone::UTC);
         assert_eq!(std::fs::read_to_string(&note).unwrap(), CARD);
         assert!(matches!(opened, Err(Error::Index(_))));

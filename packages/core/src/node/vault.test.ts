@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { EventEmitter, once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -1538,12 +1538,15 @@ aliases: ['${"`"}', DNA]
     }
   })
 
-  it("leaves a note as it is when a file of the write lock links to it", async () => {
+  it.each([
+    ["symbolic", symlinkSync],
+    ["hard", linkSync],
+  ])("leaves a note as it is when a file of the write lock is a %s link to it", async (_, link) => {
     for (const name of ["turn.db", "lock.db"]) {
       const dir = vaultWith({ "Bio.md": CARD })
       await (await Vault.open(dir)).close()
       rmSync(join(dir, ".gyrus", name))
-      symlinkSync(join(dir, "Bio.md"), join(dir, ".gyrus", name))
+      link(join(dir, "Bio.md"), join(dir, ".gyrus", name))
       await expect(Vault.open(dir)).rejects.toThrow("file is not a database")
       expect(readFileSync(join(dir, "Bio.md"), "utf8")).toBe(CARD)
     }

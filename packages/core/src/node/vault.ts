@@ -197,9 +197,9 @@ export class Vault extends EventEmitter {
 
   private openLock(name: string): DatabaseSync {
     const path = join(this.dir, name)
-    // Any content is damage, unless a link leads to another file. Without the file, programs that have it open would no longer share the lock.
+    // Any content is damage, unless a link leads to another file or the file has another name. Without the file, programs that have it open would no longer share the lock.
     const stat = lstatSync(path, { throwIfNoEntry: false })
-    if (stat?.isFile() && stat.size) truncateSync(path)
+    if (stat?.isFile() && stat.size && stat.nlink < 2) truncateSync(path)
     const db = new DatabaseSync(path)
     // SQLite would give the lock of a read-only file to several programs at once.
     accessSync(path, constants.W_OK)

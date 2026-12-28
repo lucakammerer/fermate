@@ -22,7 +22,9 @@ use serde::{
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::access::{Access, create_folder_like, create_like, is_kept_by_other, own_file};
+use crate::access::{
+    Access, create_folder_like, create_like, has_other_names, is_kept_by_other, own_file,
+};
 use crate::cards::{Card, cards_from_note};
 use crate::course::{Course, course_from_note, course_of, schedule_opts};
 use crate::edit::{
@@ -1663,9 +1665,11 @@ impl WriteLock {
     pub(crate) fn open(dir: &Path) -> Result<Self> {
         let open = |name| -> Result<Connection> {
             let path = dir.join(name);
-            // Any content is damage, unless a link leads to another file. Without the file, programs
-            // that have it open would no longer share the lock.
-            if fs::symlink_metadata(&path).is_ok_and(|file| file.is_file() && file.len() > 0) {
+            // Any content is damage, unless a link leads to another file or the file has another
+            // name. Without the file, programs that have it open would no longer share the lock.
+            let is_damaged =
+                |file: fs::Metadata| file.is_file() && file.len() > 0 && !has_other_names(&file);
+            if fs::symlink_metadata(&path).is_ok_and(is_damaged) {
                 File::create(&path).map_err(file_error(&path))?;
             }
             let db = Connection::open(&path)?;
