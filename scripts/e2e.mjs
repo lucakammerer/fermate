@@ -729,6 +729,8 @@ await page.locator(".side a[href='/']").first().click()
 await planLink.focus()
 await page.keyboard.press("Enter")
 await page.waitForURL(/plan$/)
+// The focus follows the address one frame later.
+await page.waitForFunction(() => document.activeElement?.closest("main"))
 check((await tabTo("main a, main button", 1)) === 1, "after a link of the sidebar the keyboard goes on in the page")
 
 writeFileSync(join(vault, "Tex.md"), "- Determinant of a 2x2 matrix of numbers >> $\\det \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} = ad - bc + 0 + 0 + 0 + 0 + 0$\n")
