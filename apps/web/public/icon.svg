@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <linearGradient id="amber" x2="0" y2="1"><stop stop-color="#e0a445" /><stop offset="1" stop-color="#b87424" /></linearGradient>
-  <rect width="48" height="48" rx="12" fill="url(#amber)" />
-  <path d="M14 30a10 10 0 0 1 20 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" />
-  <circle cx="24" cy="29.3" r="2.8" fill="#fff" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="10.8" fill="#f4b92f"/><path fill="#191713" d="M36.37 19.29C31.29 13.78 26.81 13.46 24 13.46C21.19 13.46 16.76 13.78 11.68 19.29C9.04 22.21 7.2 27.99 7.2 30.91C7.2 31.94 7.42 32.64 7.96 32.64C9.47 32.64 8.71 27.99 13.25 23.4C17.25 19.4 22.6 19.35 23.89 19.35H24.11C25.4 19.35 30.75 19.4 34.75 23.4C39.29 27.99 38.53 32.64 40.04 32.64C40.58 32.64 40.8 31.99 40.8 30.91C40.8 27.99 39.02 22.16 36.37 19.29ZM20.27 29.61C20.27 31.66 21.95 33.34 24 33.34C26.05 33.34 27.73 31.66 27.73 29.61C27.73 27.56 26.05 25.88 24 25.88C21.95 25.88 20.27 27.56 20.27 29.61Z"/></svg>

@@ -5,7 +5,7 @@ One sidebar, one bar with the path, one content. Whoever has used a file manager
 ## Rules
 
 1. You always see where you are: the row in the sidebar and the path in the bar. There are no tabs.
-2. The font of the system. No serifs, no gradients except in the sign, no labels in capitals, no badges.
+2. The font of the system. No serifs, no gradients, no labels in capitals, no badges.
 3. Words say what something is or does. No advertising, no exclamation marks, no dashes as a pause.
 4. One main button in each view. Everything else is quiet.
 5. Deleting does not ask, the message about it takes it back. Only deleting for good asks.
@@ -27,7 +27,7 @@ They stand at the top of `apps/web/src/app.css`; the website has its own copy in
 
 The main button has the colour of the text. The accent marks things: a card in a note, the page you are on, the focus. Sizes: sidebar 256, bar 52, reading width up to 820, body 15, title 30, notes 16.5. Corners: content 14, cards and dialogs 18, rows 9, buttons 10. The phone layout begins at 820.
 
-The sign is a fermata, white on amber. It stands in `apps/web/public/icon.svg`.
+The sign is a fermata, `#191713` on `#f4b92f`, flat and in these two colours only. The original is `apps/web/public/icon.svg`. `icon-maskable-512.png` is only for systems that cut the shape themselves.
 
 ## Motion
 

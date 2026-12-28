@@ -1,10 +1,12 @@
+<img src="apps/web/public/icon.svg" width="72" height="72" alt="" />
+
 # Fermate
 
 Notes with built-in flashcards, planned until your exam. You write in plain Markdown files, turn a line into a card with `>>`, and Fermate puts every review before the exam date. Runs on your own computer or server.
 
 ![The page Today: due reviews and the exams ahead](docs/today.png)
 
-Website and demo: https://fermate.lucakammerer.de
+Website and demo: https://fermate.lucakammerer.de/en
 
 ## Start
 

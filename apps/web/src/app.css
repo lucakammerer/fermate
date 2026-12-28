@@ -22,7 +22,8 @@
   --shadow: 0 0 0 0.5px var(--edge), 0 12px 40px light-dark(rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.5));
   --shadow-big: 0 0 0 0.5px var(--edge), 0 30px 90px light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.6));
   --shadow-card: 0 0 0 0.5px var(--line), 0 10px 34px rgb(0 0 0 / 0.09);
-  --mark: linear-gradient(#e0a445, #b87424);
+  --mark: #f4b92f;
+  --ink-mark: #191713;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* One spring for all motion: --sp goes a little too far and comes back, --sm does not. lib/motion.ts reads them here. */
   --sp: linear(0, 0.0248, 0.0874, 0.1727, 0.2698, 0.3702, 0.4684, 0.5603, 0.6437, 0.7174, 0.781, 0.8347, 0.8791, 0.9152, 0.9438, 0.966, 0.9828, 0.995, 1.0036, 1.0094, 1.0129, 1.0146, 1.0152, 1.0148, 1.0139, 1.0126, 1.0111, 1.0096, 1.0081, 1.0067, 1.0055, 1.0043, 1.0034, 1.0025, 1.0019, 1.0013, 1.0009, 1.0005, 1.0003, 1.0001, 1);
@@ -67,8 +68,8 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .side-in { isolation: isolate; display: flex; flex-direction: column; width: 256px; height: 100%; padding: 12px 10px; transition: transform 0.5s var(--sm), opacity 0.25s, visibility 0.5s; }
 .app.wide { grid-template-columns: 0 minmax(0, 1fr); }
 .wide .side-in { transform: translateX(-40px); opacity: 0; visibility: hidden; }
-.mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--mark); color: #ffffff; flex: none; }
-.mark svg { width: 17px; height: 17px; stroke-width: 2.3; }
+.mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--mark); color: var(--ink-mark); flex: none; }
+.mark svg { width: 100%; height: 100%; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; font-weight: 600; line-height: 1.2; transition: background-color 0.15s; }
 .brand:hover { background: var(--hover); }
 .search { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 10px 0 12px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: color-mix(in srgb, var(--mute), var(--ink) 15%); font-size: 14px; flex: none; transition: background-color 0.15s; }
