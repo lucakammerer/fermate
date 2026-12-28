@@ -520,3 +520,11 @@
 - **The date is saved when its year is whole.** The field sends every digit, and the year 2 was written into the file. The aim is a list from 75 to 97 %, so nothing can be typed that the app refuses.
 - **The search page finds while typing** and shows of a note only the lines with the words in them. A note whose title fits was listed with every line it has.
 - **Tailwind is gone.** Pictures of 32 views before and after are the same but for 2 pixels at a date field. `design.css` got the few resets that were missing. The lock file lost the packages that nothing needs any more, by a script, as `pnpm install` was not to be run.
+
+## The website (28 December)
+
+- **The pictures are made by a script from the running app** (`pnpm screenshots site`), light and dark. The phone gets a picture of the app on a phone, as the wide one could not be read there.
+- **"App öffnen" and "Anmelden" lead to the same place.** There is no public demo, so nothing on the page promises one.
+- **Impressum and Datenschutz are links to lucakammerer.de.** One place for both sites, so that they cannot differ.
+- **The header is light also in dark mode**, because the photo is.
+- **`pnpm e2e` looks at the website too** when the app is below `/app`: only files from the own server, below 600 KB, no cookie, every button leads to the app.
