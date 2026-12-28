@@ -36,7 +36,7 @@ const answer = async (tab, text) => {
   await tab.keyboard.press("Enter")
 }
 const pick = async (tab, item) => {
-  await tab.locator(".main > .topbar button[aria-label='More'], .study button[aria-label='More']").click()
+  await tab.locator(":is(.main > .topbar, .study) button[aria-label='More']:not([inert] *)").click()
   await tab.locator("[role=menuitem]", { hasText: item }).click()
 }
 /** The title of a note is a line to write in, and its file follows. */
@@ -521,7 +521,7 @@ check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bull
 writeFileSync(join(vault, "Formulas.md"), "The area is $$\nx\n- y\n$$ here\n\nQ >> A\n\n$$\nz\n$$\n\n- Energy $$E = mc^2 + 0 + 0 + 0$$ of >> mass\n")
 await page.waitForTimeout(300)
 await fresh("Formulas.md")
-check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line.cm-card", { hasText: /^Q.*A$/ }).count()) === 1, "formulas are drawn and the card between them is not")
+check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line.cm-card", { hasText: /^Q→A/ }).count()) === 1, "formulas are drawn and the card between them is not")
 check((await page.locator(".cm-bullet").count()) === 1, "a line with a formula has one bullet")
 await page.locator(".cm-line", { hasText: "The area is" }).click({ position: { x: 5, y: 5 } })
 await page.waitForFunction(() => document.querySelectorAll(".cm-math-block").length === 2)
