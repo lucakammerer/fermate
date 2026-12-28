@@ -12,6 +12,7 @@ What still holds and is not obvious from the code.
 - **Links resolve like in Obsidian**: exact path, then the name closest to the folder of the note, then the shortest path. A Markdown link looks next to its note first.
 - **A rename that would break a link is refused.** Links change first and the file moves last, so a rename that was killed can be repeated.
 - **Marks in a PDF are Markdown**, in `<name> highlights.md` next to it. There is no other store for them.
+- **Symbolic links are only read.** What is behind one is not in the index and opens only by its path. A write, a rename, a deletion or an import through a folder that is a link is refused, as it would change files outside of the vault. Where a note itself is a link, a write puts a file in its place.
 - **Notes that are not valid UTF-8** can be read and reviewed, but not changed.
 
 ## Several programs on one folder
