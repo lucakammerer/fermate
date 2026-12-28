@@ -258,6 +258,33 @@ test.each([
   expect(server.files.get("a.md")).toBe(`${theirs} more`)
 })
 
+test.each(["is closed", "stays open"])("the last words are sent at once although another note is being saved, and the page %s", async (then) => {
+  for (const path of ["a.md", "b.md"]) server.files.set(path, "start")
+  let page = start()
+  const a = await open(page, "a.md")
+  const b = await open(page, "b.md")
+  server.latency = 3000
+  b.type(" slow")
+  await pass(800)
+  server.latency = 10
+  a.type(" mine")
+  page.keep()
+  await pass(6)
+  expect(server.files.get("a.md")).toBe("start mine")
+  if (then === "is closed") {
+    end(page)
+    page = start()
+  }
+  await pass(5000)
+  const now = await open(page, "a.md")
+  expect(statusOf(now.draft)).toBe("saved")
+  now.type(" more")
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe("start mine more")
+  expect(server.files.get("b.md")).toBe("start slow")
+  expect(shelf.length).toBe(0)
+})
+
 test("the text of a closed page that did not arrive is still offered", async () => {
   server.files.set("a.md", "start")
   let page = start()

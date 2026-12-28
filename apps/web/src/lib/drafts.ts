@@ -65,6 +65,7 @@ export class Drafts {
   private readonly drafts = new Map<string, Draft>()
   private readonly listeners = new Set<() => void>()
   private queue: Promise<unknown> = Promise.resolve()
+  private jobs = 0
   private written: { path: string; hash: string; at: number }[] = []
   /** Until then the text that another page kept may be missing. */
   private restored: Promise<void> = Promise.resolve()
@@ -206,7 +207,11 @@ export class Drafts {
   keep(): boolean {
     const kept = [...this.drafts.values()].filter(unsaved).map((d) => {
       // It is sent right after this, and nobody may be left to hear whether it arrived.
-      if (!d.theirs) begin(d)
+      if (!d.theirs) {
+        begin(d)
+        // Its turn may come too late. The server does not make it twice, and then answers the one of the queue.
+        if (this.jobs && !d.saving) this.put(d).catch(() => {})
+      }
       return this.store(d)
     })
     void this.saveAll()
@@ -256,10 +261,12 @@ export class Drafts {
   }
 
   private run<T>(job: () => Promise<T>): Promise<T> {
+    this.jobs++
     const done = this.queue.then(job)
     this.queue = done
       .catch(() => {})
       .then(() => {
+        this.jobs--
         for (const d of this.drafts.values()) if (!d.editors.size && !unsaved(d)) this.drafts.delete(d.path)
       })
     return done
@@ -280,7 +287,7 @@ export class Drafts {
       d.saving = true
       this.changed()
       try {
-        await this.send(d, d.sent!)
+        await this.send(d)
         d.failed = undefined
       } catch (e) {
         d.failed = e as Error
@@ -299,10 +306,15 @@ export class Drafts {
     this.changed()
   }
 
-  private async send(d: Draft, text: string): Promise<void> {
+  private put(d: Draft) {
+    return this.disk.save(d.path, keepLineBreaks(d.base.content, d.sent!), d.base.hash, d.save)
+  }
+
+  private async send(d: Draft): Promise<void> {
+    const text = d.sent!
     const content = keepLineBreaks(d.base.content, text)
     try {
-      const r = await this.disk.save(d.path, content, d.base.hash, d.save)
+      const r = await this.put(d)
       d.base = { text, hash: r.hash, content }
       d.sent = undefined
     } catch (e) {
