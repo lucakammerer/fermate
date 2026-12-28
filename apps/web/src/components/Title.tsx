@@ -37,10 +37,15 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
     if (draft && now && now !== from) void retitled(draft.path, from, now)
   }, [])
   useEffect(() => {
-    // Before the drafts send what is there for a page that goes.
-    window.addEventListener("pagehide", finish, true)
+    // Before the drafts send what is there for a page that goes. On "pagehide" it is too late for a new name of the file, but a phone has nothing else.
+    const leave = () => {
+      finish()
+      line.current?.blur()
+    }
+    const events = ["beforeunload", "pagehide"]
+    for (const e of events) window.addEventListener(e, leave, true)
     return () => {
-      window.removeEventListener("pagehide", finish, true)
+      for (const e of events) window.removeEventListener(e, leave, true)
       finish()
     }
   }, [finish])
