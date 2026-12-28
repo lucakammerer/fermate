@@ -1092,24 +1092,25 @@ export class Vault extends EventEmitter {
 
   /** Lines with words that start with those of the text, the best first. After them come lines where some of the words are only in the names of the note. */
   search(q: string, limit = 30): SearchHit[] {
-    const words = searchWords(q).map((word) => `"${word}"*`)
+    const words = [...new Set(searchWords(q))].slice(0, MAX_WORDS).map((word) => `"${word}"*`)
     if (!words.length) return []
     const own = `{title text} : (${words.join(" ")})`
     return this.repaired(() => {
-      const hits = this.linesWith(own, limit)
+      const hits = this.linesWith(own, words.length, limit)
       if (words.length === 1 || hits.length >= limit) return hits
-      return [...hits, ...this.linesWith(`({title text} : (${words.join(" OR ")}) AND ${words.join(" ")}) NOT ${own}`, limit - hits.length)]
+      return [...hits, ...this.linesWith(`({title text} : (${words.join(" OR ")}) AND ${words.join(" ")}) NOT ${own}`, words.length, limit - hits.length)]
     })
   }
 
-  private linesWith(match: string, limit: number): SearchHit[] {
+  private linesWith(match: string, words: number, limit: number): SearchHit[] {
     const rows = this.db
       .prepare(
-        `SELECT files.path, files.title, fts.rowid & 0xffffffff AS line, bid, snippet(fts, 2, '[[[', ']]]', '…', 14) AS snippet
-         FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH ? ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT ?`,
+        `SELECT files.path, files.title, fts.rowid & 0xffffffff AS line, bid, length(text) > ?1 AS isLong,
+           iif(length(text) > ?1, highlight(fts, 2, '[[[', ']]]'), snippet(fts, 2, '[[[', ']]]', '…', 14)) AS snippet
+         FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH ?2 ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT ?3`,
       )
-      .all(match, limit) as { path: string; title: string; line: number; bid: string | null; snippet: string }[]
-    return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: r.snippet.replaceAll("\u200b", "") }))
+      .all(LONG_TEXT / words, match, limit) as { path: string; title: string; line: number; bid: string | null; isLong: number; snippet: string }[]
+    return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: (r.isLong ? cut(r.snippet) : r.snippet).replaceAll("\u200b", "") }))
   }
 
   /** The notes with these words next to each other in their text. */
@@ -1238,6 +1239,21 @@ const forSearch = (text: string) => text.normalize("NFC").replace(EACH_UNSPACED,
 const EACH_UNSPACED = new RegExp(`[${UNSPACED}]`, "gu")
 
 const searchWords = (text: string) =>
+/** More words in a search would hardly find anything else, but each one takes time in every line. */
+const MAX_WORDS = 32
+/** SQLite compares all hits in a text with each other for the best part of it, which takes minutes for many thousands. */
+const LONG_TEXT = 4000
+
+/** The part of a long text around the first hit. */
+function cut(marked: string): string {
+  const at = Math.max(0, marked.indexOf("[[[") - 40)
+  const part = marked.slice(at, at + 200)
+  const [open, close] = [part.lastIndexOf("[[["), part.lastIndexOf("]]]")]
+  // A hit that is cut in two is left out, or only its start is shown if it is the first one.
+  const shown = open <= close ? part : open > part.indexOf("[[[") ? part.slice(0, open) : `${part}]]]`
+  return `${at ? "…" : ""}${shown}${at + shown.length < marked.length ? "…" : ""}`
+}
+
   forSearch(text)
     .split(/[^\p{L}\p{N}\p{M}_\u200b]+/u)
     .filter((word) => /[\p{L}\p{N}]/u.test(word))

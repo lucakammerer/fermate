@@ -1952,6 +1952,15 @@ aliases: ['${"`"}', DNA]
     expect(v.read("Zellen.md").content.split("\n")[0]).toBe("细胞[[分裂]]是生物学的基础")
   })
 
+  it("shows the part around the first hit in a long text, which takes no longer with thousands of hits", async () => {
+    const v = await open(vaultWith({ "Long.md": `${"text ".repeat(3000)}about Ribosomes and ${"text ".repeat(3000)}`, "Many.md": "a.".repeat(20_000), "Word.md": "b".repeat(9000) }))
+    expect(v.search("ribo")[0].snippet).toMatch(/^…[tex ]{30,}about \[\[\[Ribosomes\]\]\] and (text ){10,}te?x?t? ?…$/)
+    expect(v.search("b")[0].snippet).toMatch(/^\[\[\[b{100,200}\]\]\]…$/)
+    const start = performance.now()
+    expect(v.search("a a a a a")[0].snippet).toMatch(/^(\[\[\[a\]\]\]\.){10,}…$/)
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+
   it("takes letters with separate accents, as in names of files on macOS, for the same", async () => {
     const separate = "Übung".normalize("NFD")
     const v = await open(vaultWith({ [`${separate}.md`]: `[[${separate}]] #${separate}\n`, "a.md": "---\naliases: Größe\n---\nDie Übung [[Übung]] #Übung\n", "b.md": `---\ntags: ${separate}\n---\n`, [`Bio/${separate}/c/d.md`]: "[e](../e.md)\n", [`Bio/${separate}/e.md`]: "", "e.md": "" }))
