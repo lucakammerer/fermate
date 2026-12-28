@@ -3,7 +3,7 @@ import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
-import { ConflictError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
+import { ConflictError, GradedError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
 import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
 import { aiAvailable, generateCards } from "./ai"
 
@@ -73,6 +73,7 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
+    if (err instanceof GradedError) return c.json({ error: "graded" }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
     if (err instanceof EncodingError) return c.json({ error: err.message }, 422)
     if (err instanceof CardError || err.message.startsWith("Invalid path")) return c.json({ error: err.message }, 400)
@@ -151,12 +152,14 @@ export function createApp({ vault, webDir, extend }: ServerOptions): Hono {
     return c.json({ path: await saveAttachment(vault, name, new Uint8Array(await c.req.arrayBuffer())) })
   })
   app.post("/api/grade", async (c) => {
-    const { key, rating, ms } = await c.req.json<{ key: string; rating: number; ms?: number }>()
+    const { key, rating, ms, id, reps } = await c.req.json<{ key: string; rating: number; ms?: number; id?: string; reps?: number }>()
     if (!isGrade(rating)) return c.json({ error: "rating must be 1-4" }, 400)
-    return c.json(await vault.grade(key, rating, { ms, src: "web" }))
+    if (id !== undefined && typeof id !== "string") return c.json({ error: "id must be a string" }, 400)
+    return c.json(await vault.grade(key, rating, { ms, src: "web", id, reps }))
   })
-  app.post("/api/undo", (c) => {
-    const r = vault.undo()
+  app.post("/api/undo", async (c) => {
+    const { id } = await c.req.json<{ id?: string }>().catch(() => ({ id: undefined }))
+    const r = vault.undo(id)
     const card = r && vault.cardByKey(r.key)
     return c.json({ card: card ? vault.toDue(card) : null })
   })

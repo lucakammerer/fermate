@@ -31,6 +31,36 @@ it("serves MCP over HTTP and maps write conflicts to 409", async () => {
   }
 })
 
+it("grades a card as it was shown and undoes the review it is asked to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gyrus-review-"))
+  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n")
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const post = async (path: string, body?: object) => {
+      const r = await app.request(path, { method: "POST", body: body && JSON.stringify(body) })
+      return { status: r.status, body: await r.json() }
+    }
+    const grade = (key: string, more: object) => post("/api/grade", { key, rating: 3, ...more })
+    const ids = () => vault.reviewEntries().map((e) => ("undo" in e ? `undo ${e.undo}` : e.id))
+    await grade("g-aaaaaa:f", { id: "r1", reps: 0 })
+    expect(await grade("g-aaaaaa:f", { id: "r1", reps: 0 })).toMatchObject({ status: 200, body: { reps: 1 } })
+    expect(await grade("g-aaaaaa:f", { id: "r2", reps: 0 })).toEqual({ status: 409, body: { error: "graded" } })
+    expect((await grade("g-aaaaaa:f", { id: 7 })).status).toBe(400)
+    await grade("g-bbbbbb:f", { id: "r3", reps: 0 })
+    expect((await post("/api/undo", { id: "r1" })).body).toMatchObject({ card: { key: "g-aaaaaa:f", reps: 0 } })
+    expect(ids()).toEqual(["r1", "r3", "undo r1"])
+    // As a page from before the update sends them.
+    await grade("g-aaaaaa:f", {})
+    await post("/api/undo")
+    expect(ids()).toHaveLength(5)
+    expect((await post("/api/undo")).body).toMatchObject({ card: { key: "g-bbbbbb:f", reps: 0 } })
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it("locks everything but health behind the password and /mcp behind the token", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gyrus-auth-"))
   const vault = await Vault.open(dir)
