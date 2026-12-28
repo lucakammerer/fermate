@@ -26,15 +26,25 @@
 | Path | Role |
 | --- | --- |
 | `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@fermate/core/node` adds the `Vault` service. |
-| `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app. |
-| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. Its look is one CSS file, see [design](DESIGN.md). |
+| `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app, and the public demo. |
+| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. See [design](design.md). `site/` is the website: plain HTML, CSS and a little TypeScript with the card parser and the planner of the core. |
 | `packages/mcp` | `createMcpServer(vault)` with ten tools, stdio and stateless HTTP transports. |
 | `packages/anki` | AnkiConnect sync, `.apkg` export and import, a mock AnkiConnect server for tests. |
 | `packages/importers` | Folder or zip in, `ImportPlan` out. |
 | `packages/cli` | `fermate` command. Bundles every package and the web build into `dist/`. |
 | `plugins/obsidian` | Status bar due count, review modal, card highlighting. |
+| `crates/*` | Port of the packages above to Rust, in progress. Both sides get the same input in the tests. The image runs the TypeScript server. |
+
+## Two ways to run
+
+- `fermate serve`, and the image by default: the app on `/` with one vault. Beyond this computer only with a password.
+- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. All visitors read the same sample made from `demo/`. The first change makes a copy, bound to a cookie and deleted 60 minutes later, with limits on size, number and the requests of one address. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
+
+**Limits of the demo.** They are in `LIMITS` in `apps/server/src/demo.ts` and chosen for a container with 512 MB. At most 200 copies exist, 20 of them with an open database. The others wait on the disk, 1 GB for all and 20 MB for each. They are in the temporary folder, which must not be a tmpfs, as that counts for the memory of the container. The website checks for `data-demo` on the page in its frame and shows its own text when the demo is full.
 
 ## Data flow
+
+**Starting.** The server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. Without them, as in development, the app asks the API.
 
 **Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.fermate/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
@@ -42,7 +52,7 @@
 
 **Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `fermate mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `fermate mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
-**Typing.** `apps/web/src/lib/drafts.ts` owns the text of every open note, the editors only show it. It has one queue for saves, renames and looks at the disk, so a note never conflicts with its own save. After a rename the note is read again, as its own links can have changed. Text that is not saved outlives its editor: it is sent again until there is an answer, a page that closes puts it into `localStorage`, and the next page goes on with it once the first one is gone. A note that moves takes its text along, found by the hash of its last saved version when another program moved it.
+**Typing.** `apps/web/src/lib/drafts.ts` owns the text of every open note, the editors only show it. It has one queue for saves, renames and looks at the disk, so a note never conflicts with its own save. After a rename the note is read again, as its own links can have changed. Text that is not saved outlives its editor: it is sent again until there is an answer, a page that closes puts it into `localStorage`, and the next page goes on with it once the first one is gone. Every save has a number, and the server remembers the last one of each note of a page. So a save that arrived is not made again when only its answer was lost, whatever another program wrote since. A note that moves takes its text along, found by the hash of its last saved version when another program moved it.
 
 **Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review. Undo appends a tombstone.
 
@@ -58,4 +68,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` drives tabs, dialogs, reviews, undo, saving, live external edits, search, courses, a phone by touch and an empty vault; `pnpm screenshots` writes `docs/screenshots`.
+Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` makes pictures.

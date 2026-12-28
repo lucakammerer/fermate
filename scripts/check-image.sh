@@ -1,38 +1,89 @@
 #!/usr/bin/env bash
-# Runs an image like a server does and asks it what a visitor would: scripts/check-image.sh <version>
+# Runs an image in both ways and asks it what a visitor would: scripts/check-image.sh <image>
 set -euo pipefail
-export FERMATE_VERSION=$1 FERMATE_DEMO=1 SERVICE_PASSWORD_FERMATE
-SERVICE_PASSWORD_FERMATE=$(openssl rand -hex 16)
-login=(-u "fermate:$SERVICE_PASSWORD_FERMATE")
+export FERMATE_VERSION=check FERMATE_PASSWORD
+FERMATE_PASSWORD=$(openssl rand -hex 16)
+name=ghcr.io/lucakammerer/fermate
+docker tag "$1" "$name:check"
+dir=$(mktemp -d)
+url=http://127.0.0.1:4747
 
-compose() { docker compose -p fermate-check -f compose.server.yaml "$@"; }
-image=$(compose config --images)
-trap 'compose logs --no-log-prefix | tail -20; compose down -v' EXIT
-start() {
-  compose up -d --wait --wait-timeout 90 --force-recreate
-  url=http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q fermate)"):4747
+demo() { docker compose -p fermate-demo-check -f compose.demo.yaml "$@"; }
+clean() {
+  docker logs fermate-check 2>&1 | tail -20 || true
+  demo logs --no-log-prefix | tail -20 || true
+  docker rm -f fermate-check > /dev/null 2>&1 || true
+  demo down -v > /dev/null 2>&1 || true
+  sudo rm -rf "$dir"
 }
-ask() { curl -sS --max-time 10 "$@"; }
+trap clean EXIT
+
+ask() { curl -sS --max-time 30 "$@"; }
 check() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: $2 instead of $3"; exit 1; fi; }
 status() { check "$1 $2" "$(ask -o /dev/null -w '%{http_code}' "${@:3}" "$url$1")" "$2"; }
-count() { ask "${login[@]}" "$url/app/api/files" | grep -o '"path"' | wc -l | tr -d ' '; }
+healthy() {
+  for _ in {1..90}; do [[ $(docker inspect -f '{{.State.Health.Status}}' "$1") == healthy ]] && return; sleep 1; done
+  echo "FAIL $1 is not healthy"; exit 1
+}
+owner() { stat -c %u "$1"; }
+serve() {
+  docker rm -f fermate-check > /dev/null 2>&1 || true
+  docker run -d --name fermate-check -p 127.0.0.1:4747:4747 -v "$1:/vault" -e FERMATE_PASSWORD "${@:2}" "$name:check" > /dev/null
+  healthy fermate-check
+  check "$1 runs as" "$(docker exec fermate-check stat -c %u /proc/1)" "$want"
+}
 
-start
-check health "$(ask "$url/api/health")" '{"ok":true}'
+echo "== one folder with a password"
+login=(-u "anyone:$FERMATE_PASSWORD")
+want=1000 serve "$dir/missing"
+check "a missing folder gets a first note" "$(owner "$dir/missing/Welcome.md")" 1000
+status /api/health 200
+status / 401
+status /api/files 401
+status /mcp 401
+status /demo/ 401
+status / 200 "${login[@]}"
+status /note/Welcome.md 200 "${login[@]}"
+ask "${login[@]}" -o /dev/null -H 'Content-Type: application/json' -d '{"path":"Kept.md","content":"kept\n"}' "$url/api/file"
+want=1000 serve "$dir/missing"
+check "a note after a new container" "$(ask "${login[@]}" "$url/api/raw?path=Kept.md")" kept
+
+sudo install -d -o 1234 -g 1234 "$dir/theirs"
+echo mine | sudo -u "#1234" tee "$dir/theirs/Mine.md" > /dev/null
+want=1234 serve "$dir/theirs"
+check "a folder with notes stays as it is" "$(sudo ls -A "$dir/theirs" | grep -v '^\.')" Mine.md
+check "its owner" "$(sudo stat -c %u "$dir/theirs/Mine.md")" 1234
+
+sudo install -d -m 700 "$dir/roots" && echo root | sudo tee "$dir/roots/Root.md" > /dev/null
+want=1000 serve "$dir/roots"
+check "a folder of root" "$(ask "${login[@]}" "$url/api/raw?path=Root.md")" root
+
+install -d -m 777 "$dir/open"
+want=1500 serve "$dir/open" --user 1500
+
+check "no start without a password" "$(docker run --rm "$name:check" > /dev/null 2>&1 || echo stopped)" stopped
+docker rm -f fermate-check > /dev/null
+
+echo "== website and demo"
+demo up -d
+id=$(demo ps -q fermate)
+healthy "$id"
+url=http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$id"):4747
+check "runs as" "$(docker exec "$id" stat -c %u /proc/1)" 1000
+check "volumes" "$(docker inspect -f '{{len .Mounts}}' "$id")" 0
 status / 200
-for path in /app /app/ /app/api/files /app/api/events /app/mcp /app/sw.js; do status "$path" 401; done
-for path in /api/files /mcp; do status "$path" 404 "${login[@]}"; done
-status /app/note/Inbox.md 200 "${login[@]}"
-check "page below /app/" "$(ask "${login[@]}" "$url/app/" | grep -o 'data-base="[^"]*"')" 'data-base="/app/"'
-check "not root" "$(compose exec -T fermate id -u)" 1000
+status /datenschutz 200
+status /api/files 404
+status /demo/mcp 404
+visit() { ask -b "$dir/$1" -c "$dir/$1" "${@:2}"; }
+visit one -o "$dir/page" "$url/demo/"
+check "the page knows its place" "$(grep -o 'data-base="[^"]*"' "$dir/page")" 'data-base="/demo/"'
+check "the cookie is for the server only" "$(grep -c '^#HttpOnly_' "$dir/one")" 1
+check "sample notes" "$(visit one "$url/demo/api/files" | grep -c Eigenwerte)" 1
+visit one -o /dev/null -H 'Content-Type: application/json' -d '{"path":"Mine.md","content":"mine\n"}' "$url/demo/api/file"
+visit two -o /dev/null "$url/demo/"
+check "a visitor sees the own note" "$(visit one "$url/demo/api/files" | grep -c 'Mine.md')" 1
+check "and nobody else" "$(visit two "$url/demo/api/files" | grep -c 'Mine.md' || true)" 0
 
-ask "${login[@]}" -o /dev/null -H 'Content-Type: application/json' -d '{"path":"Kept.md","content":"kept\n"}' "$url/app/api/file"
-notes=$(count)
-check "demo notes" "$((notes > 5))" 1
-start
-check "a note after a restart" "$(ask "${login[@]}" "$url/app/api/raw?path=Kept.md")" kept
-check "the number of files after a restart" "$(count)" "$notes"
-
-check "no start without a password" "$(docker run --rm "$image" > /dev/null 2>&1 || echo stopped)" stopped
-docker stats --no-stream --format 'memory {{.MemUsage}}' "$(compose ps -q fermate)"
-docker image inspect -f 'size {{.Size}}' "$image"
+docker stats --no-stream --format 'memory {{.MemUsage}}' "$id"
+docker image inspect -f 'size {{.Size}}' "$name:check"

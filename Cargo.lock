@@ -396,6 +396,8 @@ dependencies = [
  "base64",
  "fermate-core",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "jiff",
  "mime_guess",
  "reqwest",

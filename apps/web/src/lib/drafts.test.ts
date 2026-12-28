@@ -15,6 +15,8 @@ class Server {
   relink: (content: string, to: string) => string = (content) => content
   /** The next save is done, but its answer is lost. */
   loseAnswer = false
+  /** The last save of each draft, as both servers remember it. */
+  saves = new Map<string, number>()
   running = 0
   most = 0
   reads = 0
@@ -55,11 +57,13 @@ class Server {
       if (content === undefined) throw new ApiError(404, { error: `Not found: ${path}` })
       return { content, hash: hashOf(content) }
     })
-  save = (path: string, content: string, base: string | null) =>
+  save = (path: string, content: string, base: string | null, save?: { page: string; n: number }) =>
     this.request(() => {
       const current = this.files.get(path)
       const hash = current === undefined ? null : hashOf(current)
-      if (hash !== base) throw new ApiError(409, { error: "conflict", current: current ?? "", hash: hash ?? "" })
+      const arrived = !!save && (this.saves.get(save.page) ?? -1) >= save.n
+      if (arrived || hash !== base) throw new ApiError(409, { error: "conflict", current: current ?? "", hash: hash ?? "", arrived })
+      if (save) this.saves.set(save.page, save.n)
       this.write(path, content)
       if (this.loseAnswer) {
         this.loseAnswer = false
@@ -142,10 +146,13 @@ const start = () => {
 /** The page is gone at once, together with everything that it still waits for. */
 const close = (page: Drafts) => {
   const kept = page.keep()
+  end(page)
+  return kept
+}
+const end = (page: Drafts) => {
   ids.delete(page)
   server.pages = server.pages.filter((p) => p !== page)
   vi.clearAllTimers()
-  return kept
 }
 
 beforeEach(() => {
@@ -222,6 +229,151 @@ test("a save whose answer is lost does not end in a conflict with itself", async
   await pass(8000)
   expect(server.files.get("a.md")).toBe("start one two")
   expect(statusOf(a.draft)).toBe("saved")
+})
+
+test.each([
+  ["has added a line", "start mine\ntheirs"],
+  ["has taken it back", "start"],
+])("a save that arrived while its page closed is not made again after another program %s", async (_, theirs) => {
+  server.files.set("a.md", "start")
+  let page = start()
+  const a = await open(page, "a.md")
+  a.type(" mine")
+  page.keep()
+  // The server has it, but its answer is still on the way.
+  await pass(6)
+  end(page)
+  expect(server.files.get("a.md")).toBe("start mine")
+  server.write("a.md", theirs)
+
+  page = start()
+  const b = await open(page, "a.md")
+  await pass(1000)
+  expect(statusOf(b.draft)).toBe("saved")
+  expect(b.text).toBe(theirs)
+  expect(server.files.get("a.md")).toBe(theirs)
+  expect(shelf.length).toBe(0)
+  b.type(" more")
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe(`${theirs} more`)
+})
+
+test.each(["is closed", "stays open"])("the last words are sent at once although another note is being saved, and the page %s", async (then) => {
+  for (const path of ["a.md", "b.md"]) server.files.set(path, "start")
+  let page = start()
+  const a = await open(page, "a.md")
+  const b = await open(page, "b.md")
+  server.latency = 3000
+  b.type(" slow")
+  await pass(800)
+  server.latency = 10
+  a.type(" mine")
+  page.keep()
+  await pass(6)
+  expect(server.files.get("a.md")).toBe("start mine")
+  if (then === "is closed") {
+    end(page)
+    page = start()
+  }
+  await pass(5000)
+  const now = await open(page, "a.md")
+  expect(statusOf(now.draft)).toBe("saved")
+  now.type(" more")
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe("start mine more")
+  expect(server.files.get("b.md")).toBe("start slow")
+  expect(shelf.length).toBe(0)
+})
+
+test("the text of a closed page that did not arrive is still offered", async () => {
+  server.files.set("a.md", "start")
+  let page = start()
+  const a = await open(page, "a.md")
+  server.offline = true
+  a.type(" mine")
+  close(page)
+  await pass(1000)
+  server.offline = false
+  server.write("a.md", "theirs")
+
+  page = start()
+  const b = await open(page, "a.md")
+  await pass(1000)
+  expect(statusOf(b.draft)).toBe("conflict")
+  expect(b.text).toBe("start mine")
+  expect(server.files.get("a.md")).toBe("theirs")
+})
+
+test.each([
+  ["adds a line", "start mine\ntheirs"],
+  ["takes it back", "start"],
+])("a save whose answer is lost is not made again when another program %s", async (_, theirs) => {
+  server.files.set("a.md", "start")
+  const page = start()
+  const a = await open(page, "a.md")
+  server.loseAnswer = true
+  a.type(" mine")
+  // The event for this change comes before the page knows that the answer is lost.
+  await pass(706)
+  expect(server.files.get("a.md")).toBe("start mine")
+  server.write("a.md", theirs)
+  await pass(6000)
+  expect(statusOf(a.draft)).toBe("saved")
+  expect(a.text).toBe(theirs)
+  expect(server.files.get("a.md")).toBe(theirs)
+  a.type(" mine")
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe(`${theirs} mine`)
+})
+
+test("what is typed after a save whose answer is lost is a conflict if another program has changed that save", async () => {
+  server.files.set("a.md", "start")
+  const page = start()
+  const a = await open(page, "a.md")
+  server.loseAnswer = true
+  a.type(" mine")
+  await pass(706)
+  a.type(" more")
+  server.write("a.md", "start")
+  await pass(6000)
+  expect(statusOf(a.draft)).toBe("conflict")
+  expect(a.text).toBe("start mine more")
+  expect(server.files.get("a.md")).toBe("start")
+})
+
+test("a page that wakes up after another one took over its text loses nothing that is typed in it", async () => {
+  server.files.set("a.md", "start")
+  const asleep = start()
+  const a = await open(asleep, "a.md")
+  server.offline = true
+  a.type(" mine")
+  await pass(1000)
+  asleep.keep()
+  await pass(100)
+  const id = ids.get(asleep)!
+  // It does not answer the other one and hears nothing.
+  ids.delete(asleep)
+  server.pages = []
+  server.offline = false
+  const awake = start()
+  const b = await open(awake, "a.md")
+  await pass(100)
+  expect(server.files.get("a.md")).toBe("start mine")
+  b.type(" there")
+  await pass(1000)
+  b.type(" and there")
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe("start mine there and there")
+
+  ids.set(asleep, id)
+  a.type(" here")
+  asleep.event({ type: "reconnect" })
+  await pass(20_000)
+  expect(a.text).toBe("start mine here")
+  expect(statusOf(a.draft)).toBe("conflict")
+  asleep.keepMine(a.draft)
+  await pass(1000)
+  expect(server.files.get("a.md")).toBe("start mine here")
 })
 
 test("an edit by another program is not overwritten, and leaving the note keeps both versions", async () => {

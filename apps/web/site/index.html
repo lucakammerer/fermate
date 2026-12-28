@@ -1,93 +1,128 @@
 <!doctype html>
-<html lang="de" data-app="fermate">
+<html lang="de">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>%VITE_APP_NAME%: Notizen, die du dir merkst</title>
-    <meta name="description" content="%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung." />
+    <title>%VITE_APP_NAME%</title>
+    <meta name="description" content="Notizen und Karteikarten auf Markdown-Dateien, zum Selbsthosten." />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="de_DE" />
     <meta property="og:url" content="https://fermate.lucakammerer.de/" />
-    <meta property="og:title" content="%VITE_APP_NAME%: Notizen, die du dir merkst" />
-    <meta property="og:description" content="%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung." />
-    <meta property="og:image" content="https://fermate.lucakammerer.de/og.jpg" />
+    <meta property="og:title" content="%VITE_APP_NAME%" />
+    <meta property="og:description" content="Mitschreiben und für die Prüfung lernen. Notizen und Karteikarten auf Markdown-Dateien, zum Selbsthosten." />
+    <meta property="og:image" content="https://fermate.lucakammerer.de/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1d1c1a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#202223" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://fermate.lucakammerer.de/" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="preload" href="../src/fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="../src/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="icon" href="../public/icon.svg" type="image/svg+xml" />
+    <script src="/head.js" data-frame></script>
     <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
   </head>
   <body>
-    <header class="top">
+    <header class="wide top">
+      <a class="name" href="/"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
       <nav aria-label="Hauptmenü">
-        <a class="brand" href="/">
-          <span class="mark">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c5 0 8 3 8 8s-3 8-8 8-8-3-8-8 3-8 8-8zM8 12c1-3 3-3 4 0s3 3 4 0" /></svg>
-          </span>
-          %VITE_APP_NAME%
-        </a>
-        <a class="to" href="#funktionen">Funktionen</a>
-        <a class="to" href="/app/">Anmelden</a>
-        <a class="btn" href="/app/">App öffnen</a>
+        <a class="big-only" href="#installieren">Installieren</a>
+        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
+        <a data-open href="/demo/">Demo</a>
       </nav>
-      <div class="lead">
-        <h1>Notizen, die<br />du dir merkst</h1>
-        <p>%VITE_APP_NAME% macht aus deiner Mitschrift Karteikarten und verteilt sie bis zur Prüfung.</p>
-        <a class="btn" href="/app/">App öffnen</a>
-      </div>
-      <picture>
-        <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="./shots/app-phone-dark.webp" width="780" height="1120" />
-        <source media="(max-width: 600px)" srcset="./shots/app-phone.webp" width="780" height="1120" />
-        <source media="(prefers-color-scheme: dark)" srcset="./shots/app-dark.webp" width="2244" height="1089" />
-        <img src="./shots/app.webp" width="2244" height="1089" alt="Die Seite „Heute“ der App: 34 Karten warten, zwei Prüfungen mit Termin und die zuletzt geöffneten Notizen." />
-      </picture>
     </header>
-    <main id="funktionen">
-      <section class="part">
+    <main>
+      <section class="wide lead">
+        <h1>Mitschreiben und für die Prüfung lernen</h1>
         <div>
-          <h2>Karten entstehen beim Schreiben</h2>
-          <p>Schreib <code>&gt;&gt;</code> zwischen Frage und Antwort. Die Karte bleibt in deiner Notiz.</p>
+          <p>%VITE_APP_NAME% ist eine Notiz-App mit eingebauten Karteikarten. Sie plant deine Wiederholungen bis zum Prüfungstermin.</p>
+          <div class="go">
+            <a class="btn" data-open href="/demo/">Demo öffnen</a>
+            <a class="btn quiet" href="#installieren">Selbst hosten</a>
+          </div>
         </div>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="./shots/cards-dark.webp" />
-          <img class="lines" src="./shots/cards.webp" width="700" height="294" loading="lazy" alt="Ausschnitt einer Notiz: Frage, Pfeil und Antwort stehen als Karte in der Zeile." />
-        </picture>
       </section>
-      <section class="part">
-        <div>
-          <h2>Bis zur Prüfung geplant</h2>
-          <p>Trag den Termin ein. Alle Wiederholungen liegen davor, neue Karten kommen im passenden Tempo dazu.</p>
+
+      <section class="stage" aria-label="Demo">
+        <a class="skip" href="#karten">Demo überspringen</a>
+        <div class="window">
+          <iframe src="/demo/" title="%VITE_APP_NAME%, Demo zum Ausprobieren"></iframe>
+          <p hidden>Gerade probieren zu viele Leute die Demo aus. Versuch es in ein paar Minuten noch einmal.</p>
         </div>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="./shots/exams-dark.webp" />
-          <img src="./shots/exams.webp" width="668" height="502" loading="lazy" alt="Zwei Prüfungen mit Termin. Ein Balken zeigt, wie viel du am Prüfungstag noch wüsstest." />
-        </picture>
-      </section>
-      <section class="part">
-        <div>
-          <h2>Deine Notizen gehören dir</h2>
-          <p>Alles liegt als Markdown in einem normalen Ordner. Du kannst ihn auch in Obsidian öffnen.</p>
+        <div class="caption">
+          <span>Das ist die echte App mit Beispieldaten. Klick hinein.</span>
+          <a data-open href="/demo/">Im Vollbild öffnen</a>
         </div>
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="./shots/folder-dark.webp" />
-          <img src="./shots/folder.webp" width="620" height="456" loading="lazy" alt="Der Kurs Rechnerarchitektur mit seinen vier Notizen in der Seitenleiste." />
-        </picture>
       </section>
-      <section class="end">
-        <h2>Fang mit einer Notiz an</h2>
-        <a class="btn" href="/app/">App öffnen</a>
-      </section>
+
+      <div class="wide">
+        <section class="row" id="karten">
+          <div>
+            <h2>Eine Zeile wird zur Karte</h2>
+            <p>Setz <code>&gt;&gt;</code> zwischen Frage und Antwort. Die Karte bleibt in der Notiz und ändert sich mit ihr. Probier es in der Zeile aus.</p>
+          </div>
+          <div class="box">
+            <div class="sheet">
+              <div class="line">Kern und Bild sind Unterräume.</div>
+              <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Zeile zum Ausprobieren">Basis &gt;&gt; linear unabhängiges Erzeugendensystem</div>
+              <dl id="cards" aria-live="polite"></dl>
+            </div>
+          </div>
+        </section>
+
+        <section class="row">
+          <div>
+            <h2>Der Plan endet am Prüfungstag</h2>
+            <p>Du trägst den Termin ein. %VITE_APP_NAME% legt alle Wiederholungen davor und verteilt neue Karten so, dass du rechtzeitig durch bist. Am letzten Tag gehst du alles noch einmal durch.</p>
+          </div>
+          <div class="box" id="plan">
+            <div class="exam"><b></b><span></span></div>
+            <div class="days" aria-hidden="true"></div>
+            <input type="range" min="10" max="42" value="28" aria-label="Tage bis zur Prüfung" />
+            <p>300 neue Karten, neun von zehn Antworten sitzen. Gerechnet mit dem Planer der App.</p>
+          </div>
+        </section>
+
+        <section class="row">
+          <div>
+            <h2>Notizen sind Markdown-Dateien</h2>
+            <p>Sie liegen in einem Ordner, der dir gehört. Obsidian und jeder andere Editor kann sie öffnen. Beim ersten Lernen bekommt eine Karte eine Kennung ans Zeilenende, sonst ändert %VITE_APP_NAME% nur, was du bearbeitest.</p>
+          </div>
+          <div class="box">
+            <div class="sheet">
+              <div class="path">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h6l2 2.5h9V19h-17z" /></svg>
+                Notizen / Lineare Algebra / Eigenwerte.md
+              </div>
+              <pre id="excerpt">- Eigenwert <i>&gt;&gt;</i> Faktor λ, um den A den Eigenvektor streckt
+  - A v = λ v mit v ≠ 0
+- Bei Diagonalmatrizen auf der Diagonale
+- Siehe [[Vektorräume]]</pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="install" id="installieren">
+          <h2>Auf dem eigenen Rechner starten</h2>
+          <p>Du brauchst Docker. Danach läuft %VITE_APP_NAME% unter <code>localhost:4747</code>. Beim Anmelden zählt nur das Passwort, der Name ist egal.</p>
+          <div class="command">
+            <button type="button">Kopieren</button>
+            <pre tabindex="0">docker run -d --name fermate -p 127.0.0.1:4747:4747 \
+  -v ~/Notizen:/vault \
+  -e FERMATE_PASSWORD=dein-passwort \
+  ghcr.io/lucakammerer/fermate</pre>
+          </div>
+        </section>
+      </div>
     </main>
     <footer>
-      <span>%VITE_APP_NAME%</span>
-      <a href="https://example.com">the second app</a>
-      <a href="https://lucakammerer.de/impressum">Impressum</a>
-      <a href="https://lucakammerer.de/datenschutz">Datenschutz</a>
+      <div class="wide">
+        <span>%VITE_APP_NAME% ist quelloffen und kostenlos.</span>
+        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
+        <a href="https://lucakammerer.de">Luca Kammerer</a>
+        <a href="https://lucakammerer.de/impressum">Impressum</a>
+        <a href="/datenschutz">Datenschutz</a>
+      </div>
     </footer>
   </body>
 </html>

@@ -1,5 +1,5 @@
-const CACHE = "fermate-v2"
-// "/" or "/app/"
+const CACHE = "fermate-v3"
+// "/" or "/demo/"
 const ROOT = new URL("./", location).pathname
 
 self.addEventListener("install", (e) => {

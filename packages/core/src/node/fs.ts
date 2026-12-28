@@ -141,6 +141,8 @@ export class ConflictError extends Error {
     readonly path: string,
     readonly current: string,
     readonly hash: string,
+    /** Nothing is lost, as the vault had this save already, and what is there now is newer. */
+    readonly arrived = false,
   ) {
     super(`Conflict: ${path} changed on disk`)
   }

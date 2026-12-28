@@ -16,7 +16,7 @@ use rusqlite::{
     ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
 };
 use serde::{
-    Serialize, Serializer,
+    Deserialize, Serialize, Serializer,
     de::{DeserializeOwned, IgnoredAny},
 };
 use serde_json::{Map, Value, json};
@@ -79,6 +79,8 @@ pub enum Error {
         path: String,
         current: String,
         hash: String,
+        /// Nothing is lost, as the vault had this save already, and what is there now is newer.
+        arrived: bool,
     },
     /// What is wrong with a card that was to be added.
     NoCard(String),
@@ -272,6 +274,14 @@ pub enum Base<'a> {
     /// No file.
     New,
     Hash(&'a str),
+}
+
+/// The save `n` of an open page, which counts them, so that one whose answer got lost is not made
+/// again.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SaveId {
+    pub page: String,
+    pub n: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -747,6 +757,7 @@ impl Vault {
                 path: path.clone(),
                 current: String::new(),
                 hash: String::new(),
+                arrived: false,
             };
             row = with_id.ok_or_else(conflict)?.clone();
         }
@@ -931,6 +942,16 @@ impl Vault {
     }
 
     pub fn write(&mut self, path: &str, content: &str, base: Base) -> Result<Written> {
+        self.save(path, content, base, None)
+    }
+
+    pub fn save(
+        &mut self,
+        path: &str,
+        content: &str,
+        base: Base,
+        save: Option<&SaveId>,
+    ) -> Result<Written> {
         let path = canonical(path)?;
         self.change_file(&path, |vault| {
             let current = vault.source(&path)?;
@@ -940,14 +961,27 @@ impl Vault {
                 Base::New => current.is_none(),
                 Base::Hash(hash) => current_hash.as_deref() == Some(hash),
             };
-            if !is_base {
+            let arrived = match save {
+                Some(SaveId { page, n }) => vault
+                    .db
+                    .prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?")?
+                    .exists(params![page, n])?,
+                None => false,
+            };
+            if arrived || !is_base {
                 return Err(Error::Conflict {
                     path: path.clone(),
                     current: current.unwrap_or_default(),
                     hash: current_hash.unwrap_or_default(),
+                    arrived,
                 });
             }
-            atomic_write(&vault.root.join(&path), content.as_bytes())
+            atomic_write(&vault.root.join(&path), content.as_bytes())?;
+            if let Some(SaveId { page, n }) = save {
+                let sql = "REPLACE INTO saves VALUES (?, ?)";
+                vault.db.execute(sql, params![page, n])?;
+            }
+            Ok(())
         })?;
         let hash = hash(content);
         Ok(Written { path, hash })
@@ -1886,6 +1920,8 @@ fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<St
     let Some(index) = begin(&db)? else {
         return Ok(None);
     };
+    // Unlike the others, this one cannot be read from the notes again, so another version keeps it.
+    index.execute_batch("CREATE TABLE IF NOT EXISTS saves (page TEXT PRIMARY KEY, n INTEGER)")?;
     // Deleting the file instead would take it from another program that has it open.
     if index.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? != SCHEMA {
         for table in ["files", "ids", "links", "cards", "fts", "reviews"] {

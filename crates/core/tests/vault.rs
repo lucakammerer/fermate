@@ -11,7 +11,7 @@ use fermate_core::markdown::extract_links;
 use fermate_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
 use fermate_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use fermate_core::schedule::Review;
-use fermate_core::vault::{Base, Error, Event, Shown, Vault};
+use fermate_core::vault::{Base, Error, Event, SaveId, Shown, Vault};
 use fermate_core::watch::{self, Watcher};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
@@ -218,6 +218,34 @@ fn a_write_based_on_an_old_version_is_refused() {
     std::fs::remove_file(dir.path().join("a.md")).unwrap();
     refused(vault.write("a.md", "second\n", Base::Hash(&first.hash)));
     assert!(!dir.path().join("a.md").exists());
+}
+
+#[test]
+fn a_save_is_made_only_once() {
+    let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
+    let hash = vault.read("a.md").unwrap().hash;
+    let save = |vault: &mut Vault, base, n| {
+        let save = SaveId {
+            page: "p".into(),
+            n,
+        };
+        match vault.save("a.md", "mine\n", Base::Hash(base), Some(&save)) {
+            Ok(_) => Ok(()),
+            Err(Error::Conflict { arrived, .. }) => Err(arrived),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    assert_eq!(save(&mut vault, &hash, 2), Ok(()));
+    drop(vault);
+    // As it was before, in a vault that is opened again.
+    std::fs::write(dir.path().join("a.md"), "old\n").unwrap();
+    let mut vault = open(dir.path());
+    for n in [1, 2] {
+        assert_eq!(save(&mut vault, &hash, n), Err(true));
+    }
+    assert_eq!(save(&mut vault, "stale", 3), Err(false));
+    assert_eq!(content(&vault, "a.md"), "old\n");
+    assert_eq!(save(&mut vault, &hash, 3), Ok(()));
 }
 
 #[test]

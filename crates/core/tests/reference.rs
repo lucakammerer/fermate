@@ -973,7 +973,7 @@ fn frontmatter_that_exhausts_memory_or_stack_is_ignored() {
     assert_eq!(differences(calls), [] as [Value; 0]);
 }
 
-/// Where the YAML parsers themselves differ, see DECISIONS.md. Fails when an update of either
+/// Where the YAML parsers themselves differ. Fails when an update of either
 /// closes a gap.
 #[test]
 fn known_frontmatter_differences() {

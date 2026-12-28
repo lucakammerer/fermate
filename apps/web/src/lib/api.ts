@@ -15,6 +15,12 @@ export interface GeneratedCard {
   back: string
 }
 
+/** The save `n` of an open note. The server makes each one only once. */
+export interface SaveId {
+  page: string
+  n: number
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -81,7 +87,7 @@ const outlivesPage = (content: string) => new Blob([JSON.stringify(content)]).si
 export const api = {
   files: () => req<FileInfo[]>("GET", "/api/files"),
   file: (path: string) => req<{ content: string; hash: string }>("GET", apiUrl("/api/file", { path }), undefined, timed()),
-  save: (path: string, content: string, baseHash: string | null) => req<{ hash: string }>("PUT", "/api/file", { path, content, baseHash }, { ...timed(), keepalive: outlivesPage(content) }),
+  save: (path: string, content: string, baseHash: string | null, save: SaveId) => req<{ hash: string }>("PUT", "/api/file", { path, content, baseHash, save }, { ...timed(), keepalive: outlivesPage(content) }),
   create: (path: string, content = "") => req<{ path: string; hash: string }>("POST", "/api/file", { path, content }),
   search: (q: string, limit = 20) => req<SearchHit[]>("GET", apiUrl("/api/search", { q, limit })),
   backlinks: (path: string) => req<Backlink[]>("GET", apiUrl("/api/backlinks", { path })),

@@ -35,6 +35,14 @@ import { ConflictError, GradedError, atomicWrite, commonAccess, ifPresent, ifSha
 export interface VaultOptions {
   watch?: boolean
   now?: () => Date
+  /** Can refuse a write by throwing. `path` is where the content goes, for the review log only what is added to it. */
+  allow?: (path: string, content: string | Uint8Array) => void
+}
+
+/** The save `n` of an open page, which counts them, so that one whose answer got lost is not made again. */
+export interface SaveId {
+  page: string
+  n: number
 }
 
 const SCHEMA = 30
@@ -183,6 +191,7 @@ export class Vault extends EventEmitter {
   private assigned = new Map<string, string>()
   courses: Course[] = []
   readonly now: () => Date
+  private readonly allow: NonNullable<VaultOptions["allow"]>
 
   private constructor(
     readonly root: string,
@@ -190,6 +199,7 @@ export class Vault extends EventEmitter {
   ) {
     super()
     this.now = opts.now ?? (() => new Date())
+    this.allow = opts.allow ?? (() => {})
     this.dir = vaultDir(root)
     mkdirSync(this.dir, { recursive: true })
     this.turn = this.openLock("turn.db")
@@ -302,6 +312,8 @@ export class Vault extends EventEmitter {
   }
 
   private createTables(): void {
+    // Unlike the others, this one cannot be read from the notes again, so another version keeps it.
+    this.db.exec("CREATE TABLE IF NOT EXISTS saves (page TEXT PRIMARY KEY, n INTEGER)")
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
     if (version === SCHEMA) return
     // Deleting the file instead would take it from another program that has it open.
@@ -674,13 +686,15 @@ export class Vault extends EventEmitter {
     return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
   }
 
-  async write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
+  async write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
     rel = this.canonical(rel)
     this.reindex(rel, () => {
       const current = this.source(rel)
       const hash = current === undefined ? null : sha1(current)
-      if (baseHash !== undefined && hash !== baseHash) throw new ConflictError(rel, current ?? "", hash ?? "")
-      atomicWrite(this.abs(rel), content)
+      const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
+      if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
+      this.put(rel, content)
+      if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
     })
     const hash = sha1(content)
     this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
@@ -691,9 +705,14 @@ export class Vault extends EventEmitter {
     rel = this.canonical(rel)
     this.reindex(rel, () => {
       this.expectFree(rel)
-      atomicWrite(this.abs(rel), data)
+      this.put(rel, data)
     })
     this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
+  }
+
+  private put(rel: string, content: string | Uint8Array): void {
+    this.allow(rel, content)
+    atomicWrite(this.abs(rel), content)
   }
 
   private expectFree(rel: string): void {
@@ -712,7 +731,7 @@ export class Vault extends EventEmitter {
     const { changed } = this.reindex(rel, () => {
       source = this.source(rel) ?? ""
       content = fn(source)
-      if (content !== source) atomicWrite(this.abs(rel), content)
+      if (content !== source) this.put(rel, content)
     })
     const hash = sha1(content)
     if (changed || content !== source) this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
@@ -732,7 +751,9 @@ export class Vault extends EventEmitter {
     const size = statSync(this.reviewsFile, { throwIfNoEntry: false })?.size ?? 0
     // A crash can leave half a line, which would take the first entry with it.
     const start = size > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
-    appendFileSync(this.reviewsFile, start + entries.map((e) => `${JSON.stringify(e)}\n`).join(""))
+    const lines = start + entries.map((e) => `${JSON.stringify(e)}\n`).join("")
+    this.allow(REVIEW_LOG, lines)
+    appendFileSync(this.reviewsFile, lines)
     this.loadReviews()
   }
 
@@ -816,6 +837,7 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+      for (const file of files) this.allow(placeOf(file), "")
       expectFree()
       // The index reads them again after the move, which is too late for an error.
       if (isFolder) for (const path of this.walk(src, ifPresent)) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
@@ -826,7 +848,7 @@ export class Vault extends EventEmitter {
           const { before, after } = relinked(note)
           // The index does not know yet what another program has changed or deleted.
           if (after === before) continue
-          atomicWrite(this.abs(note), after)
+          this.put(note, after)
           written.push({ note, before, after })
         }
         // Programs that do not know the lock may have taken the name since.

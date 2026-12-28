@@ -141,6 +141,20 @@ describe("vault", () => {
     expect(readFileSync(join(dir, "Inbox.md"), "utf8")).toBe("first\n")
   })
 
+  it("makes a save only once, also after the note went back to what it was before and the vault was opened again", async () => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const first = await Vault.open(dir)
+    const { hash } = first.read("a.md")
+    await first.write("a.md", "mine\n", hash, { page: "p", n: 2 })
+    await first.close()
+    writeFileSync(join(dir, "a.md"), "old\n")
+    const v = await open(dir)
+    for (const n of [1, 2]) await expect(v.write("a.md", "mine\n", hash, { page: "p", n })).rejects.toMatchObject({ current: "old\n", hash, arrived: true })
+    await expect(v.write("a.md", "mine\n", "stale", { page: "p", n: 3 })).rejects.toMatchObject({ arrived: false })
+    await v.write("a.md", "mine\n", hash, { page: "p", n: 3 })
+    expect(v.read("a.md").content).toBe("mine\n")
+  })
+
   it("never writes a note that is not valid UTF-8", async () => {
     const dir = copyDemo()
     const latin1 = Buffer.from("# Größen\n\n- Länge >> Meter\n- Größe >> Maß ^g-latin1\n\nSiehe [[Ziel]] und [[Ziel|Übersicht]].\n", "latin1")

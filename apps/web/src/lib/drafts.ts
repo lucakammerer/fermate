@@ -1,6 +1,6 @@
 import type { VaultEvent } from "@fermate/core"
 import { keepLineBreaks } from "../editor/lines"
-import { ApiError, type api } from "./api"
+import { ApiError, type SaveId, type api } from "./api"
 import type { Pages } from "./pages"
 
 const TYPING_MS = 700
@@ -27,6 +27,8 @@ export interface Draft {
   base: Version
   /** Sent without an answer so far, so it may be on disk. It is sent again until there is an answer. */
   sent?: string
+  /** The number of `sent`, by which the server knows whether it has made that save already. */
+  save: SaveId
   /** What another program wrote while there was unsaved text. Nothing is saved until the user has chosen. */
   theirs?: Version
   failed?: Error
@@ -46,6 +48,12 @@ const unsaved = (d: Draft) => d.text !== d.base.text || d.sent !== undefined
 const plain = (value: string) => value.trim().replace(/^(["'])(.*)\1$/, "$2")
 /** A name as a value of YAML, with quotes only where it needs them. */
 export const yaml = (name: string) => (/^\p{L}[\p{L}\p{N} ()-]*$/u.test(name) && !/^(true|false|null|yes|no|on|off)$/i.test(name) ? name : JSON.stringify(name))
+/** Another text is another save, also if it is the same as an earlier one. */
+const begin = (d: Draft) => {
+  if (d.sent !== undefined) return
+  d.sent = d.text
+  d.save = { page: d.key, n: d.save.n + 1 }
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const statusOf = (d: Draft) => (d.theirs ? "conflict" : d.saving ? "saving" : unsaved(d) ? "unsaved" : "saved")
@@ -57,6 +65,7 @@ export class Drafts {
   private readonly drafts = new Map<string, Draft>()
   private readonly listeners = new Set<() => void>()
   private queue: Promise<unknown> = Promise.resolve()
+  private jobs = 0
   private written: { path: string; hash: string; at: number }[] = []
   /** Until then the text that another page kept may be missing. */
   private restored: Promise<void> = Promise.resolve()
@@ -196,7 +205,15 @@ export class Drafts {
 
   /** For a page that is closed or hidden. False if the browser has no room for the text. */
   keep(): boolean {
-    const kept = [...this.drafts.values()].filter(unsaved).map((d) => this.store(d))
+    const kept = [...this.drafts.values()].filter(unsaved).map((d) => {
+      // It is sent right after this, and nobody may be left to hear whether it arrived.
+      if (!d.theirs) {
+        begin(d)
+        // Its turn may come too late. The server does not make it twice, and then answers the one of the queue.
+        if (this.jobs && !d.saving) this.put(d).catch(() => {})
+      }
+      return this.store(d)
+    })
     void this.saveAll()
     return !kept.includes(false)
   }
@@ -217,21 +234,23 @@ export class Drafts {
     const open = await this.pages.open()
     for (const { key, page } of kept()) {
       if (open.has(page)) continue
-      const { hash, content, ...own } = JSON.parse(this.storage.getItem(key)!) as { path?: string; text?: string; sent?: string; hash: string | null; content: string }
+      const { hash, content, ...own } = JSON.parse(this.storage.getItem(key)!) as { path?: string; text?: string; sent?: string; save?: SaveId; hash: string | null; content: string }
       // Until December 2026 the key had the path, and `content` was what was typed.
-      const { path = key.slice(PREFIX.length), text = version(content, "").text!, sent } = own
+      const { path = key.slice(PREFIX.length), text = version(content, "").text!, sent, save } = own
       // Two pages kept their own text of this note. The second one waits for the next time.
       if (this.drafts.has(path)) continue
       const d = this.add(path, { hash, content })
       d.text = text
       d.sent = sent
+      d.save = save ?? d.save
       this.storage.removeItem(key)
       this.store(d)
     }
   }
 
   private add(path: string, base: Version): Draft {
-    const d: Draft = { path, text: base.text ?? "", base, saving: false, missing: false, editors: new Set(), key: `${PREFIX}${this.pages.id}.${Math.random().toString(36).slice(2)}` }
+    const key = `${PREFIX}${this.pages.id}.${Math.random().toString(36).slice(2)}`
+    const d: Draft = { path, text: base.text ?? "", base, save: { page: key, n: 0 }, saving: false, missing: false, editors: new Set(), key }
     this.drafts.set(path, d)
     return d
   }
@@ -242,10 +261,12 @@ export class Drafts {
   }
 
   private run<T>(job: () => Promise<T>): Promise<T> {
+    this.jobs++
     const done = this.queue.then(job)
     this.queue = done
       .catch(() => {})
       .then(() => {
+        this.jobs--
         for (const d of this.drafts.values()) if (!d.editors.size && !unsaved(d)) this.drafts.delete(d.path)
       })
     return done
@@ -262,11 +283,11 @@ export class Drafts {
   private async save(d: Draft): Promise<void> {
     clearTimeout(d.timer)
     while (unsaved(d) && !d.theirs) {
-      d.sent ??= d.text
+      begin(d)
       d.saving = true
       this.changed()
       try {
-        await this.send(d, d.sent)
+        await this.send(d)
         d.failed = undefined
       } catch (e) {
         d.failed = e as Error
@@ -285,14 +306,21 @@ export class Drafts {
     this.changed()
   }
 
-  private async send(d: Draft, text: string): Promise<void> {
+  private put(d: Draft) {
+    return this.disk.save(d.path, keepLineBreaks(d.base.content, d.sent!), d.base.hash, d.save)
+  }
+
+  private async send(d: Draft): Promise<void> {
+    const text = d.sent!
     const content = keepLineBreaks(d.base.content, text)
     try {
-      const r = await this.disk.save(d.path, content, d.base.hash)
+      const r = await this.put(d)
       d.base = { text, hash: r.hash, content }
       d.sent = undefined
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) throw e
+      // Only its answer was lost. What is there now is newer.
+      if (e.body.arrived) d.base = { text, hash: "", content }
       if (e.body.hash) this.compare(d, version(String(e.body.current), String(e.body.hash)))
       else await this.check(d)
     }
@@ -302,8 +330,9 @@ export class Drafts {
     void this.run(async () => {
       // The event of an own deletion comes before its answer, and after that nobody has the note any more.
       if (this.drafts.get(d.path) !== d || !needed()) return
+      // The answer to a save that may have arrived tells what is on disk and whether it is newer.
       // Without an answer this is done again after the reconnect.
-      await this.check(d).catch(() => {})
+      if (d.sent === undefined) await this.check(d).catch(() => {})
       await this.save(d)
     })
   }
@@ -384,7 +413,7 @@ export class Drafts {
   private store(d: Draft): boolean {
     const { hash, content } = d.base
     try {
-      this.storage.setItem(d.key, JSON.stringify({ path: d.path, text: d.text, sent: d.sent, hash, content: content.includes("\r") ? content : "" }))
+      this.storage.setItem(d.key, JSON.stringify({ path: d.path, text: d.text, sent: d.sent, save: d.save, hash, content: content.includes("\r") ? content : "" }))
       d.notKept = false
     } catch {
       d.notKept = true
