@@ -67,7 +67,11 @@ function Side({ path }: { path: string }) {
   const Page = isPdf ? Pdf : Note
   useLayoutEffect(() => {
     const el = ref.current!
-    if (nav.state.came !== "start") play(el, { opacity: 0, transform: "translateX(44px)" }, { opacity: 1, transform: "none" }, 480)
+    if (nav.state.came !== "start") {
+      play(el, { transform: "translateX(44px)" }, { transform: "none" }, 480)
+      // On the phone it covers the words of the page behind it at once.
+      play(el, { opacity: 0 }, { opacity: 1 }, 110, "ease-out")
+    }
     return () => {
       if (!wasSeen(el)) return
       const stage = el.parentElement!

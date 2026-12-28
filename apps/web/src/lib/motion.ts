@@ -109,7 +109,7 @@ export function pageArrives(view: HTMLElement, { copy, top }: Left, way: Way): v
     const [small, big] = way === "open" ? [card(copy), card(view)] : [card(view), card(copy)]
     const study = above ? copy : view
     if (small && big && isInView(small) && !reduced.matches) return morph(small, big, study, way === "open" ? copy : undefined)
-    if (above) return leave(copy, { opacity: 0 }, 220, "ease-out")
+    if (above) return leave(copy, { opacity: 0 }, 130, "ease-out")
     play(view, { opacity: 0 }, { opacity: 1 }, 160, "ease-out")
     // Its words come when those of the page before are gone.
     view.querySelectorAll("[data-fade]").forEach((x) => play(x, { opacity: 0 }, { opacity: now(x).opacity }, 200, "ease-out", { delay: 90 }))
@@ -119,7 +119,8 @@ export function pageArrives(view: HTMLElement, { copy, top }: Left, way: Way): v
   }
   if (morphing) leave(morphing.shell, { opacity: 0 }, 120)
   const side = { push: 1, pop: -1, swap: 0 }[way]
-  leave(copy, { opacity: 0, transform: side ? `translateX(${side * -36}px)` : "none" }, 170)
+  // Its words are gone before those of the new one can be read.
+  leave(copy, { opacity: 0, transform: side ? `translateX(${side * -36}px)` : "none" }, 110, "ease-out")
   if (side) play(view, { opacity: 0, transform: `translateX(${side * 44}px)` }, { opacity: 1, transform: "none" }, 480)
   else {
     play(view, { opacity: 0 }, { opacity: 1 }, 200, "ease-out")

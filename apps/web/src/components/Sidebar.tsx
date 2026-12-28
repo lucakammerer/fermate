@@ -52,6 +52,8 @@ function Kids({ open, children }: { open: boolean; children: ReactNode }) {
 
 interface RowProps {
   id: string
+  /** What its menu is for. */
+  name?: string
   /** The page of this row is shown, or it is folded and what is shown lies in it. */
   on?: boolean
   /** Takes notes that are dropped on it. */
@@ -61,7 +63,7 @@ interface RowProps {
   children: ReactNode
 }
 
-function Row({ id, on, folder, items, fold, children }: RowProps) {
+function Row({ id, name, on, folder, items, fold, children }: RowProps) {
   const { t } = useI18n()
   const { moveInto } = useActions()
   const [over, setOver] = useState(false)
@@ -81,7 +83,7 @@ function Row({ id, on, folder, items, fold, children }: RowProps) {
       {on && <Thumb group="sidebar" />}
       {children}
       {items && (
-        <button className="more" aria-label={t("more")} aria-haspopup="menu" onClick={open}>
+        <button className="more" aria-label={`${t("more")}: ${name}`} aria-haspopup="menu" onClick={open}>
           <Ellipsis className="icon" />
         </button>
       )}
@@ -108,6 +110,7 @@ function FileRow({ file, depth, icon: Icon, shared: { shown }, list = "" }: { fi
   return (
     <Row
       id={list + file.path}
+      name={nameOf(file.path)}
       on={on}
       items={[
         !!shown && !on && { label: t("openSideShort"), icon: Columns2, run: () => setSide(file.path) },
@@ -156,6 +159,7 @@ function FolderRow({ dir, files, depth, top, shared }: { dir: string; files: Fil
     <>
       <Row
         id={`${dir}/`}
+        name={nameOf(dir)}
         folder={dir}
         on={holds && !open}
         fold={{ open, name: nameOf(dir), toggle }}
@@ -189,6 +193,7 @@ function CourseRow({ course, files, first, shared }: { course: Course; files: Fi
     <>
       <Row
         id={`${course.id}/`}
+        name={course.title}
         folder={course.id}
         on={on || (holds && !open)}
         fold={mine.length ? { open, name: course.title, toggle: () => shared.fold(course.id, !open) } : undefined}

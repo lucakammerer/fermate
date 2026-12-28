@@ -16,12 +16,13 @@ const app = () => {
 }
 /** Somebody comes back from the app, and the window shows the page that was open there. */
 const goOn = () => {
-  const href = sessionStorage.getItem("fermate.left")
+  const left = sessionStorage.getItem("fermate.left")
   const shown = app()
-  if (!href || !shown) return
+  if (!left || !shown) return
+  const { href, top } = JSON.parse(left) as { href: string; top: number }
   sessionStorage.removeItem("fermate.left")
   shown.history.replaceState(shown.history.state, "", href)
-  shown.dispatchEvent(new PopStateEvent("popstate", { state: "website" }))
+  shown.dispatchEvent(new PopStateEvent("popstate", { state: { website: top } }))
 }
 const loaded = () => {
   const isApp = !!app()
@@ -29,9 +30,15 @@ const loaded = () => {
   frame.hidden = !isApp
   shown.querySelector("p")!.hidden = isApp
   frame.classList.remove("loading")
+  // Its first picture is there a moment later.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("coming")))
 }
 frame.addEventListener("load", loaded)
-addEventListener("pagereveal", goOn)
+addEventListener("pagereveal", (e) => {
+  goOn()
+  // The picture of the app stays until the window has its own.
+  if (e.viewTransition && frame.classList.contains("loading")) document.documentElement.classList.add("coming")
+})
 addEventListener("pageshow", goOn)
 if (frame.contentDocument?.readyState === "complete" && frame.contentWindow?.location.href !== "about:blank") loaded()
 else frame.classList.add("loading")

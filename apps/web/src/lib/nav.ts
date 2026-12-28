@@ -107,9 +107,11 @@ export class Nav {
     const at = (this.page.history.state as { at?: number } | null)?.at ?? this.state.at
     const href = this.moves.slice(this.followed.get(at)).reduce((now, to) => this.follow(now, to) ?? now, this.here())
     this.leaving(href)
+    const top = (state as { website?: number } | null)?.website
+    if (top !== undefined) this.places.set(at, top)
     // Without need this would stop a second step back that is on its way.
     if (href !== this.here()) this.page.history.replaceState({ at }, "", href)
-    this.set({ href, at, came: state === "website" ? "same" : "history" })
+    this.set({ href, at, came: top === undefined ? "history" : "same" })
   }
 
   /** Files have other paths now. Without one the file is gone, and its page leads to `parent`. */

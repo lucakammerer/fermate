@@ -20,7 +20,7 @@ import { drafts } from "../lib/unsaved"
 import { coursePath, fileHref, notePath, titleOf, useVault } from "../lib/vault"
 import "./review.css"
 
-function interval(t: T, locale: string, iso: string): string {
+function interval(t: T, locale: string, iso: string, inDays = false): string {
   const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60_000)
   const hours = Math.round(minutes / 60)
   const days = Math.round(hours / 24)
@@ -28,7 +28,7 @@ function interval(t: T, locale: string, iso: string): string {
   if (minutes < 2) return t("soon")
   if (minutes < 60) return t("minutes", { n: minutes })
   if (hours < 24) return t("hours", { n: hours })
-  if (days < 31) return t("days", { n: days })
+  if (days < 31 || inDays) return t("days", { n: days })
   if (months < 12) return t("months", { n: months })
   const years = Math.round(days / 36.5) / 10
   return years === 1 ? t("years", { n: 1 }) : t("years", { n: years.toLocaleString(locale) })
@@ -84,6 +84,9 @@ function Sheet({ session, card, where, revealed, isFirst, onClick }: { session: 
 function Controls({ session, card, course }: { session: ReviewSession; card: DueCard; course?: Course }) {
   const { t, locale } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
+  const grades = [1, 2, 3, 4] as const
+  // Two answers that both say "in 2 months" can be weeks apart.
+  const inDays = new Set(grades.map((r) => interval(t, locale, card.intervals[r]))).size < grades.length
   useLayoutEffect(() => {
     const el = ref.current!
     rises(el.children, { from: "translateY(14px) scale(0.96)", ms: 420, ease: "sp", delay: 70, step: 28 })
@@ -91,10 +94,10 @@ function Controls({ session, card, course }: { session: ReviewSession; card: Due
   }, [])
   return (
     <div ref={ref} className="rate">
-      {([1, 2, 3, 4] as const).map((r) => (
+      {grades.map((r) => (
         <button key={r} title={[r, isCapped(card.intervals[r], course) && t("beforeExam")].filter((x) => x).join(": ")} onClick={(e) => void (e.detail ? session.tap(r) : session.grade(r))}>
           {t(({ 1: "again", 2: "hard", 3: "good", 4: "easy" } as const)[r])}
-          <span>{interval(t, locale, card.intervals[r])}</span>
+          <span>{interval(t, locale, card.intervals[r], inDays)}</span>
         </button>
       ))}
     </div>
@@ -137,6 +140,7 @@ export function Review() {
   const { grade, undo, reveal } = session
   const page = useRef<HTMLDivElement>(null)
   const card = queue?.[0]
+  const isCutOff = !queue && (offline || error === "offline")
   const phone = usePhone()
   const [first] = useState({ session, n: turn.n })
 
@@ -150,7 +154,7 @@ export function Review() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [of, session])
   useVaultEvents((e) => {
-    if (e.type === "reviews") void session.refresh()
+    if (e.type === "reviews" || e.type === "reconnect") void session.refresh()
   })
 
   const edit = useCallback(() => {
@@ -252,7 +256,7 @@ export function Review() {
               {t("newNote")}
             </button>
           </Empty>
-        ) : !queue && offline ? (
+        ) : isCutOff ? (
           <Empty title={t("offlineTitle")} text={t("noAnswer")}>
             <button className="btn" onClick={() => (refresh(), void session.refresh())}>
               {t("retry")}
@@ -281,12 +285,12 @@ export function Review() {
         )}
       </div>
       <div className="act" data-fade>
-        {error && (
+        {error && !isCutOff && (
           <p className="warn" role="alert">
             <span>{error === "graded" ? t("gradedElsewhere") : error === "offline" ? t("answerLost") : error === "demo_busy" ? t("demoBusy") : /not found/i.test(error) ? t("cardGone") : error}</span>
           </p>
         )}
-        {card && revealed ? <Controls session={session} card={card} course={mine} /> : (card || (!queue && !offline)) && <ShowAnswer moves={turn.n !== first.n} onClick={reveal} />}
+        {card && revealed ? <Controls session={session} card={card} course={mine} /> : (card || (!queue && !isCutOff)) && <ShowAnswer moves={turn.n !== first.n} onClick={reveal} />}
       </div>
     </div>
   )
