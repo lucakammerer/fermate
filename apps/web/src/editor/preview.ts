@@ -193,6 +193,8 @@ const markMark = Decoration.mark({ class: "cm-mark" })
 const blankLine = Decoration.line({ class: "cm-blank" })
 const ruleLine = Decoration.line({ class: "cm-rule" })
 const fmLine = Decoration.line({ class: "cm-frontmatter" })
+const fmFirst = Decoration.line({ class: "cm-frontmatter cm-frontmatter-first" })
+const fmLast = Decoration.line({ class: "cm-frontmatter cm-frontmatter-last" })
 const codeLine = Decoration.line({ class: "cm-codeblock" })
 const fenceLine = Decoration.line({ class: "cm-codeblock cm-fence" })
 const lastFenceLine = Decoration.line({ class: "cm-codeblock cm-fence cm-fence-end" })
@@ -254,7 +256,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
       const n = line.number
       const text = line.text
       if (n <= fmEnd) {
-        out.push(fmLine.range(line.from))
+        out.push((n === 1 ? fmFirst : n === fmEnd ? fmLast : fmLine).range(line.from))
         continue
       }
       // Only what is before, between and after formulas is text.

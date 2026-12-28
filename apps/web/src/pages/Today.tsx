@@ -3,14 +3,13 @@ import { BookOpenText, FileText, Plus } from "lucide-react"
 import { Link } from "wouter"
 import { Empty } from "../components/Empty"
 import { useActions } from "../lib/actions"
-import { dayOf, examLabel } from "../lib/exam"
+import { examDay } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
 import { useTabs } from "../lib/tabs"
-import { fileHref, folderOf, nameOf, notePath, useVault } from "../lib/vault"
+import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
 
 function Exam({ course, href }: { course: CourseStats; href: string }) {
   const { t, locale } = useI18n()
-  const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(dayOf(course.exam!))
   const known = Math.round((course.readiness ?? 0) * 100)
   return (
     <div className="row">
@@ -19,9 +18,9 @@ function Exam({ course, href }: { course: CourseStats; href: string }) {
           <Link href={href} className="b cut">
             {course.title}
           </Link>
-          <span className="m">
-            {day}, {examLabel(t, course.daysLeft)}
-          </span>
+          <Link href={`/courses?course=${encodeURIComponent(course.id)}`} className="m" title={t("courseSettings")}>
+            {examDay(t, locale, course.exam!)}
+          </Link>
         </div>
         <div className="bar" role="img" aria-label={`${known} %`} title={`${known} %`}>
           <i style={{ width: `${known}%` }} />
@@ -63,15 +62,16 @@ function Exams({ courses }: { courses: CourseStats[] }) {
   )
 }
 
-/** The last opened files, and in a new browser those that were changed last. */
+/** The last opened files, or in a new browser those that were changed last. */
 function Recent() {
   const { t } = useI18n()
   const { files, courses } = useVault()
   const { recent } = useTabs()
+  const placeOf = usePlaceOf()
   const pages = files.filter((f) => f.kind !== "asset" && !/^templates\//i.test(f.path))
   const opened = recent.flatMap((p) => pages.find((f) => f.path === p) ?? [])
   const changed = pages.filter((f) => !recent.includes(f.path) && !courses.some((c) => c.path === f.path)).sort((a, b) => b.mtime - a.mtime)
-  const tiles = [...opened, ...changed].slice(0, 3)
+  const tiles = (opened.length ? opened : changed).slice(0, 3)
   if (!tiles.length) return null
   return (
     <section className="sec">
@@ -83,7 +83,7 @@ function Recent() {
             <Link key={f.path} href={fileHref(f)} className="tile">
               <Icon className="icon ic" />
               <b className="cut">{f.kind === "pdf" ? nameOf(f.path) : f.title}</b>
-              <span className="m cut">{courses.find((c) => c.id === folderOf(f.path))?.title || folderOf(f.path) || t("notes")}</span>
+              <span className="m cut">{placeOf(f.path)}</span>
             </Link>
           )
         })}

@@ -612,6 +612,24 @@ test("the text of a note that was deleted elsewhere can be kept", async () => {
   expect(a.draft.missing).toBe(true)
 })
 
+test("nothing asks for a note after it was deleted, and its last words can bring it back", async () => {
+  server.files.set("a.md", "one")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type(" two")
+  const file = vi.spyOn(server, "file")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("one two")
+  expect(file).toHaveBeenCalledTimes(1)
+  // Another program deletes a note that is open: that still has to be looked at.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.delete("b.md")
+  await pass(2000)
+  expect(b.draft.missing).toBe(true)
+})
+
 test("a deleted note has the last words in the trash and is not written again", async () => {
   server.files.set("a.md", "start")
   const page = start()
@@ -641,6 +659,28 @@ test("a note that is deleted in a conflict leaves nothing behind", async () => {
   expect(a.draft.missing).toBe(true)
   expect(statusOf(a.draft)).toBe("saved")
   expect(shelf.length).toBe(0)
+})
+
+test("a note that is deleted in a conflict or offline comes back as it was typed", async () => {
+  server.files.set("a.md", "start\r\n")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type("mine\n")
+  server.write("a.md", "theirs\r\n")
+  await pass(1000)
+  expect(statusOf(a.draft)).toBe("conflict")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("start\r\nmine\r\n")
+  // A note that cannot be saved, for another reason than a conflict.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.save = () => Promise.reject(new Error("disk full"))
+  b.type(" typed")
+  await pass(1000)
+  const gone = page.trash("b.md")
+  await pass(2000)
+  expect((await gone).content).toBe("b typed")
 })
 
 test("a moved note and a new one with its old name are both kept", async () => {

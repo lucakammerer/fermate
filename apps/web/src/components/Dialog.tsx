@@ -154,11 +154,19 @@ export function Dialogs() {
   const dialog = dialogs.use()
   const menu = menus.use()
   const said = useSaid()
+  const { t } = useI18n()
   return (
     <>
       {menu && <MenuList key={menu.id} menu={menu} />}
       {dialog && <Question key={dialog.id} dialog={dialog} />}
-      <div role="status">{said && <div className="toast">{said.text}</div>}</div>
+      <div role="status">
+        {said && (
+          <div className="toast">
+            {said.text}
+            {said.undo && <button onClick={said.undo}>{t("undo")}</button>}
+          </div>
+        )}
+      </div>
     </>
   )
 }

@@ -14,7 +14,8 @@ import { useVaultEvents } from "../lib/events"
 import { type Highlight, parseHighlights } from "../lib/highlights"
 import { useI18n } from "../lib/i18n"
 import { showPdf } from "../lib/pdf"
-import { pdfClosed, pdfOpened } from "../lib/spot"
+import { markByKey, marks, placesOf } from "../lib/pdftext"
+import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
 import { parse, tabs } from "../lib/tabs"
 import { drafts } from "../lib/unsaved"
 import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
@@ -105,6 +106,19 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
   })
 
   const go = useCallback((page: number) => host.current?.querySelector(`[data-page="${page}"]`)?.scrollIntoView({ block: "start" }), [])
+  const coloured = useRef(new Map<HTMLElement, Range[]>())
+  const kept = useRef(highlights)
+  const colour = useCallback((el: HTMLElement) => {
+    for (const range of coloured.current.get(el) ?? []) marks?.delete(range)
+    const places = placesOf(el, kept.current.filter((h) => h.page === Number(el.dataset.page)))
+    for (const range of places) marks?.add(range)
+    coloured.current.set(el, places)
+  }, [])
+  useEffect(() => {
+    kept.current = highlights
+    host.current?.querySelectorAll<HTMLElement>("[data-page]:has(.textLayer)").forEach(colour)
+  }, [highlights, colour])
+
   const wanted = side ? "" : (params.get("page") ?? "")
   useEffect(() => {
     const el = host.current
@@ -118,9 +132,13 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
         else if (wanted && seen.current !== wanted) go(Number(wanted))
         seen.current = wanted
       },
+      onDrawn: colour,
       onError: () => setFailed(true),
     })
+    const all = coloured.current
     return () => {
+      for (const range of [...all.values()].flat()) marks?.delete(range)
+      all.clear()
       pdfClosed(path, go)
       close()
     }
@@ -132,19 +150,25 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     go(Number(wanted))
   }, [pages, wanted, go])
 
+  /** Whether the last text was marked with the keyboard, which then gets the focus back. */
+  const byKey = useRef(false)
+  const read = useCallback(() => {
+    // The page can still be scrolling when the form for the card opens.
+    if (asCard) return
+    const s = window.getSelection()
+    const text = s?.toString().replace(/\s+/g, " ").trim() ?? ""
+    if (!s || !text || !host.current?.contains(s.anchorNode)) return setMarked(null)
+    const range = s.getRangeAt(0)
+    const page = range.startContainer.parentElement?.closest<HTMLElement>("[data-page]")
+    const r = range.getBoundingClientRect()
+    setMarked({ text, page: Number(page?.dataset.page ?? 1), x: r.left + r.width / 2, top: r.top, bottom: r.bottom })
+  }, [asCard])
   useEffect(() => {
-    const read = () => {
-      const s = window.getSelection()
-      const text = s?.toString().replace(/\s+/g, " ").trim() ?? ""
-      if (!s || !text || !host.current?.contains(s.anchorNode)) return setMarked(null)
-      const page = s.anchorNode?.parentElement?.closest<HTMLElement>("[data-page]")
-      const r = s.getRangeAt(0).getBoundingClientRect()
-      setMarked({ text, page: Number(page?.dataset.page ?? 1), x: r.left + r.width / 2, top: r.top, bottom: r.bottom })
-    }
     // With a finger the selection changes by its handles, without any other event.
     const touch = matchMedia("(pointer: coarse)").matches
     let timer: ReturnType<typeof setTimeout>
     const later = () => {
+      byKey.current = false
       clearTimeout(timer)
       timer = setTimeout(read, touch ? 300 : 0)
     }
@@ -157,21 +181,39 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
       document.removeEventListener(type, later)
       panel?.removeEventListener("scroll", read)
     }
-  }, [])
+  }, [read])
+
+  const tools = useRef<HTMLDivElement>(null)
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.key === "Enter" && marked) tools.current?.querySelector("button")?.focus()
+    else if (e.key === "Escape" && marked) {
+      window.getSelection()?.removeAllRanges()
+      setMarked(null)
+      host.current?.focus({ preventScroll: true })
+    } else if (e.target === host.current && markByKey(host.current, e)) read()
+    else return
+    byKey.current = true
+    e.preventDefault()
+  }
 
   const save = async (card?: { front: string; back: string }) => {
     if (!marked) return
+    let block: string
     try {
       // The server writes into the same file, so what was typed goes first.
       await drafts.saveAll()
-      await api.highlight({ pdf: path, page: marked.page, text: marked.text, note: target, card })
+      block = (await api.highlight({ pdf: path, page: marked.page, text: marked.text, note: target, card })).blockId
     } catch (e) {
       return tell(e as Error)
     }
-    say(t("added"))
+    say(t(card ? "cardAdded" : "added", { name: target === own ? t("highlights") : titleOf(files, target) }))
+    goToBlock(target, block)
     setMarked(null)
     setAsCard(false)
     window.getSelection()?.removeAllRanges()
+    if (byKey.current) requestAnimationFrame(() => host.current?.focus({ preventScroll: true }))
+    byKey.current = false
     loadHighlights().catch(() => {})
   }
 
@@ -229,7 +271,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
             )
           )}
         </Over>
-        <div ref={host} />
+        <div ref={host} className="pdf-text" tabIndex={0} role="region" aria-label={t("pdfText")} onKeyDown={onKeyDown} />
       </div>
       {!side && (
         <aside className="insp">
@@ -258,6 +300,8 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
       {marked && !asCard && (
         <div
           className="marking"
+          ref={tools}
+          onKeyDown={(e) => e.key === "Escape" && onKeyDown(e)}
           role="toolbar"
           style={{ left: Math.max(150, Math.min(window.innerWidth - 150, marked.x)), top: isCramped ? marked.bottom + 14 : Math.max(64, marked.top - 8), translate: isCramped ? "-50% 0" : "-50% -100%" }}
           onMouseDown={(e) => e.preventDefault()}

@@ -61,7 +61,7 @@ export const theme = EditorView.theme({
   ".cm-task-done::after": { content: '""', width: "8px", height: "4px", margin: "-2px 0 0", borderLeft: "1.6px solid var(--panel)", borderBottom: "1.6px solid var(--panel)", rotate: "-45deg" },
   ".cm-task-text": { color: mute, textDecoration: "line-through" },
 
-  ".cm-delim": { color: "var(--accent)", fontWeight: "600" },
+  ".cm-delim": { color: "color-mix(in srgb, var(--accent) 76%, var(--ink))", fontWeight: "600" },
   ".cm-highlight": { backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)", borderRadius: "3px" },
   ".cm-tag": { color: mute, cursor: "pointer" },
   ".cm-tag:hover": { color: "var(--ink)" },
@@ -77,6 +77,9 @@ export const theme = EditorView.theme({
   ".cm-foldPlaceholder": { background: "transparent", border: "0", color: mute, padding: "0 6px" },
 
   ".cm-codeblock, .cm-frontmatter": { fontFamily: mono, fontSize: "13.5px", lineHeight: "1.6", padding: "0 14px", backgroundColor: "var(--soft)" },
+  ".cm-frontmatter-first": { paddingTop: "10px", borderRadius: "10px 10px 0 0" },
+  // The room below is a border without the colour of the block.
+  ".cm-frontmatter-last": { paddingBottom: "10px", borderBottom: "16px solid transparent", backgroundClip: "padding-box", borderRadius: "0 0 10px 10px / 0 0 26px 26px" },
   ".cm-fence": { color: mute, fontSize: "12px", paddingTop: "6px", borderRadius: "10px 10px 0 0" },
   ".cm-fence-end": { padding: "0 14px 2px", borderRadius: "0 0 10px 10px", lineHeight: "12px" },
   ".cm-image": { display: "block", maxWidth: "100%", maxHeight: "460px", margin: "8px 0", border: "1px solid var(--line)", borderRadius: "10px" },

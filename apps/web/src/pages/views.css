@@ -12,7 +12,10 @@
 .rev .q img { display: block; max-height: 46dvh; margin: 0 auto; border-radius: 8px; }
 .rev .act > p { margin-bottom: 10px; text-align: center; }
 .rev .act > .warn { text-align: left; }
-@media (max-width: 820px) { .rev h1.long { font-size: 20px; } }
+@media (max-width: 820px) {
+  .rev h1.mid { font-size: 26px; }
+  .rev h1.long { font-size: 20px; }
+}
 
 .courses .card + .card { margin-top: 14px; }
 .courses .card h2 { margin-bottom: 4px; }

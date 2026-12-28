@@ -76,16 +76,25 @@ export function openMenu(e: { currentTarget: EventTarget; clientX: number; clien
   menus.add({ id: ++count, at: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom + 4 }, items })
 }
 
+/** The list of keyboard shortcuts. */
+export const helps = queue<object>()
+export const openHelp = (): void => helps.add({})
+
 interface Note {
   text: string
+  /** Takes back what was done. */
+  undo?: () => void
 }
 
 const notes = queue<Note>()
+let latest: Note | undefined
 export const useSaid = () => notes.use()
 
-/** A short word that something worked, where the page does not show it by itself. */
-export function say(text: string): void {
-  const note = { text }
+/** A short word that something worked, where the page does not show it by itself. With `undo` it stays until there was time to read and to press. */
+export function say(text: string, undo?: () => void): void {
+  if (latest) notes.drop(latest)
+  const note: Note = { text, undo: undo && (() => (notes.drop(note), undo())) }
+  latest = note
   notes.add(note)
-  setTimeout(() => notes.drop(note), 2200)
+  setTimeout(() => notes.drop(note), undo ? 9000 : 2600)
 }

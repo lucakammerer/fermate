@@ -23,11 +23,11 @@ export interface ReviewState {
   error: string
 }
 
-/** How many of the cards had an answer, and how many of these are due once more. */
+/** How many cards are finished for today and how many come back. What is left of the total is the queue, the number that Today and the sidebar show. */
 export function progress({ queue, done }: ReviewState): { done: number; total: number; back: number } {
   const seen = new Set(done.map((a) => a.key))
   const back = queue?.filter((c) => seen.has(c.key)).length ?? 0
-  return { done: seen.size, total: seen.size + (queue?.length ?? 0) - back, back }
+  return { done: seen.size - back, total: seen.size + (queue?.length ?? 0) - back, back }
 }
 
 const DOUBLE_TAP = 400
@@ -88,7 +88,9 @@ export class ReviewSession {
       answer ??= { id: newId(), key: card.key, rating, from: this.shownAt, to: Date.now() }
       this.set({ unsure: answer })
       try {
-        await this.api.grade({ key: card.key, rating, ms: answer.to - answer.from, id: answer.id, reps: card.reps })
+        const { key } = await this.api.grade({ key: card.key, rating, ms: answer.to - answer.from, id: answer.id, reps: card.reps })
+        // The first answer gives a new card its id, and it comes back with that.
+        answer = { ...answer, key }
       } catch (e) {
         if (!(e instanceof ApiError) || e.status >= 500) throw e
         this.set({ unsure: undefined })

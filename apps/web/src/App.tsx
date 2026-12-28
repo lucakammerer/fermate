@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react"
+import { Suspense, lazy, useEffect, useState } from "react"
 import { Link, Route, Router, Switch } from "wouter"
 import { Dialogs } from "./components/Dialog"
 import { Empty } from "./components/Empty"
@@ -6,6 +6,7 @@ import { Layout } from "./components/Layout"
 import { Palette } from "./components/Palette"
 import { Shortcuts } from "./components/Shortcuts"
 import { base } from "./lib/base"
+import { helps, openHelp } from "./lib/dialog"
 import { I18nProvider, useI18n } from "./lib/i18n"
 import { routerOf, tabs } from "./lib/tabs"
 import { VaultProvider, decodePath } from "./lib/vault"
@@ -43,13 +44,13 @@ function Missing() {
 
 export function App() {
   const [search, setSearch] = useState<"here" | "tab" | null>(null)
-  const [help, setHelp] = useState(false)
+  const help = helps.use()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault()
         setSearch("here")
-      } else if (e.key === "?" && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) setHelp(true)
+      } else if (e.key === "?" && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) openHelp()
     }
     window.addEventListener("keydown", onKey)
     document.addEventListener("click", openInTab)
@@ -60,7 +61,6 @@ export function App() {
       document.removeEventListener("auxclick", openInTab)
     }
   }, [])
-  const showHelp = useCallback(() => setHelp(true), [])
 
   return (
     <I18nProvider>
@@ -92,8 +92,8 @@ export function App() {
               <Route component={Missing} />
             </Switch>
           </Layout>
-          {search && <Palette key={search} newTab={search === "tab"} onClose={() => setSearch(null)} onHelp={showHelp} />}
-          {help && <Shortcuts onClose={() => setHelp(false)} />}
+          {search && <Palette key={search} newTab={search === "tab"} onClose={() => setSearch(null)} />}
+          {help && <Shortcuts onClose={() => helps.drop(help)} />}
           <Dialogs />
         </VaultProvider>
       </Router>

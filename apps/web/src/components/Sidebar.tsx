@@ -229,6 +229,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       {page("/review", Cards, t("review"), due)}
       {page("/plan", Calendar, t("planner"))}
 
+      <div className="side-list">
       {pins.length > 0 && <Group title={t("pinned")} />}
       {pins.map((p) => (
         <FileRow key={p} file={files.find((f) => f.path === p) ?? { path: p, kind: "note", title: titleOf(files, p), mtime: 0, size: 0 }} icon={Pin} shared={shared} />
@@ -263,6 +264,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </Link>
           )
         })}
+      </div>
 
       <div className="foot">
         {page("/settings", SlidersHorizontal, t("settings"))}

@@ -1,13 +1,15 @@
 import { type Backlink, type DueCard, decodeTarget } from "@gyrus/core"
+import { snippet } from "@codemirror/autocomplete"
 import { EditorSelection, EditorState, Text } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { BookOpenText, Ellipsis, FolderInput, List, Maximize2, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react"
+import { BookOpenText, Calendar, Ellipsis, FolderInput, List, Maximize2, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react"
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { Empty } from "../components/Empty"
 import { Generate, useSuggestions } from "../components/Generate"
 import { type Heading, NoteCards } from "../components/NoteCards"
 import { Over } from "../components/Over"
+import { Properties } from "../components/Properties"
 import { Refs } from "../components/Refs"
 import { textStart } from "../editor/blocks"
 import { detectIndent } from "../editor/outliner"
@@ -20,8 +22,9 @@ import { base } from "../lib/base"
 import { openMenu, sure, tell } from "../lib/dialog"
 import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
+import { examDay } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
-import { goToPage } from "../lib/spot"
+import { goToPage, noteOpened } from "../lib/spot"
 import { tabs } from "../lib/tabs"
 import { drafts, useDrafts } from "../lib/unsaved"
 import { byPath, folderOf, nameOf, notePath, pdfPath, useVault } from "../lib/vault"
@@ -68,6 +71,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [waiting, setWaiting] = useState(0)
   const [outline, setOutline] = useState<Heading[]>([])
   const [suggesting, setSuggesting] = useState(false)
+  const [describing, setDescribing] = useState(false)
   const suggestions = useSuggestions()
   const side = pane === "side"
 
@@ -109,6 +113,21 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     v.dispatch({ selection: EditorSelection.cursor(l.to), effects: EditorView.scrollIntoView(l.from, { y: "center" }) })
     if (focus) v.focus()
   }
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const close = noteOpened(path, (block) => {
+      // The text of the note comes with an event of its own, before or after this.
+      const look = (tries: number) => {
+        const v = view.current
+        const line = v?.state.doc.toString().split("\n").findIndex((l) => l.trimEnd().endsWith(` ^${block}`)) ?? -1
+        if (v && line >= 0) v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(line + 1).from, { y: "center" }) })
+        else if (tries) timer = setTimeout(() => look(tries - 1), 100)
+      }
+      look(30)
+    })
+    return () => (close(), clearTimeout(timer))
+  }, [path])
 
   const show = useCallback((text: string, undoable: boolean) => view.current && setText(view.current, text, undoable), [])
 
@@ -202,7 +221,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     }
     const d = drafts.get(path)
     if (d) open(d)
-    else drafts.load(path).then(open, (e) => setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline"))
+    // There is nothing to load where the draft has just found the file gone.
+    else if (!draft?.missing) drafts.load(path).then(open, (e) => setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline"))
     return () => {
       cancelled = true
       close?.()
@@ -294,36 +314,43 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const v = view.current
     if (!v) return
     const { doc } = v.state
-    const lead = `${doc.line(doc.lines).text.trim() ? "\n" : ""}- `
-    const at = doc.length + lead.length
-    v.dispatch({ changes: { from: doc.length, insert: `${lead}${t("question")} >> ${t("answer")}` }, selection: { anchor: at, head: at + t("question").length }, scrollIntoView: true, userEvent: "input" })
+    // The snippet takes over the indentation of the line it starts in.
+    if (doc.line(doc.lines).length) v.dispatch({ changes: { from: doc.length, insert: "\n" } })
+    const end = v.state.doc.length
+    snippet(`- #{${t("question")}} >> #{${t("answer")}}`)(v, null, end, end)
     v.focus()
   }
 
-  const showProperties = () => {
-    const v = view.current
-    if (!v) return
-    v.focus()
-    v.dispatch({ selection: { anchor: v.state.doc.line(2).from }, effects: EditorView.scrollIntoView(0) })
-  }
-
+  const own = course?.path === path ? course : undefined
+  const settings = own && `/courses?course=${encodeURIComponent(own.id)}`
   const menu = (e: MouseEvent) =>
     openMenu(e, [
+      !!settings && { label: t("courseSettings"), icon: Calendar, run: () => navigate(settings) },
       { label: t(pinned ? "unpin" : "pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(path) },
       { label: t("rename"), icon: Pencil, run: () => void actions.rename(path) },
       { label: t("move"), icon: FolderInput, run: () => void actions.move(path) },
       outline.length > 1 && { label: t("outline"), icon: List, run: () => openMenu(e, outline.map((h) => ({ label: `${"\u2003".repeat(h.level - 1)}${h.text}`, run: () => jump(h.line) }))) },
-      !!draft?.text.startsWith("---\n") && { label: t("properties"), icon: SlidersHorizontal, run: showProperties },
+      !!draft && !draft.theirs && { label: t("properties"), icon: SlidersHorizontal, run: () => setDescribing(true) },
       suggestions && { label: t("suggest"), icon: Sparkles, run: () => setSuggesting(true) },
       "line",
       { label: t("delete"), icon: Trash2, danger: true, run: () => void actions.remove(path) },
     ])
   const openPdf = (e: MouseEvent) => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) }))))
 
+  const [day, left] = own?.exam ? examDay(t, locale, own.exam).split(/(?=, )/) : []
+  const exam = settings && (
+    <Link href={settings} className="btn bare" title={t("courseSettings")}>
+      <Calendar className="icon" />
+      <span>
+        {day ? t("examOf", { name: day }) : t("enterExam")}
+        {left && <span className="wide-word">{left}</span>}
+      </span>
+    </Link>
+  )
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Over place={course ? course.path === path ? <Link href="/courses">{t("courses")}</Link> : <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes")}>
+      <Over place={exam ?? (course ? <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes"))}>
         {isSaving && <span className="m late">{t("saving")}</span>}
         {side ? (
           <>
@@ -385,6 +412,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       {text}
       <NoteCards path={path} cards={cards} waiting={waiting} outline={outline} stateOf={stateOf} onJump={(line) => jump(line)} onWrite={writeCard} />
       <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
+      {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onClose={() => setDescribing(false)} />}
       {suggesting && <Generate path={path} onClose={() => setSuggesting(false)} />}
     </div>
   )

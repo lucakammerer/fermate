@@ -1,5 +1,5 @@
 import { type Course, dayBeforeExam } from "@gyrus/core"
-import { Ellipsis, FileText, GraduationCap, Pencil, Undo2 } from "lucide-react"
+import { CircleHelp, Ellipsis, FileText, GraduationCap, Pencil, Undo2 } from "lucide-react"
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
 import { Empty } from "../components/Empty"
@@ -7,9 +7,10 @@ import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { base } from "../lib/base"
-import { type MenuItem, openMenu } from "../lib/dialog"
+import { type MenuItem, openHelp, openMenu } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
 import { type T, percent, useI18n } from "../lib/i18n"
+import { usePhone } from "../lib/media"
 import { renderMarkdown } from "../lib/render"
 import { ReviewSession, progress } from "../lib/review"
 import { tabs } from "../lib/tabs"
@@ -58,6 +59,7 @@ export function Review() {
   const { grade, undo, reveal } = session
   const page = useRef<HTMLDivElement>(null)
   const card = queue?.[0]
+  const phone = usePhone()
 
   useEffect(() => {
     last = { of, session }
@@ -129,17 +131,18 @@ export function Review() {
   const top = (undoable || card) && (
     <div className="top">
       <div className="bar" role="progressbar" aria-label={t("review")} aria-valuenow={done} aria-valuemax={total}>
-        <i style={{ width: `${(done / total) * 100}%` }} />
+        {/* One that comes back is on its half way. */}
+        <i style={{ width: `${((done + back / 2) / total) * 100}%` }} />
       </div>
-      <span className="m">{back && back === queue.length ? t("cardsBack", { n: back }) : t("progress", { done, total })}</span>
+      <span className="m">{[t("progress", { done, total }), back && t("cardsBack", { n: back })].filter((x) => x).join(", ")}</span>
       {undoable && (
-        <button className="btn bare" title="U" onClick={() => void undo()}>
+        <button className="btn bare" title="U" aria-label={t("undo")} onClick={() => void undo()}>
           <Undo2 className="icon" />
-          {t("undo")}
+          <span className="wide-word">{t("undo")}</span>
         </button>
       )}
       {card && (
-        <button className="btn bare icon-only" aria-label={t("more")} aria-haspopup="menu" onClick={(e) => openMenu(e, [{ label: t("editCard"), icon: Pencil, run: edit }, scopes.length > 0 && "line", ...scopes])}>
+        <button className="btn bare icon-only" aria-label={t("more")} aria-haspopup="menu" onClick={(e) => openMenu(e, [{ label: t("editCard"), icon: Pencil, run: edit }, !phone && { label: t("shortcuts"), icon: CircleHelp, run: openHelp }, scopes.length > 0 && "line", ...scopes])}>
           <Ellipsis className="icon" />
         </button>
       )}
@@ -169,19 +172,19 @@ export function Review() {
       {top}
       <article className="q" onClick={onCard}>
         <p className="m">{where}</p>
-        <h1 className={`card-body${isLong(card.front) ? " long" : ""}`} dangerouslySetInnerHTML={{ __html: renderMarkdown(card.front) }} />
+        <h1 className={`card-body${isLong(card.front) ? " long" : card.front.length > 80 ? " mid" : ""}`} dangerouslySetInnerHTML={{ __html: renderMarkdown(card.front) }} />
         {revealed && <div className={`ans card-body${isLong(card.back) ? " long" : ""}`} dangerouslySetInnerHTML={{ __html: renderMarkdown(card.back) }} />}
       </article>
       <div className="act">
         {alert}
         {!revealed ? (
-          <button className="btn wide" onClick={reveal}>
+          <button className="btn wide" title={t("space")} onClick={reveal}>
             {t("showAnswer")}
           </button>
         ) : (
           <div className="rate">
             {([1, 2, 3, 4] as const).map((r) => (
-              <button key={r} title={isCapped(card.intervals[r], mine) ? t("beforeExam") : undefined} disabled={busy} onClick={(e) => void (e.detail ? session.tap(r) : grade(r))}>
+              <button key={r} title={[r, isCapped(card.intervals[r], mine) && t("beforeExam")].filter((x) => x).join(": ")} disabled={busy} onClick={(e) => void (e.detail ? session.tap(r) : grade(r))}>
                 {t(({ 1: "again", 2: "hard", 3: "good", 4: "easy" } as const)[r])}
                 <span>{interval(t, locale, card.intervals[r])}</span>
               </button>

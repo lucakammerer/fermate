@@ -148,12 +148,15 @@ export class Drafts {
     if (text !== d.text) this.change(d, text)
   }
 
+  /** Returns the last text of the note, also one that could not be saved, so that the note can be made again. */
   trash(path: string) {
     return this.whenSaved(async () => {
-      const r = await this.disk.trash(path)
+      const { content } = await this.disk.file(path)
+      await this.disk.trash(path)
       const d = this.drafts.get(path)
+      const last = d && unsaved(d) ? keepLineBreaks(content, d.text) : content
       if (d) this.discard(d)
-      return r
+      return { content: last }
     })
   }
 
@@ -297,7 +300,8 @@ export class Drafts {
 
   private look(d: Draft, needed: () => boolean): void {
     void this.run(async () => {
-      if (!needed()) return
+      // The event of an own deletion comes before its answer, and after that nobody has the note any more.
+      if (this.drafts.get(d.path) !== d || !needed()) return
       // Without an answer this is done again after the reconnect.
       await this.check(d).catch(() => {})
       await this.save(d)

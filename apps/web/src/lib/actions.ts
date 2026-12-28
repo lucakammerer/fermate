@@ -95,7 +95,11 @@ export function useActions() {
     },
     async remove(path: string) {
       if (!(await sure({ title: t("deleteTitle", { name: titleOf(files, path) }), text: t("deleteText"), action: t("delete"), danger: true }))) return
-      if (await drafts.trash(path).catch(failed)) follow((p) => (p === path ? null : p))
+      const name = titleOf(files, path)
+      const old = await drafts.trash(path).catch(failed)
+      if (!old) return
+      follow((p) => (p === path ? null : p))
+      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), tabs.go(base + notePath(path))), tell))
     },
     async renameFolder(dir: string, course?: Course) {
       const old = course?.title ?? nameOf(dir)
