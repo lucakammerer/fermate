@@ -20,8 +20,7 @@ export function demoIsOver(why: End): void {
 }
 export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)
 
-/** Back to the website as it was left. */
+/** Back to the website. */
 export function endDemo(): void {
-  if (document.referrer === `${location.origin}/`) history.go(-nav.state.at - 1)
-  else location.href = "/"
+  location.href = "/"
 }
