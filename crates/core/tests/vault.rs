@@ -2096,6 +2096,25 @@ fn a_plan_never_overwrites_a_file_not_even_its_own_and_is_applied_once() {
     assert_eq!(snapshot(dir.path()), after);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_plan_writes_nothing_if_a_folder_of_it_is_a_link_or_a_file() {
+    let (dir, mut vault) = vault_with(&[("LICENSE", "mine")]);
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Linked")).unwrap();
+    for path in ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"] {
+        let plan = plan(&[("a.md", "x"), (path, "x")]);
+        for refused in [
+            resolve_plan(&vault, &plan).err(),
+            apply_plan(&mut vault, &plan).err(),
+        ] {
+            assert!(matches!(refused, Some(Error::InvalidPath(_))), "{path}");
+        }
+        assert!(!dir.path().join("a.md").exists());
+    }
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn the_files_of_both_are_kept_when_two_programs_apply_a_plan_at_once() {
     let (dir, vault) = vault_with::<&str>(&[]);

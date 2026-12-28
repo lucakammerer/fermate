@@ -2143,6 +2143,18 @@ aliases: ['${"`"}', DNA]
     expect(snapshot(dir)).toEqual(after)
   })
 
+  it("writes nothing of a plan that leads out of the vault through a link, or into a file", async () => {
+    const [dir, outside] = [vaultWith({ LICENSE: "mine" }), vaultWith({})]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    for (const path of ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"]) {
+      const plan = { ...emptyPlan(), files: ["a.md", path].map((path) => ({ path, content: "x" })) }
+      expect(() => resolvePlan(v, plan), path).toThrow("is a link or a file")
+      expect(() => applyPlan(v, plan), path).toThrow("is a link or a file")
+    }
+    expect([readdirSync(outside), v.files().map((f) => f.path), existsSync(join(dir, "a.md"))]).toEqual([[], ["LICENSE"], false])
+  })
+
   it("keeps the files of both when two programs apply a plan at once", async () => {
     const dir = vaultWith({})
     const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
