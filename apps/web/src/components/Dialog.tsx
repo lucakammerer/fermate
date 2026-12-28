@@ -76,6 +76,8 @@ export function Modal({ className = "dialog", label, text, at, onClose, onKeyDow
 function reason(error: Error, t: ReturnType<typeof useI18n>["t"]): string {
   if (!(error instanceof ApiError)) return t("noAnswer")
   if (error.status === 409 || error.message.endsWith("already exists")) return t("taken")
+  if (error.message === "demo_limit") return t("demoLimit")
+  if (error.message === "demo_busy") return t("demoBusy")
   return error.message
 }
 

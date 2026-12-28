@@ -47,8 +47,26 @@ const start: Plugin = {
   },
 }
 
+/** Vite drops `blocking` from the script of the app, and it does not know that a note needs the code of its view for the first frame. */
+const whole: Plugin = {
+  name: "whole",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler(html, { bundle = {} }) {
+      const note = Object.values(bundle).find((x) => x.type === "chunk" && x.facadeModuleId?.endsWith("/pages/Note.tsx"))
+      if (note?.type !== "chunk") throw new Error("there is no file for pages/Note.tsx")
+      const parts = note.imports.map((x) => `<link rel="modulepreload" crossorigin href="/${x}">`).join("")
+      const script = `${parts}<script type="module" blocking="render" crossorigin src="/${note.fileName}">`
+      return html
+        .replace('<script type="module"', '<script type="module" blocking="render"')
+        .replace("</head>", () => `  <script>if (/\\/note\\//.test(location.pathname)) document.write('${script}<\\/script>')</script>\n  </head>`)
+    },
+  },
+}
+
 export default defineConfig({
-  plugins: [react(), webmanifest, start],
+  plugins: [react(), webmanifest, start, whole],
   server: { port: 5173, proxy: { "/api": api, "/mcp": api } },
   // The page is changed by a server that has the app below /app. The other files find each other wherever they are.
   experimental: { renderBuiltUrl: (_, { hostType }) => (hostType === "html" ? undefined : { relative: true }) },

@@ -3,7 +3,7 @@ import { BookOpenText, Calendar, ChevronLeft, ChevronRight, Columns2, Ellipsis, 
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
-import { isDemo, isFramed } from "../lib/demo"
+import { endDemo, isDemo, isFramed } from "../lib/demo"
 import { type Menu, openMenu } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
@@ -296,10 +296,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         </Flip>
         {page("/settings", SlidersHorizontal, t("settings"))}
         {isDemo && !isFramed && (
-          <a href="/" className="nav">
+          <button className="nav" onClick={endDemo}>
             <ChevronLeft className="icon" />
             <span className="cut">{t("endDemo")}</span>
-          </a>
+          </button>
         )}
       </div>
     </aside>

@@ -2,6 +2,7 @@ import type { VaultEvent } from "@fermate/core"
 import { useEffect, useRef } from "react"
 import { cameWithData, forgetAhead } from "./api"
 import { base } from "./base"
+import { demoIsOver } from "./demo"
 
 /** After a reconnect, and after the start of a page that came with its data, anything can have changed, as the events in between are lost. */
 export type LiveEvent = VaultEvent | { type: "reconnect" }
@@ -18,7 +19,11 @@ const emit: Listener = (e) => {
 function connect() {
   if (source || typeof EventSource === "undefined") return
   source = new EventSource(`${base}/api/events`)
-  source.onmessage = (m) => emit(JSON.parse(m.data) as VaultEvent)
+  source.onmessage = (m) => {
+    const event = JSON.parse(m.data) as VaultEvent | { type: "demo_over" }
+    if (event.type === "demo_over") demoIsOver(event.type)
+    else emit(event)
+  }
   source.onopen = () => {
     if (lost) emit({ type: "reconnect" })
     lost = false

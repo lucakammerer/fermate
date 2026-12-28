@@ -8,7 +8,7 @@ import { base } from "../lib/base"
 import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
-import { type Left, type Way, copyOf, leave, pageArrives, pageLeaves, play, slides } from "../lib/motion"
+import { type Left, type Way, copyOf, leave, pageArrives, pageLeaves, play, slides, wasSeen } from "../lib/motion"
 import { inside, nav, parse, useNav } from "../lib/nav"
 import { notePath, pdfPath, useVault } from "../lib/vault"
 import { BarPlaces } from "./Bar"
@@ -66,6 +66,7 @@ function Side({ path }: { path: string }) {
     const el = ref.current!
     if (nav.state.came !== "start") play(el, { opacity: 0, transform: "translateX(44px)" }, { opacity: 1, transform: "none" }, 480)
     return () => {
+      if (!wasSeen(el)) return
       const stage = el.parentElement!
       const { left, top, width, height } = el.getBoundingClientRect()
       const from = stage.getBoundingClientRect()

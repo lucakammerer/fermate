@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { nav } from "./nav"
 
 /** On the website, where each visitor has a copy of the notes for an hour. */
 export const isDemo = globalThis.document?.documentElement.hasAttribute("data-demo") ?? false
@@ -15,3 +16,9 @@ export function demoIsOver(why: End): void {
   for (const s of subs) s()
 }
 export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)
+
+/** Back to the website as it was left, so that its window has the app in it again. */
+export function endDemo(): void {
+  if (document.referrer === `${location.origin}/`) history.go(-nav.state.at - 1)
+  else location.href = "/"
+}
