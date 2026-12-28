@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import type { Server } from "node:http"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ANKI_NAMES, exportApkg, importApkg, syncAnki } from "@fermate/anki"
@@ -6,7 +8,7 @@ import { APP_NAME } from "@fermate/core"
 import { setting, vaultDir } from "@fermate/core/node"
 import { IMPORTERS, readSource } from "@fermate/importers"
 import { addCards, cardMarkdown, serveStdio } from "@fermate/mcp"
-import { AI_MODEL, aiAvailable, generateCards, startServer } from "@fermate/server"
+import { AI_MODEL, aiAvailable, generateCards, startDemo, startServer } from "@fermate/server"
 import { Command } from "commander"
 import { doctor } from "./doctor"
 import { runPlan } from "./importing"
@@ -54,21 +56,33 @@ vaultOpt(program.command("init [dir]"))
   })
 
 vaultOpt(program.command("serve"))
-  .description("run the web app and API")
+  .description("run the web app and API, or with FERMATE_DEMO=1 the website and a demo without a vault")
   .option("-p, --port <port>", "port", "4747")
   .option("-H, --host <host>", "host", "127.0.0.1")
   .action(async (o: { vault?: string; port: string; host: string }) => {
+    const webDir = setting("WEB_DIR") ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
+    const address = { port: Number(o.port), hostname: o.host }
+    const stopOn = (server: Server, close: () => Promise<void>) => {
+      const stop = async () => {
+        server.close()
+        server.closeAllConnections()
+        await close()
+        process.exit(0)
+      }
+      process.once("SIGTERM", stop).once("SIGINT", stop)
+    }
+    // No vault is opened here, whatever the other settings say. The older names of settings do not start it.
+    if (!["", "0"].includes(process.env.FERMATE_DEMO ?? "")) {
+      if (!webDir) throw new Error("The web app is not built")
+      const source = [join(here, "demo"), join(here, "../../../demo")].find((d) => existsSync(d))!
+      const { server, close } = await startDemo({ webDir, source, dir: join(tmpdir(), `fermate-demo-${o.port}`), ...address })
+      stopOn(server, close)
+      console.log(`Website and demo of ${APP_NAME} on http://${o.host}:${o.port}`)
+      return
+    }
     if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !setting("PASSWORD")) throw new Error(`Set FERMATE_PASSWORD before serving on ${o.host}`)
     const vault = await openVault(o.vault, { watch: true })
-    const webDir = setting("WEB_DIR") ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
-    const server = await startServer({ vault, webDir, site: !!setting("SITE"), port: Number(o.port), hostname: o.host })
-    const stop = async () => {
-      server.close()
-      server.closeAllConnections()
-      await vault.close()
-      process.exit(0)
-    }
-    process.once("SIGTERM", stop).once("SIGINT", stop)
+    stopOn(await startServer({ vault, webDir, ...address }), () => vault.close())
     console.log(`${APP_NAME} on http://${o.host}:${o.port} (vault ${vault.root})`)
   })
 
