@@ -459,3 +459,12 @@
 - **The sidebar shows titles, not file names.** Renaming changes both, and the title in the note only if it was the same as the old name.
 - **The side note is in the address (`?side=`).** It belongs to its tab and survives a reload.
 - **Heute instead of the dashboard.** The columns per day, the retention of 30 days and the streak go to the study plan. The bar at an exam is the expected recall if nothing more is learned, and the sentence below says so.
+
+## New design: the note (28 December)
+
+- **The id of a card is never shown, not even in the active line.** Shown, it was possible to type behind it, which made the id a part of the answer and the card a new one. The cursor stops in front of it, and what is typed, split or joined there leaves the id at its card. Text that comes from the file is taken as it is.
+- **Properties are hidden** and open from the menu of the note. A click below the text writes on at the end.
+- **A link to a note that does not exist asks before it makes one.** A click was enough before, and a typing mistake became a file.
+- **What is marked in a PDF goes into the note next to it.** Without one it goes into "X highlights.md" as before. The list beside the PDF collects the marks from every note that links to a page of it, so there is no second place where they are kept.
+- **The words "saved" and "unsaved" are gone.** "Saving" appears only after 1.5 seconds. A conflict and a failed save keep their notices, which stay in sight while scrolling.
+- **An item of a menu runs after the menu has closed.** The browser gives the focus back when a dialog closes, and took it from the editor again.

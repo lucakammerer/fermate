@@ -77,6 +77,8 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
 
 <!-- Note with a column, learning -->
 <div class="note"><div class="in"></div><aside class="insp"><h3>Karten in dieser Notiz</h3><a class="mini">Eigenwert<p>Faktor λ</p></a></aside></div>
+<div class="note alone"><div class="in">a note or PDF without a column</div></div>
+<button class="btn bare"><svg class="icon"/>PDF daneben</button> <!-- quiet, above a note -->
 <span class="fc">Eigenwert<span class="arr">→</span>Faktor λ</span>
 <div class="rev"><div class="q"><p class="m">Linear Algebra</p><h1>Frage</h1><div class="ans">Antwort</div></div><div class="rate"><button>Gut<span>5 Tage</span></button></div></div>
 
