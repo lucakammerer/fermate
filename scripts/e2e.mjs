@@ -613,6 +613,8 @@ for (const [way, leave] of Object.entries({
 await tab.locator("main .title [contenteditable]").click()
 await tab.keyboard.press("End")
 await tab.keyboard.type(" no more")
+// Chromium drops a request of a tab that is closed in the same few milliseconds as the last key.
+await tab.waitForTimeout(150)
 await tab.close({ runBeforeUnload: true })
 check(await until(() => existsSync(join(vault, "Untitled no more.md"))), "nor a title that is only the name of its file")
 
