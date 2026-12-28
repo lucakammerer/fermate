@@ -39,6 +39,21 @@ jobs:
           TZ: Europe/Berlin
       - run: pnpm build
 
+  # The oldest version that the README names.
+  node-22:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.13
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   rust:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest

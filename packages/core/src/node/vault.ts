@@ -50,7 +50,7 @@ const isIgnored = (name: string) => name.startsWith(".") || name === "node_modul
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
 const placeAfter = (path: string, from: string, to: string) => (`${path}/`.startsWith(`${from}/`) ? to + path.slice(from.length) : path)
-const PLACE_AFTER = "iif(substr(path || '/', 1, length(?1) + 1) = ?1 || '/', ?2 || substr(path, length(?1) + 1), path)"
+const PLACE_AFTER = "iif(substr(path || '/', 1, length($from) + 1) = $from || '/', $to || substr(path, length($from) + 1), path)"
 /** From the outermost to the one that the file is in. */
 const foldersOf = (path: string) => [...path.matchAll(/\//g)].map((m) => path.slice(0, m.index))
 const folderOf = (p: string) => p.slice(0, p.lastIndexOf("/") + 1)
@@ -439,7 +439,7 @@ export class Vault extends EventEmitter {
     const file = this.db.prepare("SELECT id FROM files WHERE path = ?").get(rel) as { id: number } | undefined
     if (!file) return
     // Finding the rows by path would read the text of every note.
-    this.db.prepare("DELETE FROM fts WHERE rowid BETWEEN ?1 << 32 AND (?1 + 1 << 32) - 1").run(file.id)
+    this.db.prepare("DELETE FROM fts WHERE rowid BETWEEN $id << 32 AND ($id + 1 << 32) - 1").run({ id: file.id })
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
   }
 
@@ -463,7 +463,7 @@ export class Vault extends EventEmitter {
     const note = parseNote(rel, text)
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
-    const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (?1 << 32 | ?2, ?3, ?4, ?5, ?6)")
+    const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (? << 32 | ?, ?, ?, ?, ?)")
     const names = forSearch([...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n"))
     let isFirst = true
     const addText = (line: number, body: string, id?: string) => {
@@ -1106,11 +1106,11 @@ export class Vault extends EventEmitter {
   private linesWith(match: string, words: number, limit: number): SearchHit[] {
     const rows = this.db
       .prepare(
-        `SELECT files.path, files.title, fts.rowid & 0xffffffff AS line, bid, length(text) > ?1 AS isLong,
-           iif(length(text) > ?1, highlight(fts, 2, '[[[', ']]]'), snippet(fts, 2, '[[[', ']]]', '…', 14)) AS snippet
-         FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH ?2 ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT ?3`,
+        `SELECT files.path, files.title, fts.rowid & 0xffffffff AS line, bid, length(text) > $long AS isLong,
+           iif(length(text) > $long, highlight(fts, 2, '[[[', ']]]'), snippet(fts, 2, '[[[', ']]]', '…', 14)) AS snippet
+         FROM fts JOIN files ON files.id = fts.rowid >> 32 WHERE fts MATCH $match ORDER BY bm25(fts, 4.0, 1.0, 1.0), files.path, fts.rowid LIMIT $limit`,
       )
-      .all(LONG_TEXT / words, match, limit) as { path: string; title: string; line: number; bid: string | null; isLong: number; snippet: string }[]
+      .all({ long: LONG_TEXT / words, match, limit }) as { path: string; title: string; line: number; bid: string | null; isLong: number; snippet: string }[]
     return rows.map((r) => ({ path: r.path, title: r.title, line: Number(r.line), blockId: r.bid ?? undefined, snippet: (r.isLong ? cut(r.snippet) : r.snippet).replaceAll("\u200b", "") }))
   }
 
@@ -1135,7 +1135,7 @@ export class Vault extends EventEmitter {
   private resolver(from = "", to = ""): (target: string, near?: string, isMarkdown?: boolean) => Lead | undefined {
     const paths = new Map<string, string>()
     const names = new Map<string, string[]>()
-    for (const { place } of this.db.prepare(`SELECT ${PLACE_AFTER} AS place FROM files ORDER BY place`).all(from, to) as { place: string }[]) {
+    for (const { place } of this.db.prepare(`SELECT ${PLACE_AFTER} AS place FROM files ORDER BY place`).all({ from, to }) as { place: string }[]) {
       const path = pathKey(place)
       const name = path.slice(path.lastIndexOf("/") + 1)
       if (!paths.has(path)) paths.set(path, place)
@@ -1175,7 +1175,7 @@ export class Vault extends EventEmitter {
   /** An alias of several notes belongs to the first. */
   aliases(from = "", to = ""): Map<string, string> {
     const out = new Map<string, string>()
-    const notes = this.db.prepare(`SELECT ${PLACE_AFTER} AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC`).all(from, to)
+    const notes = this.db.prepare(`SELECT ${PLACE_AFTER} AS place, fm FROM files WHERE fm LIKE '%alias%' ORDER BY place DESC`).all({ from, to })
     for (const { place, fm } of notes as { place: string; fm: string }[]) {
       for (const alias of aliasesOf(JSON.parse(fm))) out.set(aliasKey(alias), place)
     }

@@ -450,7 +450,11 @@ export async function startDemo({ port, hostname, ...opts }: DemoOptions & { por
   let app = new Hono().notFound((c) => c.text(CLOSED, 503))
   // The port comes first, as another server on it still uses the folder.
   const server = await listen((...request) => app.fetch(...request), port, hostname)
-  const demo = await createDemo(opts)
+  const demo = await createDemo(opts).catch((e: unknown) => {
+    // An open port would keep the process alive without a demo.
+    server.close()
+    throw e
+  })
   app = demo.app
   // Who sends or reads nothing for so long is gone.
   server.requestTimeout = MINUTE

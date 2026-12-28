@@ -215,6 +215,15 @@ it("deletes what an earlier run left behind and everything when it stops", async
   demo = await createDemo(options)
 })
 
+it("gives its port back when it cannot start", async () => {
+  const { server, close } = await startDemo({ ...options, dir: join(root, "first"), port: 0 })
+  const { port } = server.address() as AddressInfo
+  server.close()
+  await close()
+  await expect(startDemo({ ...options, source: join(root, "nothing"), dir: join(root, "broken"), port })).rejects.toThrow("ENOENT")
+  await vi.waitFor(async () => expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow(), 5000)
+})
+
 it("leaves the copies of a server alone that has the same port", async () => {
   vi.useRealTimers()
   const { server, close } = await startDemo({ ...options, dir: join(root, "shared"), port: 0 })

@@ -26,7 +26,8 @@ it("does not serve other computers without a password", () => {
   vi.stubEnv("FERMATE_PASSWORD", "")
   const { status, output } = fermate(dir, ["serve", "--host", "0.0.0.0", "--port", "0"], dir)
   vi.unstubAllEnvs()
-  expect([status, output]).toEqual([1, "fermate: Set FERMATE_PASSWORD before serving on 0.0.0.0\n"])
+  // Node 22 warns about its SQLite before that.
+  expect([status, output]).toEqual([1, expect.stringMatching(/^(.*Warning.*\n.*\n)?fermate: Set FERMATE_PASSWORD before serving on 0\.0\.0\.0\n$/)])
 })
 
 describe("the vault of a command", () => {
