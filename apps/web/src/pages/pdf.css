@@ -33,6 +33,15 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 .textLayer .markedContent { display: contents; }
-.textLayer ::selection { background: color-mix(in srgb, #c2622d 32%, transparent); color: transparent; }
-::highlight(kept) { background: color-mix(in srgb, #c2622d 24%, transparent); }
+.textLayer ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); color: transparent; }
+::highlight(kept) { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .textLayer br::selection { background: transparent; }
+
+.pdf-page { position: relative; width: 100%; max-width: 900px; margin: 0 auto 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: #ffffff; scroll-margin-top: 12px; }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.note.pdf > .in { max-width: 980px; padding: 28px 28px 40px; }
+.pdf .mini .m { display: block; margin-bottom: 2px; font-size: 12px; }
+.marking { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); -webkit-backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow); }
+.marking button { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 8px; white-space: nowrap; }
+.marking button:hover { background: var(--press); }
+@media (pointer: coarse) { .marking button { min-height: 44px; } }

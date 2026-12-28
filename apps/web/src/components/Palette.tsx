@@ -1,19 +1,20 @@
 import { type SearchHit, findDelimiter, hasCloze } from "@fermate/core"
 import { BookOpenText, Calendar, CircleHelp, FileText, GraduationCap, House, Inbox, Languages, type LucideIcon, Moon, Plus, Search, SlidersHorizontal } from "lucide-react"
-import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react"
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
+import { useLocation } from "wouter"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
-import { base } from "../lib/base"
 import { openHelp } from "../lib/dialog"
 import { examDay } from "../lib/exam"
-import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
+import { useNav } from "../lib/nav"
 import { renderHit } from "../lib/render"
-import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
 import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
 import { Modal } from "./Dialog"
+import { Thumb } from "./Thumb"
 import { Cards } from "./icons"
 
 interface Item {
@@ -25,7 +26,7 @@ interface Item {
   hint?: string
   /** Other words that people look for. */
   words?: string[]
-  run: (tab: boolean) => void
+  run: () => void
 }
 
 function score(q: string, s: string): number {
@@ -42,11 +43,13 @@ const isCard = (h: SearchHit) => {
   return !!findDelimiter(line) || hasCloze(line)
 }
 
-/** Finds notes, cards and commands. With `newTab` the plus of the tab row asks what the new tab shows. */
-export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => void }) {
+/** Finds notes, cards and commands. */
+export function Palette({ onClose }: { onClose: () => void }) {
   const { t, lang, setLang, locale } = useI18n()
   const { files, courses } = useVault()
   const actions = useActions()
+  const [, navigate] = useLocation()
+  const { recent: opened } = useNav()
   const placeOf = usePlaceOf()
   const phone = usePhone()
   const [q, setQ] = useState("")
@@ -67,11 +70,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
   }, [typed])
 
   const items = useMemo(() => {
-    const go = (href: string) => (tab: boolean) => {
-      if (tab || newTab) tabs.open(base + href)
-      else tabs.go(base + href)
-      toPage()
-    }
+    const go = (href: string) => () => navigate(href)
     const file = (group: string) => (f: (typeof files)[number]): Item => ({
       id: f.path,
       group,
@@ -86,7 +85,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
       { id: "review", icon: Cards, title: t("startReview"), run: go("/review") },
       { id: "plan", icon: Calendar, title: t("planner"), run: go("/plan") },
       { id: "courses", icon: GraduationCap, title: t("courses"), run: go("/courses") },
-      { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab ? "tab" : "here") },
+      { id: "daily", icon: FileText, title: t("daily"), run: () => void actions.today() },
       { id: "new", icon: Plus, title: t("newNote"), run: () => void actions.newNote() },
       { id: "new-course", icon: Plus, title: t("newCourse"), words: courses.length ? [] : [t("examDate"), t("examWord")], run: () => void actions.newCourse() },
       { id: "settings", icon: SlidersHorizontal, title: t("settings"), run: go("/settings") },
@@ -96,7 +95,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
     ]
     const exams: Item[] = courses.map((c) => ({ id: `exam:${c.id}`, icon: Calendar, title: t("examOf", { name: c.title }), hint: c.exam ? examDay(t, locale, c.exam) : t("enterExam"), words: [t("examDate"), t("examWord")], run: go(`/courses?course=${encodeURIComponent(c.id)}`) }))
     if (!typed) {
-      const recent = tabs.state.recent.flatMap((p) => pages.find((f) => f.path === p) ?? []).slice(0, 5)
+      const recent = opened.flatMap((p) => pages.find((f) => f.path === p) ?? []).slice(0, 5)
       return [...recent.map(file(t("recent"))), ...commands.map((c) => ({ ...c, group: t("commands") }))]
     }
 
@@ -125,13 +124,13 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
     // Enter before the hits are there, or without any, searches and makes no note.
     const own: Item[] = [
       { id: "all", icon: Search, title: t("searchAll", { name: typed }), run: go(`/search?q=${encodeURIComponent(typed)}`) },
-      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
+      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: () => void actions.createNote(typed) },
       { id: "capture", icon: Inbox, title: `${t("capture")}: ${typed}`, run: () => void actions.capture(typed) },
     ]
     return [...found, ...own]
     // The actions are new with each change of the vault, which `files` stands for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, courses, hits, typed, t, lang, newTab, setLang, locale, phone])
+  }, [files, courses, hits, typed, t, lang, setLang, locale, phone])
 
   const nothing = asked === typed && typed.length > 1 && items.every((x) => !x.group)
   useEffect(() => setSel(0), [typed])
@@ -139,27 +138,29 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
     list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" })
   }, [sel])
 
-  const run = (item: Item | undefined, e: KeyboardEvent | MouseEvent) => {
+  const run = (item?: Item) => {
     if (!item) return
-    onClose()
-    item.run(e.metaKey || e.ctrlKey)
+    // The focus goes back to the page first, and the item may move it on.
+    flushSync(onClose)
+    item.run()
   }
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return
     if (e.key === "ArrowDown") setSel((s) => Math.min(items.length - 1, s + 1))
     else if (e.key === "ArrowUp") setSel((s) => Math.max(0, s - 1))
-    else if (e.key === "Enter") run(items[sel], e)
+    else if (e.key === "Enter") run(items[sel])
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") onClose()
     else return
     e.preventDefault()
   }
 
   return (
-    <Modal className="find" label={t("search")} onClose={onClose} onKeyDown={onKeyDown}>
-      <div className="find-in">
-        <Search className="icon" />
+    <Modal className="palette" label={t("search")} onClose={onClose} onKeyDown={onKeyDown}>
+      <label>
+        <Search className="icon m" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("searchPlaceholder")} aria-label={t("search")} role="combobox" aria-expanded aria-controls="found" aria-activedescendant={`found-${sel}`} autoComplete="off" spellCheck={false} />
-      </div>
+        <kbd>esc</kbd>
+      </label>
       <p role="status" className={nothing ? "m none" : "sr"}>
         {nothing && t("noResults")}
       </p>
@@ -167,7 +168,8 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
         {items.map((item, i) => (
           <li key={item.id} role="presentation" className={item.group ? "" : "own"}>
             {item.group !== items[i - 1]?.group && item.group && <div className="lab">{item.group}</div>}
-            <button id={`found-${i}`} role="option" aria-selected={i === sel} tabIndex={-1} data-i={i} className="hit" onMouseMove={() => setSel(i)} onClick={(e) => run(item, e)}>
+            <button id={`found-${i}`} role="option" aria-selected={i === sel} tabIndex={-1} data-i={i} className="hit" onPointerMove={() => i !== sel && setSel(i)} onClick={() => run(item)}>
+              {i === sel && <Thumb group="palette" />}
               <item.icon className="icon" />
               {item.html ? <span className="cut" dangerouslySetInnerHTML={{ __html: item.html }} /> : <span className="cut">{item.title}</span>}
               {item.hint && <small className="cut">{item.hint}</small>}

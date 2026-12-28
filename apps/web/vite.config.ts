@@ -1,3 +1,4 @@
+import { startUrls } from "../../packages/core/src/start"
 import react from "@vitejs/plugin-react"
 import { type Plugin, defineConfig } from "vite"
 import brand from "../../brand.json"
@@ -27,9 +28,28 @@ const webmanifest: Plugin = {
   },
 }
 
+const api = process.env.FERMATE_API ?? "http://127.0.0.1:4748"
+
+/** The first data of a page, as the server puts them in. */
+const start: Plugin = {
+  name: "start",
+  apply: "serve",
+  async transformIndexHtml(_, { originalUrl = "/" }) {
+    const { pathname, search } = new URL(originalUrl, api)
+    const data: Record<string, unknown> = {}
+    await Promise.all(
+      startUrls(pathname, search).map(async (url) => {
+        const res = await fetch(api + url).catch(() => undefined)
+        if (res?.ok) data[url] = await res.json()
+      }),
+    )
+    return [{ tag: "script", attrs: { type: "application/json", id: "start" }, children: JSON.stringify(data).replaceAll("<", "\\u003c"), injectTo: "head" }]
+  },
+}
+
 export default defineConfig({
-  plugins: [react(), webmanifest],
-  server: { port: 5173, proxy: { "/api": "http://127.0.0.1:4748", "/mcp": "http://127.0.0.1:4748" } },
+  plugins: [react(), webmanifest, start],
+  server: { port: 5173, proxy: { "/api": api, "/mcp": api } },
   // The page is changed by a server that has the app below /app. The other files find each other wherever they are.
   experimental: { renderBuiltUrl: (_, { hostType }) => (hostType === "html" ? undefined : { relative: true }) },
   build: { chunkSizeWarningLimit: 1500 },

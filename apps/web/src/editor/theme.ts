@@ -35,8 +35,8 @@ export const theme = EditorView.theme({
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { background: "color-mix(in srgb, var(--accent) 24%, transparent) !important" },
   ".cm-placeholder": { color: mute },
 
-  ".cm-h": { fontFamily: "var(--serif)", fontWeight: "500", letterSpacing: "-0.015em", lineHeight: "1.2" },
-  ".cm-h1": { fontSize: "36px", lineHeight: "1.15" },
+  ".cm-h": { fontWeight: "600", letterSpacing: "-0.012em", lineHeight: "1.25" },
+  ".cm-h1": { fontSize: "30px", fontWeight: "700", letterSpacing: "-0.022em", lineHeight: "1.15" },
   ".cm-h2": { fontSize: "24px", paddingTop: "14px" },
   ".cm-h3": { fontSize: "20px", paddingTop: "10px" },
   ".cm-h4, .cm-h5, .cm-h6": { fontSize: "17px", paddingTop: "6px" },
@@ -100,7 +100,7 @@ export const theme = EditorView.theme({
   ".cm-format button": { minWidth: "32px", padding: "6px 10px", borderRadius: "8px", fontSize: "14px" },
   ".cm-format button:hover": { backgroundColor: "var(--soft)" },
   ".cm-format [data-mark=markBold]": { fontWeight: "600" },
-  ".cm-format [data-mark=markItalic]": { fontFamily: "var(--serif)", fontStyle: "italic", fontSize: "16px" },
+  ".cm-format [data-mark=markItalic]": { fontStyle: "italic" },
 
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit", minWidth: "240px", maxWidth: "min(440px, calc(100vw - 16px))", maxHeight: "310px", padding: "5px" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "16px", padding: "7px 10px", borderRadius: "8px", fontSize: "14px" },

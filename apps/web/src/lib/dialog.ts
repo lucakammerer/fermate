@@ -62,7 +62,9 @@ export interface MenuItem {
 
 export interface Menu {
   id: number
-  at: { x: number; y: number }
+  /** What it opens at: a button, or the pointer. */
+  at: Pick<DOMRect, "left" | "right" | "top" | "bottom">
+  button?: Element
   /** `false` is left out, so that an item can depend on something. */
   items: (MenuItem | "line" | false)[]
 }
@@ -72,15 +74,16 @@ export const menus = queue<Menu>()
 /** Opens a menu below a button or at the pointer. */
 export function openMenu(e: { currentTarget: EventTarget; clientX: number; clientY: number; type: string; preventDefault: () => void }, items: Menu["items"]): void {
   e.preventDefault()
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  menus.add({ id: ++count, at: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY } : { x: r.left, y: r.bottom + 4 }, items })
+  const button = e.type === "contextmenu" ? undefined : (e.currentTarget as Element)
+  menus.add({ id: ++count, at: button?.getBoundingClientRect() ?? { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }, button, items })
 }
 
 /** The list of keyboard shortcuts. */
 export const helps = queue<object>()
 export const openHelp = (): void => helps.add({})
 
-interface Note {
+export interface Note {
+  id: number
   text: string
   /** Takes back what was done. */
   undo?: () => void
@@ -93,8 +96,8 @@ export const useSaid = () => notes.use()
 /** A short word that something worked, where the page does not show it by itself. With `undo` it stays until there was time to read and to press. */
 export function say(text: string, undo?: () => void): void {
   if (latest) notes.drop(latest)
-  const note: Note = { text, undo: undo && (() => (notes.drop(note), undo())) }
+  const note: Note = { id: ++count, text, undo: undo && (() => (notes.drop(note), undo())) }
   latest = note
   notes.add(note)
-  setTimeout(() => notes.drop(note), undo ? 9000 : 2600)
+  setTimeout(() => notes.drop(note), undo ? 8000 : 2800)
 }

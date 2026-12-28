@@ -1,62 +1,100 @@
 import { APP_NAME, type Course, type FileInfo, daysUntil } from "@fermate/core"
-import { BookOpenText, Calendar, ChevronDown, ChevronRight, Columns2, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
-import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react"
+import { BookOpenText, Calendar, ChevronLeft, ChevronRight, Columns2, Ellipsis, FileText, Folder, FolderInput, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
+import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
-import { api } from "../lib/api"
-import { base } from "../lib/base"
+import { isDemo, isFramed } from "../lib/demo"
 import { type Menu, openMenu } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
-import { parse, tabs, useTabs } from "../lib/tabs"
+import { folds } from "../lib/motion"
+import { parse, useNav } from "../lib/nav"
 import { byPath, fileHref, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
+import { Flip } from "./Flip"
 import { Mark } from "./Mark"
+import { Thumb } from "./Thumb"
 import { Cards } from "./icons"
 
 const DRAGGED = "text/fermate-path"
 
 /** Folds that the user has set, by path. The others open with the note that is shown. */
 function useFolds() {
-  const [folds, setFolds] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("fermate.tree") ?? "{}"))
-  useEffect(() => keep("fermate.tree", JSON.stringify(folds)), [folds])
-  return { folds, fold: (path: string, open: boolean) => setFolds((f) => ({ ...f, [path]: open })) }
+  const [set, setSet] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("fermate.tree") ?? "{}"))
+  useEffect(() => keep("fermate.tree", JSON.stringify(set)), [set])
+  return { set, fold: (path: string, open: boolean) => setSet((f) => ({ ...f, [path]: open })) }
 }
 
 interface Shared extends ReturnType<typeof useFolds> {
-  files: FileInfo[]
   shown?: string
 }
 
-/** A row that takes dropped notes and has a menu. */
-function Row({ folder, items, few, children }: { folder?: string; items: Menu["items"]; few?: boolean; children: ReactNode }) {
+/** What lies below a row. It is in the page only while it can be seen. */
+function Kids({ open, children }: { open: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const was = useRef(open)
+  const [there, setThere] = useState(open)
+  if (open && !there) setThere(true)
+  useLayoutEffect(() => {
+    if (was.current === open || !ref.current) return
+    was.current = open
+    folds(ref.current, open, () => !open && setThere(false))
+  }, [open])
+  return (
+    (open || there) && (
+      <div ref={ref} className="kids">
+        {children}
+      </div>
+    )
+  )
+}
+
+interface RowProps {
+  id: string
+  /** The page of this row is shown, or it is folded and what is shown lies in it. */
+  on?: boolean
+  /** Takes notes that are dropped on it. */
+  folder?: string
+  items?: Menu["items"]
+  fold?: { open: boolean; name: string; toggle: () => void }
+  children: ReactNode
+}
+
+function Row({ id, on, folder, items, fold, children }: RowProps) {
   const { t } = useI18n()
   const { moveInto } = useActions()
   const [over, setOver] = useState(false)
-  const drop =
-    folder === undefined
-      ? {}
-      : {
-          onDragOver: (e: DragEvent) => e.dataTransfer.types.includes(DRAGGED) && (e.preventDefault(), setOver(true)),
-          onDragLeave: () => setOver(false),
-          onDrop: (e: DragEvent) => {
-            e.preventDefault()
-            setOver(false)
-            const path = e.dataTransfer.getData(DRAGGED)
-            if (path) void moveInto(path, folder)
-          },
-        }
-  const open = (e: MouseEvent) => openMenu(e, items)
+  const drop = folder !== undefined && {
+    onDragOver: (e: DragEvent) => e.dataTransfer.types.includes(DRAGGED) && (e.preventDefault(), setOver(true)),
+    onDragLeave: () => setOver(false),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault()
+      setOver(false)
+      const path = e.dataTransfer.getData(DRAGGED)
+      if (path) void moveInto(path, folder)
+    },
+  }
+  const open = items && ((e: MouseEvent) => openMenu(e, items))
   return (
-    <div className={`with${over ? " drop" : ""}`} onContextMenu={open} {...drop}>
+    <div data-flip={id} className={`item${fold ? " has-fold" : ""}${over ? " drop" : ""}`} onContextMenu={open} {...drop}>
+      {on && <Thumb group="sidebar" />}
       {children}
-      <button className={`more${few ? " few" : ""}`} aria-label={t("more")} aria-haspopup="menu" onClick={open}>
-        <Ellipsis className="icon" />
-      </button>
+      {items && (
+        <button className="more" aria-label={t("more")} aria-haspopup="menu" onClick={open}>
+          <Ellipsis className="icon" />
+        </button>
+      )}
+      {fold && (
+        <button className="fold" aria-label={`${fold.name}: ${t("expand")}`} aria-expanded={fold.open} onClick={fold.toggle}>
+          <ChevronRight className="icon" />
+        </button>
+      )}
     </div>
   )
 }
 
-function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInfo; depth?: number; icon?: LucideIcon; shared: Shared }) {
+const depthOf = (depth = 0) => ({ "--depth": depth }) as CSSProperties
+
+function FileRow({ file, depth, icon: Icon, shared: { shown }, list = "" }: { file: FileInfo; depth?: number; icon?: LucideIcon; shared: Shared; list?: string }) {
   const { t } = useI18n()
   const { pins, togglePin, setSide } = useVault()
   const actions = useActions()
@@ -67,9 +105,9 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
   const ofPdf = file.path.endsWith(" highlights.md") && nameOf(file.path) !== file.title
   return (
     <Row
-      few
+      id={list + file.path}
+      on={on}
       items={[
-        { label: t("openInTab"), icon: ExternalLink, run: () => tabs.open(base + fileHref(file)) },
         !!shown && !on && { label: t("openSideShort"), icon: Columns2, run: () => setSide(file.path) },
         note && { label: pinned ? t("unpin") : t("pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(file.path) },
         note && { label: t("rename"), icon: Pencil, run: () => void actions.rename(file.path) },
@@ -78,7 +116,7 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
         note && { label: t("delete"), icon: Trash2, danger: true, run: () => void actions.remove(file.path) },
       ]}
     >
-      <Link href={fileHref(file)} title={file.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}${Icon ? "" : " sub"}`} style={{ "--depth": depth ?? 0 } as CSSProperties} draggable onDragStart={(e: DragEvent) => e.dataTransfer.setData(DRAGGED, file.path)}>
+      <Link href={fileHref(file)} title={file.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}${Icon ? "" : " sub"}`} style={depthOf(depth)} draggable onDragStart={(e: DragEvent) => e.dataTransfer.setData(DRAGGED, file.path)}>
         {Icon && <Icon className="icon" />}
         <span className="cut">{note ? file.title : nameOf(file.path).replace(/\.pdf$/i, "")}</span>
         {(file.kind === "pdf" || ofPdf) && <small>{ofPdf ? t("highlights") : "PDF"}</small>}
@@ -96,11 +134,11 @@ function Files({ dir, files, depth, top, shared }: { dir: string; files: FileInf
   const dirs = [...new Set(rest.map((f) => f.path.slice(dir ? dir.length + 1 : 0).split("/")[0]))]
   return (
     <>
-      {own.map((f) => (
-        <FileRow key={f.path} file={f} depth={depth} icon={top ? (f.kind === "pdf" ? BookOpenText : FileText) : undefined} shared={shared} />
-      ))}
       {dirs.map((name) => (
         <FolderRow key={name} dir={dir ? `${dir}/${name}` : name} files={rest} depth={depth} top={top} shared={shared} />
+      ))}
+      {own.map((f) => (
+        <FileRow key={f.path} file={f} depth={depth} icon={top ? (f.kind === "pdf" ? BookOpenText : FileText) : undefined} shared={shared} />
       ))}
     </>
   )
@@ -109,40 +147,48 @@ function Files({ dir, files, depth, top, shared }: { dir: string; files: FileInf
 function FolderRow({ dir, files, depth, top, shared }: { dir: string; files: FileInfo[]; depth: number; top?: boolean; shared: Shared }) {
   const { t } = useI18n()
   const actions = useActions()
-  const open = shared.folds[dir] ?? !!shared.shown?.startsWith(`${dir}/`)
-  const Icon = open ? FolderOpen : Folder
+  const holds = !!shared.shown?.startsWith(`${dir}/`)
+  const open = shared.set[dir] ?? holds
+  const toggle = () => shared.fold(dir, !open)
   return (
     <>
       <Row
+        id={`${dir}/`}
         folder={dir}
+        on={holds && !open}
+        fold={{ open, name: nameOf(dir), toggle }}
         items={[
           { label: t("newNote"), icon: Plus, run: () => void actions.newNote(dir) },
           { label: t("rename"), icon: Pencil, run: () => void actions.renameFolder(dir) },
         ]}
       >
-        <button className={`nav${top ? "" : " sub"}`} style={{ "--depth": depth } as CSSProperties} aria-expanded={open} onClick={() => shared.fold(dir, !open)}>
-          <Icon className="icon" />
+        <button className={`nav${top ? "" : " sub"}`} style={depthOf(depth)} aria-expanded={open} onClick={toggle}>
+          <Folder className="icon" />
           <span className="cut">{nameOf(dir)}</span>
         </button>
       </Row>
-      {open && <Files dir={dir} files={inside(files, dir)} depth={top ? 0 : depth + 1} shared={shared} />}
+      <Kids open={open}>
+        <Files dir={dir} files={inside(files, dir)} depth={top ? 0 : depth + 1} shared={shared} />
+      </Kids>
     </>
   )
 }
 
-function CourseRow({ course, first, shared }: { course: Course; first: boolean; shared: Shared }) {
+function CourseRow({ course, files, first, shared }: { course: Course; files: FileInfo[]; first: boolean; shared: Shared }) {
   const { t } = useI18n()
   const [, navigate] = useLocation()
   const actions = useActions()
-  const mine = course.id ? inside(shared.files, course.id).filter((f) => f.path !== course.path) : []
+  const mine = course.id ? inside(files, course.id).filter((f) => f.path !== course.path) : []
   const on = shared.shown === course.path
-  const open = shared.folds[course.id] ?? (first || on || mine.some((f) => f.path === shared.shown))
-  const Chevron = open ? ChevronDown : ChevronRight
-  const left = course.exam ? daysUntil(course.exam, new Date()) : -1
+  const holds = mine.some((f) => f.path === shared.shown)
+  const open = shared.set[course.id] ?? (first || on || holds)
   return (
     <>
       <Row
+        id={`${course.id}/`}
         folder={course.id}
+        on={on || (holds && !open)}
+        fold={mine.length ? { open, name: course.title, toggle: () => shared.fold(course.id, !open) } : undefined}
         items={[
           { label: t("newNote"), icon: Plus, run: () => void actions.newNote(course.id) },
           { label: t("review"), icon: Cards, run: () => navigate(`/review?course=${encodeURIComponent(course.id)}`) },
@@ -150,126 +196,111 @@ function CourseRow({ course, first, shared }: { course: Course; first: boolean; 
           !!course.id && { label: t("rename"), icon: Pencil, run: () => void actions.renameFolder(course.id, course) },
         ]}
       >
-        <Link href={notePath(course.path)} title={course.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}`} onClick={() => shared.fold(course.id, on ? !open : true)}>
-          <span className="icon" />
-          <span className="cut">{course.title}</span>
-          {left >= 0 && <small>{left ? t("days", { n: left }) : t("examToday")}</small>}
-        </Link>
-        <button className="fold" aria-label={`${course.title}: ${t("expand")}`} aria-expanded={open} onClick={() => shared.fold(course.id, !open)}>
+        <Link href={notePath(course.path)} title={course.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}`} onClick={() => shared.fold(course.id, true)}>
           <GraduationCap className="icon" />
-          <Chevron className="icon" />
-        </button>
+          <span className="cut">{course.title}</span>
+        </Link>
       </Row>
-      {open && <Files dir={course.id} files={mine} depth={0} shared={shared} />}
+      <Kids open={open}>
+        <Files dir={course.id} files={mine} depth={0} shared={shared} />
+      </Kids>
     </>
-  )
-}
-
-function Group({ title, href, add, addLabel, folder }: { title: string; href?: string; add?: () => void; addLabel?: string; folder?: string }) {
-  const { moveInto } = useActions()
-  return (
-    <div
-      className="with lab"
-      onDragOver={(e) => folder !== undefined && e.dataTransfer.types.includes(DRAGGED) && e.preventDefault()}
-      onDrop={(e) => folder !== undefined && e.dataTransfer.getData(DRAGGED) && void moveInto(e.dataTransfer.getData(DRAGGED), folder)}
-    >
-      {href ? <Link href={href}>{title}</Link> : title}
-      {add && (
-        <button className="more show" aria-label={addLabel} title={addLabel} onClick={add}>
-          <Plus className="icon" />
-        </button>
-      )}
-    </div>
   )
 }
 
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const { t } = useI18n()
-  const { files: all, courses, due, pins } = useVault()
+  const { files: all, courses, tags, due, pins } = useVault()
   const [location] = useLocation()
   const actions = useActions()
-  const [tags, setTags] = useState<{ tag: string; count: number }[]>([])
-  useTabs()
-  const { file: shown } = parse(tabs.href)
-  const { folds, fold } = useFolds()
+  const { file: shown } = parse(useNav().href)
+  const { set, fold } = useFolds()
   const files = useMemo(() => all.filter((f) => f.kind !== "asset").sort(byPath), [all])
-  const shared = { files, folds, fold, shown }
+  // Its rows slide only when there are others or they have another order.
+  const order = useMemo(() => [...files.map((f) => f.path), ...pins].join("\n"), [files, pins])
+  const shared = { set, fold, shown }
   // The next exam comes first, courses without one follow.
   const next = (c: Course) => (c.exam && daysUntil(c.exam, new Date()) >= 0 ? daysUntil(c.exam, new Date()) : 1e6)
   const sorted = [...courses].sort((a, b) => next(a) - next(b) || byPath(a, b))
-  const rest = files.filter((f) => f.path !== "Inbox.md" && !courses.some((c) => f.path === c.path || (c.id && f.path.startsWith(`${c.id}/`))))
-  const inbox = files.find((f) => f.path === "Inbox.md")
+  const rest = files.filter((f) => !courses.some((c) => f.path === c.path || (c.id && f.path.startsWith(`${c.id}/`))))
 
-  useEffect(() => {
-    api.tags().then(setTags, () => {})
-  }, [all])
-
-  const page = (href: string, Icon: LucideIcon, title: string, count = 0) => {
+  const page = (href: string, Icon: LucideIcon | null, title: string, count = 0) => {
     const on = location === href
     return (
-      <Link href={href} className={`nav${on ? " on" : ""}`} aria-current={on ? "page" : undefined}>
-        <Icon className="icon" />
-        {title}
-        {count > 0 && <small>{count}</small>}
-      </Link>
+      <Row key={href} id={href} on={on}>
+        <Link href={href} className={`nav${on ? " on" : ""}${Icon ? "" : " sub"}`} aria-current={on ? "page" : undefined}>
+          {Icon && <Icon className="icon" />}
+          <span className="cut">{title}</span>
+          {count > 0 && <small>{count}</small>}
+        </Link>
+      </Row>
     )
   }
-  const showTags = folds["#"] ?? location.startsWith("/tag/")
+  const showTags = set["#"] ?? location.startsWith("/tag/")
+  const toggleTags = () => fold("#", !showTags)
 
   return (
     <aside className="side" aria-label={t("menu")}>
-      <Link href="/" className="brand">
-        <Mark />
-        {APP_NAME}
-      </Link>
-      <button className="search" onClick={onSearch}>
-        <Search className="icon" />
-        {t("search")}
-        <kbd>{/Mac|iP/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
-      </button>
-      {page("/", House, t("today"))}
-      {page("/review", Cards, t("review"), due)}
-      {page("/plan", Calendar, t("planner"))}
-
-      <div className="side-list">
-      {pins.length > 0 && <Group title={t("pinned")} />}
-      {pins.map((p) => (
-        <FileRow key={p} file={files.find((f) => f.path === p) ?? { path: p, kind: "note", title: titleOf(files, p), mtime: 0, size: 0 }} icon={Pin} shared={shared} />
-      ))}
-
-      <Group title={t("courses")} href="/courses" add={() => void actions.newCourse()} addLabel={t("newCourse")} />
-      {sorted.map((c, i) => (
-        <CourseRow key={c.path} course={c} first={i === 0} shared={shared} />
-      ))}
-
-      <Group title={t("notes")} add={() => void actions.newNote()} addLabel={t("newNote")} folder="" />
-      {inbox && <FileRow file={inbox} icon={FileText} shared={shared} />}
-      <button className="nav" onClick={() => void actions.today()}>
-        <FileText className="icon" />
-        {t("todayNote")}
-      </button>
-      <Files dir="" files={rest} depth={0} top shared={shared} />
-      {tags.length > 0 && (
-        <button className="nav" aria-expanded={showTags} onClick={() => fold("#", !showTags)}>
-          <Hash className="icon" />
-          {t("tags")}
+      <div className="side-in">
+        <Link href="/" className="brand">
+          <Mark />
+          {APP_NAME}
+        </Link>
+        <button className="search" onClick={onSearch}>
+          <Search className="icon" />
+          {t("search")}
+          <kbd>{/Mac|iP/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
-      )}
-      {showTags &&
-        tags.map(({ tag, count }) => {
-          const href = `/tag/${encodeURIComponent(tag)}`
-          const on = location === href
-          return (
-            <Link key={tag} href={href} className={`nav sub${on ? " on" : ""}`} aria-current={on ? "page" : undefined}>
-              <span className="cut">{tag}</span>
-              <small>{count}</small>
-            </Link>
-          )
-        })}
-      </div>
+        <Flip of={order} className="tree">
+          {page("/", House, t("today"))}
+          {page("/review", Cards, t("review"), due)}
+          {page("/plan", Calendar, t("planner"))}
 
-      <div className="foot">
+          {pins.length > 0 && <div className="lab">{t("pinned")}</div>}
+          {pins.map((p) => (
+            <FileRow key={p} file={files.find((f) => f.path === p) ?? { path: p, kind: "note", title: titleOf(files, p), mtime: 0, size: 0 }} icon={Pin} shared={shared} list="pin " />
+          ))}
+
+          <div className="lab">
+            {t("notes")}
+            <button
+              className="more"
+              aria-label={t("new")}
+              aria-haspopup="menu"
+              onClick={(e) =>
+                openMenu(e, [
+                  { label: t("newNote"), icon: Pencil, run: () => void actions.newNote() },
+                  { label: t("newCourse"), icon: GraduationCap, run: () => void actions.newCourse() },
+                  { label: t("daily"), icon: Calendar, run: () => void actions.today() },
+                ])
+              }
+            >
+              <Plus className="icon" />
+            </button>
+          </div>
+          {sorted.map((c, i) => (
+            <CourseRow key={c.path} course={c} files={files} first={i === 0} shared={shared} />
+          ))}
+          <Files dir="" files={rest} depth={0} top shared={shared} />
+          {tags.length > 0 && (
+            <>
+              <Row id="#" fold={{ open: showTags, name: t("tags"), toggle: toggleTags }}>
+                <button className="nav" aria-expanded={showTags} onClick={toggleTags}>
+                  <Hash className="icon" />
+                  <span className="cut">{t("tags")}</span>
+                </button>
+              </Row>
+              <Kids open={showTags}>{tags.map(({ tag, count }) => page(`/tag/${encodeURIComponent(tag)}`, null, tag, count))}</Kids>
+            </>
+          )}
+        </Flip>
         {page("/settings", SlidersHorizontal, t("settings"))}
+        {isDemo && !isFramed && (
+          <a href="/" className="nav">
+            <ChevronLeft className="icon" />
+            <span className="cut">{t("endDemo")}</span>
+          </a>
+        )}
       </div>
     </aside>
   )

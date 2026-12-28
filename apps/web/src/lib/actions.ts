@@ -1,11 +1,11 @@
 import type { Course } from "@fermate/core"
 import type { Place } from "../editor/preview"
 import { api } from "./api"
-import { ask, askPlace, say, sure, tell } from "./dialog"
+import { ask, askPlace, say, tell } from "./dialog"
 import { yaml } from "./drafts"
 import { useI18n } from "./i18n"
 import { base } from "./base"
-import { parse, tabs, withSide } from "./tabs"
+import { nav, withSide } from "./nav"
 import { drafts } from "./unsaved"
 import { folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
 
@@ -20,8 +20,8 @@ export function useActions() {
   const { t } = useI18n()
   const { files, courses, refresh, movePins } = useVault()
 
-  const follow = (to: (path: string) => string | null) => {
-    tabs.moved(to)
+  const follow = (to: (path: string) => string | null, parent?: string) => {
+    nav.renamed(to, parent)
     movePins(to)
     refresh()
   }
@@ -29,8 +29,7 @@ export function useActions() {
     fresh = path
     refresh()
     const href = base + notePath(path)
-    if (place === "tab") tabs.open(href)
-    else tabs.go(place === "side" ? withSide(tabs.href, path) : href)
+    nav.go(place === "side" ? withSide(nav.state.href, path) : href)
   }
   const places = (value: string) => {
     const folders = files.filter((f) => f.kind !== "asset").map((f) => folderOf(f.path))
@@ -64,7 +63,7 @@ export function useActions() {
       if (!r) return
       refresh()
       // The date of the exam is what a new course needs next.
-      tabs.go(`${base}/courses?course=${encodeURIComponent(folderOf(r.path))}`)
+      nav.go(`${base}/courses?course=${encodeURIComponent(folderOf(r.path))}`)
     },
     async today(place?: Place) {
       const r = await api.daily().catch(failed)
@@ -93,14 +92,15 @@ export function useActions() {
     async moveInto(path: string, folder: string) {
       if (folder !== folderOf(path)) await moveTo(path, [folder, path.split("/").pop()].filter(Boolean).join("/"))
     },
+    /** Asks nothing, as it can be taken back. */
     async remove(path: string) {
-      if (!(await sure({ title: t("deleteTitle", { name: titleOf(files, path) }), text: t("deleteText"), action: t("delete"), danger: true }))) return
       const name = titleOf(files, path)
-      const wasOpen = tabs.state.tabs.some((x) => parse(x.href).file === path)
+      const wasOpen = nav.file === path
+      const course = courses.find((c) => c.id && c.path !== path && path.startsWith(`${c.id}/`))
       const old = await drafts.trash(path).catch(failed)
       if (!old) return
-      follow((p) => (p === path ? null : p))
-      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), wasOpen && tabs.open(base + notePath(path))), tell))
+      follow((p) => (p === path ? null : p), course && base + notePath(course.path))
+      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), wasOpen && nav.go(base + notePath(path))), tell))
     },
     async renameFolder(dir: string, course?: Course) {
       const old = course?.title ?? nameOf(dir)

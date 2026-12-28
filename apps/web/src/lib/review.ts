@@ -45,7 +45,12 @@ export class ReviewSession {
     private api: Api,
     private course?: string,
     private path?: string,
-  ) {}
+    /** The cards that are known already. The page shows the first one at once. */
+    queue: DueCard[] | null = null,
+  ) {
+    this.state = { ...this.state, queue }
+    this.shownAt = Date.now()
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
