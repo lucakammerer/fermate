@@ -308,6 +308,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
         "..\\b.md",
         ".fermate/b.md",
         "a/.b",
+        "b\0.md",
         "node_modules/b.md",
         "",
         "/",

@@ -1136,6 +1136,15 @@ aliases: ['${"`"}', DNA]
     expect(readdirSync(outside)).toEqual([])
   })
 
+  it("refuses a name with a zero byte before anything is written", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    await expect(v.write("New/b\0.md", "")).rejects.toThrow("Invalid path")
+    const files = ["c.md", "b\0.md"].map((path) => ({ path, content: "" }))
+    expect(() => applyPlan(v, { ...emptyPlan(), files })).toThrow("Invalid path")
+    expect(readdirSync(dir)).toEqual([".fermate", "a.md"])
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
