@@ -3,6 +3,9 @@
 .over { display: flex; align-items: center; gap: 4px; height: 21px; margin-bottom: 6px; }
 .over > :first-child { flex: 1; }
 .over > :first-child a:hover { color: var(--ink); }
+/* The exam of a course is the place where its notes lead to. */
+.over > :first-child:has(> .btn) { overflow: visible; margin-left: -10px; }
+.over > :first-child > .btn { gap: 8px; }
 .over > .m:not(:first-child) { white-space: nowrap; padding-right: 6px; }
 .over > :last-child { margin-right: -10px; }
 /* Only a save that takes long is worth a word. One that fails has a notice of its own. */

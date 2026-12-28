@@ -8,7 +8,8 @@ import { openHelp } from "../lib/dialog"
 import { examDay } from "../lib/exam"
 import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
-import { cardLine, renderSnippet } from "../lib/render"
+import { usePhone } from "../lib/media"
+import { cardLine, nearHit, renderSnippet } from "../lib/render"
 import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
 import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
@@ -47,6 +48,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
   const { files, courses } = useVault()
   const actions = useActions()
   const placeOf = usePlaceOf()
+  const phone = usePhone()
   const [q, setQ] = useState("")
   const [hits, setHits] = useState<SearchHit[]>([])
   const [sel, setSel] = useState(0)
@@ -109,7 +111,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
       group,
       icon,
       title: h.title,
-      html: renderSnippet(cardLine(h.snippet.replace(/^\s*[-*+]\s+/, ""))),
+      html: renderSnippet(nearHit(cardLine(h.snippet.replace(/^\s*[-*+]\s+/, "")), phone ? 14 : 44)),
       hint: h.title || nameOf(h.path),
       run: go(`${notePath(h.path)}?line=${h.line}`),
     })
@@ -127,7 +129,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
     return [...found, ...own]
     // The actions are new with each change of the vault, which `files` stands for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, courses, hits, typed, t, lang, newTab, setLang, locale])
+  }, [files, courses, hits, typed, t, lang, newTab, setLang, locale, phone])
 
   useEffect(() => setSel(0), [typed])
   useEffect(() => {

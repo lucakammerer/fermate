@@ -44,7 +44,7 @@ export function TabRow({ onNew, onMenu }: { onNew: () => void; onMenu: () => voi
   }, [title])
   useEffect(() => {
     list.current?.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }, [active, all.length])
+  }, [active, all.length, title])
 
   // Closing it would only bring it back.
   const last = all.length === 1 && parse(all[0].href).path === "/"

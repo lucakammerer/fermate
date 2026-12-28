@@ -244,7 +244,8 @@ export function formatToolbar(t: EditorEnv["t"]) {
   }
   return StateField.define<Tooltip | null>({
     create: () => null,
-    update: (v, tr) => (tr.docChanged || tr.selection ? toolbar(tr.state) : v),
+    // Not above words that the app has selected.
+    update: (v, tr) => (tr.docChanged || tr.selection ? (v || tr.isUserEvent("select") ? toolbar(tr.state) : null) : v),
     provide: (f) => showTooltip.from(f),
   })
 }

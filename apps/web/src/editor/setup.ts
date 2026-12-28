@@ -1,4 +1,4 @@
-import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
+import { autocompletion, clearSnippet, closeBrackets, closeBracketsKeymap, nextSnippetField, prevSnippetField, snippetKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown"
 import { codeFolding, foldKeymap, indentUnit, syntaxHighlighting } from "@codemirror/language"
@@ -49,6 +49,8 @@ export function editorExtensions(opts: {
     codeFolding({ placeholderText: "…" }),
     closeBrackets(),
     autocompletion({ override: [linkCompletion(opts.names), blockRefCompletion(), slashCompletion(opts.env)], icons: false }),
+    // From the question of a new card to its answer. A phone has no Tab.
+    snippetKeymap.of([{ key: "Tab", run: nextSnippetField, shift: prevSnippetField }, { key: "Enter", run: nextSnippetField }, { key: "Escape", run: clearSnippet }]),
     formatToolbar(opts.env.t),
     linkPreview(opts.env.t("notFound")),
     pasteImages,

@@ -61,7 +61,7 @@ export const theme = EditorView.theme({
   ".cm-task-done::after": { content: '""', width: "8px", height: "4px", margin: "-2px 0 0", borderLeft: "1.6px solid var(--panel)", borderBottom: "1.6px solid var(--panel)", rotate: "-45deg" },
   ".cm-task-text": { color: mute, textDecoration: "line-through" },
 
-  ".cm-delim": { color: "var(--accent)", fontWeight: "600" },
+  ".cm-delim": { color: "color-mix(in srgb, var(--accent) 76%, var(--ink))", fontWeight: "600" },
   ".cm-highlight": { backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)", borderRadius: "3px" },
   ".cm-tag": { color: mute, cursor: "pointer" },
   ".cm-tag:hover": { color: "var(--ink)" },

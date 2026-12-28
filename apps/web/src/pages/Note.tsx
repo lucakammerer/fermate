@@ -1,4 +1,5 @@
 import { type Backlink, type DueCard, decodeTarget } from "@gyrus/core"
+import { snippet } from "@codemirror/autocomplete"
 import { EditorSelection, EditorState, Text } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { BookOpenText, Calendar, Ellipsis, FolderInput, List, Maximize2, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react"
@@ -313,9 +314,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const v = view.current
     if (!v) return
     const { doc } = v.state
-    const lead = `${doc.line(doc.lines).text.trim() ? "\n" : ""}- `
-    const at = doc.length + lead.length
-    v.dispatch({ changes: { from: doc.length, insert: `${lead}${t("question")} >> ${t("answer")}` }, selection: { anchor: at, head: at + t("question").length }, scrollIntoView: true, userEvent: "input" })
+    snippet(`${doc.line(doc.lines).text.trim() ? "\n" : ""}- #{${t("question")}} >> #{${t("answer")}}`)(v, null, doc.length, doc.length)
     v.focus()
   }
 
@@ -335,10 +334,20 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     ])
   const openPdf = (e: MouseEvent) => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) }))))
 
+  const [day, left] = own?.exam ? examDay(t, locale, own.exam).split(/(?=, )/) : []
+  const exam = settings && (
+    <Link href={settings} className="btn bare" title={t("courseSettings")}>
+      <Calendar className="icon" />
+      <span>
+        {day ? t("examOf", { name: day }) : t("enterExam")}
+        {left && <span className="wide-word">{left}</span>}
+      </span>
+    </Link>
+  )
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Over place={course ? own ? <Link href="/courses">{t("courses")}</Link> : <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes")}>
+      <Over place={exam ?? (course ? <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes"))}>
         {isSaving && <span className="m late">{t("saving")}</span>}
         {side ? (
           <>
@@ -352,12 +361,6 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
           </>
         ) : (
           <>
-            {settings && (
-              <Link href={settings} className="btn bare">
-                <Calendar className="icon" />
-                {own.exam ? t("examOf", { name: examDay(t, locale, own.exam) }) : t("enterExam")}
-              </Link>
-            )}
             {pdfs.length > 0 && !beside && (
               <button className="btn bare" onClick={openPdf}>
                 <BookOpenText className="icon" />

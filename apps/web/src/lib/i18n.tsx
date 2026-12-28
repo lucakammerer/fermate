@@ -432,7 +432,7 @@ const de: Dict = {
   barMeans: "Der Balken zeigt, wie viel du am Prüfungstag noch wüsstest, wenn du ab jetzt nicht mehr lernst.",
   noExamsYet: "Trag einen Prüfungstermin ein, dann verteilen sich deine Karten auf die Zeit bis dahin.",
   noCoursesYet: "Leg für jede Vorlesung einen Kurs mit Prüfungstermin an.",
-  enterExam: "Prüfungstermin eintragen",
+  enterExam: "Prüfung eintragen",
   examWord: "Klausur",
   course: "Kurs",
   space: "Leertaste",

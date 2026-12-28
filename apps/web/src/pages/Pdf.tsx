@@ -153,6 +153,8 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
   /** Whether the last text was marked with the keyboard, which then gets the focus back. */
   const byKey = useRef(false)
   const read = useCallback(() => {
+    // The page can still be scrolling when the form for the card opens.
+    if (asCard) return
     const s = window.getSelection()
     const text = s?.toString().replace(/\s+/g, " ").trim() ?? ""
     if (!s || !text || !host.current?.contains(s.anchorNode)) return setMarked(null)
@@ -160,7 +162,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     const page = range.startContainer.parentElement?.closest<HTMLElement>("[data-page]")
     const r = range.getBoundingClientRect()
     setMarked({ text, page: Number(page?.dataset.page ?? 1), x: r.left + r.width / 2, top: r.top, bottom: r.bottom })
-  }, [])
+  }, [asCard])
   useEffect(() => {
     // With a finger the selection changes by its handles, without any other event.
     const touch = matchMedia("(pointer: coarse)").matches

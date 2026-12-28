@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { linkLabel, renderMarkdown, renderSnippet } from "./render"
+import { nearHit, linkLabel, renderMarkdown, renderSnippet } from "./render"
 
 it("shows formulas and code whole and hides ids in a line of their own", () => {
   const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
@@ -30,4 +30,10 @@ it("shows pictures of the vault, also on cards", () => {
 it("shows a hit in the name of a picture without the signs around it", () => {
   expect(renderSnippet("See ![[[[[cache]]]-hierarchy.svg]] and [[Caches|the [[[cache]]] note]]")).toBe("See <b>cache</b>-hierarchy.svg and the <b>cache</b> note")
   expect(renderSnippet("writes it back. [[[[[Caches]]] in a…")).toBe("writes it back. <b>Caches</b> in a…")
+})
+
+it("shows a hit from close before the word that was found", () => {
+  expect(nearHit("Write-Back → Änderungen werden erst beim [[[Verdrängen]]] geschrieben", 14)).toBe("… erst beim [[[Verdrängen]]] geschrieben")
+  expect(nearHit("If $a + b + c + d$ is [[[zero]]]", 14)).toBe("… $a + b + c + d$ is [[[zero]]]")
+  expect(nearHit("A [[[cache]]] is small", 14)).toBe("A [[[cache]]] is small")
 })

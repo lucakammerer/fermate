@@ -115,6 +115,16 @@ export function renderInline(md: string): string {
   return sanitize(marked.parseInline(md, { async: false }))
 }
 
+/** The part of a hit that can be seen in one line: it starts close to the word that was found, not in a formula. */
+export function nearHit(line: string, lead: number): string {
+  const at = line.indexOf("[[[")
+  if (at <= lead) return line
+  const space = line.indexOf(" ", at - lead)
+  let from = space < 0 || space > at ? at : space + 1
+  if ((line.slice(0, from).match(/\$/g)?.length ?? 0) % 2) from = line.lastIndexOf("$", from - 1)
+  return `… ${line.slice(from)}`
+}
+
 /** The line of a card with an arrow in place of the signs between question and answer. */
 export function cardLine(line: string): string {
   const d = findDelimiter(line)

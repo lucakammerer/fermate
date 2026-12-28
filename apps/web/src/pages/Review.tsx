@@ -136,9 +136,9 @@ export function Review() {
       </div>
       <span className="m">{[t("progress", { done, total }), back && t("cardsBack", { n: back })].filter((x) => x).join(", ")}</span>
       {undoable && (
-        <button className="btn bare" title="U" onClick={() => void undo()}>
+        <button className="btn bare" title="U" aria-label={t("undo")} onClick={() => void undo()}>
           <Undo2 className="icon" />
-          {t("undo")}
+          <span className="wide-word">{t("undo")}</span>
         </button>
       )}
       {card && (
