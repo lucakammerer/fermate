@@ -59,7 +59,7 @@ for (const theme of ["light", "dark"]) {
     const page = await ctx.newPage()
     for (const p of pages) {
       if ((only && p.name !== only) || (p.only && p.only !== vp.name)) continue
-      await page.evaluate(() => [sessionStorage, localStorage].forEach((s) => s.removeItem("gyrus.tabs"))).catch(() => {})
+      await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs"))).catch(() => {})
       await page.goto(base + p.path, { waitUntil: "networkidle" })
       await page.waitForTimeout(300)
       await p.action?.(page)
