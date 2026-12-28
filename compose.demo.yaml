@@ -1,0 +1,13 @@
+# The website and the public demo. It has no volume, the copies of the visitors take up to 1 GB in the container, and the proxy in front of it reaches it on port 4747.
+services:
+  fermate:
+    image: ghcr.io/lucakammerer/fermate:${FERMATE_VERSION:-latest}
+    user: node
+    environment:
+      - FERMATE_DEMO=1
+    expose:
+      - "4747"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    restart: unless-stopped

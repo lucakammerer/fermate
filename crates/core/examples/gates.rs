@@ -1,4 +1,4 @@
-//! Measures the release gates of SPEC.md on the notes of `scripts/gates.ts`, which runs it.
+//! Measures opening and searching on the notes of `scripts/gates.ts`, which runs it.
 
 use std::time::Instant;
 

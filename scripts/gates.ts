@@ -1,5 +1,5 @@
 /**
- * Measures the release gates of SPEC.md with both cores on 10,000 notes, which it writes to a new folder and keeps there:
+ * Measures how fast both cores open and search 10,000 notes, which it writes to a new folder and keeps there:
  *   pnpm gates /tmp/gates --release
  * What follows the folder is passed to cargo.
  */

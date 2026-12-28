@@ -1,4 +1,4 @@
-FROM node:24-slim AS build
+FROM --platform=$BUILDPLATFORM node:24-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -16,11 +16,12 @@ RUN pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
 
 FROM node:24-alpine
 WORKDIR /app
+RUN apk add --no-cache su-exec && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /opt/yarn* /usr/local/bin/yarn* && install -d -o node -g node /vault
 COPY --from=build /app/packages/cli/dist ./
+COPY scripts/entrypoint.sh /usr/local/bin/entrypoint
 ENV FERMATE_VAULT=/vault NODE_ENV=production
-RUN mkdir /vault && chown node:node /vault
-VOLUME /vault
 EXPOSE 4747
-USER node
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD wget -qO /dev/null http://127.0.0.1:4747/api/health
-CMD ["sh", "-c", "if [ -n \"$FERMATE_DEMO\" ]; then node scripts/demo.js /vault --if-empty || exit; fi; node fermate.js init /vault > /dev/null && exec node fermate.js serve --host 0.0.0.0 --port 4747"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s CMD wget -qO /dev/null http://127.0.0.1:4747/api/health
+# It gives up root before the server starts.
+ENTRYPOINT ["entrypoint"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "4747"]

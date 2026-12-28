@@ -25,6 +25,8 @@ Both can run at the same time on the same vault. Each process watches the files 
 
 Without a password the server answers only on localhost. Docker, `fermate serve -H <host>` and a proxy with a host name of its own need `FERMATE_PASSWORD`, and then `/mcp` asks for the login too. Set `FERMATE_TOKEN` in addition, and agents send `Authorization: Bearer <token>` instead of the password.
 
+The public demo has no `/mcp`.
+
 ## Claude Code
 
 ```sh
@@ -89,18 +91,18 @@ Claude Desktop does not inherit your shell's PATH. If `fermate` is not found, us
 
 ## Prompts that work well
 
-- "Read my notes on caches and write ten cards into `Rechnerarchitektur/03 Caches.md`. Use cloze cards for definitions."
-- "Quiz me on Linear Algebra. Ask one card at a time, wait for my answer, then grade it honestly."
+- "Read my notes on caches and write ten cards into `Rechnerarchitektur/Caches.md`. Use cloze cards for definitions."
+- "Quiz me on linear algebra. Ask one card at a time, wait for my answer, then grade it honestly."
 - "Look at my study plan and tell me what to focus on this week."
 - "Search for every card about eigenvalues and fix the ones whose answers are wrong with update_block."
 
 ## AI card generation without an agent
 
-The web app and the CLI can suggest cards for a note on their own using the Anthropic API. Set `ANTHROPIC_API_KEY` before `fermate serve` and a "Generate cards" panel appears next to each note, or run:
+The web app and the CLI can suggest cards for a note on their own using the Anthropic API. Set `ANTHROPIC_API_KEY` before `fermate serve`, and each note offers suggestions, or run:
 
 ```sh
-fermate cards generate "03 Caches"           # print suggestions
-fermate cards generate "03 Caches" --apply   # append them to the note
+fermate cards generate "Caches"           # print suggestions
+fermate cards generate "Caches" --apply   # append them to the note
 ```
 
 Generation uses `claude-sonnet-5-5` with structured output. Nothing is sent anywhere unless you trigger it.
