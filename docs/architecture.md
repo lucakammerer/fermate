@@ -27,7 +27,7 @@
 | --- | --- |
 | `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@fermate/core/node` adds the `Vault` service. |
 | `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app, and the public demo. |
-| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. See [design](design.md). `site/` is the website: plain HTML, CSS and a little TypeScript with the card parser and the planner of the core. |
+| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. See [design](design.md). `site/` is the website: plain HTML, CSS and a little TypeScript with the card parser, the planner and the scheduler of the core. |
 | `packages/mcp` | `createMcpServer(vault)` with ten tools, stdio and stateless HTTP transports. |
 | `packages/anki` | AnkiConnect sync, `.apkg` export and import, a mock AnkiConnect server for tests. |
 | `packages/importers` | Folder or zip in, `ImportPlan` out. |

@@ -224,7 +224,6 @@ h1 {
   transition-duration: 0.08s;
 }
 
-
 .valley {
   position: relative;
   margin-top: 72px;
@@ -902,6 +901,9 @@ footer a:hover {
 }
 
 @media (min-width: 821px) {
+  .hills img {
+    object-position: 100%;
+  }
   .features > ul {
     width: 34%;
   }
