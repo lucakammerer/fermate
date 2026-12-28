@@ -3435,6 +3435,37 @@ fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
     assert_eq!(card_paths(&vault), ["Bio/a.md"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_behind_a_link_is_read_but_never_written() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.md"), CARD).unwrap();
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    for folder in ["Linked", "Daily", "Attachments"] {
+        symlink(outside.path(), dir.path().join(folder)).unwrap();
+    }
+    symlink(outside.path().join("b.md"), dir.path().join("file.md")).unwrap();
+    symlink(outside.path().join("new.md"), dir.path().join("gone.md")).unwrap();
+    let before = snapshot(outside.path());
+    let refused = [
+        vault.write("Linked/b.md", "", Base::Any).map(drop),
+        vault.create("Linked/new/c", "").map(drop),
+        vault.append("Linked/b.md", "- more").map(drop),
+        daily_note(&mut vault, 0).map(drop),
+        save_attachment(&mut vault, "a.png", b"").map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    }
+    // The note takes the place of such a link.
+    for path in ["file.md", "gone.md"] {
+        vault.append(path, "- more").unwrap();
+    }
+    assert_eq!(snapshot(outside.path()), before);
+    assert_eq!(content(&vault, "Linked/b.md"), CARD);
+}
+
 #[test]
 fn a_vault_answers_while_a_change_waits_for_another_program() {
     let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));

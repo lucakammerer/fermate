@@ -1098,6 +1098,27 @@ aliases: ['${"`"}', DNA]
     expect(v.cards()).toHaveLength(1)
   })
 
+  it("writes to no file behind a link, but still reads it", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    for (const folder of ["Linked", "Daily", "Attachments"]) symlinkSync(outside, join(dir, folder))
+    symlinkSync(join(outside, "b.md"), join(dir, "file.md"))
+    symlinkSync(join(outside, "new.md"), join(dir, "gone.md"))
+    const before = snapshot(outside)
+    const v = await open(dir)
+    const writes = {
+      write: () => v.write("Linked/b.md", ""),
+      create: () => v.create("Linked/new/c", ""),
+      append: () => v.append("Linked/b.md", "- more"),
+      dailyNote: () => dailyNote(v),
+      saveAttachment: () => saveAttachment(v, "a.png", new Uint8Array()),
+    }
+    for (const [name, write] of Object.entries(writes)) await expect(write(), name).rejects.toThrow("Invalid path")
+    // The note takes the place of such a link.
+    for (const path of ["file.md", "gone.md"]) await v.append(path, "- more")
+    expect(snapshot(outside)).toEqual(before)
+    expect(v.read("Linked/b.md").content).toBe(CARD)
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
