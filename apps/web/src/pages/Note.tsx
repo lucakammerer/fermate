@@ -111,6 +111,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         })
         disk.current = { content, hash: r.hash }
         setError("")
+        setConflict(null)
         if (v.state.doc.eq(doc)) {
           settle()
           setStatus("saved")
@@ -118,6 +119,8 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         setOutline(outlineOf(content))
         loadMeta()
       } catch (e) {
+        // "Load theirs" was clicked meanwhile.
+        if (!dirty.current) return
         if (e instanceof ApiError && e.status === 409) {
           setConflict({ current: String(e.body.current ?? ""), hash: String(e.body.hash ?? "") })
           setStatus("conflict")

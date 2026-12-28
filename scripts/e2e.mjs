@@ -361,6 +361,28 @@ for (const stops of [false, true]) {
     await tab.close()
   }
 }
+
+writeFileSync(join(vault, "Two tabs.md"), "- a\n")
+await page.waitForTimeout(500)
+const first = await visit("Two tabs.md")
+await typeInto(first, "- mine")
+writeFileSync(join(vault, "Two tabs.md"), "- theirs\n")
+await first.waitForSelector("text=This note changed on disk")
+const second = await visit("Two tabs.md")
+await second.locator("text=Keep mine").click()
+check(await until(() => read("Two tabs.md") === "- a\n- mine"), "a conflict can be resolved in another tab")
+await first.waitForTimeout(1000)
+check((await conflicts(first)) === 0, "and is gone in the first one")
+await second.close()
+await typeInto(first, " again")
+writeFileSync(join(vault, "Two tabs.md"), "- theirs again\n")
+await first.waitForSelector("text=This note changed on disk")
+await first.route("**/api/file", async (route) => (await first.waitForTimeout(1000), await route.continue()), { times: 1 })
+await Promise.all([first.waitForRequest((r) => r.method() === "PUT"), first.keyboard.type(" and again")])
+await first.locator("text=Load theirs").click()
+await first.waitForTimeout(2000)
+check((await conflicts(first)) === 0, "what is given up in a conflict during a save is no conflict again")
+await first.close()
 await visitor.close()
 stop()
 
