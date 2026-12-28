@@ -48,7 +48,7 @@ export function showPdf(host: HTMLElement, url: string, { onReady, onDrawn, onEr
         }
       }
     },
-    { root: host.closest(".panel"), rootMargin: "100% 0px" },
+    { root: host.closest(".view"), rootMargin: "100% 0px" },
   )
 
   let width = host.clientWidth

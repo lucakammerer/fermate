@@ -95,10 +95,10 @@ export function markByKey(host: HTMLElement, { key, shiftKey }: { key: string; s
   if (step) {
     const lines = linesOf(host)
     if (!lines.length) return false
-    const panel = host.closest(".panel")!.getBoundingClientRect()
+    const view = host.closest(".view")!.getBoundingClientRect()
     let from = isOurs ? lineAt(lines, marked.anchorNode) : -1
     let to = isOurs ? lineAt(lines, marked.focusNode) : -1
-    if (to < 0) from = to = Math.max(0, lines.findIndex(([el]) => el.getBoundingClientRect().top >= panel.top))
+    if (to < 0) from = to = Math.max(0, lines.findIndex(([el]) => el.getBoundingClientRect().top >= view.top))
     else {
       to = Math.min(lines.length - 1, Math.max(0, to + step))
       if (!shiftKey) from = to
