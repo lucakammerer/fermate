@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
-import { extname, join } from "node:path"
+import { join } from "node:path"
 import { cardsFromNote, dayKey, parseNote } from "@fermate/core"
 import { Vault, addDemoHistory } from "@fermate/core/node"
 import type { HttpBindings } from "@hono/node-server"
@@ -11,7 +11,7 @@ import { HTTPException } from "hono/http-exception"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { events, vaultApi } from "./api"
 import { address } from "./brake"
-import { appFiles, listen, plainServer, website, withStart } from "./web"
+import { MIME, appFiles, listen, plainServer, website, withStart } from "./web"
 
 const [KB, MB, SECOND, MINUTE] = [1000, 1_000_000, 1000, 60_000]
 
@@ -56,7 +56,7 @@ const CLOSED = "Die Demo ist gerade ausgelastet. Versuch es in ein paar Minuten 
 const COOKIE = "fermate_demo"
 const BASE = "/demo"
 /** These run no script and lead to nothing else. Everything else that was uploaded is only saved. */
-const SHOWN = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".md", ".txt"]
+const SHOWN = [".png", ".jpg", ".gif", ".webp", ".pdf", ".md", ".txt"].map((ending) => MIME[ending])
 const BLOCK = 4096
 
 interface Sample {
@@ -135,7 +135,9 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   const report = (e: unknown) => {
     if (Date.now() < reported + MINUTE) return
     reported = Date.now()
-    console.error(e)
+    // The message can have the names and texts of a visitor in it, which must not outlive the copy.
+    const { name, code, stack = "" } = e as NodeJS.ErrnoException
+    console.error([name, code, ...stack.split("\n").filter((line) => line.startsWith("    at "))].filter(Boolean).join("\n"))
   }
 
   let day = ""
@@ -298,7 +300,13 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     }
   }
 
+  const expectRested = (visitor: Visitor) => {
+    if (visitor.work >= LIMITS.each.workPerMinute) throw busy((visitor.workUntil - Date.now()) / SECOND)
+  }
+
   const worked = async <T>(visitor: Visitor, job: () => Promise<T>): Promise<T> => {
+    // Many requests can come at once and then wait for each other.
+    expectRested(visitor)
     const start = performance.now()
     try {
       return await job()
@@ -325,7 +333,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
 
   const demo = async (c: Context, job: (visitor: Visitor, held: ReturnType<typeof hold>) => Promise<Response>): Promise<Response> => {
     const visitor = visitorOf(address(c))
-    if (visitor.work >= LIMITS.each.workPerMinute) throw busy((visitor.workUntil - Date.now()) / SECOND)
+    expectRested(visitor)
     if (visitor.running >= LIMITS.each.running) throw busy(10)
     if (all.running >= LIMITS.running) throw full()
     const held = hold(c, visitor)
@@ -403,8 +411,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     }
     // A file of the visitor.
     headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-    const name = c.req.query("path") ?? c.req.query("target") ?? ""
-    if (!SHOWN.includes(extname(name).toLowerCase())) headers.set("Content-Disposition", "attachment")
+    if (!SHOWN.includes(headers.get("Content-Type")!)) headers.set("Content-Disposition", "attachment")
     return new Response(answer.body, { status: answer.status, headers })
   }
 

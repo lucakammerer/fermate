@@ -837,7 +837,8 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-      for (const file of files) this.allow(placeOf(file), "")
+      // What was only a file until now can become a note.
+      for (const file of files) this.allow(placeOf(file), noteKind(file) === noteKind(placeOf(file)) ? "" : this.readRaw(file))
       expectFree()
       // The index reads them again after the move, which is too late for an error.
       if (isFolder) for (const path of this.walk(src, ifPresent)) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
@@ -1238,7 +1239,6 @@ const ONLY_ID = /^\s*\^[A-Za-z0-9-]+\s*$/
 const forSearch = (text: string) => text.normalize("NFC").replace(EACH_UNSPACED, "\u200b$&\u200b")
 const EACH_UNSPACED = new RegExp(`[${UNSPACED}]`, "gu")
 
-const searchWords = (text: string) =>
 /** More words in a search would hardly find anything else, but each one takes time in every line. */
 const MAX_WORDS = 32
 /** SQLite compares all hits in a text with each other for the best part of it, which takes minutes for many thousands. */
@@ -1254,6 +1254,7 @@ function cut(marked: string): string {
   return `${at ? "…" : ""}${shown}${at + shown.length < marked.length ? "…" : ""}`
 }
 
+const searchWords = (text: string) =>
   forSearch(text)
     .split(/[^\p{L}\p{N}\p{M}_\u200b]+/u)
     .filter((word) => /[\p{L}\p{N}]/u.test(word))

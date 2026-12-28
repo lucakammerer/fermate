@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { type AddressInfo, connect } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { inspect } from "node:util"
 import type { Course, DueCard, FileInfo } from "@fermate/core"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { LIMITS, createDemo, startDemo } from "./demo"
@@ -285,6 +286,16 @@ it("runs nothing that was uploaded", async () => {
       expect(Buffer.from(await answer.arrayBuffer())).toEqual(script)
     }
   }
+  // Another ending in the address does not make it an image.
+  for (const url of ["embed?target=a.html&path=x.png", "embed?target=a.html%23.png"]) expect((await a.api("GET", url)).headers.get("content-disposition"), url).toBe("attachment")
+})
+
+it("does not write what a visitor typed into its log", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  const a = await visit()
+  expect(await a.status("POST", "file", { path: "My diary\0.md", content: "" })).toBe(500)
+  expect(String(log.mock.calls[0])).toMatch(/ERR_INVALID_ARG_VALUE\n {4}at /)
+  expect(log.mock.calls.flat().map((entry) => inspect(entry)).join()).not.toMatch(/diary/)
 })
 
 /** Writes in one way until it is refused, and never more than `most` times. */
@@ -323,6 +334,14 @@ it.each<[string, number, (v: Visitor) => (i: number) => Promise<Response>]>([
   // What is there can still be used.
   expect((await a.read("Inbox.md")).content).toBe("- a\n")
 }, 60_000)
+
+it("refuses to make a note of a file that is too large for one", async () => {
+  const a = await visit()
+  const { path } = await a.upload("a.txt", Buffer.from("[".repeat(LIMITS.brackets + 1)))
+  expect(await a.status("POST", "rename", { from: path, to: "a.md" })).toBe(413)
+  expect(await a.files()).toContain(path)
+  expect(await a.status("POST", "rename", { from: path, to: "b.txt" })).toBe(200)
+})
 
 it("undoes a rename that would make the links in other notes too long", async () => {
   const a = await visit()
@@ -380,6 +399,15 @@ it("limits how much one address asks for", async () => {
   expect(await fill(async () => (await passed(1000), (await visit(from)).api("POST", "undo")), LIMITS.each.copiesPerHour + 1)).toEqual([429, "demo_busy"])
   expect(copies()).toHaveLength(LIMITS.each.copiesPerHour)
 }, 60_000)
+
+it("stops the requests of one address that wait for each other once they took too long", async () => {
+  const a = await visit()
+  await a.write("a.md", "a\n")
+  let now = 0
+  vi.spyOn(performance, "now").mockImplementation(() => (now += 5000))
+  const answers = await Promise.all(Array.from({ length: 10 }, () => a.status("GET", "files")))
+  expect(answers).toEqual([200, 200, 200, ...Array(7).fill(429)])
+})
 
 it("limits the open connections of one address and takes back what they held", async () => {
   vi.useRealTimers()
