@@ -455,7 +455,8 @@ export const livePreview = ViewPlugin.fromClass(
         this.depths = depths(u.state)
       }
       const badges = u.transactions.some((t) => t.effects.some((e) => e.is(setBadges) || e.is(foldEffect) || e.is(unfoldEffect)))
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.drawn = build(u.view, this.ids, this.depths)
+      // The end of a long note is read a little later than it is shown.
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges || syntaxTree(u.startState) !== syntaxTree(u.state)) this.drawn = build(u.view, this.ids, this.depths)
     }
   },
   {
