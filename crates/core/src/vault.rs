@@ -989,7 +989,7 @@ impl Vault {
                     arrived,
                 });
             }
-            atomic_write(&vault.root.join(&path), content.as_bytes())?;
+            vault.put(&path, content.as_bytes())?;
             if let Some(SaveId { page, n }) = save {
                 let sql = "REPLACE INTO saves VALUES (?, ?)";
                 vault.db.execute(sql, params![page, n])?;
@@ -1004,8 +1004,13 @@ impl Vault {
         let path = canonical(path)?;
         self.change_file(&path, |vault| {
             vault.expect_free(&path)?;
-            atomic_write(&vault.root.join(&path), content)
+            vault.put(&path, content)
         })
+    }
+
+    fn put(&self, path: &str, content: &[u8]) -> Result<()> {
+        self.expect_folders(path)?;
+        atomic_write(&self.root.join(path), content)
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1038,7 +1043,7 @@ impl Vault {
             let source = vault.source(&path)?.unwrap_or_default();
             let content = change(vault, &source)?;
             if content != source {
-                atomic_write(&vault.root.join(&path), content.as_bytes())?;
+                vault.put(&path, content.as_bytes())?;
             }
             Ok(hash(&content))
         })?;
@@ -1217,7 +1222,7 @@ impl Vault {
                 let (before, after) = relinked(note)?;
                 // The index does not know yet what another program has changed or deleted.
                 if after != before {
-                    atomic_write(&vault.root.join(note), after.as_bytes())?;
+                    vault.put(note, after.as_bytes())?;
                     written.push((note, before, after));
                 }
                 Ok(())

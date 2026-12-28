@@ -718,6 +718,7 @@ export class Vault extends EventEmitter {
   }
 
   private put(rel: string, content: string | Uint8Array): void {
+    this.expectFolders(rel)
     this.allow(rel, content)
     atomicWrite(this.abs(rel), content)
   }
