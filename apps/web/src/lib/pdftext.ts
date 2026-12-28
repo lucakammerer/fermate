@@ -26,9 +26,15 @@ interface Caret {
 function caretAt(host: HTMLElement, x: number, y: number, from = x): Caret | undefined {
   const words = [...host.querySelectorAll<HTMLElement>(".textLayer span:not(.markedContent)")].filter((el) => el.textContent!.trim()).map((el) => ({ el, r: el.getBoundingClientRect() }))
   if (!words.length) return
+  // On a word the browser knows best, also in text that runs sideways.
+  const over = words.find(({ r }) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)?.el.firstChild
+  const place = over && document.caretPositionFromPoint?.(x, y)
+  if (place && place.offsetNode === over) return { node: over, offset: place.offset }
   const off = (r: DOMRect) => Math.abs(y - (r.top + r.bottom) / 2)
   const outside = (r: DOMRect) => Math.max(0, off(r) - r.height / 2)
-  const near = words.reduce((a, b) => (outside(b.r) - outside(a.r) || off(b.r) - off(a.r)) < 0 ? b : a).r
+  // The lines of two columns are not always level, so of those at this height the closest one counts.
+  const beside = (r: DOMRect) => Math.max(0, r.left - x, x - r.right)
+  const near = words.reduce((a, b) => (outside(b.r) - outside(a.r) || beside(b.r) - beside(a.r) || off(b.r) - off(a.r)) < 0 ? b : a).r
   const line = words.filter(({ r }) => Math.abs(r.top + r.bottom - near.top - near.bottom) < near.height)
   const before = line.filter(({ r }) => r.left <= x).sort((a, b) => b.r.right - a.r.right)[0]
   const after = line.filter(({ r }) => r.right >= x).sort((a, b) => a.r.left - b.r.left)[0]
@@ -54,6 +60,7 @@ export function markByMouse(host: HTMLElement): () => void {
   }
   const onDown = (e: MouseEvent) => {
     at = undefined
+    if (e.button === 0 && e.detail === 1 && !e.shiftKey) window.getSelection()!.removeAllRanges()
     const caret = e.button === 0 && e.detail === 1 && !e.shiftKey ? caretAt(host, e.clientX, e.clientY) : undefined
     start = caret && { x: e.clientX, y: e.clientY, caret }
   }

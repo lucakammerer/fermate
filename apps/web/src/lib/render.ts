@@ -7,7 +7,7 @@ const math = (tex: string, display: boolean) => {
   try {
     return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: "html" })
   } catch {
-    return tex
+    return escapeHtml(tex)
   }
 }
 
