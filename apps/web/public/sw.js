@@ -12,6 +12,8 @@ async function keepPage(res) {
 }
 
 self.addEventListener("install", (e) => {
+  // What a closing page sends gets lost on its way through here, so browsers that can leave the API alone.
+  e.addRoutes?.({ condition: { urlPattern: { pathname: `${ROOT}api/*` } }, source: "network" })
   e.waitUntil(Promise.all([caches.open(CACHE).then((c) => c.addAll(["manifest.webmanifest", "icon.svg"])), fetch("./").then((res) => res.ok && keepPage(res))]))
   self.skipWaiting()
 })
