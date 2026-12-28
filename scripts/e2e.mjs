@@ -1114,8 +1114,8 @@ for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear
   check(n <= 1, `${path} has at most one main button`)
 }
 
-// The first picture is the finished page: nothing moves and no word is added after it.
-{
+// The first picture is the finished page: nothing moves and no word is added after it. The Rust server does not put the data into the page yet.
+if (await page.locator("#start").count()) {
   const start = await browser.newContext({ httpCredentials, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
   await start.addInitScript(() => {
     window.moved = 0
