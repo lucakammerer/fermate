@@ -216,14 +216,14 @@ textarea.input { resize: vertical; }
 .dialog .split { align-items: center; margin: -6px -6px 6px 0; }
 .dialog .split h2 { margin: 0; }
 .dialog .acts { justify-content: flex-end; margin-top: 22px; }
-.menu { min-width: 210px; max-width: calc(100vw - 16px); margin: 0; padding: 5px; border-radius: 13px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); -webkit-backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow); font-size: 14px; overflow: auto; }
+.menu { min-width: 210px; max-width: calc(100vw - 16px); margin: 0; padding: 5px; border-radius: 13px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow); font-size: 14px; overflow: auto; }
 .menu::backdrop { background: none; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 5px 10px; border-radius: 8px; text-align: left; }
 .menu button:is(:hover, :focus) { background: var(--press); outline: 0; }
 .menu .icon { color: var(--mute); }
 .menu .bad, .menu .bad .icon { color: var(--red); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 10px; }
-.palette { width: min(600px, calc(100vw - 24px)); margin: 15vh auto auto; border-radius: 18px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); -webkit-backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow-big); overflow: hidden; }
+.palette { width: min(600px, calc(100vw - 24px)); margin: 15vh auto auto; border-radius: 18px; background: var(--glass); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--shadow-big); overflow: hidden; }
 .palette label { display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .palette input { flex: 1; min-width: 0; font-size: 19px; outline: 0; }
 .palette input::placeholder { color: var(--mute); }
