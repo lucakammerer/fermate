@@ -79,7 +79,11 @@ fn guarded(password: Option<&str>) -> (TempDir, Router) {
 }
 
 async fn status(app: &Router, path: &str, headers: &[(&str, &str)]) -> StatusCode {
-    let mut request = Request::get(path);
+    send(app, "GET", path, headers).await
+}
+
+async fn send(app: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
+    let mut request = Request::builder().method(method).uri(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -120,4 +124,50 @@ async fn without_a_password_only_this_computer_is_a_host() {
         assert_eq!(got, expected, "{host}");
     }
     assert_eq!(status(&app, "/api/files", &[]).await, 403);
+}
+
+/// A page of another website that is open in the same browser. The browser sends the password along.
+#[tokio::test]
+async fn another_website_cannot_change_the_vault() {
+    for password in [None, Some("pw")] {
+        let (dir, app) = guarded(password);
+        let host = ("host", "localhost:4747");
+        let login = ("authorization", "Basic Z3lydXM6cHc=");
+        let writes = [
+            ("POST", "/api/daily"),
+            ("POST", "/api/undo"),
+            ("POST", "/api/upload?name=a.pdf"),
+            ("DELETE", "/api/file?path=a.md"),
+        ];
+        let origin = |origin| ("origin", origin);
+        let site = |site| ("sec-fetch-site", site);
+        for from in [
+            vec![origin("https://attacker.example"), site("cross-site")],
+            // Another program on this computer.
+            vec![origin("http://localhost:3000"), site("same-site")],
+            // Browsers only send the site to `https` and to this computer.
+            vec![origin("https://attacker.example")],
+            vec![origin("http://localhost:3000")],
+            vec![origin("null")],
+        ] {
+            for (method, path) in writes {
+                let headers = [&from[..], &[host, login]].concat();
+                let got = send(&app, method, path, &headers).await;
+                assert_eq!(got, 403, "{method} {path} {from:?} {password:?}");
+            }
+        }
+        assert!(!dir.path().join("Daily").exists() && !dir.path().join("Attachments").exists());
+
+        for from in [
+            vec![],
+            vec![origin("http://localhost:4747"), site("same-origin")],
+            vec![origin("http://localhost:4747")],
+            // The proxy in front of the server has the certificate.
+            vec![origin("https://localhost:4747")],
+        ] {
+            let headers = [&from[..], &[host, login]].concat();
+            let got = send(&app, "POST", "/api/daily", &headers).await;
+            assert_eq!(got, 200, "{from:?} {password:?}");
+        }
+    }
 }

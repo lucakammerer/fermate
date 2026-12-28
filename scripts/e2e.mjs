@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer as createWebsite } from "node:http"
 import { connect, createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { setTimeout } from "node:timers"
@@ -362,6 +363,18 @@ page.once("dialog", (d) => d.accept("Daily/Renamed day"))
 await page.locator("main button[aria-label='Rename or move']").click()
 await page.waitForURL(/Renamed%20day/)
 check(true, "renaming moves the note")
+
+const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
+await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
+const other = await browser.newPage()
+await other.goto(`http://127.0.0.1:${website.address().port}`)
+const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".gyrus")).join("\n")
+const [filesBefore, reviewsBefore] = [files(), reviews()]
+const attacks = ["undo", "daily", "upload?name=attack.txt"].map((path) => `${base}/api/${path}`)
+await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", body: "attack" }))), attacks)
+check(files() === filesBefore && reviews() === reviewsBefore, "another website cannot change the vault")
+await other.close()
+website.close()
 
 // These pages reach the server through a port of their own, so that it can stop for them. Like many proxies
 // it is a little slow and gives up a request when the browser does.
