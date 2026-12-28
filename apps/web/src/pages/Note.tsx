@@ -10,6 +10,7 @@ import { Empty } from "../components/Empty"
 import { Note as Later } from "../components/Later"
 import { Generate, useSuggestions } from "../components/Generate"
 import { NoteCards } from "../components/NoteCards"
+import { usePanel } from "../components/Panel"
 import { Properties } from "../components/Properties"
 import { Refs } from "../components/Refs"
 import { Title } from "../components/Title"
@@ -28,7 +29,7 @@ import { openMenu, say, sure, tell } from "../lib/dialog"
 import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
-import { keep } from "../lib/keep"
+import { usePhone } from "../lib/media"
 import { nav } from "../lib/nav"
 import { goToPage, noteOpened } from "../lib/spot"
 import { drafts, useDrafts } from "../lib/unsaved"
@@ -78,13 +79,13 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const [cards, setCards] = useState(() => known<DueCard[]>(apiUrl("/api/cards", { path })))
   /** How many of them a review would show now. */
   const [waiting, setWaiting] = useState(() => known<DueCard[]>(apiUrl("/api/due", { path }))?.length ?? 0)
-  const [showsCards, setShowsCards] = useState(() => localStorage.getItem("fermate.cards") === "1")
-  const panel = useRef<HTMLElement>(null)
+  const panel = usePanel()
   const [templates, setTemplates] = useState<{ path: string; title: string }[]>([])
   const [suggesting, setSuggesting] = useState(false)
   const [describing, setDescribing] = useState(false)
   const suggestions = useSuggestions()
   const side = pane === "side"
+  const phone = usePhone()
 
   useEffect(() => {
     filesRef.current = files
@@ -118,7 +119,6 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     loadMeta()
   }, [draft, version, loadMeta])
 
-  useEffect(() => keep("fermate.cards", showsCards ? "1" : ""), [showsCards])
   useEffect(() => void loadTemplates().then(setTemplates), [])
 
   const toText = useCallback(() => {
@@ -343,23 +343,13 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     v.focus()
   }
 
-  const toggleCards = () => {
-    setShowsCards(!showsCards)
-    // On a narrow page they come below the text, which can be far away.
-    requestAnimationFrame(() => {
-      const el = panel.current
-      if (showsCards || !el || el.offsetLeft > 0) return
-      el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
-    })
-  }
-
   const menu = (e: MouseEvent) => {
     const outline = outlineOf(draft?.text ?? "")
     const v = view.current
     openMenu(e, [
       !!settings && { label: t("courseSettings"), icon: Calendar, run: () => navigate(settings) },
       outline.length > 1 && !!v && { label: t("outline"), icon: List, run: () => openMenu(e, outline.map((h) => ({ label: `${"\u2003".repeat(h.level)}${h.text}`, run: () => runTo(v, h.line, true) }))) },
-      pdfs.length > 0 && !beside && { label: t("pdfBeside"), icon: BookOpenText, run: () => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) })))) },
+      pdfs.length > 0 && !beside && { label: t(phone ? "openPdf" : "pdfBeside"), icon: BookOpenText, run: () => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) })))) },
       templates.length > 0 && !!v && {
         label: t("insertTemplate"),
         icon: LayoutTemplate,
@@ -387,7 +377,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         {!side && (
           <>
             {cards && (
-              <button className="btn bare" onClick={toggleCards} aria-pressed={showsCards}>
+              <button className="btn bare" onClick={panel.toggle} aria-pressed={panel.open}>
                 <Cards className="icon" />
                 {t("nCards", { n: cards.length })}
               </button>
@@ -436,7 +426,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         {text}
         <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
       </div>
-      {cards && <NoteCards ref={panel} path={path} cards={cards} waiting={waiting} open={showsCards} stateOf={stateOf} onJump={(line) => view.current && runTo(view.current, line, true)} onWrite={writeCard} />}
+      {cards && <NoteCards panel={panel} path={path} cards={cards} waiting={waiting} stateOf={stateOf} onJump={(line) => view.current && runTo(view.current, line, true)} onWrite={writeCard} />}
       {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onText={() => view.current && showHead(view.current)} onClose={() => setDescribing(false)} />}
       {suggesting && <Generate path={path} onClose={() => setSuggesting(false)} />}
     </div>

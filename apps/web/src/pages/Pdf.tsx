@@ -1,10 +1,11 @@
-import { BookmarkPlus, FileText, Plus } from "lucide-react"
+import { BookmarkPlus, FileText, Highlighter, Plus } from "lucide-react"
 import { type KeyboardEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "wouter"
 import { Modal } from "../components/Dialog"
 import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
 import { Pdf as Later } from "../components/Later"
+import { Panel, usePanel } from "../components/Panel"
 import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
@@ -86,6 +87,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
   const [linking, setLinking] = useState<string[]>([])
   const side = pane === "side"
   const phone = usePhone()
+  const panel = usePanel()
   const own = path.replace(/\.pdf$/i, " highlights.md")
   const other = side ? nav.file : beside
   /** What is marked goes into the note that is open next to the PDF, otherwise into one of its own. */
@@ -244,6 +246,12 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
       <div className="in">
         <Bar title={title} path={[course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
           {pages > 0 && <span className="m fine word">{t("pageCount", { n: pages })}</span>}
+          {!side && (
+            <button className="btn bare" onClick={panel.toggle} aria-pressed={panel.open} aria-label={t("nMarks", { n: highlights.length })}>
+              <Highlighter className="icon" />
+              {phone ? highlights.length : t("nMarks", { n: highlights.length })}
+            </button>
+          )}
           {!side && !beside && (
             <button className="btn bare" onClick={openNote} aria-haspopup="menu" aria-label={t(phone ? "openNote" : "noteBeside")}>
               <FileText className="icon" />
@@ -254,28 +262,25 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
         <div ref={host} className="pdf-text" tabIndex={0} role="region" aria-label={t("pdfText")} onKeyDown={onKeyDown} />
       </div>
       {!side && (
-        <aside className="insp">
-          <div className="insp-in">
-            <h3>{t("highlights")}</h3>
-            {highlights.length ? (
-              <div className="minis">
-                {highlights.map((h) => (
-                  <button key={`${h.path}:${h.line}`} className="mini" onClick={() => go(h.page)}>
-                    <span className="m">{t("page", { n: h.page })}</span>
-                    <span>{h.text}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="m fine">{t("pdfNoMarks")}</p>
-            )}
-            {linking.includes(own) && !beside && (
-              <Link href={notePath(own)} className="btn alt">
-                {t("openAsNote")}
-              </Link>
-            )}
-          </div>
-        </aside>
+        <Panel ref={panel.ref} open={panel.open} label={t("highlights")}>
+          <h2>{highlights.length ? t("nMarks", { n: highlights.length }) : t("noMarks")}</h2>
+          {highlights.length > 0 && (
+            <div className="scroll">
+              {highlights.map((h) => (
+                <button key={`${h.path}:${h.line}`} className="pick-card" onClick={() => go(h.page)}>
+                  <span>{h.text}</span>
+                  <small>{t("page", { n: h.page })}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="m fine">{t("pdfNoMarks")}</p>
+          {linking.includes(own) && !beside && (
+            <Link href={notePath(own)} className="btn alt">
+              {t("openAsNote")}
+            </Link>
+          )}
+        </Panel>
       )}
       {marked && !asCard && (
         <div

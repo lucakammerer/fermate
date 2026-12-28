@@ -26,7 +26,7 @@
 .pick-card span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .pick-card small { display: block; color: var(--mute); font-size: 13px; }
 
-.refs { max-width: 820px; margin: -50px auto 0; padding: 0 40px 90px; }
+.refs { width: 100%; max-width: 820px; margin: -50px auto 0; padding: 0 40px 90px; }
 .refs .row { align-items: flex-start; }
 .refs .row p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .refs a:hover .b { text-decoration: underline; text-underline-offset: 3px; }
@@ -41,14 +41,19 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
 
 /* Where there is no room beside the text, the panel is below it. */
 @media (max-width: 1100px) {
-  .note { display: block; min-height: 0; }
+  .note { flex-direction: column; }
+  .note-in { display: contents; }
+  .refs { order: 1; }
   .panel { display: none; }
   .panel.on { display: block; width: auto; border-left: 0; border-top: 1px solid var(--line); }
   .panel-in { position: static; width: auto; max-width: 820px; max-height: none; margin: 0 auto; padding: 24px 30px 60px; }
   .panel .scroll { overflow: visible; }
   .wide-only { display: none; }
 }
-.two > .view > .note { display: block; min-height: 0; }
+/* The same, if something is beside the note. */
+.two > .view > .note { flex-direction: column; }
+.two > .view .note-in { display: contents; }
+.two > .view .refs { order: 1; }
 .two > .view .panel { display: none; }
 .two > .view .panel.on { display: block; width: auto; border-left: 0; border-top: 1px solid var(--line); }
 .two > .view .panel-in { position: static; width: auto; max-width: 820px; max-height: none; margin: 0 auto; padding: 24px 30px 60px; }
