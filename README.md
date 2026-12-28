@@ -21,7 +21,7 @@ docker run -d --name fermate -p 127.0.0.1:4747:4747 \
 
 Open http://localhost:4747 and log in with any name and your password. Your notes are the files in `~/Notizen`; the folder is made if it does not exist. To run it with a domain, see [self-hosting](docs/self-hosting.md).
 
-Without Docker, with Node 22.13 or newer and pnpm:
+Without Docker, with Node 22.18 or newer and pnpm:
 
 ```sh
 pnpm install
