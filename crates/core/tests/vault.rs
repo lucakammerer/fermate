@@ -328,6 +328,50 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
     assert_eq!(vault.files().unwrap()[1].path, "b/c.md");
 }
 
+/// Bad zip files leave such names on macOS and Linux.
+#[cfg(unix)]
+#[test]
+fn a_note_with_a_backslash_in_its_name_is_not_taken_for_another() {
+    const NOTE: &str = "Bio\\Cell.md";
+    let (dir, mut vault) = vault_with(&[("Bio/Cell.md", CARD), (NOTE, "- a >> b\n")]);
+    let mut cards = vault.cards().unwrap().iter();
+    let key = cards.find(|row| row.card.path == NOTE).unwrap();
+    let key = key.card.key.clone();
+    let graded = vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    assert_eq!(graded.reps, 1);
+    vault.append(NOTE, "- c >> d").unwrap();
+    let note = content(&vault, NOTE);
+    assert!(note.starts_with("- a >> b ^g-") && note.ends_with("\n- c >> d\n"));
+    assert_eq!(vault.trash(NOTE).unwrap(), format!(".trash/{NOTE}"));
+    // A path from Windows still means the folder.
+    assert_eq!(content(&vault, NOTE), CARD);
+    assert_eq!(vault.create("Bio\\Core", "").unwrap().path, "Bio/Core.md");
+    assert!(dir.path().join("Bio/Core.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_stays_in_the_name_of_a_file_that_is_imported_or_moves_with_its_folder() {
+    let (dir, mut vault) = vault_with(&[
+        ("Bio\\Cell.md", "a"),
+        ("Bio/x\\y.md", "[[Bio/z]]\n"),
+        ("Bio/z.md", ""),
+    ]);
+    let import = plan(&[("Bio\\Cell.md", "new")]);
+    let target = "Bio\\Cell (imported).md";
+    for action in [Action::Rename, Action::Skip] {
+        let step = apply_plan(&mut vault, &import).unwrap().steps.remove(0);
+        assert_eq!((step.action, step.target.as_str()), (action, target));
+    }
+    let moved = vault.rename_folder("Bio", "Chem").unwrap();
+    assert_eq!(moved, ["Chem/x\\y.md", "Chem/z.md"]);
+    let paths = [target, "Bio\\Cell.md", "Chem/x\\y.md", "Chem/z.md"];
+    assert!(paths.iter().all(|path| dir.path().join(path).exists()));
+    let files = vault.files().unwrap().into_iter().map(|file| file.path);
+    assert_eq!(files.collect::<Vec<_>>(), paths);
+    assert_eq!(content(&vault, "Chem/x\\y.md"), "[[z]]\n");
+}
+
 #[test]
 fn a_copied_note_keeps_its_cards_without_the_original() {
     let (_dir, mut vault) = vault_with(&[("a.md", CARD), ("b.md", CARD)]);

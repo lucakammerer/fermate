@@ -1127,6 +1127,35 @@ aliases: ['${"`"}', DNA]
     expect(v.cards()).toHaveLength(1)
   })
 
+  it.skipIf(process.platform === "win32")("does not take a note with a backslash in its name for another", async () => {
+    const dir = vaultWith({ "Bio/Cell.md": CARD, "Bio\\Cell.md": "- a >> b\n" })
+    const v = await open(dir)
+    const { key } = v.cards().find((c) => c.path !== "Bio/Cell.md")!
+    expect((await v.grade(key, 3)).reps).toBe(1)
+    await v.append("Bio\\Cell.md", "- c >> d")
+    expect(v.read("Bio\\Cell.md").content).toMatch(/^- a >> b \^g-\w{6}\n- c >> d\n$/)
+    expect(await v.trash("Bio\\Cell.md")).toEqual({ path: ".trash/Bio\\Cell.md" })
+    // A path from Windows still means the folder.
+    expect(v.read("Bio\\Cell.md").content).toBe(CARD)
+    expect(await v.create("Bio\\Core", "")).toMatchObject({ path: "Bio/Core.md" })
+    expect([...snapshot(dir).keys()].sort()).toEqual(["Bio/Cell.md", "Bio/Core.md"])
+  })
+
+  it.skipIf(process.platform === "win32")("keeps a backslash in the name of a file that is imported or moves with its folder", async () => {
+    const dir = vaultWith({ "Bio\\Cell.md": "a", "Bio/x\\y.md": "[[Bio/z]]\n", "Bio/z.md": "" })
+    const v = await open(dir)
+    const plan = { ...emptyPlan(), files: [{ path: "Bio\\Cell.md", content: "new" }] }
+    const target = "Bio\\Cell (imported).md"
+    expect(resolvePlan(v, plan)).toMatchObject([{ action: "rename", target }])
+    expect(applyPlan(v, plan).renamed).toEqual([{ from: "Bio\\Cell.md", to: target }])
+    expect(applyPlan(v, plan).skipped).toEqual(["Bio\\Cell.md"])
+    expect(await v.renameFolder("Bio", "Chem")).toEqual({ moved: ["Chem/x\\y.md", "Chem/z.md"] })
+    const paths = [target, "Bio\\Cell.md", "Chem/x\\y.md", "Chem/z.md"]
+    expect([...snapshot(dir).keys()].sort()).toEqual(paths)
+    expect(v.files().map((f) => f.path)).toEqual(paths)
+    expect(v.read("Chem/x\\y.md").content).toBe("[[z]]\n")
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
