@@ -9,7 +9,7 @@ const frame = $<HTMLIFrameElement>("iframe")
 
 const app = () => {
   try {
-    return frame.contentWindow?.document.querySelector("#app") ? frame.contentWindow : undefined
+    return frame.contentWindow?.document.documentElement.hasAttribute("data-demo") ? frame.contentWindow : undefined
   } catch {
     return undefined
   }

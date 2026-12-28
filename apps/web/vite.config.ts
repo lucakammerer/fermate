@@ -10,9 +10,12 @@ const manifest = JSON.stringify({
   short_name: brand.name,
   start_url: ".",
   display: "standalone",
-  background_color: "#efe6da",
-  theme_color: "#efe6da",
-  icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+  background_color: "#efeeec",
+  theme_color: "#efeeec",
+  icons: [
+    { src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+    { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
 })
 
 /** The manifest has the name of the app in it, so it is made and no file in `public`. */
