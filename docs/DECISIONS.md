@@ -43,4 +43,5 @@ What still holds and is not obvious from the code.
 - **Offsets are bytes** in Rust and UTF-16 units in TypeScript. What hands them over converts them.
 - **The block parser is written by hand.** Regular expressions of the two languages disagree on whitespace and on what `.` matches.
 - **Both use the same index file**, so they can run on one vault.
+- **A request is done although its connection ends.** A tab that closes sends its last save and is gone. hyper would drop such a request, so the server has its own accept loop with `half_close`.
 - **Not the default yet.** The demo and several commands exist only in TypeScript.

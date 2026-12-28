@@ -275,6 +275,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
     return () => window.removeEventListener("keydown", flush)
   }, [side])
 
+  const name = nameOf(path)
   if (missing) {
     const [title, text, action, run] = missing === "missing" ? ([t("noteMissing"), path, t(side ? "close" : "toToday"), () => (side ? setSide(null) : navigate("/"))] as const) : ([t("offlineTitle"), t("noAnswer"), t("retry"), () => setFailed(null)] as const)
     return (
@@ -289,7 +290,6 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
 
   const isSaving = draft && !draft.theirs && !draft.failed && statusOf(draft) !== "saved"
   const course = courses.find((c) => c.path === path || (c.id && path.startsWith(`${c.id}/`)))
-  const name = nameOf(path)
   const pdfs = files
     .filter((f) => f.kind === "pdf" && (folderOf(f.path) === folderOf(path) || draft?.text.includes(nameOf(f.path))))
     .sort((a, b) => Number(name.startsWith(nameOf(b.path).replace(/\.pdf$/i, ""))) - Number(name.startsWith(nameOf(a.path).replace(/\.pdf$/i, ""))) || byPath(a, b))
