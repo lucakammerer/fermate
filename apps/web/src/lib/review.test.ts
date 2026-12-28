@@ -191,17 +191,21 @@ it("does not grade with the second tap on the button that shows the answer", asy
   expect(log).toHaveLength(1)
 })
 
-it("counts cards and not answers, and says how many come back", async () => {
+it("counts a card when it is finished, and the rest is what the queue still has", async () => {
   const { api } = server()
   const session = await open(api)
   expect(progress(session.state)).toEqual({ done: 0, total: 3, back: 0 })
-  // Forgotten, so it is due again at the end.
-  const due = vi.spyOn(api, "due").mockResolvedValueOnce([{ key: "b", reps: 0 }, { key: "c", reps: 0 }, { key: "a", reps: 1 }] as DueCard[])
+  // Forgotten, so it is due again at the end. The first answer also gave it an id.
+  vi.spyOn(api, "grade").mockResolvedValueOnce({ key: "^g-a", reps: 1 } as DueCard)
+  const due = vi.spyOn(api, "due").mockResolvedValueOnce([{ key: "b", reps: 0 }, { key: "c", reps: 0 }, { key: "^g-a", reps: 1 }] as DueCard[])
   await answer(session, 1)
-  expect(progress(session.state)).toEqual({ done: 1, total: 3, back: 1 })
-  due.mockResolvedValue([{ key: "a", reps: 1 }] as DueCard[])
+  expect(progress(session.state)).toEqual({ done: 0, total: 3, back: 1 })
+  due.mockResolvedValueOnce([{ key: "c", reps: 0 }, { key: "^g-a", reps: 1 }] as DueCard[])
   await answer(session, 3)
-  expect(progress(session.state)).toEqual({ done: 2, total: 2, back: 1 })
+  expect(progress(session.state)).toEqual({ done: 1, total: 3, back: 1 })
+  due.mockResolvedValue([])
+  await answer(session, 3)
+  expect(progress(session.state)).toEqual({ done: 3, total: 3, back: 0 })
 })
 
 it("starts to count again on another day", async () => {

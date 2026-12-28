@@ -77,6 +77,9 @@ export const theme = EditorView.theme({
   ".cm-foldPlaceholder": { background: "transparent", border: "0", color: mute, padding: "0 6px" },
 
   ".cm-codeblock, .cm-frontmatter": { fontFamily: mono, fontSize: "13.5px", lineHeight: "1.6", padding: "0 14px", backgroundColor: "var(--soft)" },
+  ".cm-frontmatter-first": { paddingTop: "10px", borderRadius: "10px 10px 0 0" },
+  // The room below is a border without the colour of the block.
+  ".cm-frontmatter-last": { paddingBottom: "10px", borderBottom: "16px solid transparent", backgroundClip: "padding-box", borderRadius: "0 0 10px 10px / 0 0 26px 26px" },
   ".cm-fence": { color: mute, fontSize: "12px", paddingTop: "6px", borderRadius: "10px 10px 0 0" },
   ".cm-fence-end": { padding: "0 14px 2px", borderRadius: "0 0 10px 10px", lineHeight: "12px" },
   ".cm-image": { display: "block", maxWidth: "100%", maxHeight: "460px", margin: "8px 0", border: "1px solid var(--line)", borderRadius: "10px" },

@@ -1,6 +1,7 @@
 import { Activity, type MouseEvent, type ReactNode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Router } from "wouter"
 import { base } from "../lib/base"
+import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
 import { parse, routerOf, tabs, useTabs } from "../lib/tabs"
@@ -51,14 +52,20 @@ function Panel({ id, children }: { id: string; children: ReactNode }) {
   // What is at the side is no other page.
   const page = href.replace(/[?&]side=[^&]*/, "")
   const scroll = useScroll(page)
+  const last = useRef(side)
+  useEffect(() => {
+    // The button that opened or closed it is gone.
+    if (last.current !== side) toPage({ ifLost: true, beside: !!side })
+    last.current = side
+  }, [side])
   return (
     <Router {...router} base={base}>
-      <main className="panel" {...scroll}>
+      <main className="panel" tabIndex={-1} {...scroll}>
         {children}
         <Unsaved />
       </main>
       {side && (
-        <aside data-pane="side" className="panel aside">
+        <aside data-pane="side" className="panel aside" tabIndex={-1}>
           <Suspense fallback={null}>
             {/\.pdf$/i.test(side) ? <SidePdf key={side} path={side} pane="side" /> : <SideNote key={side} path={side} pane="side" />}
           </Suspense>
@@ -76,6 +83,13 @@ export function Layout({ children, onSearch, onNewTab }: { children: ReactNode; 
   const [menu, setMenu] = useState(false)
   const { href } = tabs
   useEffect(() => setMenu(false), [href, active, phone])
+  // What had the focus is gone with the page before.
+  const page = parse(href).path
+  const last = useRef(page)
+  useEffect(() => {
+    if (last.current !== page) toPage({ ifLost: true })
+    last.current = page
+  }, [page])
   // Also a link to the page that is open already.
   const onClick = (e: MouseEvent) => (e.target as HTMLElement).closest("a") && setMenu(false)
 

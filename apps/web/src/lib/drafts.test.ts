@@ -612,6 +612,24 @@ test("the text of a note that was deleted elsewhere can be kept", async () => {
   expect(a.draft.missing).toBe(true)
 })
 
+test("nothing asks for a note after it was deleted, and its last words can bring it back", async () => {
+  server.files.set("a.md", "one")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type(" two")
+  const file = vi.spyOn(server, "file")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("one two")
+  expect(file).toHaveBeenCalledTimes(1)
+  // Another program deletes a note that is open: that still has to be looked at.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.delete("b.md")
+  await pass(2000)
+  expect(b.draft.missing).toBe(true)
+})
+
 test("a deleted note has the last words in the trash and is not written again", async () => {
   server.files.set("a.md", "start")
   const page = start()

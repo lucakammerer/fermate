@@ -1,6 +1,7 @@
 import type { Course, FileInfo, Stats } from "@gyrus/core"
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { api } from "./api"
+import { useI18n } from "./i18n"
 import { useVaultEvents } from "./events"
 import { parse, tabs, useTabs, withSide } from "./tabs"
 import { keep } from "./keep"
@@ -57,6 +58,13 @@ export const useVault = () => useContext(Ctx)
 export const notePath = (path: string) => `/note/${path.split("/").map(encodeURIComponent).join("/")}`
 export const pdfPath = (path: string) => `/pdf/${path.split("/").map(encodeURIComponent).join("/")}`
 export const fileHref = (f: Pick<FileInfo, "path" | "kind">) => (f.kind === "pdf" ? pdfPath(f.path) : notePath(f.path))
+
+/** Where a file belongs, in a few words. */
+export function usePlaceOf(): (path: string) => string {
+  const { t } = useI18n()
+  const { courses } = useVault()
+  return (path) => (courses.some((c) => c.path === path) ? t("course") : courses.find((c) => c.id === folderOf(path))?.title || folderOf(path) || t("notes"))
+}
 
 const collator = new Intl.Collator(undefined, { numeric: true })
 /** By file name, so that "01 Limits" and "Lecture 10" come where their author wants them. */

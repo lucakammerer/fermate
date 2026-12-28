@@ -4,11 +4,14 @@ import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useSta
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { base } from "../lib/base"
+import { openHelp } from "../lib/dialog"
+import { examDay } from "../lib/exam"
+import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { cardLine, renderSnippet } from "../lib/render"
 import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
-import { fileHref, folderOf, nameOf, notePath, useVault } from "../lib/vault"
+import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
 import { Modal } from "./Dialog"
 import { Cards } from "./icons"
 
@@ -19,6 +22,8 @@ interface Item {
   title: string
   html?: string
   hint?: string
+  /** Other words that people look for. */
+  words?: string[]
   run: (tab: boolean) => void
 }
 
@@ -37,10 +42,11 @@ const isCard = (h: SearchHit) => {
 }
 
 /** Finds notes, cards and commands. With `newTab` the plus of the tab row asks what the new tab shows. */
-export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose: () => void; onHelp: () => void }) {
-  const { t, lang, setLang } = useI18n()
+export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => void }) {
+  const { t, lang, setLang, locale } = useI18n()
   const { files, courses } = useVault()
   const actions = useActions()
+  const placeOf = usePlaceOf()
   const [q, setQ] = useState("")
   const [hits, setHits] = useState<SearchHit[]>([])
   const [sel, setSel] = useState(0)
@@ -58,14 +64,17 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
   }, [typed])
 
   const items = useMemo(() => {
-    const go = (href: string) => (tab: boolean) => (tab || newTab ? tabs.open(base + href) : tabs.go(base + href))
-    const title = (path: string) => courses.find((c) => c.path === path)?.title ?? nameOf(folderOf(path))
+    const go = (href: string) => (tab: boolean) => {
+      if (tab || newTab) tabs.open(base + href)
+      else tabs.go(base + href)
+      toPage()
+    }
     const file = (group: string) => (f: (typeof files)[number]): Item => ({
       id: f.path,
       group,
       icon: f.kind === "pdf" ? BookOpenText : courses.some((c) => c.path === f.path) ? GraduationCap : FileText,
       title: f.kind === "pdf" ? nameOf(f.path) : f.title,
-      hint: courses.find((c) => c.id === folderOf(f.path))?.title ?? folderOf(f.path),
+      hint: placeOf(f.path),
       run: go(fileHref(f)),
     })
     const pages = files.filter((f) => f.kind !== "asset")
@@ -76,12 +85,13 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       { id: "courses", icon: GraduationCap, title: t("courses"), run: go("/courses") },
       { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab ? "tab" : "here") },
       { id: "new", icon: Plus, title: t("newNote"), run: () => void actions.newNote() },
-      { id: "new-course", icon: Plus, title: t("newCourse"), run: () => void actions.newCourse() },
+      { id: "new-course", icon: Plus, title: t("newCourse"), words: courses.length ? [] : [t("examDate"), t("examWord")], run: () => void actions.newCourse() },
       { id: "settings", icon: SlidersHorizontal, title: t("settings"), run: go("/settings") },
-      { id: "help", icon: CircleHelp, title: t("shortcuts"), run: onHelp },
+      { id: "help", icon: CircleHelp, title: t("shortcuts"), run: openHelp },
       { id: "theme", icon: Moon, title: t("toggleTheme"), run: () => setTheme(shown() === "dark" ? "light" : "dark") },
       { id: "language", icon: Languages, title: t("toggleLanguage"), run: () => setLang(lang === "en" ? "de" : "en") },
     ]
+    const exams: Item[] = courses.map((c) => ({ id: `exam:${c.id}`, icon: Calendar, title: t("examOf", { name: c.title }), hint: c.exam ? examDay(t, locale, c.exam) : t("enterExam"), words: [t("examDate"), t("examWord")], run: go(`/courses?course=${encodeURIComponent(c.id)}`) }))
     if (!typed) {
       const recent = tabs.state.recent.flatMap((p) => pages.find((f) => f.path === p) ?? []).slice(0, 5)
       return [...recent.map(file(t("recent"))), ...commands.map((c) => ({ ...c, group: t("commands") }))]
@@ -90,7 +100,7 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
     const rank = <T,>(all: T[], words: (x: T) => string[]) =>
       all.map((x) => ({ x, s: Math.max(...words(x).map((w) => score(typed, w))) })).sort((a, b) => b.s - a.s)
     const names = rank(pages, (f) => [f.title, f.path])
-    const verbs = rank(commands, (c) => [c.title])
+    const verbs = rank([...exams, ...commands], (c) => [c.title, ...(c.words ?? [])])
     // Letters that are only somewhere in the name count as long as nothing has the whole word.
     const least = Math.max(names[0]?.s ?? 0, verbs[0].s) > 10 ? 11 : 0
     const best = <T,>(all: { x: T; s: number }[], n: number) => all.filter(({ s }) => s >= least).slice(0, n).map(({ x }) => x)
@@ -100,24 +110,24 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       icon,
       title: h.title,
       html: renderSnippet(cardLine(h.snippet.replace(/^\s*[-*+]\s+/, ""))),
-      hint: h.title || title(h.path),
+      hint: h.title || nameOf(h.path),
       run: go(`${notePath(h.path)}?line=${h.line}`),
     })
     const found = [
       ...best(names, 7).map(file(t("notes"))),
-      ...best(verbs, 4).map((c) => ({ ...c, group: t("commands") })),
+      ...best(verbs, 5).map((c) => ({ ...c, group: t("commands") })),
       ...hits.filter(isCard).slice(0, 6).map(line(t("cards"), Cards)),
       ...hits.filter((h) => !isCard(h)).slice(0, 6).map(line(t("inText"), FileText)),
     ]
     const own: Item[] = [
       { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
-      { id: "all", icon: Search, title: `${t("searchAll")} “${typed}”`, run: go(`/search?q=${encodeURIComponent(typed)}`) },
+      { id: "all", icon: Search, title: t("searchAll", { name: typed }), run: go(`/search?q=${encodeURIComponent(typed)}`) },
       { id: "capture", icon: Inbox, title: `${t("capture")}: ${typed}`, run: () => void actions.capture(typed) },
     ]
     return [...found, ...own]
     // The actions are new with each change of the vault, which `files` stands for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, courses, hits, typed, t, lang, newTab, onHelp, setLang])
+  }, [files, courses, hits, typed, t, lang, newTab, setLang, locale])
 
   useEffect(() => setSel(0), [typed])
   useEffect(() => {

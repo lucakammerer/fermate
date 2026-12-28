@@ -30,4 +30,5 @@
 }
 .textLayer .markedContent { display: contents; }
 .textLayer ::selection { background: color-mix(in srgb, #c2622d 32%, transparent); color: transparent; }
+::highlight(kept) { background: color-mix(in srgb, #c2622d 24%, transparent); }
 .textLayer br::selection { background: transparent; }
