@@ -118,6 +118,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--ink); color: var(--panel); padding: 9px 16px; border-radius: 10px; font-weight: 500; white-space: nowrap; }
 .btn:hover:not(:disabled) { opacity: 0.88; }
 .btn.alt { background: var(--soft); color: var(--ink); }
+.btn.bare { background: none; color: var(--mute); font-weight: 400; padding: 6px 10px; }
+.btn.bare:hover { background: var(--soft); color: var(--ink); opacity: 1; }
 .btn.del { background: var(--bad); color: var(--on-bad); }
 .btn.wide { width: 100%; padding: 14px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -150,6 +152,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015
 
 .note { display: grid; grid-template-columns: minmax(0, 1fr) 290px; min-height: 100%; }
 .note > .in { max-width: 760px; width: 100%; }
+.note.alone { grid-template-columns: minmax(0, 1fr); }
 .fc { background: var(--tint); border-radius: 6px; padding: 1px 6px; }
 .arr { color: var(--accent); padding: 0 6px; }
 .insp { border-left: 1px solid var(--line); padding: 24px 20px; min-width: 0; }
@@ -241,15 +244,20 @@ dialog::backdrop { background: rgb(25 24 22 / 0.32); }
 
 /* Phone and touch */
 
+@media (max-width: 1700px) {
+  .panels:has(> .aside) .note { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .panels:has(> .aside) .insp { border: 0; border-top: 1px solid var(--line); }
+}
 @media (max-width: 1100px) {
+  .note { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .insp { border: 0; border-top: 1px solid var(--line); }
   .panel.aside { position: absolute; inset: 0; z-index: 5; }
 }
 @media (max-width: 820px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .app > .side { display: none; }
   .main { padding: 0 8px 8px; }
-  .g2, .g3, .note { grid-template-columns: minmax(0, 1fr); }
-  .insp { border: 0; border-top: 1px solid var(--line); }
+  .g2, .g3 { grid-template-columns: minmax(0, 1fr); }
   .in { padding: 26px 20px; }
   .head { flex-wrap: wrap; }
   .menu-open { position: sticky; left: 0; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 9px; background: var(--frame); color: var(--ink); flex: none; }

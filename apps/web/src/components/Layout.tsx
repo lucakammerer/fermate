@@ -10,6 +10,7 @@ import { TabRow } from "./Tabs"
 import { Unsaved } from "./Unsaved"
 
 const SideNote = lazy(() => import("../pages/Note").then((m) => ({ default: m.Note })))
+const SidePdf = lazy(() => import("../pages/Pdf"))
 
 /** How long a page may take until it is as long as it was. */
 const GROW_MS = 2000
@@ -59,7 +60,7 @@ function Panel({ id, children }: { id: string; children: ReactNode }) {
       {side && (
         <aside data-pane="side" className="panel aside">
           <Suspense fallback={null}>
-            <SideNote key={side} path={side} pane="side" />
+            {/\.pdf$/i.test(side) ? <SidePdf key={side} path={side} pane="side" /> : <SideNote key={side} path={side} pane="side" />}
           </Suspense>
         </aside>
       )}

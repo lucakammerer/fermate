@@ -1,0 +1,136 @@
+import { HighlightStyle } from "@codemirror/language"
+import { EditorView } from "@codemirror/view"
+import { tags } from "@lezer/highlight"
+
+const mute = "var(--mute)"
+const mono = "var(--mono)"
+
+export const highlight = HighlightStyle.define([
+  { tag: tags.strong, fontWeight: "600" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: [tags.url, tags.processingInstruction, tags.meta, tags.contentSeparator, tags.quote], color: mute },
+  { tag: tags.monospace, fontFamily: mono, fontSize: "0.88em" },
+  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword, tags.number, tags.bool, tags.null, tags.atom], fontWeight: "600" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: mute, fontStyle: "italic" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--ok)" },
+])
+
+const float = { border: "1px solid var(--line)", borderRadius: "12px", backgroundColor: "var(--panel)", color: "var(--ink)", boxShadow: "0 10px 34px rgb(0 0 0 / 0.16)" }
+const plain = { appearance: "none", backgroundImage: "none", border: "0", margin: "0" }
+
+/** The text and what opens above it. The rest of the page is in note.css. */
+export const theme = EditorView.theme({
+  "&": { color: "var(--ink)", backgroundColor: "transparent", fontSize: "16px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.65", overflow: "visible" },
+  // Something wide scrolls by itself and does not make the page wider.
+  ".cm-content": { padding: "0", minWidth: "0", caretColor: "var(--accent)" },
+  ".cm-line": { padding: "0" },
+  // It would make lines higher than their text.
+  ".cm-line .cm-widgetBuffer": { height: "0.7em", verticalAlign: "baseline" },
+  ".cm-cursor": { borderLeft: "2px solid var(--accent)", marginLeft: "-1px" },
+  // In front of the text, because cards and code have a colour of their own behind it.
+  ".cm-selectionLayer": { zIndex: "1 !important", pointerEvents: "none" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { background: "color-mix(in srgb, var(--accent) 24%, transparent) !important" },
+  ".cm-placeholder": { color: mute },
+
+  ".cm-h": { fontFamily: "var(--serif)", fontWeight: "500", letterSpacing: "-0.015em", lineHeight: "1.2" },
+  ".cm-h1": { fontSize: "36px", lineHeight: "1.15" },
+  ".cm-h2": { fontSize: "24px", paddingTop: "14px" },
+  ".cm-h3": { fontSize: "20px", paddingTop: "10px" },
+  ".cm-h4, .cm-h5, .cm-h6": { fontSize: "17px", paddingTop: "6px" },
+  ".cm-mark": { color: mute, fontWeight: "400", opacity: "0.6" },
+  ".cm-blank": { fontSize: "13px", lineHeight: "22px" },
+
+  ".cm-item": {
+    "--in": "calc(var(--depth) * 23px)",
+    padding: "4px 0 4px calc(var(--in) + 22px)",
+    textIndent: "calc(-1 * (var(--in) + 22px))",
+    // A thin line from each item down along what belongs to it.
+    background: "repeating-linear-gradient(to right, transparent 0 7px, var(--line) 7px 8px, transparent 8px 23px) 0 0 / var(--in) 100% no-repeat",
+  },
+  ".cm-indent": { display: "inline-block", width: "var(--in)" },
+  ".cm-bullet": { position: "relative", display: "inline-block", width: "22px", height: "1.65em", verticalAlign: "top", cursor: "pointer" },
+  ".cm-bullet::before": { content: '""', position: "absolute", left: "5px", top: "11px", width: "5px", height: "5px", borderRadius: "9px", backgroundColor: mute, opacity: "0.6" },
+  ".cm-bullet:hover::before": { opacity: "1", backgroundColor: "var(--ink)" },
+  ".cm-bullet-folded::before": { opacity: "1", boxShadow: "0 0 0 4px var(--line)" },
+  ".cm-number": { display: "inline-block", minWidth: "22px", textIndent: "0", color: mute, fontVariantNumeric: "tabular-nums" },
+  ".cm-task": { display: "inline-grid", placeItems: "center", width: "16px", height: "16px", marginRight: "8px", verticalAlign: "-2.5px", textIndent: "0", border: "1.5px solid var(--mute)", borderRadius: "5px", cursor: "pointer" },
+  ".cm-task-done": { backgroundColor: "var(--ink)", borderColor: "var(--ink)" },
+  ".cm-task-done::after": { content: '""', width: "8px", height: "4px", margin: "-2px 0 0", borderLeft: "1.6px solid var(--panel)", borderBottom: "1.6px solid var(--panel)", rotate: "-45deg" },
+  ".cm-task-text": { color: mute, textDecoration: "line-through" },
+
+  ".cm-delim": { color: "var(--accent)", fontWeight: "600" },
+  ".cm-highlight": { backgroundColor: "color-mix(in srgb, var(--accent) 26%, transparent)", borderRadius: "3px" },
+  ".cm-tag": { color: mute, cursor: "pointer" },
+  ".cm-tag:hover": { color: "var(--ink)" },
+  ".cm-wikilink, .cm-mdlink": { cursor: "pointer", textDecoration: "underline", textDecorationColor: "color-mix(in srgb, currentColor 35%, transparent)", textUnderlineOffset: "3px" },
+  ".cm-wikilink:hover, .cm-mdlink:hover": { textDecorationColor: "currentColor" },
+  ".cm-wikilink-src": { color: mute },
+  ".cm-quote": { paddingLeft: "16px", boxShadow: "inset 2px 0 0 var(--line)", color: mute },
+  ".cm-quote-title": { color: "var(--ink)", fontWeight: "600" },
+  ".cm-rule": { height: "22px", lineHeight: "22px", background: "linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat" },
+  // Beside the text, which it does not push into another line.
+  ".cm-badge": { position: "absolute", marginLeft: "12px", padding: "0 6px", fontSize: "13px", lineHeight: "2", whiteSpace: "nowrap", textIndent: "0", color: mute, backgroundColor: "var(--panel)", userSelect: "none", pointerEvents: "none", visibility: "hidden" },
+  ".cm-line:hover .cm-badge": { visibility: "visible" },
+  ".cm-foldPlaceholder": { background: "transparent", border: "0", color: mute, padding: "0 6px" },
+
+  ".cm-codeblock, .cm-frontmatter": { fontFamily: mono, fontSize: "13.5px", lineHeight: "1.6", padding: "0 14px", backgroundColor: "var(--soft)" },
+  ".cm-fence": { color: mute, fontSize: "12px", paddingTop: "6px", borderRadius: "10px 10px 0 0" },
+  ".cm-fence-end": { padding: "0 14px 2px", borderRadius: "0 0 10px 10px", lineHeight: "12px" },
+  ".cm-image": { display: "block", maxWidth: "100%", maxHeight: "460px", margin: "8px 0", border: "1px solid var(--line)", borderRadius: "10px" },
+  ".cm-math-block": { padding: "4px 0", overflowX: "auto", overflowY: "hidden" },
+  ".cm-line .cm-math-block": { display: "inline-block", width: "100%", verticalAlign: "top", textIndent: "0" },
+  ".cm-table": { padding: "4px 0", overflowX: "auto" },
+  ".cm-embed-block": { display: "block", margin: "8px 0", padding: "12px 16px 14px", border: "1px solid var(--line)", borderRadius: "12px", textIndent: "0", whiteSpace: "normal" },
+  ".cm-embed-title": { display: "inline-block", marginBottom: "4px", fontSize: "13px", color: mute },
+  ".cm-zoom-crumb": { display: "block", width: "100%", margin: "0 0 14px", padding: "8px 0", fontSize: "14px", textAlign: "left", color: mute, cursor: "pointer" },
+  ".cm-zoom-crumb:hover": { color: "var(--ink)" },
+
+  ".cm-tooltip": float,
+  ".cm-tooltip.cm-tooltip-hover": { boxShadow: "none", border: "0", background: "none" },
+  ".cm-link-preview": { ...float, whiteSpace: "normal", width: "max-content", maxWidth: "min(380px, calc(100vw - 32px))", maxHeight: "300px", overflow: "auto", padding: "14px 16px", fontSize: "14px" },
+  ".cm-link-preview h3": { fontSize: "17px", marginBottom: "6px" },
+  ".cm-tooltip.cm-format": { display: "flex", gap: "2px", padding: "4px" },
+  ".cm-format button": { minWidth: "32px", padding: "6px 10px", borderRadius: "8px", fontSize: "14px" },
+  ".cm-format button:hover": { backgroundColor: "var(--soft)" },
+  ".cm-format .markBold": { fontWeight: "600" },
+  ".cm-format .markItalic": { fontFamily: "var(--serif)", fontStyle: "italic", fontSize: "16px" },
+
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit", minWidth: "240px", maxWidth: "min(440px, calc(100vw - 16px))", maxHeight: "310px", padding: "5px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "16px", padding: "7px 10px", borderRadius: "8px", fontSize: "14px" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--soft)", color: "var(--ink)" },
+  ".cm-completionLabel": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "600" },
+  ".cm-completionDetail": { marginLeft: "auto", color: mute, fontStyle: "normal", fontSize: "12.5px", whiteSpace: "nowrap" },
+
+  ".cm-panels": { zIndex: "20", backgroundColor: "var(--panel)", color: "var(--ink)" },
+  ".cm-panels-top": { borderBottom: "0", top: "8px" },
+  ".cm-panel.cm-search": { ...float, display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto auto 36px", alignItems: "center", gap: "8px", margin: "0 0 14px", padding: "10px" },
+  ".cm-panel.cm-search br": { display: "none" },
+  ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": { margin: "0" },
+  ".cm-textfield": { ...plain, gridColumn: "1", width: "100%", height: "36px", padding: "0 11px", border: "1px solid color-mix(in srgb, var(--ink) 48%, var(--panel))", borderRadius: "10px", fontSize: "14px", color: "var(--ink)", backgroundColor: "var(--panel)" },
+  ".cm-textfield:focus": { outline: "2px solid var(--accent)", outlineOffset: "-1px", borderColor: "transparent" },
+  ".cm-button": { ...plain, height: "36px", padding: "0 12px", borderRadius: "10px", fontSize: "14px", backgroundColor: "var(--soft)", color: "var(--ink)" },
+  ".cm-button:hover": { backgroundColor: "color-mix(in srgb, var(--ink) 9%, var(--panel))" },
+  ".cm-button:active": { backgroundImage: "none" },
+  ".cm-panel.cm-search [name=close]": { position: "static", order: "0", gridColumn: "5", gridRow: "1", width: "36px", height: "36px", borderRadius: "10px", fontSize: "20px", color: mute },
+  ".cm-panel.cm-search [name=replace]:not(input)": { gridColumn: "2" },
+  ".cm-panel.cm-search [name=replaceAll]": { gridColumn: "3 / 5" },
+  ".cm-panel.cm-search label": { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "13px", color: mute },
+  ".cm-panel.cm-search input[type=checkbox]": { accentColor: "var(--ink)", margin: "0" },
+  ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--accent) 22%, transparent) !important", borderRadius: "3px" },
+  ".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--accent) 48%, transparent) !important" },
+  ".cm-selectionMatch": { backgroundColor: "color-mix(in srgb, var(--ink) 8%, transparent)" },
+
+  "@media (max-width: 820px), (pointer: coarse)": {
+    ".cm-bullet::after": { content: '""', position: "absolute", inset: "-4px -2px -4px -12px" },
+    ".cm-task": { width: "20px", height: "20px", verticalAlign: "-4px" },
+    ".cm-format button": { minHeight: "44px" },
+    ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { minHeight: "44px" },
+    ".cm-panel.cm-search": { gridTemplateColumns: "minmax(0, 1fr) auto auto 44px" },
+    ".cm-textfield": { fontSize: "16px", height: "44px" },
+    ".cm-button": { height: "44px" },
+  },
+})

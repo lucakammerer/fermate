@@ -80,6 +80,11 @@ export class Tabs {
     return this.of(this.state.active)
   }
 
+  /** The file at the side of the page that is shown. */
+  get beside(): string | null {
+    return parse(this.href).params.get("side")
+  }
+
   of(id: string): string {
     return this.state.tabs.find((t) => t.id === id)?.href ?? this.here()
   }

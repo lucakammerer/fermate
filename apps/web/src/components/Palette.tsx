@@ -82,7 +82,7 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       { id: "review", icon: Cards, title: t("startReview"), run: go("/review") },
       { id: "plan", icon: Calendar, title: t("planner"), run: go("/plan") },
       { id: "courses", icon: GraduationCap, title: t("courses"), run: go("/courses") },
-      { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab) },
+      { id: "daily", icon: FileText, title: t("daily"), run: (tab) => void actions.today(tab || newTab ? "tab" : "here") },
       { id: "new", icon: Plus, title: t("newNote"), run: () => void actions.newNote() },
       { id: "new-course", icon: Plus, title: t("newCourse"), run: () => void actions.newCourse() },
       { id: "settings", icon: SlidersHorizontal, title: t("settings"), run: go("/settings") },
@@ -118,7 +118,7 @@ export function Palette({ newTab, onClose, onHelp }: { newTab: boolean; onClose:
       ...hits.filter((h) => !isCard(h)).slice(0, 6).map(line(t("inText"), FileText)),
     ]
     const own: Item[] = [
-      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab) },
+      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
       { id: "all", icon: Search, title: `${t("searchAll")} “${typed}”`, run: go(`/search?q=${encodeURIComponent(typed)}`) },
       { id: "capture", icon: Inbox, title: `${t("capture")}: ${typed}`, run: () => void actions.capture(typed) },
     ]

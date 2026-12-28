@@ -1,5 +1,5 @@
 import { APP_NAME, type Course, type FileInfo, daysUntil } from "@gyrus/core"
-import { BookOpenText, Calendar, ChevronDown, ChevronRight, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
+import { BookOpenText, Calendar, ChevronDown, ChevronRight, Columns2, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
@@ -58,7 +58,7 @@ function Row({ folder, items, few, children }: { folder?: string; items: Menu["i
 
 function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInfo; depth?: number; icon?: LucideIcon; shared: Shared }) {
   const { t } = useI18n()
-  const { pins, togglePin } = useVault()
+  const { pins, togglePin, setSide } = useVault()
   const actions = useActions()
   const note = file.kind === "note"
   const on = shown === file.path
@@ -68,6 +68,7 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
       few
       items={[
         { label: t("openInTab"), icon: ExternalLink, run: () => tabs.open(base + fileHref(file)) },
+        !!shown && !on && { label: t("openSideShort"), icon: Columns2, run: () => setSide(file.path) },
         note && { label: pinned ? t("unpin") : t("pin"), icon: pinned ? PinOff : Pin, run: () => togglePin(file.path) },
         note && { label: t("rename"), icon: Pencil, run: () => void actions.rename(file.path) },
         { label: t("move"), icon: FolderInput, run: () => void actions.move(file.path) },
