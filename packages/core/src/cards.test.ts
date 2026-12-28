@@ -12,6 +12,12 @@ describe("card syntax", () => {
     expect(cards("- Parent\n  - prop ;; val")).toEqual([["f", "descriptor", "Parent › prop", "val"]])
   })
 
+  it("reads a long row of blanks at once", () => {
+    const start = performance.now()
+    expect(cards(`- a${" ".repeat(100_000)}b >> c   ^g-aaaaaa`)).toHaveLength(1)
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+
   it("collects children as multi-line and ordered list answers", () => {
     expect(cards("- Q >>>\n  - one\n  - two\n- next")).toEqual([["f", "basic", "Q", "- one\n- two"]])
     expect(cards("- Q >>1.\n\t- one\n\t- two")).toEqual([["f", "list", "Q", "1. one\n2. two"]])

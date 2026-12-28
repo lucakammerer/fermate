@@ -42,7 +42,8 @@ const MATH_END = /\$\$(\s*[ \t]\^[A-Za-z0-9-]+)?\s*$/
 /** What no formula has: cards and ids. Double braces after a command, `^`, `_` or another brace are LaTeX, and short ids exponents. */
 const CARD = />>|<<|<>|::|;;|\{\{(?<![\\^_}][A-Za-z]*\{\{)[^]*?\}\}/
 const LONG_ID = /[ \t]\^[A-Za-z0-9-]{4,}[ \t]*$/
-const BLOCK_ID = /[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
+/** Starts at the first of several blanks, as trying it at each of them takes seconds for a long row. */
+const BLOCK_ID = /(?<![ \t])[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
 
 export function splitLines(text: string): string[] {
   return text.match(/[^\n]*\n|[^\n]+$/g) ?? []
@@ -305,7 +306,7 @@ export const isProse = (b: Block) => !["code", "frontmatter", "blank", "math"].i
 export function withoutId(source: string, b: Block): string {
   const block = source.slice(b.start, b.end)
   const text = isCodeItem(b) ? splitLines(block)[0] : isProse(b) ? block : ""
-  return text.replace(/[ \t]*(?<!\S)\^[A-Za-z0-9-]+[ \t]*(?=(\r?\n)?$)/, "") + block.slice(text.length)
+  return text.replace(/(?<![ \t])[ \t]*(?<!\S)\^[A-Za-z0-9-]+[ \t]*(?=(\r?\n)?$)/, "") + block.slice(text.length)
 }
 
 const hasLinks = (b: Block) => isProse(b) || b.kind === "frontmatter"
