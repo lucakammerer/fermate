@@ -252,8 +252,8 @@ async fn another_website_cannot_change_the_vault() {
             vec![origin("https://localhost:4747")],
         ] {
             let headers = [&from[..], &[host, login]].concat();
-            let got = send(&app, "POST", "/api/daily", &headers).await;
-            assert_eq!(got, 200, "{from:?} {password:?}");
+            let got = send(&app, "POST", &format!("{base}/api/daily"), &headers).await;
+            assert_eq!(got, 200, "{from:?} {password:?} {site}");
         }
     }
 }

@@ -94,10 +94,12 @@ it("serves the app below /app/ after the login", async () => {
 
 it("refuses writes that another website sends, also behind a proxy", async () => {
   const daily = async (from: Record<string, string>) => (await ask("/app/api/daily", { method: "POST", headers: { host: "gyrus.example", ...login, ...from } })).status
-  for (const from of [{ origin: "https://attacker.example", "sec-fetch-site": "cross-site" }, { origin: "https://attacker.example" }, { origin: "null" }]) expect(await daily(from), JSON.stringify(from)).toBe(403)
+  const theirs: Record<string, string>[] = [{ origin: "https://attacker.example", "sec-fetch-site": "cross-site" }, { origin: "https://attacker.example" }, { origin: "null" }]
+  for (const from of theirs) expect(await daily(from), JSON.stringify(from)).toBe(403)
   expect(existsSync(join(root, "vault/Daily"))).toBe(false)
   // https outside, http inside.
-  for (const from of [{ origin: "https://gyrus.example", "sec-fetch-site": "same-origin" }, { origin: "https://gyrus.example" }]) expect(await daily(from), JSON.stringify(from)).toBe(200)
+  const own: Record<string, string>[] = [{ origin: "https://gyrus.example", "sec-fetch-site": "same-origin" }, { origin: "https://gyrus.example" }]
+  for (const from of own) expect(await daily(from), JSON.stringify(from)).toBe(200)
 })
 
 it("takes the token for /app/mcp and only there", async () => {
