@@ -21,7 +21,7 @@ export const LIMITS = {
   life: 60 * MINUTE,
   /** How long after opening the page a copy can still be started. */
   start: 12 * 60 * MINUTE,
-  copies: 100,
+  copies: 200,
   /** Copies with an open database. The others wait on the disk. */
   open: 20,
   /** The bytes on the disk, with index and trash. */
@@ -38,14 +38,14 @@ export const LIMITS = {
   brackets: 3000,
   cards: 1000,
   log: 1 * MB,
-  upload: 10 * MB,
+  upload: 5 * MB,
   json: 300 * KB,
   /** Bytes of requests and answers in the memory. */
-  held: 64 * MB,
+  held: 25 * MB,
   /** Requests without a complete answer, which event streams are too. */
   running: 1000,
   /** Of one address, which a whole university can share. */
-  each: { held: 25 * MB, running: 60, copiesPerHour: 30, workPerMinute: 12 * SECOND },
+  each: { held: 12 * MB, running: 60, copiesPerHour: 30, workPerMinute: 12 * SECOND },
 }
 
 /** Counts for a request in addition to the time that it takes. */
@@ -291,7 +291,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
         bytes += more
         for (const count of [all, visitor]) count.held += more
         if (visitor.held > LIMITS.each.held) throw busy(10)
-        if (all.held > LIMITS.held) throw full()
+        if (all.held > LIMITS.held) throw busy(10)
       },
       /** Without a connection, as in tests. */
       done: () => !outgoing && release(),
