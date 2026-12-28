@@ -17,7 +17,8 @@
     "screenshots": "node scripts/screenshots.mjs",
     "demo": "tsx scripts/demo.ts",
     "e2e": "node scripts/e2e.mjs",
-    "gates": "tsx scripts/gates.ts"
+    "gates": "tsx scripts/gates.ts",
+    "secrets": "node scripts/secrets.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -30,9 +31,8 @@
     "typescript-eslint": "^8.72.0",
     "vitest": "^5.0.5"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucakammerer/fermate.git"
   }
 }
