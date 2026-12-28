@@ -884,6 +884,7 @@ if (new URL(base).pathname.startsWith("/app")) {
     const size = await visit.evaluate(() => window.performance.getEntries().reduce((sum, e) => sum + (e.encodedBodySize ?? 0), 0))
     check(size > 100_000 && size < 600_000, `the website is small: ${size} bytes`)
     check(await visit.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && !document.cookie), "it fits the screen and sets no cookie")
+    check((await visit.locator("h1").evaluate((e) => window.getComputedStyle(e).color)) === "rgb(25, 24, 22)", "the words on its photo are dark, also at night")
     const links = await visit.locator("a.btn").evaluateAll((all) => all.map((a) => a.getAttribute("href")))
     check(links.length === 3 && links.every((href) => href === "/app/"), "its buttons lead to the app")
     await visit.close()
