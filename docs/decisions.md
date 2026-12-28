@@ -12,6 +12,7 @@ What still holds and is not obvious from the code.
 - **Links resolve like in Obsidian**: exact path, then the name closest to the folder of the note, then the shortest path. A Markdown link looks next to its note first.
 - **A rename that would break a link is refused.** Links change first and the file moves last, so a rename that was killed can be repeated.
 - **What is reported as saved is on the disk.** This holds for the text of a note, a line in the review log, and the names of new files and folders. So the log is flushed once for each review, undo or import, and the folder of a changed note once for each call, for an import once for every 100 files. What other programs changed is only read and never flushed. Folders cannot be flushed on Windows and some file systems, and the Obsidian plugin can only append.
+- **Writing to a link changes the file that it leads to**, and the link stays. If it leads nowhere, the write fails.
 - **Marks in a PDF are Markdown**, in `<name> highlights.md` next to it. There is no other store for them.
 - **A `\` separates folders only if no file has it in its name.** Paths from Windows come this way, but on macOS and Linux `Bio\Cell.md` can also be one name, for example from a bad zip file. This is decided once, when a path comes in.
 - **Notes that are not valid UTF-8** can be read and reviewed, but not changed.

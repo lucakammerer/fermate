@@ -2069,6 +2069,14 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
 /// Who may read and write the file stays the same as for the replaced one.
 fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()> {
     let old = if_present(fs::metadata(replaced).map_err(file_error(replaced)))?;
+    // A link stays one, and the file it leads to gets the text.
+    let is_link = path.is_symlink();
+    let file = if is_link {
+        fs::canonicalize(path).map_err(file_error(path))?
+    } else {
+        path.to_owned()
+    };
+    let path = file.as_path();
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
@@ -2081,7 +2089,12 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
     write().map_err(|error| {
         let _ = fs::remove_file(&temporary);
         Error::File(path.to_owned(), error)
-    })
+    })?;
+    if is_link {
+        // Callers only know the folder of the link.
+        flush_folder(dir);
+    }
+    Ok(())
 }
 
 /// Until a folder is on the disk, a power cut can take what is new in it, or bring back the file

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { dataDir } from "../schedule"
 
@@ -7,6 +7,9 @@ export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
 /** Who may read and write the file stays the same as for the one it replaces. */
 export function atomicWrite(abs: string, content: string | Uint8Array, replaced = abs): void {
+  // A link stays one, and the file it leads to gets the text.
+  const isLink = ifPresent(() => lstatSync(abs))?.isSymbolicLink()
+  if (isLink) abs = realpathSync(abs)
   makeFolder(dirname(abs))
   const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
   try {
@@ -21,6 +24,8 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
       closeSync(fd)
     }
     renameSync(tmp, abs)
+    // Callers only know the folder of the link.
+    if (isLink) flushFolder(dirname(abs))
   } catch (e) {
     rmSync(tmp, { force: true })
     throw e
