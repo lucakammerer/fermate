@@ -18,6 +18,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = var("PORT").map_or(Ok(4748), |port| port.parse())?;
     let web = var("GYRUS_WEB_DIR").map(PathBuf::from);
     let site = var("GYRUS_SITE").is_some();
+    if site && web.is_none() {
+        return Err("Set GYRUS_WEB_DIR to the folder with the website".into());
+    }
     let web = web.as_deref().map(|dir| Web { dir, site });
     let password = var("GYRUS_PASSWORD");
 

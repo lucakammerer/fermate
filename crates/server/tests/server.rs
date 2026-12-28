@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -13,6 +14,7 @@ use jiff::tz::TimeZone;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::process::Command;
+use tokio::time::timeout;
 use tower::ServiceExt;
 
 /// The first of October 2026. The reference has the same clock, as due dates are partly random and
@@ -256,4 +258,21 @@ async fn another_website_cannot_change_the_vault() {
             assert_eq!(got, 200, "{base} {from:?} {password:?}");
         }
     }
+}
+
+/// Otherwise the vault would be on `/`, where the website should be.
+#[tokio::test]
+async fn the_website_needs_its_folder_at_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Command::new(env!("CARGO_BIN_EXE_gyrus-server"))
+        .env("GYRUS_VAULT", dir.path())
+        .env("GYRUS_SITE", "1")
+        .env("PORT", "0")
+        .env_remove("GYRUS_WEB_DIR")
+        .kill_on_drop(true)
+        .output();
+    let output = timeout(Duration::from_secs(20), server).await;
+    let output = output.expect("it serves without the website").unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("GYRUS_WEB_DIR"));
 }
