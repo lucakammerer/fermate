@@ -78,7 +78,7 @@ const marked = new Marked({
       start: (src) => src.indexOf("[["),
       tokenizer(src) {
         const m = /^!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/.exec(src)
-        if (m) return { type: "wikilink", raw: m[0], target: m[1], label: m[2] ?? m[1].replace(/#\^?/, " › ") }
+        if (m) return { type: "wikilink", raw: m[0], target: m[1], label: m[2] ?? linkLabel(m[1]) }
       },
       renderer: (t) => `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
     },
@@ -86,6 +86,9 @@ const marked = new Marked({
 })
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!)
+
+/** What a link without words of its own says. */
+export const linkLabel = (target: string) => target.replace(/(?:\.pdf)?#(?:page=|\^)?/i, " › ")
 
 const sanitize = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
 

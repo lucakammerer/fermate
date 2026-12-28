@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { renderMarkdown } from "./render"
+import { linkLabel, renderMarkdown } from "./render"
 
 it("shows formulas and code whole and hides ids in a line of their own", () => {
   const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
@@ -15,4 +15,8 @@ it("shows formulas and code whole and hides ids in a line of their own", () => {
   expect(renderMarkdown("- It costs $$\n\n  or $$")).toContain("<p>It costs $$</p>")
   expect(renderMarkdown("- It costs $$\n\n  The area:\n\n  - of a\n\n  $$\n  x\n  $$")).toMatch(/<p>It costs \$\$<\/p>\s*<p>The area:<\/p>\s*<ul>\s*<li>of a<\/li>[^$]*katex[^$]*$/)
   expect(renderMarkdown("- It costs $$\n\n  $$\n  x\n  $$")).toMatch(/<p>It costs \$\$<\/p>[^$]*$/)
+})
+
+it("names a link after the file and the place in it", () => {
+  expect(["Caches", "Caches#Misses", "Caches#^id-1", "Slides.pdf#page=3", "Slides.pdf"].map(linkLabel)).toEqual(["Caches", "Caches › Misses", "Caches › id-1", "Slides › 3", "Slides.pdf"])
 })

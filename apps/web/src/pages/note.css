@@ -5,8 +5,11 @@
 .over > :first-child a:hover { color: var(--ink); }
 .over > .m:not(:first-child) { white-space: nowrap; padding-right: 6px; }
 .over > :last-child { margin-right: -10px; }
+/* Only a save that takes long is worth a word. One that fails has a notice of its own. */
+.late { animation: late 0s 1.5s both; }
+@keyframes late { from { visibility: hidden; } to { visibility: visible; } }
 .note > .in { padding-bottom: 40px; }
-.note.alone > .in { padding: 32px 28px 60px; }
+.note.alone > .in { padding: 40px 28px 60px; }
 .warn.top { position: sticky; top: 10px; z-index: 10; margin: 14px 0; box-shadow: 0 4px 18px rgb(0 0 0 / 0.12); }
 .warn .btn.alt { background: var(--panel); }
 
@@ -33,7 +36,7 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
 
 .pdf-page { position: relative; width: 100%; max-width: 900px; margin: 0 auto 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: #ffffff; scroll-margin-top: 12px; }
 .pdf-page canvas { display: block; width: 100%; height: 100%; }
-.note.pdf > .in { max-width: 980px; padding: 28px 28px 40px; }
+.note.pdf > .in { max-width: 980px; padding: 34px 28px 40px; }
 .pdf .over { height: 34px; margin-bottom: 16px; }
 .pdf .mini .m { display: block; font-size: 12px; margin-bottom: 2px; }
 .marking { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 10px 34px rgb(0 0 0 / 0.16); }

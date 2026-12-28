@@ -273,7 +273,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     )
   }
 
-  const status = draft ? statusOf(draft) : "saved"
+  const isSaving = draft && !draft.theirs && !draft.failed && statusOf(draft) !== "saved"
   const course = courses.find((c) => c.path === path || (c.id && path.startsWith(`${c.id}/`)))
   const name = nameOf(path)
   const pdfs = files
@@ -283,7 +283,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   const toEnd = (e: MouseEvent) => {
     const v = view.current
-    if (!v || !(e.target as HTMLElement).matches(".note, .note > .in, .in > :not(.over, .warn)")) return
+    if (!v || !(e.target as HTMLElement).matches(".note, .note > .in, .refs, .in > :not(.over, .warn)")) return
     e.preventDefault()
     v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })
     v.focus()
@@ -324,9 +324,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const text = (
     <div className="in">
       <Over place={course ? course.path === path ? <Link href="/courses">{t("courses")}</Link> : <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes")}>
-        <span className="m" aria-live="polite">
-          {status === "saved" ? "" : t(status === "conflict" ? "conflictShort" : status)}
-        </span>
+        {isSaving && <span className="m late">{t("saving")}</span>}
         {side ? (
           <>
             <Link href={notePath(path)} className="btn bare">

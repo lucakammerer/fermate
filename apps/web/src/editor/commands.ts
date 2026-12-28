@@ -1,4 +1,5 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete"
+import { searchPanelOpen } from "@codemirror/search"
 import { EditorSelection, type EditorState, StateField } from "@codemirror/state"
 import { type Command, EditorView, type Tooltip, keymap, showTooltip } from "@codemirror/view"
 import { api } from "../lib/api"
@@ -216,7 +217,7 @@ const mod = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform
 export function formatToolbar(t: EditorEnv["t"]) {
   const toolbar = (state: EditorState): Tooltip | null => {
     const r = state.selection.main
-    if (r.empty || state.selection.ranges.length > 1 || state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number) return null
+    if (r.empty || searchPanelOpen(state) || state.selection.ranges.length > 1 || state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number) return null
     return {
       pos: r.from,
       above: !matchMedia("(pointer: coarse)").matches,
@@ -229,7 +230,7 @@ export function formatToolbar(t: EditorEnv["t"]) {
           const b = document.createElement("button")
           b.textContent = label || t(name)
           if (label) b.setAttribute("aria-label", t(name))
-          b.className = name
+          b.dataset.mark = name
           b.title = `${t(name)} ${keys.replace("Mod-", mod).replace("Shift-", "⇧")}`.trim()
           b.onmousedown = (e) => {
             e.preventDefault()

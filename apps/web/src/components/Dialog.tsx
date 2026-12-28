@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { ApiError } from "../lib/api"
 import { type Dialog, type Menu, dialogs, menus, useSaid } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
@@ -118,6 +119,7 @@ function Question({ dialog: d }: { dialog: Dialog }) {
 
 function MenuList({ menu }: { menu: Menu }) {
   const { t } = useI18n()
+  // Gone before the item runs: the focus goes back to the page first, and the item may move it on.
   const close = () => menus.drop(menu)
   const onKeyDown = (e: KeyboardEvent) => {
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button")]
@@ -135,7 +137,7 @@ function MenuList({ menu }: { menu: Menu }) {
             <hr key={i} />
           ) : (
             item && (
-              <button key={i} role="menuitem" data-first={i === menu.items.findIndex((x) => x && x !== "line") || undefined} className={item.danger ? "bad" : ""} onClick={() => (close(), item.run())}>
+              <button key={i} role="menuitem" data-first={i === menu.items.findIndex((x) => x && x !== "line") || undefined} className={item.danger ? "bad" : ""} onClick={() => (flushSync(close), item.run())}>
                 {item.icon && <item.icon className="icon" />}
                 {item.label}
               </button>

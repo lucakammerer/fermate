@@ -1,9 +1,9 @@
 import { findDelimiter, hasCloze, maskInline } from "@gyrus/core"
 import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
-import { type EditorState, Facet, type Range, StateEffect, StateField } from "@codemirror/state"
+import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"
 import { api } from "../lib/api"
-import { renderMarkdown } from "../lib/render"
+import { linkLabel, renderMarkdown } from "../lib/render"
 import { MathWidget, propertiesEnd, readNote } from "./blocks"
 import { idLines } from "./ids"
 import { bulletDown } from "./outliner"
@@ -27,7 +27,7 @@ class EmbedWidget extends WidgetType {
     const head = document.createElement("a")
     head.className = "cm-wikilink cm-embed-title"
     head.dataset.target = this.target
-    head.textContent = this.target.replace(/#\^?/, " › ")
+    head.textContent = linkLabel(this.target)
     const body = document.createElement("div")
     body.className = "cm-embed-body card-body"
     box.append(head, body)
@@ -228,9 +228,16 @@ const depths = (state: EditorState): Map<number, number> => {
   return out
 }
 
-function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): DecorationSet {
+interface Drawn {
+  text: DecorationSet
+  /** The colour behind cards. It goes around everything else, so that nothing cuts it into pieces. */
+  cards: DecorationSet
+}
+
+function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): Drawn {
   const { state } = view
   const out: Range<Decoration>[] = []
+  const cards: Range<Decoration>[] = []
   const active = activeLines(state, view.hasFocus)
   const fmEnd = propertiesEnd(state.doc)
   const tree = syntaxTree(state)
@@ -336,7 +343,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
           taken.push([a, b])
           out.push(Decoration.mark({ class: "cm-wikilink-src" }).range(line.from + a, line.from + b))
         } else {
-          const label = m[3] ?? m[2].replace(/#\^?/, " › ")
+          const label = m[3] ?? linkLabel(m[2])
           const image = m[1] === "!" && IMAGE.test(m[2].split("#")[0])
           const widget = image ? new ImageWidget(m[2].split("#")[0]) : m[1] === "!" ? new EmbedWidget(m[2]) : new LinkWidget(m[2], label, false)
           replace(a, b, Decoration.replace({ widget }))
@@ -361,7 +368,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
             replace(open, open + m[0].length, hide)
             replace(close, close + 2, hide)
           }
-          out.push(clozeMark.range(line.from + open, line.from + close + 2))
+          cards.push(clozeMark.range(line.from + open, line.from + close + 2))
         }
       }
 
@@ -372,7 +379,7 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
         const below = d.delim.length > 2 || (depth.get(n + 1) ?? 0) > (depth.get(n) ?? 0)
         const isCard = content.slice(0, d.index).trim() && (below || content.slice(answer, end).trim())
         // Only what the parser takes for a card looks like one.
-        if (isCard) out.push(cardMark.range(line.from + body, line.from + body + end))
+        if (isCard) cards.push(cardMark.range(line.from + body, line.from + body + end))
         if (isCard && !isActive) {
           const [before, after] = [content.slice(0, d.index).trimEnd().length, content.slice(answer).search(/\S|$/)]
           replace(body + before, body + Math.min(answer + after, Math.max(end, answer)), Decoration.replace({ widget: new ArrowWidget(d.delim) }))
@@ -426,18 +433,18 @@ function build(view: EditorView, ids: Set<number>, depth: Map<number, number>): 
       }
     }
   }
-  return Decoration.set(out, true)
+  return { text: Decoration.set(out, true), cards: Decoration.set(cards, true) }
 }
 
 export const livePreview = ViewPlugin.fromClass(
   class {
     ids: Set<number>
     depths: Map<number, number>
-    decorations: DecorationSet
+    drawn: Drawn
     constructor(view: EditorView) {
       this.ids = idLines(view.state)
       this.depths = depths(view.state)
-      this.decorations = build(view, this.ids, this.depths)
+      this.drawn = build(view, this.ids, this.depths)
     }
     update(u: ViewUpdate) {
       if (u.docChanged) {
@@ -445,11 +452,12 @@ export const livePreview = ViewPlugin.fromClass(
         this.depths = depths(u.state)
       }
       const badges = u.transactions.some((t) => t.effects.some((e) => e.is(setBadges) || e.is(foldEffect) || e.is(unfoldEffect)))
-      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.decorations = build(u.view, this.ids, this.depths)
+      if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || badges) this.drawn = build(u.view, this.ids, this.depths)
     }
   },
   {
-    decorations: (v) => v.decorations,
+    decorations: (v) => v.drawn.text,
+    provide: (plugin) => Prec.lowest(EditorView.decorations.of((view) => view.plugin(plugin)?.drawn.cards ?? Decoration.none)),
     eventHandlers: {
       // A link in a table or an embedded note has an address of its own, which leads nowhere.
       click(e) {
