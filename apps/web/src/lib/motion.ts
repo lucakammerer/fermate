@@ -110,9 +110,11 @@ export function pageArrives(view: HTMLElement, { copy, top }: Left, way: Way): v
     const study = above ? copy : view
     if (small && big && isInView(small) && !reduced.matches) return morph(small, big, study, way === "open" ? copy : undefined)
     if (above) return leave(copy, { opacity: 0 }, 220, "ease-out")
-    play(view, { opacity: 0 }, { opacity: 1 }, 200, "ease-out")
+    play(view, { opacity: 0 }, { opacity: 1 }, 160, "ease-out")
+    // Its words come when those of the page before are gone.
+    view.querySelectorAll("[data-fade]").forEach((x) => play(x, { opacity: 0 }, { opacity: now(x).opacity }, 200, "ease-out", { delay: 90 }))
     const pile = big?.parentElement
-    if (pile) play(pile, { opacity: 0, transform: "translateY(26px) scale(0.965)" }, { opacity: 1, transform: "none" }, 460, "sp")
+    if (pile) play(pile, { opacity: 0, transform: "translateY(26px) scale(0.965)" }, { opacity: 1, transform: "none" }, 460, "sp", { delay: 90 })
     return leave(copy, { opacity: 1 }, 200)
   }
   if (morphing) leave(morphing.shell, { opacity: 0 }, 120)
