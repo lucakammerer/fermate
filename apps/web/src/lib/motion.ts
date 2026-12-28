@@ -232,7 +232,9 @@ export function opens(el: HTMLDialogElement): () => void {
   const r = el.getBoundingClientRect()
   if (from) el.style.transformOrigin = `${from.left + from.width / 2 - r.left}px ${from.top + from.height / 2 - r.top}px`
   const small = { opacity: 0, transform: from ? "scale(0.86)" : "scale(0.96)" }
-  play(el, small, { opacity: 1, transform: "none" }, 380, from ? "sm" : "sp")
+  play(el, { transform: small.transform }, { transform: "none" }, 380, from ? "sm" : "sp")
+  // It covers the words behind it long before it has its size.
+  play(el, { opacity: 0 }, { opacity: 1 }, 110, "ease-out")
   play(el, { opacity: 0 }, { opacity: 1 }, 240, "ease-out", { part: "::backdrop" })
   return () => closes(el, true, small, 150)
 }
