@@ -5,6 +5,7 @@ import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { startUrls } from "@fermate/core"
 import { type Context, Hono } from "hono"
+import { compress } from "hono/compress"
 import { secureHeaders } from "hono/secure-headers"
 import { tryDecode } from "hono/utils/url"
 
@@ -50,6 +51,7 @@ export function plainServer(): Hono {
 
 /** One address for each file, and there is no way to any other file. `a.html` is at `/a`. */
 export function website(app: Hono, dir: string) {
+  app.use("/assets/*", compress())
   for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
     const file = join(dir, name)
     if (statSync(file).isDirectory()) continue
@@ -89,6 +91,7 @@ type Answer = Response | Promise<Response>
 /** The files of the app below `base`. Every other address is a page of it, which `page` finishes. */
 export function appFiles(app: Hono, webDir: string, base: string, page: (c: Context, html: string) => Answer) {
   const index = join(webDir, "index.html")
+  app.use(`${base}/assets/*`, compress())
   app.get(`${base}/*`, (c) => {
     const { pathname } = new URL(c.req.url)
     const rel = normalize(tryDecode(pathname.slice(base.length), decodeURIComponent)).replace(/^(\.\.[/\\])+/, "")
