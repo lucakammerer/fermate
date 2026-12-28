@@ -62,5 +62,7 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
   .note .in { padding: 26px 18px 60px; }
   .refs { margin-top: -30px; padding: 0 18px 60px; }
   .panel-in, .two > .view .panel-in { padding-inline: 8px; }
-  .pick-card { min-height: 44px; }
+  .pick-card, .refs .row > a { min-height: 44px; }
+  /* Three buttons do not fit side by side. */
+  .dialog .acts > .bare { flex-basis: 100%; order: 1; }
 }

@@ -278,7 +278,7 @@ textarea.input { resize: vertical; }
   .topbar, .pane .topbar { height: 50px; padding: 0 8px; }
   .path { margin-left: 2px; }
   /* Of a path the phone shows only the step up. */
-  .path a { overflow: hidden; text-overflow: ellipsis; }
+  .path a { padding-block: 12px; overflow: hidden; text-overflow: ellipsis; }
   .path > .icon, .path > b:not(:only-child), .path > a:not(:nth-last-child(3)) { display: none; }
   .stage { border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
   .stage.two { overflow: visible; }
