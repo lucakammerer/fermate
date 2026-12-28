@@ -72,6 +72,8 @@ url=http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}
 check "runs as" "$(docker exec "$id" stat -c %u /proc/1)" 1000
 check "volumes" "$(docker inspect -f '{{len .Mounts}}' "$id")" 0
 status / 200
+status /en 200
+status /sitemap.xml 200
 status /datenschutz 200
 status /api/files 404
 status /demo/mcp 404

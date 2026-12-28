@@ -20,7 +20,7 @@ export function demoIsOver(why: End): void {
 }
 export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)
 
-/** Back to the website. */
+/** Back to the page of the website that somebody came from. It is there in two languages. */
 export function endDemo(): void {
-  location.href = "/"
+  location.href = sessionStorage.getItem("fermate.site") ?? "/"
 }

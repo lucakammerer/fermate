@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>%VITE_APP_NAME%, notes and flashcards for your exam</title>
+    <meta name="description" content="A notes app with built-in flashcards that plans your reviews up to the exam. On plain Markdown files, open source and self-hosted." />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:locale:alternate" content="de_DE" />
+    <meta property="og:url" content="https://fermate.lucakammerer.de/en" />
+    <meta property="og:title" content="%VITE_APP_NAME%" />
+    <meta property="og:description" content="Take notes and study for the exam. Notes and flashcards on plain Markdown files, self-hosted." />
+    <meta property="og:image" content="https://fermate.lucakammerer.de/og-en.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#202223" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://fermate.lucakammerer.de/en" />
+    <link rel="alternate" hreflang="de" href="https://fermate.lucakammerer.de/" />
+    <link rel="alternate" hreflang="en" href="https://fermate.lucakammerer.de/en" />
+    <link rel="alternate" hreflang="x-default" href="https://fermate.lucakammerer.de/en" />
+    <link rel="icon" href="../public/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="../public/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../public/icon-180.png" />
+    <script src="/head.js" data-frame></script>
+    <link rel="stylesheet" href="./site.css" />
+    <script type="module" src="./main.ts"></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "%VITE_APP_NAME%",
+        "description": "A notes app with built-in flashcards that plans your reviews up to the exam. On plain Markdown files, open source and self-hosted.",
+        "url": "https://fermate.lucakammerer.de/en",
+        "image": "https://fermate.lucakammerer.de/og-en.png",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Linux, macOS",
+        "inLanguage": ["de", "en"],
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/license/mit",
+        "sameAs": "https://github.com/lucakammerer/fermate",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+        "author": { "@type": "Person", "name": "Luca Kammerer", "url": "https://lucakammerer.de" }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="wide top">
+      <a class="name" href="/en"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
+      <nav aria-label="Main menu">
+        <a class="big-only" href="#install">Install</a>
+        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
+        <a data-open href="/demo/">Demo</a>
+        <a href="/" lang="de" hreflang="de">Deutsch</a>
+      </nav>
+    </header>
+    <main>
+      <section class="wide lead">
+        <h1>Take notes and study for the exam</h1>
+        <div>
+          <p>%VITE_APP_NAME% is a notes app with built-in flashcards. It plans your reviews up to the date of the exam.</p>
+          <div class="go">
+            <a class="btn" data-open href="/demo/">Open the demo</a>
+            <a class="btn quiet" href="#install">Host it yourself</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="stage" aria-label="Demo">
+        <a class="skip" href="#cards-from-lines">Skip the demo</a>
+        <div class="window">
+          <iframe src="/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
+          <p hidden>Too many people are trying the demo right now. Try again in a few minutes.</p>
+        </div>
+        <div class="caption">
+          <span>This is the real app with sample notes in German. Click into it.</span>
+          <a data-open href="/demo/">Open full screen</a>
+        </div>
+      </section>
+
+      <div class="wide">
+        <section class="row" id="cards-from-lines">
+          <div>
+            <h2>A line becomes a card</h2>
+            <p>Put <code>&gt;&gt;</code> between question and answer. The card stays in the note and changes with it. Try it in the line.</p>
+          </div>
+          <div class="box">
+            <div class="sheet">
+              <div class="line">Kernel and image are subspaces.</div>
+              <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
+              <dl id="cards" aria-live="polite"></dl>
+            </div>
+          </div>
+        </section>
+
+        <section class="row">
+          <div>
+            <h2>The plan ends on the day of the exam</h2>
+            <p>You enter the date. %VITE_APP_NAME% puts all reviews before it and spreads new cards so that you get through in time. On the last day you go through everything once more.</p>
+          </div>
+          <div class="box" id="plan">
+            <div class="exam"><b></b><span></span></div>
+            <div class="days" aria-hidden="true"></div>
+            <input type="range" min="10" max="42" value="28" aria-label="Days until the exam" />
+            <p>300 new cards, nine of ten answers are right. Calculated with the planner of the app.</p>
+          </div>
+        </section>
+
+        <section class="row">
+          <div>
+            <h2>Notes are Markdown files</h2>
+            <p>They are in a folder that you own. Obsidian and every other editor can open them. A card gets an id at the end of its line when you first study it. Apart from that, %VITE_APP_NAME% changes only what you edit.</p>
+          </div>
+          <div class="box">
+            <div class="sheet">
+              <div class="path">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h6l2 2.5h9V19h-17z" /></svg>
+                Notes / Linear Algebra / Eigenvalues.md
+              </div>
+              <pre id="excerpt">- Eigenvalue <i>&gt;&gt;</i> factor by which A stretches v
+  - A v = λ v with v ≠ 0
+- On the diagonal of a diagonal matrix
+- See [[Vector Spaces]]</pre>
+            </div>
+          </div>
+        </section>
+
+        <section class="install" id="install">
+          <h2>Start it on your own computer</h2>
+          <p>You need Docker. After that %VITE_APP_NAME% runs at <code>localhost:4747</code>. Only the password counts when you log in, the name does not matter.</p>
+          <div class="command">
+            <button type="button">Copy</button>
+            <pre tabindex="0">docker run -d --name fermate -p 127.0.0.1:4747:4747 \
+  -v ~/Notizen:/vault \
+  -e FERMATE_PASSWORD=dein-passwort \
+  ghcr.io/lucakammerer/fermate</pre>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <div class="wide">
+        <span>%VITE_APP_NAME% is open source and free.</span>
+        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
+        <a href="https://lucakammerer.de">By Luca Kammerer</a>
+        <a href="https://lucakammerer.de/impressum" hreflang="de">Legal notice</a>
+        <a href="/datenschutz" hreflang="de">Privacy (in German)</a>
+      </div>
+    </footer>
+  </body>
+</html>

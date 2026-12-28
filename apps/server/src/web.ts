@@ -16,6 +16,7 @@ export const MIME: Record<string, string> = {
   ".mjs": "text/javascript",
   ".css": "text/css",
   ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -27,6 +28,7 @@ export const MIME: Record<string, string> = {
   ".pdf": "application/pdf",
   ".md": "text/markdown; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml",
 }
 
 const IMMUTABLE = "public, max-age=31536000, immutable"

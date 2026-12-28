@@ -2,6 +2,8 @@ import { parseCards } from "@fermate/core"
 import { planUntil } from "./plan"
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
+const isGerman = document.documentElement.lang === "de"
+const say = (de: string, en: string) => (isGerman ? de : en)
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 
 const shown = $(".window")
@@ -66,7 +68,7 @@ const plain = (html: string) => html.replace(/<\/?mark[^>]*>/g, "")
 function showCards() {
   const found = parseCards("line.md", `- ${line.textContent.replace(/\s+/g, " ").trim()}`)
   line.classList.toggle("card", found.length > 0)
-  if (!found.length) return cards.replaceChildren("Noch keine Karte. Es fehlt >> mit einer Antwort dahinter.")
+  if (!found.length) return cards.replaceChildren(say("Noch keine Karte. Es fehlt >> mit einer Antwort dahinter.", "Not a card yet. It needs >> with an answer after it."))
   cards.replaceChildren(
     ...found.flatMap(({ front, back }) => {
       const question = document.createElement("dt")
@@ -86,8 +88,9 @@ const bars = Array.from({ length: Number(slider.max) }, () => document.createEle
 $(".days").append(...bars)
 function showPlan() {
   const { exam, perDay, counts } = planUntil(Number(slider.value), new Date())
-  const date = `Prüfung am ${exam.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}`
-  const pace = `${perDay} neue Karten am Tag`
+  const day = exam.toLocaleDateString(say("de-DE", "en-GB"), { day: "numeric", month: "long" })
+  const date = say(`Prüfung am ${day}`, `Exam on ${day}`)
+  const pace = `${perDay} ${say("neue Karten am Tag", "new cards a day")}`
   $(".exam b").textContent = date
   $(".exam span").textContent = pace
   slider.ariaValueText = `${date}, ${pace}`
@@ -103,6 +106,6 @@ showPlan()
 const copy = $<HTMLButtonElement>(".command button")
 copy.addEventListener("click", async () => {
   await navigator.clipboard.writeText($(".command pre").textContent)
-  copy.textContent = "Kopiert"
-  setTimeout(() => (copy.textContent = "Kopieren"), 1600)
+  copy.textContent = say("Kopiert", "Copied")
+  setTimeout(() => (copy.textContent = say("Kopieren", "Copy")), 1600)
 })

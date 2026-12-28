@@ -8,5 +8,5 @@ First public version.
 - PDF viewer with marks
 - MCP server, Anki sync, importers and an Obsidian plugin
 - Image for amd64 and arm64
-- Website with a demo in which every visitor has their own copy
+- Website in German and English with a demo in which every visitor has their own copy
 - Vaults and settings from Gyrus, the name before, still work

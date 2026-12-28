@@ -11,6 +11,8 @@ try {
   theme()
   // The app in the frame has the switch.
   addEventListener("storage", theme)
+  // The app leads back to this page.
+  if (frame) sessionStorage.setItem("fermate.site", location.pathname)
 } catch {
   // Without storage the page follows the system.
 }

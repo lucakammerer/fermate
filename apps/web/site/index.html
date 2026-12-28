@@ -3,10 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>%VITE_APP_NAME%</title>
-    <meta name="description" content="Notizen und Karteikarten auf Markdown-Dateien, zum Selbsthosten." />
+    <title>%VITE_APP_NAME%, Notizen und Karteikarten für die Prüfung</title>
+    <meta name="description" content="Notiz-App mit eingebauten Karteikarten, die deine Wiederholungen bis zur Prüfung plant. Auf Markdown-Dateien, quelloffen und zum Selbsthosten." />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="de_DE" />
+    <meta property="og:locale:alternate" content="en_GB" />
     <meta property="og:url" content="https://fermate.lucakammerer.de/" />
     <meta property="og:title" content="%VITE_APP_NAME%" />
     <meta property="og:description" content="Mitschreiben und für die Prüfung lernen. Notizen und Karteikarten auf Markdown-Dateien, zum Selbsthosten." />
@@ -17,10 +18,33 @@
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#202223" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://fermate.lucakammerer.de/" />
+    <link rel="alternate" hreflang="de" href="https://fermate.lucakammerer.de/" />
+    <link rel="alternate" hreflang="en" href="https://fermate.lucakammerer.de/en" />
+    <link rel="alternate" hreflang="x-default" href="https://fermate.lucakammerer.de/en" />
+    <link rel="icon" href="../public/favicon.ico" sizes="32x32" />
     <link rel="icon" href="../public/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../public/icon-180.png" />
     <script src="/head.js" data-frame></script>
     <link rel="stylesheet" href="./site.css" />
     <script type="module" src="./main.ts"></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "%VITE_APP_NAME%",
+        "description": "Notiz-App mit eingebauten Karteikarten, die deine Wiederholungen bis zur Prüfung plant. Auf Markdown-Dateien, quelloffen und zum Selbsthosten.",
+        "url": "https://fermate.lucakammerer.de/",
+        "image": "https://fermate.lucakammerer.de/og.png",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Linux, macOS",
+        "inLanguage": ["de", "en"],
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/license/mit",
+        "sameAs": "https://github.com/lucakammerer/fermate",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+        "author": { "@type": "Person", "name": "Luca Kammerer", "url": "https://lucakammerer.de" }
+      }
+    </script>
   </head>
   <body>
     <header class="wide top">
@@ -29,6 +53,7 @@
         <a class="big-only" href="#installieren">Installieren</a>
         <a href="https://github.com/lucakammerer/fermate">GitHub</a>
         <a data-open href="/demo/">Demo</a>
+        <a href="/en" lang="en" hreflang="en">English</a>
       </nav>
     </header>
     <main>
@@ -119,7 +144,7 @@
       <div class="wide">
         <span>%VITE_APP_NAME% ist quelloffen und kostenlos.</span>
         <a href="https://github.com/lucakammerer/fermate">GitHub</a>
-        <a href="https://lucakammerer.de">Luca Kammerer</a>
+        <a href="https://lucakammerer.de">Von Luca Kammerer</a>
         <a href="https://lucakammerer.de/impressum">Impressum</a>
         <a href="/datenschutz">Datenschutz</a>
       </div>

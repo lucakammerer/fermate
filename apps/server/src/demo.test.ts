@@ -49,6 +49,8 @@ beforeEach(async () => {
     "web/site/index.html": "website",
     "web/site/datenschutz.html": "privacy",
     "web/site/head.js": "theme()",
+    "web/site/en.html": "website in English",
+    "web/site/sitemap.xml": "<urlset/>",
     "notes/Bio/course.md": "# Bio\n",
     "notes/Bio/Cell.md": "- Nucleus >> DNA\n- Ribosome >> [[Inbox]]\n",
     "notes/Inbox.md": "- a\n",
@@ -69,11 +71,11 @@ afterEach(async () => {
 })
 
 it("has the website on / and the app on /demo/, which is not for search engines", async () => {
-  for (const [path, text] of [["/", "website"], ["/datenschutz", "privacy"], ["/head.js", "theme()"]]) {
+  for (const [path, text] of [["/", "website"], ["/en", "website in English"], ["/datenschutz", "privacy"], ["/head.js", "theme()"]]) {
     const page = await ask(path)
     expect([await page.text(), page.headers.get("content-security-policy"), page.headers.get("set-cookie"), page.headers.get("x-robots-tag")]).toEqual([text, "default-src 'self'", null, null])
   }
-  expect((await ask("/robots.txt")).status).toBe(200)
+  expect((await ask("/sitemap.xml")).headers.get("content-type")).toBe("application/xml")
   expect((await ask("/demo")).headers.get("location")).toBe("/demo/")
   const page = await ask("/demo/note/Inbox.md")
   expect(page.headers.get("x-robots-tag")).toBe("noindex")

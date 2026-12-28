@@ -12,6 +12,6 @@ export default defineConfig({
     // The server allows nothing inline.
     assetsInlineLimit: 0,
     modulePreload: false,
-    rolldownOptions: { input: ["index.html", "datenschutz.html"].map((page) => `${import.meta.dirname}/${page}`) },
+    rolldownOptions: { input: ["index.html", "en.html", "datenschutz.html"].map((page) => `${import.meta.dirname}/${page}`) },
   },
 })

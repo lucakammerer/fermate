@@ -317,7 +317,6 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
 
   const app = plainServer()
   website(app, join(webDir, "site"))
-  app.get("/robots.txt", (c) => c.text("User-agent: *\nAllow: /\n"))
   app.get(BASE, (c) => c.redirect(`${BASE}/`, 307))
   app.use(`${BASE}/*`, async (c, next) => {
     await next()

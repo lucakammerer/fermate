@@ -17,7 +17,7 @@ export default tseslint.config(
   },
   {
     files: ["apps/web/site/public/head.js"],
-    languageOptions: { globals: { document: "readonly", localStorage: "readonly", matchMedia: "readonly", addEventListener: "readonly", innerWidth: "readonly", innerHeight: "readonly" } },
+    languageOptions: { globals: { document: "readonly", localStorage: "readonly", sessionStorage: "readonly", location: "readonly", matchMedia: "readonly", addEventListener: "readonly", innerWidth: "readonly", innerHeight: "readonly" } },
   },
   {
     files: ["**/*.mjs"],
