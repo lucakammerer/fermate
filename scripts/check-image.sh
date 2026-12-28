@@ -48,8 +48,8 @@ ask "${login[@]}" -o /dev/null -H 'Content-Type: application/json' -d '{"path":"
 want=1000 serve "$dir/missing"
 check "a note after a new container" "$(ask "${login[@]}" "$url/api/raw?path=Kept.md")" kept
 
-sudo install -d -o 1234 -g 1234 "$dir/theirs"
-echo mine | sudo -u "#1234" tee "$dir/theirs/Mine.md" > /dev/null
+sudo install -d "$dir/theirs" && echo mine | sudo tee "$dir/theirs/Mine.md" > /dev/null
+sudo chown -R 1234:1234 "$dir/theirs"
 want=1234 serve "$dir/theirs"
 check "a folder with notes stays as it is" "$(sudo ls -A "$dir/theirs" | grep -v '^\.')" Mine.md
 check "its owner" "$(sudo stat -c %u "$dir/theirs/Mine.md")" 1234
@@ -76,7 +76,7 @@ status /en 200
 status /sitemap.xml 200
 status /datenschutz 200
 status /api/files 404
-status /demo/mcp 404
+status /demo/mcp 404 -X POST
 visit() { ask -b "$dir/$1" -c "$dir/$1" "${@:2}"; }
 visit one -o "$dir/page" "$url/demo/"
 check "the page knows its place" "$(grep -o 'data-base="[^"]*"' "$dir/page")" 'data-base="/demo/"'
