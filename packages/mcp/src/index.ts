@@ -26,7 +26,7 @@ const brief = (c: DueCard, withBack = true) => ({
 })
 
 export function createMcpServer(vault: Vault): McpServer {
-  const server = new McpServer({ name: "gyrus", version: "0.1.0" }, { instructions: "Gyrus is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
+  const server = new McpServer({ name: "gyrus", version: "0.1.0" }, { instructions: "This is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
 
   server.registerTool(
     "search",

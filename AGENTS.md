@@ -17,6 +17,7 @@ node packages/cli/dist/gyrus.js serve --vault .run/demo-vault --port 4747
 pnpm e2e .run/demo-vault                                 # browser checks against a running server
 pnpm gates /tmp/gates --release                          # release gates of SPEC.md on 10,000 notes, both cores
 pnpm screenshots                                         # docs/screenshots, light and dark, desktop and mobile
+pnpm screenshots site                                    # pictures of the website; the server needs GYRUS_SITE=1 and GYRUS_URL ends with /app
 ```
 
 ## Layout
@@ -27,6 +28,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - `crates/importers`: the Rust port of `packages/importers`, compared with it in the same way.
 - `crates/cli`: the Rust port of `packages/cli`, so far `init`, `doctor`, `review` and `cards generate`. Its `tests/reference.rs` runs the same commands with both CLIs.
 - `crates/mcp`: the Rust port of `packages/mcp`, compared with it in the same way. `answer` handles one message, `stdio.rs` is the only transport so far.
+- `apps/web/site`: the website, built into `apps/web/dist/site`. With `GYRUS_SITE=1` both servers show it on `/` and the app on `/app/`. Its files are the only ones that need no password. Addresses in the code of the app start with `base` from `lib/base.ts`, links of wouter do not.
 - `apps/server`, `apps/web`, `packages/mcp`, `packages/anki`, `packages/importers`, `packages/cli`, `plugins/obsidian`: see the architecture doc.
 - `demo-vault/`: fixture and demo content. Tests copy it; never point a running server at it directly, use `pnpm demo`.
 
@@ -38,6 +40,7 @@ pnpm screenshots                                         # docs/screenshots, lig
 - Importers return an `ImportPlan`; applying it never overwrites.
 - Keep code lean: no speculative options, no comments that narrate code, reuse existing helpers and packages (lucide-react for icons).
 - Tests must catch a realistic bug that no other test catches. Do not test declarative code or one-liners.
-- Design: tokens alu `#e4e7e5`, ink `#1d2326`, steel `#5b676c`, rule `#c4caca`, signal `#f25c05` as the only accent. Archivo Variable, headings 750 to 820 weight at 112% width with tight tracking. No rounded corners, shadows or gradients; 1px rules, label column grids, tabular numbers, links underlined and turning signal on hover, signal focus outline. Dark mode inverts to ink.
+- Design: `docs/DESIGN.md` is binding. A tinted frame with sidebar and tabs around one light work area, Inter with Newsreader for headings, and all colours, sizes and parts from `apps/web/src/design.css`, which is shared with another app. One dark main button per view, everything else quiet, an empty view names the next step, and nothing on the page that nobody asked for.
+- The name of the app stands only in `brand.json` (`APP_NAME`, `app_name()`).
 - Copy: English and German strings live in `apps/web/src/lib/i18n.tsx`; add both. No em dashes anywhere.
 - Commits: small conventional commits. No co-author or generated-by lines.

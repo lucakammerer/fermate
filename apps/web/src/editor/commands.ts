@@ -1,7 +1,9 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete"
+import { searchPanelOpen } from "@codemirror/search"
 import { EditorSelection, type EditorState, StateField } from "@codemirror/state"
 import { type Command, EditorView, type Tooltip, keymap, showTooltip } from "@codemirror/view"
 import { api } from "../lib/api"
+import { tell } from "../lib/dialog"
 
 export interface EditorEnv {
   path: string
@@ -39,9 +41,8 @@ function delimiter(d: string) {
 function childAnswer(view: EditorView, from: number, to: number, delim: string) {
   const line = view.state.doc.lineAt(from)
   const indent = /^\s*/.exec(line.text)![0]
-  const before = line.text.slice(0, from - line.from).replace(/\s+$/, "")
-  const text = `${before} ${delim}\n${indent}  - `
-  view.dispatch({ changes: { from: line.from, to: Math.max(to, line.to), insert: text }, selection: EditorSelection.cursor(line.from + text.length), userEvent: "input" })
+  const start = line.from + line.text.slice(0, from - line.from).trimEnd().length
+  insert(view, start, to, ` ${delim}\n${indent}  - `)
 }
 
 function pickImage(view: EditorView, from: number, to: number) {
@@ -58,7 +59,7 @@ async function uploadFiles(view: EditorView, files: File[], at: number) {
   try {
     for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
   } catch (e) {
-    alert((e as Error).message)
+    tell(e as Error)
   }
   if (links.length) insert(view, at, at, links.join("\n"))
 }
@@ -101,7 +102,9 @@ export function slashCompletion(env: EditorEnv) {
   ]
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const m = ctx.matchBefore(/(?:^|[\s(])\/[\p{L}\d-]*$/u)
-    if (!m) return null
+    // Between words a slash is only a slash, until a letter follows.
+    const isAlone = m?.text.endsWith("/") && ctx.state.doc.lineAt(m.from).text.slice(0, m.from - ctx.state.doc.lineAt(m.from).from).replace(MARKER, "").trim()
+    if (!m || isAlone) return null
     const from = m.from + (m.text.startsWith("/") ? 0 : 1)
     const templates = await loadTemplates()
     type Option = Completion & { keywords?: string }
@@ -160,6 +163,7 @@ function wrap(open: string, close = open): Command {
         const doc = view.state.doc
         const before = doc.sliceString(r.from - open.length, r.from)
         const after = doc.sliceString(r.to, r.to + close.length)
+        if (r.empty && before !== open && after === close) return { range: EditorSelection.cursor(r.to + close.length) }
         if (before === open && after === close) {
           return {
             changes: [
@@ -199,45 +203,52 @@ export const formatKeymap = keymap.of([
   { key: "Mod-Shift-c", run: cloze },
 ])
 
-function toolbar(state: EditorState): Tooltip | null {
-  const r = state.selection.main
-  if (r.empty || state.selection.ranges.length > 1 || state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number) return null
-  return {
-    pos: r.from,
-    above: true,
-    strictSide: true,
-    arrow: false,
-    create: (view) => {
-      const dom = document.createElement("div")
-      dom.className = "cm-format"
-      const buttons: [string, string, Command][] = [
-        ["B", "Mod-B", bold],
-        ["I", "Mod-I", italic],
-        ["==", "Mod-Shift-H", highlight],
-        ["</>", "Mod-E", code],
-        ["{{ }}", "Mod-Shift-C", cloze],
-        ["[[ ]]", "", link],
-      ]
-      for (const [label, keys, cmd] of buttons) {
-        const b = document.createElement("button")
-        b.textContent = label
-        b.title = keys
-        b.onmousedown = (e) => {
-          e.preventDefault()
-          cmd(view)
-        }
-        dom.append(b)
-      }
-      return { dom }
-    },
-  }
-}
+const MARKS: [label: string, name: string, keys: string, run: Command][] = [
+  ["B", "markBold", "Mod-B", bold],
+  ["I", "markItalic", "Mod-I", italic],
+  ["", "markHighlight", "Mod-Shift-H", highlight],
+  ["", "slashCloze", "Mod-Shift-C", cloze],
+  ["", "markCode", "Mod-E", code],
+  ["", "link", "", link],
+]
+const mod = typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl "
 
-export const formatToolbar = StateField.define<Tooltip | null>({
-  create: toolbar,
-  update: (v, tr) => (tr.docChanged || tr.selection ? toolbar(tr.state) : v),
-  provide: (f) => showTooltip.from(f),
-})
+/** What can be done with the selected words. A finger selects with a menu of its own above them, so it stands below. */
+export function formatToolbar(t: EditorEnv["t"]) {
+  const toolbar = (state: EditorState): Tooltip | null => {
+    const r = state.selection.main
+    if (r.empty || searchPanelOpen(state) || state.selection.ranges.length > 1 || state.doc.lineAt(r.from).number !== state.doc.lineAt(r.to).number) return null
+    return {
+      pos: r.from,
+      above: !matchMedia("(pointer: coarse)").matches,
+      strictSide: true,
+      arrow: false,
+      create: (view) => {
+        const dom = document.createElement("div")
+        dom.className = "cm-format"
+        for (const [label, name, keys, run] of MARKS) {
+          const b = document.createElement("button")
+          b.textContent = label || t(name)
+          if (label) b.setAttribute("aria-label", t(name))
+          b.dataset.mark = name
+          b.title = `${t(name)} ${keys.replace("Mod-", mod).replace("Shift-", "⇧")}`.trim()
+          b.onmousedown = (e) => {
+            e.preventDefault()
+            run(view)
+          }
+          dom.append(b)
+        }
+        return { dom }
+      },
+    }
+  }
+  return StateField.define<Tooltip | null>({
+    create: () => null,
+    // Not above words that the app has selected.
+    update: (v, tr) => (tr.docChanged || tr.selection ? (v || tr.isUserEvent("select") ? toolbar(tr.state) : null) : v),
+    provide: (f) => showTooltip.from(f),
+  })
+}
 
 export const pasteImages = EditorView.domEventHandlers({
   paste(e, view) {

@@ -13,13 +13,31 @@ const { homedir } = await import("node:os")
 const { readdirSync } = await import("node:fs")
 const cache = join(homedir(), ".cache/ms-playwright")
 const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
+// With GYRUS_PASSWORD the browser logs in.
+const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
-const page = await browser.newPage()
+// High enough for the editor to draw a whole note.
+const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
   if (!ok) throw new Error(`FAIL ${msg}`)
   console.log(`ok   ${msg}`)
+}
+const read = (p) => readFileSync(join(vault, p), "utf8")
+const until = async (fn, ms = 6000) => {
+  const end = Date.now() + ms
+  while (!fn() && Date.now() < end) await page.waitForTimeout(100)
+  return fn()
+}
+/** Fills the only field of the open dialog. */
+const answer = async (tab, text) => {
+  await tab.locator("dialog[open] input").fill(text)
+  await tab.keyboard.press("Enter")
+}
+const pick = async (tab, item) => {
+  await tab.locator("main button[aria-label='More']").click()
+  await tab.locator("[role=menuitem]", { hasText: item }).click()
 }
 const reviews = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n").length
 
@@ -35,6 +53,168 @@ await page.keyboard.press("u")
 await page.waitForTimeout(400)
 check((await page.locator(".card-body").first().innerText()) === q1, "u brings the card back")
 check(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
+
+const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+{
+  /** Opens a review of four cards in a note of its own. Returns the page and what was logged since. */
+  const deck = async (name, open = page) => {
+    const path = `Reviews/${name}.md`
+    mkdirSync(join(vault, "Reviews"), { recursive: true })
+    writeFileSync(join(vault, path), Array.from({ length: 4 }, (_, i) => `- question ${i} >> answer ${i} ^g-${name}${i}\n`).join(""))
+    await page.waitForTimeout(600)
+    const start = reviewed().length
+    const url = `${base}/review?path=${encodeURIComponent(path)}`
+    await open.goto(url, { waitUntil: "networkidle" })
+    return { url, logged: () => reviewed().slice(start) }
+  }
+  const give = async (tab, key) => {
+    await tab.keyboard.press("Space")
+    await tab.waitForSelector("button:has-text('Again')")
+    await tab.keyboard.press(key)
+  }
+  const pause = () => page.waitForTimeout(900)
+
+  const slow = await deck("slow")
+  await page.route("**/api/grade", async (r) => (await page.waitForTimeout(500), await r.continue()))
+  await give(page, "3")
+  await page.waitForTimeout(100)
+  await page.keyboard.press("3")
+  await page.waitForTimeout(1500)
+  await page.unroute("**/api/grade")
+  check(slow.logged().length === 1, "a second press on a slow network grades nothing")
+
+  const lost = await deck("lost")
+  await page.route("**/api/grade", async (r) => (await r.fetch(), await r.abort()), { times: 1 })
+  await give(page, "3")
+  await pause()
+  check(await page.locator("[role=alert]").isVisible(), "a lost answer is reported")
+  await page.keyboard.press("3")
+  await pause()
+  check(lost.logged().length === 1 && (await page.locator(".card-body").first().innerText()) === "question 1", "grading again after a lost answer counts once")
+
+  const other = await browser.newPage({ httpCredentials })
+  const twice = await deck("twice")
+  await other.goto(twice.url, { waitUntil: "networkidle" })
+  await give(page, "3")
+  await pause()
+  check((await other.locator(".card-body").first().innerText()) === "question 1", "a card graded in one tab leaves the other")
+
+  const stale = await deck("stale")
+  await other.route("**/api/events", (r) => r.abort())
+  await other.goto(stale.url, { waitUntil: "networkidle" })
+  await give(page, "3")
+  await pause()
+  await give(other, "1")
+  await pause()
+  check(stale.logged().map((r) => r.rating).join() === "3", "a tab that missed it cannot grade the card again")
+  check((await other.locator(".card-body").first().innerText()) === "question 1", "and goes on with the next card")
+  await other.close()
+
+  const old = await deck("old")
+  await give(page, "3")
+  await pause()
+  await page.goto(old.url, { waitUntil: "networkidle" })
+  await page.keyboard.press("u")
+  await pause()
+  check(old.logged().length === 1, "u leaves the reviews from before the page was opened")
+
+  const course = await deck("course")
+  await give(page, "3")
+  await pause()
+  await pick(page, "Only Linear Algebra")
+  await pause()
+  await page.keyboard.press("u")
+  await pause()
+  check(course.logged().length === 1, "u leaves the reviews of the course before")
+
+  const focus = await deck("focus")
+  await page.keyboard.press("Space")
+  await page.locator("button", { hasText: "Again" }).focus()
+  await page.keyboard.press("Enter")
+  await pause()
+  check(focus.logged().map((r) => r.rating).join() === "1", "enter on a focused grade gives that grade")
+  await page.goto(base, { waitUntil: "networkidle" })
+  await page.locator(".side a", { hasText: "Study" }).first().click()
+  await page.waitForSelector(".card-body")
+  await page.keyboard.press("Enter")
+  await pause()
+  check((await page.locator("button", { hasText: "Again" }).count()) === 1, "enter shows the answer after a click on a link")
+
+  const help = await deck("help")
+  await page.keyboard.press("?")
+  await page.waitForSelector("dialog[open]")
+  await page.keyboard.press("Space")
+  await page.keyboard.press("Space")
+  await pause()
+  check(!help.logged().length, "keys do not grade behind the list of shortcuts")
+  await page.keyboard.press("Escape")
+
+  const pane = await deck("pane")
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await page.goto(`${pane.url}&side=Inbox.md`, { waitUntil: "networkidle" })
+  await page.waitForSelector("[data-pane=side] .cm-content")
+  await page.keyboard.press("Space")
+  await page.keyboard.press("Space")
+  await pause()
+  check(!pane.logged().length, "keys do not grade behind the note beside it")
+  await page.setViewportSize(size)
+
+  const back = await deck("back")
+  await give(page, "1")
+  await pause()
+  const top = page.locator("main .top")
+  check((await top.innerText()).includes("0 of 4 done, 1 once more"), "a forgotten card comes back before it is done")
+  await page.keyboard.press("e")
+  await page.waitForURL(/note\/Reviews/)
+  await page.goBack()
+  await page.waitForSelector(".card-body")
+  await pause()
+  check((await top.innerText()).includes("0 of 4 done, 1 once more"), "going back from the note of a card goes on where the review was")
+  for (const name of ["one", "two", "three", "one again"]) {
+    await give(page, "4")
+    await page.waitForTimeout(name === "one again" ? 900 : 700)
+  }
+  check(back.logged().length === 5 && (await page.locator("main .btn:not(.alt, .bare)", { hasText: "Back to back" }).count()) === 1, "after the last card one button leads on")
+
+  // Cards without an id get one with their first answer.
+  writeFileSync(join(vault, "Reviews/New.md"), Array.from({ length: 6 }, (_, i) => `- new ${i} >> card ${i}\n`).join(""))
+  await page.waitForTimeout(600)
+  await page.goto(`${base}/review`, { waitUntil: "networkidle" })
+  const left = async () => {
+    const [done, total] = (await top.innerText()).match(/\d+/g).map(Number)
+    return { total, left: total - done, sidebar: Number(await page.locator(".side a[href$='/review'] small").innerText()) }
+  }
+  const first = await left()
+  for (const key of ["3", "1", "3", "3", "2", "4"]) {
+    await give(page, key)
+    await pause()
+    const now = await left()
+    check(now.total === first.total && now.left === now.sidebar, `learning and the sidebar agree on what is left (${now.left} of ${now.total})`)
+  }
+
+  mkdirSync(join(vault, "Reviews"), { recursive: true })
+  writeFileSync(join(vault, "Reviews/dot.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><circle cx="4" cy="4" r="4"/></svg>')
+  writeFileSync(join(vault, "Reviews/Picture.md"), "- circle [[Inbox]] >> ![[dot.svg]] ^g-pic001\n")
+  await page.waitForTimeout(600)
+  await page.goto(`${base}/review?path=Reviews%2FPicture.md`, { waitUntil: "networkidle" })
+  await page.keyboard.press("Space")
+  check(await page.waitForFunction(() => document.querySelector(".ans img")?.naturalWidth > 0), "a card shows its picture")
+  await page.locator(".q a", { hasText: "Inbox" }).click()
+  await page.waitForURL(/note\/Inbox/)
+  check((await page.locator("[role=tab]", { hasText: "Study" }).count()) > 0, "a link on a card opens beside the review, in a tab of its own")
+  await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs")))
+
+  const touch = await browser.newPage({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const tap = await deck("tap", touch)
+  const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
+  await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
+  await touch.waitForTimeout(80)
+  await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
+  await pause()
+  check(!tap.logged().length && (await touch.locator("button", { hasText: "Again" }).count()) === 1, "a double tap shows the answer and grades nothing")
+  await touch.close()
+}
 
 await page.goto(`${base}/note/Inbox.md`, { waitUntil: "networkidle" })
 await page.locator(".cm-task").first().click()
@@ -77,7 +257,7 @@ check(readFileSync(join(vault, "Inbox.md"), "utf8").includes("Typed before and d
 await page.route("**/api/file", async (route) => (await route.fetch(), await route.abort()), { times: 1 })
 await page.keyboard.type("\nTyped before the connection broke")
 await page.waitForTimeout(2000)
-await page.keyboard.press("Control+s")
+await page.keyboard.press("ControlOrMeta+s")
 await page.waitForTimeout(500)
 check((await page.locator("text=This note changed on disk").count()) === 0, "a save whose answer got lost is not taken for an edit by another program")
 
@@ -88,17 +268,11 @@ check(true, "external edit appears live")
 
 await page.keyboard.press("ControlOrMeta+k")
 await page.keyboard.type("eigen")
-await page.waitForSelector("text=03 Eigenvalues")
+await page.locator("#found [aria-selected=true]", { hasText: "Eigenvalues" }).waitFor()
 await page.keyboard.press("Enter")
 await page.waitForURL(/Eigenvalues/)
 check(true, "cmd+k opens a note")
 
-const read = (p) => readFileSync(join(vault, p), "utf8")
-const until = async (fn, ms = 6000) => {
-  const end = Date.now() + ms
-  while (!fn() && Date.now() < end) await page.waitForTimeout(100)
-  return fn()
-}
 const fresh = async (path) => {
   await page.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await page.waitForSelector(".cm-content")
@@ -125,8 +299,40 @@ await page.locator(".cm-wikilink", { hasText: "01 Vector Spaces" }).first().clic
 await page.waitForURL(/01%20Vector%20Spaces/)
 check(true, "clicking a link opens the note")
 
+// Every address that was typed in has a tab of its own by now.
+await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs")))
+await fresh("Linear Algebra/01 Vector Spaces.md")
+const names = async () => (await page.locator("[role=tab]").allInnerTexts()).map((x) => x.trim()).join(", ")
+const shown = page.locator("[role=tab][aria-selected=true]")
+await page.locator(".side a", { hasText: "Linear Maps" }).click({ modifiers: ["ControlOrMeta"] })
+check((await names()) === "Vector Spaces, Linear Maps" && (await shown.innerText()).trim() === "Vector Spaces", "a click with cmd or ctrl opens a tab behind")
+await shown.focus()
+await page.keyboard.press("ArrowRight")
+await page.waitForURL(/02%20Linear%20Maps/)
+await page.keyboard.press("Shift+ArrowLeft")
+check((await names()) === "Linear Maps, Vector Spaces", "a tab moves by keyboard")
+await page.reload({ waitUntil: "networkidle" })
+check((await names()) === "Linear Maps, Vector Spaces" && (await shown.innerText()).trim() === "Linear Maps", "the tabs survive a reload")
+await page.goBack()
+await page.waitForURL(/01%20Vector%20Spaces/)
+check((await shown.innerText()).trim() === "Vector Spaces", "back shows the tab before")
+await page.locator("main:visible .cm-line").last().click()
+await page.keyboard.type("\nundo me")
+await page.locator("[role=tab]", { hasText: "Linear Maps" }).click()
+await page.locator("[role=tab]", { hasText: "Vector Spaces" }).click()
+await page.locator("main:visible .cm-line", { hasText: "undo me" }).click()
+await page.keyboard.press("ControlOrMeta+z")
+check((await page.locator("main:visible .cm-line", { hasText: "undo me" }).count()) === 0, "a tab that was left can still undo")
+await shown.focus()
+await page.keyboard.press("Delete")
+await page.waitForURL(/02%20Linear%20Maps/)
+await shown.focus()
+await page.keyboard.press("Delete")
+await page.waitForURL(`${base}/`)
+check((await names()) === "Today", "the last tab leaves the start page")
+
 await fresh("Inbox.md")
-await page.locator(".cm-content").click()
+await page.locator(".cm-content").focus()
 await page.keyboard.press("ControlOrMeta+End")
 await page.keyboard.type("\n- Gravity")
 await page.keyboard.type(" /flashc")
@@ -153,12 +359,123 @@ writeFileSync(join(vault, "Windows.md"), "- a\r\n- b\r\n")
 await page.waitForTimeout(300)
 await fresh("Windows.md")
 await page.locator(".cm-content").click()
-await page.keyboard.press("Control+End")
+await page.keyboard.press("ControlOrMeta+End")
 await page.keyboard.type("- c")
 check(await until(() => read("Windows.md") === "- a\r\n- b\r\n- c"), "typing keeps the line breaks of the other lines")
 writeFileSync(join(vault, "Windows.md"), "- a\r\n- new\r\n")
 await page.locator(".cm-line", { hasText: "new" }).waitFor()
 check(true, "a shorter note with the cursor at its end appears live")
+
+writeFileSync(join(vault, "Ids.md"), "- cell >> power ^g-aaaaaa\n- b >> c ^g-bbbbbb\n")
+await page.waitForTimeout(300)
+await fresh("Ids.md")
+await page.locator(".cm-line", { hasText: "cell" }).click()
+await page.keyboard.press("End")
+await page.keyboard.type("house")
+await page.keyboard.press("Enter")
+await page.keyboard.type("new")
+check(await until(() => read("Ids.md") === "- cell >> powerhouse ^g-aaaaaa\n- new\n- b >> c ^g-bbbbbb\n"), "a card keeps its id when it is typed on")
+check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are not shown")
+
+writeFileSync(join(vault, "Rechnerarchitektur/Marks.md"), "# Marks\n")
+await page.waitForTimeout(300)
+await fresh("Rechnerarchitektur/Marks.md")
+await page.locator("main button", { hasText: "PDF beside" }).click()
+await page.locator("[data-pane=side] .textLayer span", { hasText: "LRU evicts" }).click({ clickCount: 3 })
+await page.locator("[data-pane=side] button", { hasText: "Add to the note" }).click()
+check(await until(() => /^- LRU evicts .* \[\[Caches in a Nutshell\.pdf#page=2\]\] \^g-/m.test(read("Rechnerarchitektur/Marks.md"))), "what is marked in a PDF goes into the note next to it")
+await page.locator("main .cm-line", { hasText: "LRU evicts" }).waitFor()
+{
+  const lines = page.locator("[data-pane=side] .textLayer span")
+  /** Drags the mouse over a line, `out` pixels further than its ends. */
+  const drag = async (text, out, steps) => {
+    const line = lines.filter({ hasText: text }).first()
+    await line.scrollIntoViewIfNeeded()
+    const r = await line.boundingBox()
+    const y = r.y + r.height / 2
+    await page.mouse.move(r.x - out, y)
+    await page.mouse.down()
+    await page.mouse.move(r.x + r.width + out, y + 2, { steps })
+    await page.mouse.up()
+    return page.evaluate(() => window.getSelection().toString())
+  }
+  await lines.filter({ hasText: "temporal locality" }).waitFor()
+  const marked = []
+  for (const text of ["A cache keeps recently used memory blocks close to the CPU.", "With 64 byte blocks the offset has 6 bits.", "AMAT = hit time + miss rate x miss penalty"]) for (const [out, steps] of [[1, 9], [15, 1]]) if ((await drag(text, out, steps)) !== text) marked.push(text)
+  check(!marked.length, `the mouse marks a line of a PDF and nothing else, also beside its words ${marked.join(" ")}`)
+  await page.keyboard.press("Escape")
+}
+
+// From here with the keyboard only.
+const focused = (selector) => page.evaluate((x) => !!document.activeElement?.matches(x), selector)
+const tabTo = async (selector, most) => {
+  for (let i = 1; i <= most; i++) {
+    await page.keyboard.press("Tab")
+    if (await focused(selector)) return i
+  }
+  return Infinity
+}
+await page.goto(base, { waitUntil: "networkidle" })
+await page.keyboard.press("ControlOrMeta+k")
+await page.keyboard.type("Marks")
+await page.locator("#found [aria-selected=true]", { hasText: "Marks" }).waitFor()
+await page.keyboard.press("Enter")
+await page.waitForSelector("main:visible .cm-content")
+await page.waitForTimeout(300)
+check((await tabTo("main .over button", 3)) <= 3, "after the search the focus is in the page")
+await page.keyboard.press("Enter")
+await page.locator("[data-pane=side] .textLayer span", { hasText: "temporal locality" }).waitFor()
+check((await tabTo("[data-pane=side] .pdf-text", 4)) <= 4, "the text of the PDF beside it takes the focus")
+const chosen = () => page.evaluate(() => window.getSelection().toString().trim())
+for (let i = 0; i < 9 && !(await chosen()).includes("temporal locality"); i++) await page.keyboard.press("ArrowDown")
+await page.keyboard.press("Shift+ArrowDown")
+check(/^It exploits temporal[^]*used next\.$/.test(await chosen()), "arrow keys mark lines of a PDF")
+await page.keyboard.press("Shift+ArrowUp")
+await page.keyboard.press("ArrowRight")
+await page.keyboard.press("Enter")
+await page.keyboard.press("Tab")
+await page.keyboard.press("Enter")
+await page.waitForSelector("dialog[open] textarea")
+await page.keyboard.type("What does it exploit?")
+await page.keyboard.press("ControlOrMeta+Enter")
+check(await until(() => /^- What does it exploit\? >> exploits temporal .* \^g-/m.test(read("Rechnerarchitektur/Marks.md"))), "a card is made of a PDF with the keyboard")
+await page.locator("[role=status] .toast", { hasText: "Marks" }).waitFor()
+await page.waitForTimeout(300)
+check(await focused(".pdf-text"), "and the focus is back in the PDF")
+check((await page.evaluate(() => window.CSS.highlights.get("kept").size)) >= 2, "what was kept is coloured in the PDF")
+
+writeFileSync(join(vault, "Written.md"), "# Written\n\n- one\n- ")
+await page.waitForTimeout(300)
+await fresh("Written.md")
+await page.locator("main button", { hasText: "Write a card" }).click()
+await page.keyboard.type("What is it?")
+await page.keyboard.press("Tab")
+await page.keyboard.type("a card")
+check(await until(() => read("Written.md") === "# Written\n\n- one\n- What is it? >> a card"), "a new card takes the empty bullet, and tab goes from its question to its answer")
+// The change of the card is still on its way when the review starts.
+await page.route("**/api/file", async (r) => (await page.waitForTimeout(r.request().method() === "PUT" ? 900 : 0), await r.continue()))
+await page.locator("main:visible a", { hasText: "Study this card" }).waitFor()
+await page.locator("main:visible .cm-content").press("Tab")
+await page.locator("main:visible a", { hasText: "Study this card" }).click()
+await page.waitForSelector("main:visible .rev .card-body")
+await page.keyboard.press("Space")
+await page.keyboard.press("4")
+await page.locator("main:visible .btn", { hasText: "Back to Written" }).waitFor()
+check((await page.locator("main:visible [role=alert]").count()) === 0 && /\n {2}- What is it\? >> a card \^g-\w+$/.test(read("Written.md").trimEnd()), "a card can be learned right after it was changed")
+await page.unroute("**/api/file")
+await page.goBack()
+await page.waitForSelector("main:visible .cm-content")
+const failed = []
+const onAnswer = (r) => r.status() >= 400 && failed.push(r.url())
+page.on("response", onAnswer)
+await pick(page, "Delete")
+await page.locator("dialog[open] .del").click()
+check(await until(() => !existsSync(join(vault, "Written.md"))), "a note is deleted")
+await page.waitForTimeout(1500)
+check(!failed.length, `and nothing asks for it any more ${failed.join(" ")}`)
+page.off("response", onAnswer)
+await page.locator("[role=status] button", { hasText: "Undo" }).click()
+check(await until(() => existsSync(join(vault, "Written.md")) && read("Written.md").includes(">> a card")), "undo brings a deleted note back")
 
 writeFileSync(join(vault, "Conflict.md"), "- a\n")
 await page.waitForTimeout(300)
@@ -167,8 +484,8 @@ await page.locator(".cm-content").click()
 await page.keyboard.type("mine")
 writeFileSync(join(vault, "Conflict.md"), "- theirs\n")
 await page.waitForSelector("text=This note changed on disk")
-page.once("dialog", (d) => d.accept("Moved"))
-await page.locator("main button[aria-label='Rename or move']").click()
+await pick(page, "Rename")
+await answer(page, "Moved")
 await page.waitForTimeout(1000)
 check((await page.locator(".cm-content").innerText()).includes("mine") && read("Conflict.md") === "- theirs\n", "a note with a conflict is not renamed, which would lose what was typed")
 
@@ -187,7 +504,7 @@ check(await until(() => read("Drag.md") === "- b\n- c\n- a\n"), "dragging a bull
 writeFileSync(join(vault, "Formulas.md"), "The area is $$\nx\n- y\n$$ here\n\nQ >> A\n\n$$\nz\n$$\n\n- Energy $$E = mc^2 + 0 + 0 + 0$$ of >> mass\n")
 await page.waitForTimeout(300)
 await fresh("Formulas.md")
-check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line", { hasText: "Q >> A" }).count()) === 1, "formulas are drawn and the card between them is not")
+check((await page.locator(".cm-math-block").count()) === 3 && (await page.locator(".cm-line .fc", { hasText: /^Q.*A$/ }).count()) === 1, "formulas are drawn and the card between them is not")
 check((await page.locator(".cm-bullet").count()) === 1, "a line with a formula has one bullet")
 await page.locator(".cm-line", { hasText: "The area is" }).click({ position: { x: 5, y: 5 } })
 await page.waitForFunction(() => document.querySelectorAll(".cm-math-block").length === 2)
@@ -197,8 +514,8 @@ check((await page.locator(".cm-line", { hasText: "- y" }).count()) === 1, "a for
 const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
-  await page.waitForFunction(async (p) => (await (await fetch("/api/files")).json()).some((f) => f.path === p), path)
-  const tab = await (context ?? (await browser.newContext())).newPage()
+  await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
+  const tab = await (context ?? (await browser.newContext({ httpCredentials }))).newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
@@ -222,7 +539,7 @@ let tab = await typingIn("Saves/Offline.md")
 await tab.context().setOffline(true)
 await tab.keyboard.type(" OFFLINE")
 await openInbox(tab)
-await tab.locator("main [role=alert] a", { hasText: "Saves/Offline" }).waitFor()
+await tab.locator("main [role=alert] a[title='Saves/Offline.md']").waitFor()
 await tab.context().setOffline(false)
 check(await until(() => has("Saves/Offline.md", "start OFFLINE"), 9000), "text typed offline is saved later, also after its note was left")
 
@@ -282,13 +599,13 @@ await tab.keyboard.type(" MINE")
 writeFileSync(join(vault, "Saves/Conflict.md"), "# Note\n\nstart\nTHEIRS\n")
 await tab.waitForSelector("text=Keep mine")
 await openInbox(tab)
-await tab.locator("main [role=alert] a", { hasText: "Saves/Conflict" }).click()
+await tab.locator("main [role=alert] a[title='Saves/Conflict.md']").click()
 await tab.waitForSelector("text=Keep mine")
 check((await tab.locator("main .cm-content").innerText()).includes("start MINE") && has("Saves/Conflict.md", "THEIRS"), "leaving a note in conflict keeps both versions")
 await tab.locator("button", { hasText: "Load theirs" }).click()
 check(await tab.waitForFunction(() => document.querySelector(".cm-content").innerText.includes("THEIRS")), "their version can be loaded")
 
-const renameOutside = (from, to) => page.evaluate((body) => fetch("/api/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body }), JSON.stringify({ from, to }))
+const renameOutside = (from, to) => page.evaluate(([url, body]) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body }), [`${base}/api/rename`, JSON.stringify({ from, to })])
 tab = await typingIn("Saves/Moved.md")
 await tab.keyboard.type(" one")
 await renameOutside("Saves/Moved.md", "Saves/Moved elsewhere")
@@ -299,16 +616,19 @@ check(await until(() => has("Saves/Moved elsewhere.md", "start one two")), "typi
 
 tab = await typingIn("Saves folder/Open.md")
 await tab.keyboard.type(" TYPED")
-tab.once("dialog", (d) => d.accept("Saves folder new"))
-const folder = tab.locator("aside div.group", { hasText: "Saves folder" }).first()
+const folder = tab.locator(".side .with", { hasText: "Saves folder" }).first()
 await folder.hover()
-await folder.locator("button", { hasText: "Rename" }).click()
+await folder.locator("button[aria-haspopup=menu]").click()
+await tab.locator("[role=menuitem]", { hasText: "Rename" }).click()
+await answer(tab, "Saves folder new")
 await tab.waitForURL(/Saves%20folder%20new/)
 check(await until(() => has("Saves folder new/Open.md", "start TYPED")), "renaming the folder of a note right after typing keeps the words")
 
 tab = await typingIn("Dragged.md")
+// Both ends are on the screen, a scroll would end the drag.
+await tab.setViewportSize({ width: 1280, height: 1400 })
 await tab.keyboard.type(" TYPED")
-await tab.locator("aside a", { hasText: /^Dragged$/ }).dragTo(tab.locator("aside button[aria-expanded]", { hasText: /^Daily$/ }))
+await tab.locator(".side a[title='Dragged.md']").dragTo(tab.locator("aside button[aria-expanded]", { hasText: /^Daily$/ }))
 await tab.waitForURL(/Daily\/Dragged/)
 check(await until(() => has("Daily/Dragged.md", "start TYPED")), "moving a note right after typing keeps the words")
 
@@ -350,28 +670,125 @@ await page.locator(".cm-wikilink", { hasText: "C" }).first().click()
 await page.waitForURL(/C%23%20basics/)
 check(!existsSync(join(vault, "C.md")), "clicking a link to a name with a # makes no new note")
 
+await page.goto(`${base}/courses?course=Linear%20Algebra`, { waitUntil: "networkidle" })
+const courseFile = () => read("Linear Algebra/course.md")
+check(await page.evaluate(() => document.activeElement?.type === "date"), "the settings of a course start at its exam")
+await page.keyboard.type("03022031", { delay: 60 })
+await page.keyboard.press("Tab")
+check(await until(() => /exam: .?2031-0[23]-0[23]/.test(courseFile())), "the date of an exam can be typed")
+await page.locator("main .card", { hasText: "Linear Algebra" }).locator("select").selectOption("95")
+check(await until(() => /retention: 0\.95/.test(courseFile())), "how much to remember is saved")
+await page.locator("main .card", { hasText: "Linear Algebra" }).locator("[role=switch]").click()
+check(await until(() => /exam_mode: false/.test(courseFile())), "exam mode can be turned off")
+const atExam = () => page.waitForFunction(() => window.location.href.endsWith("/courses?course=Linear%20Algebra") && document.activeElement?.type === "date")
+await page.goto(base, { waitUntil: "networkidle" })
+await page.locator("main .card a", { hasText: "in " }).last().click()
+await atExam()
+await page.goto(`${base}/note/Linear%20Algebra/course.md`, { waitUntil: "networkidle" })
+await page.locator("main .over a", { hasText: "Exam: " }).click()
+await atExam()
+await page.goto(`${base}/note/Linear%20Algebra/course.md`, { waitUntil: "networkidle" })
+await pick(page, "Exam and settings")
+await atExam()
+await page.goto(base, { waitUntil: "networkidle" })
+await page.keyboard.press("ControlOrMeta+k")
+await page.keyboard.type("exam date")
+await page.locator("#found [aria-selected=true]", { hasText: "Exam: " }).waitFor()
+await page.locator("#found [role=option]", { hasText: "Exam: Linear Algebra" }).click()
+await atExam()
+check(true, "the exam is reached from Today, the course, its menu and the search")
+
+await page.goto(`${base}/note/Linear%20Algebra/course.md`, { waitUntil: "networkidle" })
+await pick(page, "Properties")
+await page.locator("dialog[open] input").first().fill("LA, Weber: A")
+await page.keyboard.press("Enter")
+check(await until(() => /^aliases: \[LA, "Weber: A"\]$/m.test(courseFile()) && /^title: Linear Algebra$/m.test(courseFile())), "properties are fields with words, and only what was changed is written")
+const odd = "---\ntitle: Foo: Bar\ntags: [a, b]\n---\n# Odd\n"
+writeFileSync(join(vault, "Odd.md"), odd)
+await page.goto(`${base}/note/Odd.md`, { waitUntil: "networkidle" })
+await pick(page, "Properties")
+await page.locator("dialog[open] input").nth(1).fill("c")
+await page.keyboard.press("Enter")
+await page.locator("dialog[open] [role=alert]").waitFor()
+await page.keyboard.press("Escape")
+await page.waitForTimeout(1500)
+check(readFileSync(join(vault, "Odd.md"), "utf8") === odd, "properties that cannot be read are not written over")
+await page.goto(`${base}/plan`, { waitUntil: "networkidle" })
+check((await page.locator("main .day").count()) > 1 && (await page.locator("main").innerText()).includes("last 7 days"), "the study plan shows the next days and what was done")
+
+writeFileSync(join(vault, "Loose.md"), "- without a course >> in the plan too\n- second >> card\n")
+await page.waitForTimeout(600)
+await page.goto(base, { waitUntil: "networkidle" })
+const numbers = async (selector) => (await page.locator(selector).first().innerText()).match(/\d+ (?:due|new)/g)?.join(", ")
+const today = await numbers("main .hero p")
+await page.goto(`${base}/plan`, { waitUntil: "networkidle" })
+check(!!today && (await numbers("main .day > .m")) === today, `the study plan has the same cards for today as the start page (${today})`)
+
+const planLink = page.locator(".side a[href='/plan']")
+await page.locator(".side a[href='/']").first().click()
+await planLink.focus()
+await page.keyboard.press("Enter")
+await page.waitForURL(/plan$/)
+check((await tabTo("main a, main button", 1)) === 1, "after a link of the sidebar the keyboard goes on in the page")
+
+writeFileSync(join(vault, "Tex.md"), "- Determinant of a 2x2 matrix of numbers >> $\\det \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} = ad - bc + 0 + 0 + 0 + 0 + 0$\n")
+await page.waitForTimeout(600)
+for (const word of ["begin", "determinant"]) {
+  await page.goto(`${base}/search?q=${word}`, { waitUntil: "networkidle" })
+  const hit = await page.locator("main:visible .hit", { hasText: "2x2" }).last().innerText()
+  check(!/[\\$<]/.test(hit), `a hit shows no code of a formula (${hit.trim()})`)
+}
+
+await page.goto(`${base}/search`, { waitUntil: "networkidle" })
+await page.keyboard.type("cache")
+await page.locator("main .lines .hit").first().waitFor()
+check(page.url().endsWith("?q=cache"), "the search page finds while typing")
+await page.keyboard.press("ControlOrMeta+a")
+await page.keyboard.type("xyzzy")
+await page.locator("main .btn", { hasText: "New note “xyzzy”" }).waitFor()
+check(true, "a search without hits offers a new note")
+
+const tall = page.viewportSize()
+await page.setViewportSize({ width: 1280, height: 640 })
+const folded = page.locator(".side .fold[aria-expanded=false]")
+for (let n = await folded.count(); n > 0; n--) await folded.first().click()
+await page.locator(".side-list").evaluate((el) => (el.scrollTop = el.scrollHeight))
+const inView = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= window.innerHeight)
+check((await page.locator(".side-list").evaluate((el) => el.scrollTop > 0)) && (await inView(".side .search")) && (await inView(".side a[href$='/settings']")), "search and settings stay when the notes are scrolled")
+await page.setViewportSize(tall)
+
+const opener = page.locator(".side .lab button[aria-label='New note']")
+await opener.focus()
+await page.keyboard.press("Enter")
+await page.waitForSelector("dialog[open]")
+for (let i = 0; i < 9; i++) await page.keyboard.press(i < 5 ? "Tab" : "Shift+Tab")
+check(await page.evaluate(() => !!document.activeElement.closest("dialog[open]")), "tab stays inside a dialog")
+await page.keyboard.press("Escape")
+check((await page.locator("dialog[open]").count()) === 0 && (await opener.evaluate((el) => el === document.activeElement)), "escape closes it and gives the focus back")
+
 await page.goto(`${base}/tag/example`, { waitUntil: "networkidle" })
 check((await page.locator("main").innerText()).includes("Vector Spaces"), "tag pages list tagged blocks")
 
 await page.keyboard.press("ControlOrMeta+k")
-await page.keyboard.type("today")
+await page.keyboard.type("daily note")
+await page.locator("#found [aria-selected=true]", { hasText: "Daily note" }).waitFor()
 await page.keyboard.press("Enter")
 await page.waitForURL(/Daily\/\d{4}-\d{2}-\d{2}/)
 check(true, "today opens the daily note")
 
-page.once("dialog", (d) => d.accept("Daily/Renamed day"))
-await page.locator("main button[aria-label='Rename or move']").click()
+await pick(page, "Rename")
+await answer(page, "Daily/Renamed day")
 await page.waitForURL(/Renamed%20day/)
 check(true, "renaming moves the note")
 
 const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
-const other = await browser.newPage()
+const other = await browser.newPage({ httpCredentials })
 await other.goto(`http://127.0.0.1:${website.address().port}`)
 const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".gyrus")).join("\n")
 const [filesBefore, reviewsBefore] = [files(), reviews()]
 const attacks = ["undo", "daily", "upload?name=attack.txt"].map((path) => `${base}/api/${path}`)
-await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", body: "attack" }))), attacks)
+await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", credentials: "include", body: "attack" }))), attacks)
 check(files() === filesBefore && reviews() === reviewsBefore, "another website cannot change the vault")
 await other.close()
 website.close()
@@ -395,16 +812,16 @@ const stop = () => {
   proxy.close()
   for (const c of connections) c.destroy()
 }
-const visitor = await browser.newContext()
+const visitor = await browser.newContext({ httpCredentials })
 const visit = async (path) => {
   const tab = await visitor.newPage()
-  await tab.goto(`http://127.0.0.1:${port}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
+  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
   await tab.waitForSelector(".cm-content")
   return tab
 }
 const typeInto = async (tab, text) => {
   await tab.locator(".cm-content").click()
-  await tab.keyboard.press("Control+End")
+  await tab.keyboard.press("ControlOrMeta+End")
   await tab.keyboard.type(text)
 }
 const closeTab = (tab) => Promise.all([tab.waitForEvent("close"), tab.close({ runBeforeUnload: true })])
@@ -422,7 +839,7 @@ for (const stops of [false, true]) {
   writeFileSync(join(vault, folder, "Conflict.md"), "- theirs\n")
   await tab.waitForSelector("text=This note changed on disk")
   if (stops) stop()
-  await tab.locator("aside a[href='/review']").click()
+  await tab.locator("aside a[href$='/review']").click()
   await tab.waitForSelector(".cm-content", { state: "detached" })
   await tab.waitForTimeout(300)
   if (stops) await start(port)
@@ -480,10 +897,11 @@ for (const stops of [false, true]) {
     check((await conflicts(tab)) === 0, "a note that nobody else changed has no conflict")
     await typeInto(tab, " and more")
     stop()
-    const dialogs = []
-    tab.on("dialog", (d) => (dialogs.push(d.type()), d.accept()))
-    await tab.locator("main button", { hasText: "Delete" }).click()
-    check(await until(() => dialogs.includes("alert")), "a note that cannot be deleted says so")
+    tab.on("dialog", (d) => d.accept())
+    await pick(tab, "Delete")
+    await tab.locator("dialog[open] .del").click()
+    await tab.locator("dialog[open]", { hasText: "That did not work" }).waitFor()
+    check(true, "a note that cannot be deleted says so")
     await closeTab(tab)
     await start(port)
     tab = await visit(`${folder}/Closed.md`)
@@ -498,13 +916,13 @@ for (const stops of [false, true]) {
       if (stops) stop()
       await route.continue()
     })
-    tab.on("dialog", (d) => d.accept(d.type() === "prompt" ? to : undefined))
-    if (kind === "note") await tab.locator("main button[aria-label='Rename or move']").click()
+    tab.on("dialog", (d) => d.accept())
+    if (kind === "note") await pick(tab, "Rename")
     else {
-      const row = tab.locator("aside .group", { hasText: folder }).first()
-      await row.hover()
-      await row.locator("button[title='Rename or move']").click()
+      await tab.locator(".side button[aria-expanded]", { hasText: folder }).first().click({ button: "right" })
+      await tab.locator("[role=menuitem]", { hasText: "Rename" }).click()
     }
+    await answer(tab, to)
     await typeInto(tab, "- typed meanwhile")
     const place = stops ? `${folder}/${name}.md` : kind === "note" ? `${to}.md` : `${to}/${name}.md`
     if (stops) {
@@ -539,6 +957,118 @@ for (const stops of [false, true]) {
 }
 await visitor.close()
 stop()
+
+// Somebody with a phone and a finger, from the first note to the study plan.
+{
+  const phone = await browser.newContext({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const tab = await phone.newPage()
+  tab.on("pageerror", (e) => errors.push(e.message))
+  const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))
+  const small = () => tab.evaluate(() =>
+    [...document.querySelectorAll(".tabs a, .tabs button, main .btn, main .rate button, dialog[open] button, dialog[open] a")]
+      .filter((e) => e.offsetParent && !e.closest(".top") && e.getBoundingClientRect().height < 43.5)
+      .map((e) => e.outerHTML.slice(0, 80)),
+  )
+  /** Buttons whose words touch their edges. */
+  const tight = () => tab.evaluate(() =>
+    [...document.querySelectorAll("main .btn")].filter((e) => e.offsetParent && parseFloat(window.getComputedStyle(e).paddingLeft) < 8).map((e) => e.outerHTML.slice(0, 80)),
+  )
+  const fits = async (view) => {
+    await tab.waitForTimeout(350)
+    const found = [...(await small()), ...(await tight())]
+    check(!(await wide()) && !found.length, `${view} fits a phone and a finger ${found.join(" ")}`)
+  }
+  const go = async (text) => {
+    await tab.locator("button[aria-label=Menu]").tap()
+    await tab.locator("dialog[open] .side a", { hasText: text }).first().tap()
+    await tab.waitForSelector("dialog[open]", { state: "detached" })
+  }
+  await tab.goto(base, { waitUntil: "networkidle" })
+  await fits("Today")
+  await tab.locator("main button", { hasText: "New note" }).tap()
+  await fits("the question for a name")
+  await answer(tab, "Phone lecture")
+  await tab.waitForSelector("main .cm-content")
+  await tab.keyboard.type("What is it? >> A phone")
+  check(await until(() => has("Phone lecture.md", "What is it? >> A phone")), "a card is written on the phone")
+  await fits("a note")
+  await tab.locator("main a, main button", { hasText: "Study this card" }).tap()
+  await tab.locator("main button", { hasText: "Show answer" }).tap()
+  await tab.waitForTimeout(500)
+  await fits("learning")
+  check((await tab.locator("main .q h1").evaluate((el) => window.getComputedStyle(el).fontSize)) === "34px", "the question is as large on the phone as on the desk")
+  await tab.locator("main button", { hasText: "Easy" }).tap()
+  await tab.locator("main .btn", { hasText: "Back to Phone lecture" }).waitFor()
+  check(true, "and learned")
+  await tab.locator("button[aria-label=Menu]").tap()
+  await tab.locator("dialog[open] button[aria-label='New course']").tap()
+  await answer(tab, "Phone course")
+  await tab.waitForURL(/courses/)
+  await tab.locator("main .card", { hasText: "Phone course" }).locator("input[type=date]").fill("2031-02-03")
+  check(await until(() => has("Phone course/course.md", "2031-02-03")), "a new course asks for its exam at once")
+  await fits("the courses")
+  await go("Study plan")
+  await fits("the study plan")
+  await go("Settings")
+  await tab.locator("main button", { hasText: "Dark" }).tap()
+  check((await tab.evaluate(() => document.documentElement.dataset.theme)) === "dark", "the theme can be chosen")
+  await fits("the settings")
+  await tab.goto(`${base}/search?q=cache`, { waitUntil: "networkidle" })
+  await fits("the search")
+  await tab.goto(`${base}/note/Linear%20Algebra/02%20Linear%20Maps.md`, { waitUntil: "networkidle" })
+  await fits("a note with a table")
+  await tab.locator("main button[aria-label='More']").tap()
+  await fits("its menu")
+  await tab.locator("[role=menuitem]", { hasText: "Rename" }).tap()
+  await tab.locator("dialog[open] input").waitFor()
+  check(true, "a note can be renamed with a finger")
+  await phone.close()
+}
+
+// Nothing is there yet: every page says what to do first, with one main button.
+{
+  const nothing = await browser.newPage({ httpCredentials })
+  nothing.on("pageerror", (e) => errors.push(e.message))
+  const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
+  for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
+  for (const [path, button] of [["/", "New note"], ["/review", "New note"], ["/plan", "New course"], ["/courses", "New course"]]) {
+    await nothing.goto(base + path, { waitUntil: "networkidle" })
+    const main = await nothing.locator("main .btn:not(.alt, .bare)").allInnerTexts()
+    check(main.join() === button, `an empty vault starts with "${button}" on ${path}`)
+  }
+  await nothing.close()
+}
+for (const path of ["/", "/review", "/plan", "/courses", "/settings", "/note/Inbox.md", "/tag/example", "/search?q=cache"]) {
+  await page.goto(base + path, { waitUntil: "networkidle" })
+  const n = await page.locator("main .btn:not(.alt, .bare)").count()
+  check(n <= 1, `${path} has at most one main button`)
+}
+
+// Below /app there is a website above it, for people without the password.
+if (new URL(base).pathname.startsWith("/app")) {
+  for (const [colorScheme, width] of [["light", 1440], ["dark", 390]]) {
+    const visit = await browser.newPage({ colorScheme, viewport: { width, height: 900 } })
+    const wrong = []
+    visit.on("console", (m) => wrong.push(m.text()))
+    visit.on("requestfailed", (r) => wrong.push(r.url()))
+    visit.on("response", (r) => (r.status() !== 200 || new URL(r.url()).origin !== new URL(base).origin) && wrong.push(`${r.status()} ${r.url()}`))
+    await visit.goto(new URL("/", base).href, { waitUntil: "networkidle" })
+    for (const picture of await visit.locator("img").all()) {
+      await picture.scrollIntoViewIfNeeded()
+      await picture.evaluate((e) => e.decode())
+    }
+    check(!wrong.length, `the website loads all it needs from its own server (${colorScheme}) ${wrong.join(" ")}`)
+    const size = await visit.evaluate(() => window.performance.getEntries().reduce((sum, e) => sum + (e.encodedBodySize ?? 0), 0))
+    check(size > 100_000 && size < 600_000, `the website is small: ${size} bytes`)
+    check(await visit.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && !document.cookie), "it fits the screen and sets no cookie")
+    check((await visit.locator("h1").evaluate((e) => window.getComputedStyle(e).color)) === "rgb(25, 24, 22)", "the words on its photo are dark, also at night")
+    const middles = await visit.locator("nav a:visible").evaluateAll((all) => all.map((a) => a.getBoundingClientRect()).map((r) => r.top + r.height / 2))
+    check(middles.length > 1 && Math.max(...middles) - Math.min(...middles) < 1, "name, links and button in its header stand on one line")
+    const links = await visit.locator("a.btn").evaluateAll((all) => all.map((a) => a.getAttribute("href")))
+    check(links.length === 3 && links.every((href) => href === "/app/"), "its buttons lead to the app")
+    await visit.close()
+  }
+}
 
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
 await browser.close()

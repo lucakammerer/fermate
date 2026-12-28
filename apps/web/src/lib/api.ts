@@ -1,4 +1,5 @@
 import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@gyrus/core"
+import { base } from "./base"
 
 export interface Mention {
   path: string
@@ -23,7 +24,7 @@ export class ApiError extends Error {
 }
 
 async function req<T>(method: string, url: string, body?: unknown, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(base + url, {
     ...init,
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
@@ -66,7 +67,7 @@ export const api = {
   daily: (date?: string) => req<{ path: string }>("POST", "/api/daily", { date }),
   templates: () => req<{ path: string; title: string }[]>("GET", "/api/templates"),
   upload: async (file: File) => {
-    const res = await fetch(`/api/upload${qs({ name: file.name })}`, { method: "POST", body: file })
+    const res = await fetch(`${base}/api/upload${qs({ name: file.name })}`, { method: "POST", body: file })
     if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})))
     return (await res.json()) as { path: string }
   },
@@ -75,8 +76,8 @@ export const api = {
   /** Can change links in many notes. */
   renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
-  grade: (key: string, rating: number, ms?: number) => req<DueCard>("POST", "/api/grade", { key, rating, ms }),
-  undo: () => req<{ card: DueCard | null }>("POST", "/api/undo"),
+  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number }) => req<DueCard>("POST", "/api/grade", body),
+  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }),
   stats: (course?: string) => req<Stats>("GET", `/api/stats${qs({ course })}`),
   courses: () => req<Course[]>("GET", "/api/courses"),
   updateCourse: (path: string, patch: { exam?: string | null; exam_mode?: boolean; retention?: number }) => req<{ hash: string }>("PATCH", "/api/courses", { path, ...patch }),
@@ -86,5 +87,5 @@ export const api = {
   aiAvailable: () => req<{ available: boolean }>("GET", "/api/ai"),
   generate: (path: string) => req<GeneratedCard[]>("POST", "/api/ai/cards", { path }),
   addCards: (path: string, cards: GeneratedCard[]) => req<{ ok: true }>("POST", "/api/cards", { path, cards }),
-  raw: (path: string) => `/api/raw${qs({ path })}`,
+  raw: (path: string) => `${base}/api/raw${qs({ path })}`,
 }

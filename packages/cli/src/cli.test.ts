@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -21,6 +21,32 @@ const gyrus = (cwd: string, args: string[], vault?: string) => {
   const r = spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "main.ts"), ...args], { cwd, encoding: "utf8", input: "", env })
   return { status: r.status, output: r.stdout + r.stderr }
 }
+
+it("does not serve other computers without a password", () => {
+  vi.stubEnv("GYRUS_PASSWORD", "").stubEnv("GYRUS_SITE", "1")
+  const { status, output } = gyrus(dir, ["serve", "--host", "0.0.0.0", "--port", "0"], dir)
+  vi.unstubAllEnvs()
+  expect([status, output]).toEqual([1, "gyrus: Set GYRUS_PASSWORD before serving on 0.0.0.0\n"])
+})
+
+it("fills only an empty vault with the demo", () => {
+  const vault = join(dir, "vault")
+  mkdirSync(vault)
+  const demo = () => spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "../../../scripts/demo.ts"), vault, "--if-empty"], { encoding: "utf8" })
+  writeFileSync(join(vault, "Mine.md"), "- a >> b ^g-aaaaaa\n")
+  expect([demo().status, readdirSync(vault)]).toEqual([0, ["Mine.md"]])
+  rmSync(join(vault, "Mine.md"))
+  // The volume of a container is an empty folder that cannot be removed.
+  chmodSync(dir, 0o555)
+  const { stdout, stderr } = demo()
+  chmodSync(dir, 0o755)
+  expect([stdout, stderr]).toEqual([expect.stringContaining("Demo vault"), ""])
+  expect(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")).toContain('"seed"')
+  const inbox = join(vault, "Inbox.md")
+  writeFileSync(inbox, "mine")
+  demo()
+  expect(readFileSync(inbox, "utf8")).toBe("mine")
+})
 
 describe("the vault of a command", () => {
   it("is for init the one that --vault or GYRUS_VAULT names", () => {

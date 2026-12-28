@@ -11,7 +11,7 @@ use gyrus_core::markdown::extract_links;
 use gyrus_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
 use gyrus_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use gyrus_core::schedule::Review;
-use gyrus_core::vault::{Base, Error, Event, Vault};
+use gyrus_core::vault::{Base, Error, Event, Shown, Vault};
 use gyrus_core::watch::{self, Watcher};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
@@ -249,7 +249,10 @@ fn a_note_that_is_not_valid_utf_8_is_never_written() {
     ];
     for result in results {
         let error = result.unwrap_err().to_string();
-        assert!(error.starts_with("Alt.md is not valid UTF-8"), "{error}");
+        assert_eq!(
+            error,
+            "Alt.md is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first."
+        );
     }
     assert_eq!(snapshot(dir.path()), before);
     assert!(vault.review_entries().is_empty());
@@ -1177,6 +1180,53 @@ fn imported_reviews_count_once_and_in_the_order_of_their_time() {
     assert_eq!(vault.import_reviews(&reviews).unwrap(), 0);
     assert_eq!(history(&vault, KEY), ["laptop", "a", "b", "phone"]);
     assert_same_after_opening(dir.path(), &vault, KEY);
+}
+
+#[test]
+fn an_answer_counts_once_and_only_for_the_card_as_it_was_shown() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", "- Nucleus >> DNA\n")]);
+    let temp_key = vault.cards().unwrap()[0].card.key.clone();
+    let send = |vault: &mut Vault, id, reps| {
+        let shown = Shown {
+            id: Some(id),
+            reps: Some(reps),
+        };
+        vault.grade_shown(&temp_key, Rating::Good, 0, None, "web", shown)
+    };
+    let key = send(&mut vault, "r1", 0).unwrap().row.card.key;
+    send(&mut vault, "r1", 0).unwrap();
+    // Also when the server was started again in between.
+    let again = send(&mut open(dir.path()), "r1", 0).unwrap();
+    assert_eq!((&again.row.card.key, again.reps), (&key, 1));
+
+    open(dir.path())
+        .grade(&key, Rating::Good, 1, None, "cli")
+        .unwrap();
+    let late = send(&mut vault, "r2", 1);
+    assert!(matches!(late, Err(Error::Graded(graded)) if graded == key));
+    send(&mut vault, "r3", 2).unwrap();
+    assert_eq!(vault.review_entries().len(), 3);
+    assert_same_after_opening(dir.path(), &vault, &key);
+}
+
+#[test]
+fn undo_takes_back_the_review_it_is_asked_to_once() {
+    let (_dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    for (reps, id) in ["mine", "later"].into_iter().enumerate() {
+        let shown = Shown {
+            id: Some(id),
+            reps: Some(reps as u32),
+        };
+        vault
+            .grade_shown(KEY, Rating::Good, 0, None, "", shown)
+            .unwrap();
+    }
+    assert_eq!(vault.undo_review("unknown", 1).unwrap(), None);
+    for _ in 0..2 {
+        assert_eq!(vault.undo_review("mine", 1).unwrap().as_deref(), Some(KEY));
+    }
+    assert_eq!(history(&vault, KEY), ["later"]);
+    assert_eq!(vault.review_entries().len(), 3);
 }
 
 #[test]

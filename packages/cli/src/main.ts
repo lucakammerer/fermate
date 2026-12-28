@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
+import { APP_NAME } from "@gyrus/core"
 import { IMPORTERS, readSource } from "@gyrus/importers"
 import { addCards, cardMarkdown, serveStdio } from "@gyrus/mcp"
 import { AI_MODEL, aiAvailable, generateCards, startServer } from "@gyrus/server"
@@ -59,7 +60,7 @@ vaultOpt(program.command("serve"))
     if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !process.env.GYRUS_PASSWORD) throw new Error(`Set GYRUS_PASSWORD before serving on ${o.host}`)
     const vault = await openVault(o.vault, { watch: true })
     const webDir = process.env.GYRUS_WEB_DIR ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
-    const server = await startServer({ vault, webDir, port: Number(o.port), hostname: o.host })
+    const server = await startServer({ vault, webDir, site: !!process.env.GYRUS_SITE, port: Number(o.port), hostname: o.host })
     const stop = async () => {
       server.close()
       server.closeAllConnections()
@@ -67,7 +68,7 @@ vaultOpt(program.command("serve"))
       process.exit(0)
     }
     process.once("SIGTERM", stop).once("SIGINT", stop)
-    console.log(`Gyrus on http://${o.host}:${o.port} (vault ${vault.root})`)
+    console.log(`${APP_NAME} on http://${o.host}:${o.port} (vault ${vault.root})`)
   })
 
 vaultOpt(program.command("doctor"))
@@ -154,7 +155,7 @@ vaultOpt(anki.command("sync"))
     console.log(
       `Pushed ${r.added} new and ${r.updated} changed notes, deleted ${r.deleted}. Pulled ${r.pulledEdits} edits, ${r.pulledNotes} new notes and ${r.pulledReviews} reviews. Updated ${r.dueUpdates} due dates.`,
     )
-    for (const c of r.conflicts) console.log(`conflict ${c.key}: the texts differ, the one in Gyrus counts. In Anki it was: ${c.front} | ${c.back}`)
+    for (const c of r.conflicts) console.log(`conflict ${c.key}: the texts differ, the one in the vault counts. In Anki it was: ${c.front} | ${c.back}`)
     for (const s of r.skipped) console.log(`skipped  ${s}`)
     await vault.close()
   })

@@ -1,0 +1,70 @@
+/* A note, a PDF and what stands around them. The text itself has its look from editor/theme.ts. */
+
+.over { display: flex; align-items: center; gap: 4px; height: 21px; margin-bottom: 6px; }
+.over > :first-child { flex: 1; }
+.over > :first-child a:hover { color: var(--ink); }
+/* The exam of a course is the place where its notes lead to. */
+.over > :first-child:has(> .btn) { overflow: visible; margin-left: -10px; }
+.over > :first-child > .btn { gap: 8px; }
+.over > .m:not(:first-child) { white-space: nowrap; padding-right: 6px; }
+.over > :last-child { margin-right: -10px; }
+/* Only a save that takes long is worth a word. One that fails has a notice of its own. */
+.late { animation: late 0s 1.5s both; }
+@keyframes late { from { visibility: hidden; } to { visibility: visible; } }
+.note > .in { padding-bottom: 40px; }
+.note.alone > .in { padding: 40px 28px 60px; }
+.warn.top { position: sticky; top: 10px; z-index: 10; margin: 14px 0; box-shadow: 0 4px 18px rgb(0 0 0 / 0.12); }
+.warn .btn.alt { background: var(--panel); }
+
+.insp { grid-row: span 2; }
+.insp-in { position: sticky; top: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-height: calc(100dvh - 102px); }
+.insp h3 { margin: 0; }
+.minis { width: 100%; overflow: auto; border-radius: 10px; }
+.mini:last-child { margin-bottom: 0; }
+.mini:hover { background: color-mix(in srgb, var(--ink) 7%, var(--panel)); }
+.mini > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.toc { width: 100%; max-height: 38%; overflow: auto; margin-bottom: 10px; flex: none; }
+.toc button { display: block; width: 100%; padding: 4px 0; text-align: left; color: var(--mute); }
+.toc button:hover { color: var(--ink); }
+
+.refs { max-width: 760px; width: 100%; margin: 0 auto; padding: 0 40px 60px; }
+.refs .row { align-items: flex-start; }
+.refs .row p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.refs a:hover .b { text-decoration: underline; text-underline-offset: 3px; }
+.pickable { cursor: pointer; }
+.pickable input { width: 18px; height: 18px; accent-color: var(--ink); }
+
+.cm-drop-marker { position: fixed; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 60; }
+body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select: none; }
+
+.pdf-page { position: relative; width: 100%; max-width: 900px; margin: 0 auto 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: #ffffff; scroll-margin-top: 12px; }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.note.pdf > .in { max-width: 980px; padding: 34px 28px 40px; }
+.pdf .over { height: 34px; margin-bottom: 16px; }
+.pdf .mini .m { display: block; font-size: 12px; margin-bottom: 2px; }
+.marking { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 10px 34px rgb(0 0 0 / 0.16); }
+.marking button { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 8px; white-space: nowrap; }
+.marking button:hover { background: var(--soft); }
+textarea.input { resize: vertical; line-height: 1.5; }
+
+/* A finger leaves its line hovered, and the word behind it would make the page wider than the phone. */
+@media (hover: none) { .cm-editor .cm-line .cm-badge { display: none; } }
+@media (max-width: 1700px) {
+  .panels:has(> .aside) .insp-in { position: static; max-height: none; max-width: 680px; margin: 0 auto; }
+  .panels:has(> .aside) .minis { overflow: visible; }
+  .panels:has(> .aside) .toc { display: none; }
+}
+@media (max-width: 1100px) {
+  .insp-in { position: static; max-height: none; max-width: 680px; margin: 0 auto; }
+  .minis { overflow: visible; }
+  .toc, .wide-only { display: none; }
+}
+@media (max-width: 820px) {
+  .over { height: 34px; margin: -8px 0 4px; }
+  .over > .btn { min-width: 44px; }
+  .note.alone > .in, .note.pdf > .in { padding: 26px 20px; }
+  .refs { padding: 0 20px 40px; }
+}
+@media (pointer: coarse) {
+  .marking button { min-height: 44px; }
+}

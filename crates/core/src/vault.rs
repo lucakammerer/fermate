@@ -71,6 +71,8 @@ pub enum Error {
     NotFound(String),
     /// A note that is not valid UTF-8 cannot be changed without damage.
     Encoding(String),
+    /// The card has other reviews than when it was shown, for example one from another window.
+    Graded(String),
     /// The note is not the one the write is based on. `current` and `hash` are empty without one.
     Conflict {
         path: String,
@@ -91,8 +93,9 @@ impl std::fmt::Display for Error {
             Self::NotFound(what) => write!(f, "Not found: {what}"),
             Self::Encoding(path) => write!(
                 f,
-                "{path} is not valid UTF-8, so Gyrus cannot change it. Save it as UTF-8 first."
+                "{path} is not valid UTF-8, so it cannot be changed. Save it as UTF-8 first."
             ),
+            Self::Graded(key) => write!(f, "Already graded: {key}"),
             Self::Conflict { path, .. } => write!(f, "Conflict: {path} changed on disk"),
             Self::NoCard(reason) => write!(f, "{reason}"),
         }
@@ -210,6 +213,15 @@ fn by_rating<S: Serializer>(
     serializer: S,
 ) -> std::result::Result<S::Ok, S::Error> {
     serializer.collect_map((1..).zip(times.map(format_time)))
+}
+
+/// What a program showed when it asked for a grade.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shown<'a> {
+    /// The id for the review, the same each time the answer is sent.
+    pub id: Option<&'a str>,
+    /// From the `DueCard`.
+    pub reps: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -708,6 +720,20 @@ impl Vault {
         ms: Option<u64>,
         src: &str,
     ) -> Result<DueCard> {
+        self.grade_shown(key, rating, now, ms, src, Shown::default())
+    }
+
+    /// Like `grade`, but an answer that is sent again counts once, and only if the card was not graded
+    /// since it was shown.
+    pub fn grade_shown(
+        &mut self,
+        key: &str,
+        rating: Rating,
+        now: i64,
+        ms: Option<u64>,
+        src: &str,
+        shown: Shown,
+    ) -> Result<DueCard> {
         let not_found = || Error::NotFound(format!("the card {key}"));
         let mut row = self.card(key)?.ok_or_else(not_found)?.clone();
         if row.card.block_id.is_none() {
@@ -722,10 +748,19 @@ impl Vault {
             row = with_id.ok_or_else(conflict)?.clone();
         }
         self.load_reviews()?;
+        if shown.id.is_some_and(|id| self.review(id).is_some()) {
+            return Ok(self.to_due(&row, now));
+        }
         let card = self.state(&row.card.key).map(|state| &state.card);
+        if shown
+            .reps
+            .is_some_and(|shown| shown != card.map_or(0, |card| card.reps))
+        {
+            return Err(Error::Graded(row.card.key));
+        }
         let at = review_time(card, now);
         self.log(&review_line(&Review {
-            id: new_id('r', now),
+            id: shown.id.map_or_else(|| new_id('r', now), str::to_owned),
             key: row.card.key.clone(),
             rating,
             at,
@@ -758,6 +793,22 @@ impl Vault {
         };
         self.log(&undo_line(&new_id('u', now), &last.id, now))?;
         Ok(Some(last.key))
+    }
+
+    /// Takes back the review with this id, if it still counts, and returns the key of its card.
+    pub fn undo_review(&mut self, id: &str, now: i64) -> Result<Option<String>> {
+        self.load_reviews()?;
+        let Some(key) = self.review(id).map(|review| review.key.clone()) else {
+            return Ok(None);
+        };
+        if counting_reviews(&self.log.entries).any(|review| review.id == id) {
+            self.log(&undo_line(&new_id('u', now), id, now))?;
+        }
+        Ok(Some(key))
+    }
+
+    fn review(&self, id: &str) -> Option<&Review> {
+        review_log::reviews(&self.log.entries).find(|review| review.id == id)
     }
 
     /// Of all of the vault, or only of the cards, their reviews and the exam of one course.

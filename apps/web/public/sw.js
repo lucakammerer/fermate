@@ -1,7 +1,9 @@
-const CACHE = "gyrus-v1"
+const CACHE = "gyrus-v2"
+// "/" or "/app/"
+const ROOT = new URL("./", location).pathname
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/index.html", "/manifest.webmanifest", "/icon.svg"])))
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "index.html", "manifest.webmanifest", "icon.svg"])))
   self.skipWaiting()
 })
 
@@ -12,9 +14,9 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url)
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/mcp")) return
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith(`${ROOT}api/`) || url.pathname.startsWith(`${ROOT}mcp`)) return
   if (e.request.mode === "navigate") {
-    e.respondWith(fetch(e.request).catch(() => caches.match("/index.html")))
+    e.respondWith(fetch(e.request).catch(() => caches.match("index.html")))
     return
   }
   e.respondWith(
@@ -22,7 +24,7 @@ self.addEventListener("fetch", (e) => {
       (hit) =>
         hit ||
         fetch(e.request).then((res) => {
-          if (res.ok && url.pathname.startsWith("/assets/")) {
+          if (res.ok && url.pathname.startsWith(`${ROOT}assets/`)) {
             const copy = res.clone()
             caches.open(CACHE).then((c) => c.put(e.request, copy))
           }

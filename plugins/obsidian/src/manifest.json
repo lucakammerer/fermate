@@ -1,0 +1,8 @@
+{
+  "id": "gyrus",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Spaced repetition for RemNote-style cards in your notes, sharing its review log with the web app.",
+  "author": "Luca Kammerer",
+  "isDesktopOnly": false
+}

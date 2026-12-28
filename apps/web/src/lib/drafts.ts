@@ -43,6 +43,9 @@ export interface Draft {
 
 const version = (content: string, hash: string): Version => ({ text: content.replace(/\r\n?/g, "\n"), hash, content })
 const unsaved = (d: Draft) => d.text !== d.base.text || d.sent !== undefined
+const plain = (value: string) => value.trim().replace(/^(["'])(.*)\1$/, "$2")
+/** A name as a value of YAML, with quotes only where it needs them. */
+export const yaml = (name: string) => (/^\p{L}[\p{L}\p{N} ()-]*$/u.test(name) && !/^(true|false|null|yes|no|on|off)$/i.test(name) ? name : JSON.stringify(name))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const statusOf = (d: Draft) => (d.theirs ? "conflict" : d.saving ? "saving" : unsaved(d) ? "unsaved" : "saved")
@@ -96,7 +99,7 @@ export class Drafts {
     d.cursor = { anchor, head }
   }
 
-  change(d: Draft, text: string, from: Show): void {
+  change(d: Draft, text: string, from?: Show): void {
     const before = unsaved(d)
     d.text = text
     for (const show of d.editors) if (show !== from) show(text, false)
@@ -135,12 +138,25 @@ export class Drafts {
     })
   }
 
+  /** The title inside of a note follows a new name, if it was the same as the old one. */
+  async retitle(path: string, from: string, to: string): Promise<void> {
+    const d = await this.load(path)
+    if (d.theirs) return
+    const text = d.text
+      .replace(/^---\n[^]*?\n---(?=\n|$)/, (properties) => properties.replace(/^title: *(.*)$/m, (line, title: string) => (plain(title) === from ? `title: ${yaml(to)}` : line)))
+      .replace(/^# +(.*?) *$/m, (line, title: string) => (title === from ? `# ${to}` : line))
+    if (text !== d.text) this.change(d, text)
+  }
+
+  /** Returns the last text of the note, also one that could not be saved, so that the note can be made again. */
   trash(path: string) {
     return this.whenSaved(async () => {
-      const r = await this.disk.trash(path)
+      const { content } = await this.disk.file(path)
+      await this.disk.trash(path)
       const d = this.drafts.get(path)
+      const last = d && unsaved(d) ? keepLineBreaks(content, d.text) : content
       if (d) this.discard(d)
-      return r
+      return { content: last }
     })
   }
 
@@ -201,7 +217,9 @@ export class Drafts {
     const open = await this.pages.open()
     for (const { key, page } of kept()) {
       if (open.has(page)) continue
-      const { path, text, sent, hash, content } = JSON.parse(this.storage.getItem(key)!) as { path: string; text: string; sent?: string; hash: string | null; content: string }
+      const { hash, content, ...own } = JSON.parse(this.storage.getItem(key)!) as { path?: string; text?: string; sent?: string; hash: string | null; content: string }
+      // Until December 2026 the key had the path, and `content` was what was typed.
+      const { path = key.slice(PREFIX.length), text = version(content, "").text!, sent } = own
       // Two pages kept their own text of this note. The second one waits for the next time.
       if (this.drafts.has(path)) continue
       const d = this.add(path, { hash, content })
@@ -282,7 +300,8 @@ export class Drafts {
 
   private look(d: Draft, needed: () => boolean): void {
     void this.run(async () => {
-      if (!needed()) return
+      // The event of an own deletion comes before its answer, and after that nobody has the note any more.
+      if (this.drafts.get(d.path) !== d || !needed()) return
       // Without an answer this is done again after the reconnect.
       await this.check(d).catch(() => {})
       await this.save(d)

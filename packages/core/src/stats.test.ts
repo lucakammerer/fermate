@@ -38,6 +38,20 @@ it("brings all new cards before the exam while they are learned one after the ot
   }
 })
 
+it("plans for today what the queue has, also without a course and after an exam", () => {
+  const now = new Date(2026, 9, 19, 12)
+  const loose = Array.from({ length: 30 }, (_, i) => ({ key: `k${i}` }) as CardRow)
+  const learned = states([...Array(4).fill(new Date(2026, 9, 19, 9).toISOString()), "2026-10-01T08:00:00Z"])
+  const over = courseFromNote("Bio/course.md", { exam: "2026-10-19" }, "Bio")
+  for (const [all, courses] of [[loose, []], [loose, [course]], [cards, [over]]] as const) {
+    const { days } = studyPlan([...all], learned, [...courses], now)
+    const items = days[0].items
+    expect(items).toHaveLength(1)
+    expect(items[0].reviews + items[0].new).toBe(dueQueue([...all], learned, [...courses], now).length)
+  }
+  expect(studyPlan(loose, learned, [], now).days.map((d) => d.items[0]?.new ?? 0).slice(0, 3)).toEqual([16, 9, 0])
+})
+
 it("still gives new cards after reviews on a device whose clock is years ahead", () => {
   const now = new Date(2026, 9, 19, 12)
   const ahead = states(Array(7).fill("2099-01-01T08:00:00Z"))

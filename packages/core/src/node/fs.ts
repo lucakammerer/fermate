@@ -144,3 +144,10 @@ export class ConflictError extends Error {
     super(`Conflict: ${path} changed on disk`)
   }
 }
+
+/** The card has other reviews than when it was shown, for example one from another window. */
+export class GradedError extends Error {
+  constructor(readonly key: string) {
+    super(`Already graded: ${key}`)
+  }
+}

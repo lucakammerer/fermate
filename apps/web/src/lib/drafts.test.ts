@@ -612,6 +612,24 @@ test("the text of a note that was deleted elsewhere can be kept", async () => {
   expect(a.draft.missing).toBe(true)
 })
 
+test("nothing asks for a note after it was deleted, and its last words can bring it back", async () => {
+  server.files.set("a.md", "one")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type(" two")
+  const file = vi.spyOn(server, "file")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("one two")
+  expect(file).toHaveBeenCalledTimes(1)
+  // Another program deletes a note that is open: that still has to be looked at.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.delete("b.md")
+  await pass(2000)
+  expect(b.draft.missing).toBe(true)
+})
+
 test("a deleted note has the last words in the trash and is not written again", async () => {
   server.files.set("a.md", "start")
   const page = start()
@@ -641,6 +659,28 @@ test("a note that is deleted in a conflict leaves nothing behind", async () => {
   expect(a.draft.missing).toBe(true)
   expect(statusOf(a.draft)).toBe("saved")
   expect(shelf.length).toBe(0)
+})
+
+test("a note that is deleted in a conflict or offline comes back as it was typed", async () => {
+  server.files.set("a.md", "start\r\n")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type("mine\n")
+  server.write("a.md", "theirs\r\n")
+  await pass(1000)
+  expect(statusOf(a.draft)).toBe("conflict")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("start\r\nmine\r\n")
+  // A note that cannot be saved, for another reason than a conflict.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.save = () => Promise.reject(new Error("disk full"))
+  b.type(" typed")
+  await pass(1000)
+  const gone = page.trash("b.md")
+  await pass(2000)
+  expect((await gone).content).toBe("b typed")
 })
 
 test("a moved note and a new one with its old name are both kept", async () => {
@@ -690,4 +730,32 @@ test("typing changes no other line break, also on the page after a closed one", 
   start()
   await pass(1000)
   expect(server.files.get("a.md")).toBe("one\r\ntwo\nthree\r\nfour\r\nfive")
+})
+
+test("the title in a note follows its new name, and only the title", async () => {
+  server.files.set("a.md", '---\ntitle: "Old"\n---\n# Old\n\n---\ntitle: Old\n---\n\n# Old\n')
+  server.files.set("b.md", "# Something else\n\nOld\n")
+  const page = start()
+  const editor = await open(page, "a.md")
+  for (const path of ["a.md", "b.md"]) {
+    const done = page.retitle(path, "Old", "New: one")
+    await pass(3000)
+    await done
+  }
+  expect(server.files.get("a.md")).toBe('---\ntitle: "New: one"\n---\n# New: one\n\n---\ntitle: Old\n---\n\n# Old\n')
+  expect(editor.text).toBe(server.files.get("a.md"))
+  expect(server.files.get("b.md")).toBe("# Something else\n\nOld\n")
+})
+
+test("text that an older version of the app kept is not lost", async () => {
+  server.files.set("Bio/a.b.md", "one\r\ntwo\r\n")
+  server.files.set("c.md", "theirs")
+  shelf.setItem("gyrus.draft.Bio/a.b.md", JSON.stringify({ content: "one\r\ntwo\r\nthree\r\n", hash: hashOf("one\r\ntwo\r\n") }))
+  shelf.setItem("gyrus.draft.c.md", JSON.stringify({ content: "mine", hash: hashOf("before") }))
+  const page = start()
+  await pass(1000)
+  expect(server.files.get("Bio/a.b.md")).toBe("one\r\ntwo\r\nthree\r\n")
+  expect(server.files.get("c.md")).toBe("theirs")
+  expect(page.waiting().map((d) => [d.path, d.text, statusOf(d)])).toEqual([["c.md", "mine", "conflict"]])
+  expect([...shelf.map.keys()].filter((k) => k.endsWith(".md"))).toEqual([])
 })

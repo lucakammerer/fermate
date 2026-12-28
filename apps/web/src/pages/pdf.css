@@ -8,6 +8,8 @@
   forced-color-adjust: none;
   transform-origin: 0 0;
   z-index: 0;
+  -webkit-user-select: none;
+  user-select: none;
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
@@ -16,6 +18,8 @@
   color: transparent;
   position: absolute;
   white-space: pre;
+  -webkit-user-select: text;
+  user-select: text;
   cursor: text;
   transform-origin: 0% 0%;
 }
@@ -29,5 +33,6 @@
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
 .textLayer .markedContent { display: contents; }
-.textLayer ::selection { background: color-mix(in srgb, #f25c05 35%, transparent); color: transparent; }
+.textLayer ::selection { background: color-mix(in srgb, #c2622d 32%, transparent); color: transparent; }
+::highlight(kept) { background: color-mix(in srgb, #c2622d 24%, transparent); }
 .textLayer br::selection { background: transparent; }

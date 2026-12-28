@@ -1,5 +1,6 @@
 import type { VaultEvent } from "@gyrus/core"
 import { useEffect, useRef } from "react"
+import { base } from "./base"
 
 /** After a reconnect anything can have changed, as the events in between are lost. */
 export type LiveEvent = VaultEvent | { type: "reconnect" }
@@ -14,7 +15,7 @@ const emit: Listener = (e) => {
 
 function connect() {
   if (source || typeof EventSource === "undefined") return
-  source = new EventSource("/api/events")
+  source = new EventSource(`${base}/api/events`)
   source.onmessage = (m) => emit(JSON.parse(m.data) as VaultEvent)
   source.onopen = () => {
     if (lost) emit({ type: "reconnect" })
