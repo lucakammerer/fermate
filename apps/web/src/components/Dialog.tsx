@@ -1,9 +1,9 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ApiError } from "../lib/api"
 import { type Dialog, type Menu, type Note, dialogs, menus, useSaid } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { opens, shows, unfolds } from "../lib/motion"
+import { reason } from "../lib/reason"
 
 const GAP = 8
 
@@ -70,15 +70,6 @@ export function Modal({ className = "dialog", label, text, at, onClose, onKeyDow
       {children}
     </dialog>
   )
-}
-
-/** In words that help. The server and the browser have their own, in English. */
-function reason(error: Error, t: ReturnType<typeof useI18n>["t"]): string {
-  if (!(error instanceof ApiError)) return t("noAnswer")
-  if (error.status === 409 || error.message.endsWith("already exists")) return t("taken")
-  if (error.message === "demo_limit") return t("demoLimit")
-  if (error.message === "demo_busy") return t("demoBusy")
-  return error.message
 }
 
 function Question({ dialog: d }: { dialog: Dialog }) {

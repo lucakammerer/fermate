@@ -119,6 +119,8 @@ function ShowAnswer({ moves, onClick }: { moves: boolean; onClick: () => void })
 
 /** The last visit. Going back to it, as after a look into the note, goes on where it was. */
 let last: { of: string; session: ReviewSession } | undefined
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && last?.session.keep())
+window.addEventListener("pagehide", () => last?.session.keep())
 
 export function Review() {
   const { t } = useI18n()

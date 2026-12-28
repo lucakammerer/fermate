@@ -44,7 +44,7 @@
 
 ## Data flow
 
-**Starting.** The server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. Without them, as in development, the app asks the API.
+**Starting.** The TypeScript server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. The Rust server does not do this yet. Without the answers the app asks the API and shows its first picture a little later.
 
 **Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.fermate/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
@@ -68,4 +68,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` makes pictures.
+Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` takes the picture of the README.

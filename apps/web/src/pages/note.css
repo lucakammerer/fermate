@@ -23,7 +23,7 @@
 .pick-card { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; text-align: left; transition: background-color 0.15s; }
 .pick-card:hover { background: var(--hover); }
 .pick-card:focus-visible { outline-offset: -2.5px; }
-.pick-card span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.pick-card > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .pick-card small { display: block; color: var(--mute); font-size: 13px; }
 
 .refs { width: 100%; max-width: 820px; margin: -50px auto 0; padding: 0 40px 90px; }
@@ -62,5 +62,7 @@ body.cm-dragging, body.cm-dragging * { cursor: grabbing !important; user-select:
   .note .in { padding: 26px 18px 60px; }
   .refs { margin-top: -30px; padding: 0 18px 60px; }
   .panel-in, .two > .view .panel-in { padding-inline: 8px; }
-  .pick-card { min-height: 44px; }
+  .pick-card, .refs .row > a { min-height: 44px; }
+  /* Three buttons do not fit side by side. */
+  .dialog .acts > .bare { flex-basis: 100%; order: 1; }
 }

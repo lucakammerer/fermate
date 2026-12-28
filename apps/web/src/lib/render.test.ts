@@ -28,11 +28,11 @@ it("shows pictures of the vault, also on cards", () => {
 })
 
 it("asks for pictures below the address of the app", async () => {
-  vi.stubGlobal("document", { documentElement: { dataset: { base: "/app/" } } })
+  vi.stubGlobal("document", { documentElement: { dataset: { base: "/demo/" } } })
   vi.resetModules()
   const below = await import("./render")
   vi.unstubAllGlobals()
-  expect(below.renderMarkdown("![[a.svg]]")).toContain('src="/app/api/embed?target=a.svg"')
+  expect(below.renderMarkdown("![[a.svg]]")).toContain('src="/demo/api/embed?target=a.svg"')
 })
 
 it("shows a hit in the name of a picture without the signs around it", () => {

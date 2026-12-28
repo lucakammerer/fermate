@@ -6,6 +6,9 @@ export const isDemo = globalThis.document?.documentElement.hasAttribute("data-de
 /** The window on the website shows the app too. */
 export const isFramed = globalThis.window !== globalThis.window?.top
 
+// The window on the website goes on where the app was left.
+if (isDemo && !isFramed) window.addEventListener("pagehide", () => sessionStorage.setItem("fermate.left", nav.state.href))
+
 type End = "demo_over" | "demo_full"
 let end: End | undefined
 const subs = new Set<() => void>()
@@ -17,8 +20,7 @@ export function demoIsOver(why: End): void {
 }
 export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)
 
-/** Back to the website as it was left, so that its window has the app in it again. */
+/** Back to the website. */
 export function endDemo(): void {
-  if (document.referrer === `${location.origin}/`) history.go(-nav.state.at - 1)
-  else location.href = "/"
+  location.href = "/"
 }

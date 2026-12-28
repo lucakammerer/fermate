@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { type GeneratedCard, api } from "../lib/api"
+import { isDemo } from "../lib/demo"
 import { tell } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
@@ -9,7 +10,7 @@ import { Modal } from "./Dialog"
 export function useSuggestions(): boolean {
   const [available, setAvailable] = useState(false)
   useEffect(() => {
-    api.aiAvailable().then((r) => setAvailable(r.available), () => {})
+    if (!isDemo) api.aiAvailable().then((r) => setAvailable(r.available), () => {})
   }, [])
   return available
 }

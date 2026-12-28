@@ -238,3 +238,24 @@ it("starts to count again on another day", async () => {
   await session.refresh()
   expect(progress(session.state)).toEqual({ done: 0, total: 2, back: 0 })
 })
+
+it("sends what waits in line when the page is closed, and each answer counts once", async () => {
+  const { api, graded } = server()
+  const session = await open(api)
+  const real = api.grade
+  // The first answer hangs for as long as the page is there.
+  let go = () => {}
+  api.grade = async (sent) => {
+    api.grade = real
+    await new Promise<void>((r) => (go = r))
+    return real(sent)
+  }
+  for (const rating of [3, 1, 4]) void answer(session, rating)
+  await new Promise((r) => setTimeout(r, 0))
+  session.keep()
+  await new Promise((r) => setTimeout(r, 0))
+  expect(graded()).toEqual([["a", 3], ["b", 1], ["c", 4]])
+  go()
+  await session.settled()
+  expect(graded()).toHaveLength(3)
+})

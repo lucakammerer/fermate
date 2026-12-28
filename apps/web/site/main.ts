@@ -14,13 +14,25 @@ const app = () => {
     return undefined
   }
 }
+/** Somebody comes back from the app, and the window shows the page that was open there. */
+const goOn = () => {
+  const href = sessionStorage.getItem("fermate.left")
+  const shown = app()
+  if (!href || !shown) return
+  sessionStorage.removeItem("fermate.left")
+  shown.history.replaceState(shown.history.state, "", href)
+  shown.dispatchEvent(new PopStateEvent("popstate", { state: "website" }))
+}
 const loaded = () => {
   const isApp = !!app()
+  goOn()
   frame.hidden = !isApp
   shown.querySelector("p")!.hidden = isApp
   frame.classList.remove("loading")
 }
 frame.addEventListener("load", loaded)
+addEventListener("pagereveal", goOn)
+addEventListener("pageshow", goOn)
 if (frame.contentDocument?.readyState === "complete" && frame.contentWindow?.location.href !== "about:blank") loaded()
 else frame.classList.add("loading")
 

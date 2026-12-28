@@ -13,7 +13,7 @@ export default tseslint.config(
   },
   {
     files: ["apps/web/public/sw.js"],
-    languageOptions: { globals: { self: "readonly", caches: "readonly", fetch: "readonly", location: "readonly", URL: "readonly" } },
+    languageOptions: { globals: { self: "readonly", caches: "readonly", fetch: "readonly", Response: "readonly", location: "readonly", URL: "readonly" } },
   },
   {
     files: ["apps/web/site/public/head.js"],

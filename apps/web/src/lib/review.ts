@@ -122,7 +122,7 @@ export class ReviewSession {
       try {
         if (unsure && unsure !== answer) await this.api.undo(unsure.id)
         doubt = answer
-        const { key } = await this.api.grade({ key: card.key, rating, ms: answer.to - answer.from, id: answer.id, reps: card.reps })
+        const { key } = await this.send(card, answer)
         // The first answer gives a new card its id, and it comes back with that.
         this.set({ done: this.state.done.map((a) => (a === answer ? { ...a, key } : a)) })
       } catch (e) {
@@ -159,8 +159,17 @@ export class ReviewSession {
     })
   }
 
+  /** For a page that is closed or hidden: nobody may be left to send what waits in line. The server counts each answer once. */
+  keep = () => {
+    for (const { card, answer } of this.state.pending) this.send(card, answer).catch(() => {})
+  }
+
   /** When all that was answered is on the server, or will not get there. */
   settled = () => this.chain
+
+  private send({ key, reps }: DueCard, { rating, from, to, id }: Answer) {
+    return this.api.grade({ key, rating, ms: to - from, id, reps })
+  }
 
   private takeBack(answer: Answer) {
     // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.

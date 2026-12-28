@@ -68,7 +68,7 @@ const whole: Plugin = {
 export default defineConfig({
   plugins: [react(), webmanifest, start, whole],
   server: { port: 5173, proxy: { "/api": api, "/mcp": api } },
-  // The page is changed by a server that has the app below /app. The other files find each other wherever they are.
+  // The page is changed by a server that has the app below /demo. The other files find each other wherever they are.
   experimental: { renderBuiltUrl: (_, { hostType }) => (hostType === "html" ? undefined : { relative: true }) },
   build: { chunkSizeWarningLimit: 1500 },
 })

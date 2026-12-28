@@ -110,9 +110,11 @@ export function pageArrives(view: HTMLElement, { copy, top }: Left, way: Way): v
     const study = above ? copy : view
     if (small && big && isInView(small) && !reduced.matches) return morph(small, big, study, way === "open" ? copy : undefined)
     if (above) return leave(copy, { opacity: 0 }, 220, "ease-out")
-    play(view, { opacity: 0 }, { opacity: 1 }, 200, "ease-out")
+    play(view, { opacity: 0 }, { opacity: 1 }, 160, "ease-out")
+    // Its words come when those of the page before are gone.
+    view.querySelectorAll("[data-fade]").forEach((x) => play(x, { opacity: 0 }, { opacity: now(x).opacity }, 200, "ease-out", { delay: 90 }))
     const pile = big?.parentElement
-    if (pile) play(pile, { opacity: 0, transform: "translateY(26px) scale(0.965)" }, { opacity: 1, transform: "none" }, 460, "sp")
+    if (pile) play(pile, { opacity: 0, transform: "translateY(26px) scale(0.965)" }, { opacity: 1, transform: "none" }, 460, "sp", { delay: 90 })
     return leave(copy, { opacity: 1 }, 200)
   }
   if (morphing) leave(morphing.shell, { opacity: 0 }, 120)
@@ -230,7 +232,9 @@ export function opens(el: HTMLDialogElement): () => void {
   const r = el.getBoundingClientRect()
   if (from) el.style.transformOrigin = `${from.left + from.width / 2 - r.left}px ${from.top + from.height / 2 - r.top}px`
   const small = { opacity: 0, transform: from ? "scale(0.86)" : "scale(0.96)" }
-  play(el, small, { opacity: 1, transform: "none" }, 380, from ? "sm" : "sp")
+  play(el, { transform: small.transform }, { transform: "none" }, 380, from ? "sm" : "sp")
+  // It covers the words behind it long before it has its size.
+  play(el, { opacity: 0 }, { opacity: 1 }, 110, "ease-out")
   play(el, { opacity: 0 }, { opacity: 1 }, 240, "ease-out", { part: "::backdrop" })
   return () => closes(el, true, small, 150)
 }

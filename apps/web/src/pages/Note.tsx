@@ -31,6 +31,7 @@ import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
 import { nav } from "../lib/nav"
+import { reason } from "../lib/reason"
 import { goToPage, noteOpened } from "../lib/spot"
 import { drafts, useDrafts } from "../lib/unsaved"
 import { byPath, coursePath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
@@ -403,7 +404,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         draft?.failed && (
           <div className="warn top" role="alert">
             <span>
-              {t(draft.notKept ? "notKept" : "notSaved")} {draft.failed instanceof ApiError && draft.failed.message}
+              {t(draft.notKept ? "notKept" : "notSaved")} {draft.failed instanceof ApiError && reason(draft.failed, t)}
             </span>
           </div>
         )
