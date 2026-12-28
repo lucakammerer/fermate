@@ -845,6 +845,7 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+      this.expectFolders(from)
       // What was only a file until now can become a note.
       for (const file of files) this.allow(placeOf(file), noteKind(file) === noteKind(placeOf(file)) ? "" : this.readRaw(file))
       expectFree()
@@ -943,6 +944,7 @@ export class Vault extends EventEmitter {
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
     let dest = ""
     this.reindex(rel, () => {
+      this.expectFolders(rel)
       let folder = join(this.root, ".trash")
       mkdirSync(folder, { recursive: true })
       for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)

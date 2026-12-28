@@ -1182,6 +1182,7 @@ impl Vault {
             if files.is_empty() || !full.exists() {
                 return Err(Error::NotFound(from.to_owned()));
             }
+            vault.expect_folders(from)?;
             expect_free()?;
             // The index reads them again after the move, which is too late for an error.
             let mut found = Vec::new();
@@ -1299,6 +1300,7 @@ impl Vault {
             if !vault.root.join(&path).exists() {
                 return Err(Error::NotFound(path.clone()));
             }
+            vault.expect_folders(&path)?;
             let mut trash = ".trash".to_owned();
             let full = vault.root.join(&trash);
             fs::create_dir_all(&full).map_err(file_error(&full))?;
