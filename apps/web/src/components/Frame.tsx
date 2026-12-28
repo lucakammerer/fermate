@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
 import { type Left, type Way, copyOf, leave, pageArrives, pageLeaves, play, slides, wasSeen } from "../lib/motion"
 import { inside, nav, pageOf, parse, useNav } from "../lib/nav"
+import { drafts, takeTitle } from "../lib/unsaved"
 import { notePath, pdfPath, titleOf, useVault } from "../lib/vault"
 import { BarPlaces } from "./Bar"
 import { Note, Pdf } from "./Later"
@@ -189,7 +190,7 @@ function Dock({ onSearch, hidden }: { onSearch: () => void; hidden: boolean }) {
 export function Frame({ children, onSearch }: { children: ReactNode; onSearch: () => void }) {
   const { t } = useI18n()
   const { href, at, last } = useNav()
-  const { courses } = useVault()
+  const { files, courses } = useVault()
   const actions = useActions()
   const [wide, setWide] = useState(() => localStorage.getItem("fermate.wide") === "1")
   const [path, setPath] = useState<Element | null>(null)
@@ -200,6 +201,13 @@ export function Frame({ children, onSearch }: { children: ReactNode; onSearch: (
   /** A new note goes into the course that is shown. */
   const folder = courses.find((c) => c.id && (c.id === params.get("course") || file?.startsWith(`${c.id}/`)))?.id
   useEffect(() => keep("fermate.wide", wide ? "1" : ""), [wide])
+  const isKnown = files.length > 0
+  useEffect(() => {
+    const left = isKnown && takeTitle()
+    // The page may be about to ask for the note at its old path.
+    if (left) void drafts.load(left.path).then(() => actions.retitled(left.path, left.from, left.now), () => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKnown])
   useEffect(() => {
     // In a note the same keys zoom into a line.
     const onKey = (e: KeyboardEvent) => {

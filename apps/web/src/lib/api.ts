@@ -94,7 +94,7 @@ export const api = {
   resolve: (target: string, from: string, isMarkdown: boolean) => req<{ path: string | null; anchor: string }>("GET", apiUrl("/api/resolve", { target, from, markdown: String(isMarkdown) })),
   cards: (path: string) => req<DueCard[]>("GET", apiUrl("/api/cards", { path })),
   due: (course?: string, path?: string) => req<DueCard[]>("GET", apiUrl("/api/due", { course, path })),
-  rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }, { ...timed(), keepalive: true }),
+  rename: (from: string, to: string) => req<{ path: string; updated: string[] }>("POST", "/api/rename", { from, to }, timed()),
   trash: (path: string) => req<{ path: string }>("DELETE", apiUrl("/api/file", { path }), undefined, timed()),
   blockref: (path: string, line: number) => req<{ id: string }>("POST", "/api/blockref", { path, line }),
   preview: (target: string, from?: string) => req<{ path: string; title: string; markdown: string }>("GET", apiUrl("/api/preview", { target, from })),
@@ -111,7 +111,7 @@ export const api = {
   append: (path: string, markdown: string) => req<{ hash: string }>("POST", "/api/append", { path, markdown }),
   aliases: () => req<Record<string, string>>("GET", "/api/aliases"),
   /** Can change links in many notes. */
-  renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, { ...timed(120_000), keepalive: true }),
+  renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
   grade: (body: { key: string; rating: number; ms: number; id: string; reps: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
   undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, timed()),

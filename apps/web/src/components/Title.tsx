@@ -3,7 +3,7 @@ import { useActions } from "../lib/actions"
 import type { Draft } from "../lib/drafts"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
-import { drafts } from "../lib/unsaved"
+import { drafts, leaveTitle, takeTitle } from "../lib/unsaved"
 
 /** The title of a note, as a line to write in. The note follows every key, so that nothing is lost, and its file when the title is done. */
 export function Title({ title, draft, onDown }: { title: string; draft: Draft | null; onDown: () => void }) {
@@ -37,15 +37,18 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
     if (draft && now && now !== from) void retitled(draft.path, from, now)
   }, [])
   useEffect(() => {
-    // Before the drafts send what is there for a page that goes. On "pagehide" it is too late for a new name of the file, but a phone has nothing else.
+    // A file is not renamed by a page that goes: a reload would look for it at its old path.
     const leave = () => {
-      finish()
-      line.current?.blur()
+      const { from, now } = typing.current ?? { from: "", now: "" }
+      const { draft } = props.current
+      if (draft && now && now !== from) leaveTitle({ path: draft.path, from, now })
     }
-    const events = ["beforeunload", "pagehide"]
-    for (const e of events) window.addEventListener(e, leave, true)
+    const comeBack = (e: PageTransitionEvent) => void (e.persisted && takeTitle())
+    window.addEventListener("pagehide", leave)
+    window.addEventListener("pageshow", comeBack)
     return () => {
-      for (const e of events) window.removeEventListener(e, leave, true)
+      window.removeEventListener("pagehide", leave)
+      window.removeEventListener("pageshow", comeBack)
       finish()
     }
   }, [finish])
