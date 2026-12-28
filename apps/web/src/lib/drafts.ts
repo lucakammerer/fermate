@@ -214,7 +214,9 @@ export class Drafts {
     const open = await this.pages.open()
     for (const { key, page } of kept()) {
       if (open.has(page)) continue
-      const { path, text, sent, hash, content } = JSON.parse(this.storage.getItem(key)!) as { path: string; text: string; sent?: string; hash: string | null; content: string }
+      const { hash, content, ...own } = JSON.parse(this.storage.getItem(key)!) as { path?: string; text?: string; sent?: string; hash: string | null; content: string }
+      // Until December 2026 the key had the path, and `content` was what was typed.
+      const { path = key.slice(PREFIX.length), text = version(content, "").text!, sent } = own
       // Two pages kept their own text of this note. The second one waits for the next time.
       if (this.drafts.has(path)) continue
       const d = this.add(path, { hash, content })

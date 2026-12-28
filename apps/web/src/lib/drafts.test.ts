@@ -706,3 +706,16 @@ test("the title in a note follows its new name, and only the title", async () =>
   expect(editor.text).toBe(server.files.get("a.md"))
   expect(server.files.get("b.md")).toBe("# Something else\n\nOld\n")
 })
+
+test("text that an older version of the app kept is not lost", async () => {
+  server.files.set("Bio/a.b.md", "one\r\ntwo\r\n")
+  server.files.set("c.md", "theirs")
+  shelf.setItem("gyrus.draft.Bio/a.b.md", JSON.stringify({ content: "one\r\ntwo\r\nthree\r\n", hash: hashOf("one\r\ntwo\r\n") }))
+  shelf.setItem("gyrus.draft.c.md", JSON.stringify({ content: "mine", hash: hashOf("before") }))
+  const page = start()
+  await pass(1000)
+  expect(server.files.get("Bio/a.b.md")).toBe("one\r\ntwo\r\nthree\r\n")
+  expect(server.files.get("c.md")).toBe("theirs")
+  expect(page.waiting().map((d) => [d.path, d.text, statusOf(d)])).toEqual([["c.md", "mine", "conflict"]])
+  expect([...shelf.map.keys()].filter((k) => k.endsWith(".md"))).toEqual([])
+})
