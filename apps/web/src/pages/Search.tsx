@@ -12,8 +12,13 @@ import "./lists.css"
 
 const PAUSE = 180
 
+/** The title stands above the lines of a note already. */
+const isTitle = (h: SearchHit) => h.snippet.replace(/\[\[\[|\]\]\]/g, "").replace(/^#\s+/, "") === h.title
 /** A note whose title fits is a hit with all of its lines. Only those with the words in them are shown, or the first. */
-const fitting = (hits: SearchHit[]) => hits.filter((h) => h.snippet.includes("[[[") || hits.find((x) => x.path === h.path) === h)
+const fitting = (all: SearchHit[]) => {
+  const hits = all.filter((h) => !isTitle(h) || !all.some((x) => x.path === h.path && x !== h))
+  return hits.filter((h) => h.snippet.includes("[[[") || hits.find((x) => x.path === h.path) === h)
+}
 
 interface Found {
   q: string

@@ -33,7 +33,7 @@ import { usePhone } from "../lib/media"
 import { nav } from "../lib/nav"
 import { goToPage, noteOpened } from "../lib/spot"
 import { drafts, useDrafts } from "../lib/unsaved"
-import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
+import { byPath, coursePath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
 
 interface Heading {
   level: number
@@ -79,7 +79,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const [cards, setCards] = useState(() => known<DueCard[]>(apiUrl("/api/cards", { path })))
   /** How many of them a review would show now. */
   const [waiting, setWaiting] = useState(() => known<DueCard[]>(apiUrl("/api/due", { path }))?.length ?? 0)
-  const panel = usePanel()
+  const [panel, showsPanel, togglePanel] = usePanel()
   const [templates, setTemplates] = useState<{ path: string; title: string }[]>([])
   const [suggesting, setSuggesting] = useState(false)
   const [describing, setDescribing] = useState(false)
@@ -316,7 +316,6 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const isSaving = draft && !draft.theirs && !draft.failed && statusOf(draft) !== "saved"
   const course = courses.find((c) => c.path === path || (c.id && path.startsWith(`${c.id}/`)))
   const own = course?.path === path ? course : undefined
-  const settings = own && `/courses?course=${encodeURIComponent(own.id)}`
   const pdfs = files
     .filter((f) => f.kind === "pdf" && (folderOf(f.path) === folderOf(path) || draft?.text.includes(nameOf(f.path))))
     .sort((a, b) => Number(name.startsWith(nameOf(b.path).replace(/\.pdf$/i, ""))) - Number(name.startsWith(nameOf(a.path).replace(/\.pdf$/i, ""))) || byPath(a, b))
@@ -347,7 +346,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     const outline = outlineOf(draft?.text ?? "")
     const v = view.current
     openMenu(e, [
-      !!settings && { label: t("courseSettings"), icon: Calendar, run: () => navigate(settings) },
+      !!own && { label: t("courseSettings"), icon: Calendar, run: () => navigate(coursePath(own.id, true)) },
       outline.length > 1 && !!v && { label: t("outline"), icon: List, run: () => openMenu(e, outline.map((h) => ({ label: `${"\u2003".repeat(h.level)}${h.text}`, run: () => runTo(v, h.line, true) }))) },
       pdfs.length > 0 && !beside && { label: t(phone ? "openPdf" : "pdfBeside"), icon: BookOpenText, run: () => (pdfs.length === 1 ? setSide(pdfs[0].path) : openMenu(e, pdfs.map((f) => ({ label: nameOf(f.path).replace(/\.pdf$/i, ""), icon: BookOpenText, run: () => setSide(f.path) })))) },
       templates.length > 0 && !!v && {
@@ -372,12 +371,12 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Bar title={title} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+      <Bar title={title} path={[course ? { href: coursePath(course.id), name: course.title } : { href: "/notes", name: t("notes") }]}>
         {isSaving && <span className="m fine late">{t("saving")}</span>}
         {!side && (
           <>
             {cards && (
-              <button className="btn bare" onClick={panel.toggle} aria-pressed={panel.open}>
+              <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel}>
                 <Cards className="icon" />
                 {t("nCards", { n: cards.length })}
               </button>
@@ -426,7 +425,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         {text}
         <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
       </div>
-      {cards && <NoteCards panel={panel} path={path} cards={cards} waiting={waiting} stateOf={stateOf} onJump={(line) => view.current && runTo(view.current, line, true)} onWrite={writeCard} />}
+      {cards && <NoteCards ref={panel} open={showsPanel} path={path} cards={cards} waiting={waiting} stateOf={stateOf} onJump={(line) => view.current && runTo(view.current, line, true)} onWrite={writeCard} />}
       {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onText={() => view.current && showHead(view.current)} onClose={() => setDescribing(false)} />}
       {suggesting && <Generate path={path} onClose={() => setSuggesting(false)} />}
     </div>

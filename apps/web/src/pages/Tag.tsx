@@ -10,11 +10,12 @@ import { type Mention, api, known } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { cardLine, renderInline } from "../lib/render"
-import { folderOf, notePath } from "../lib/vault"
+import { notePath, usePlaceOf } from "../lib/vault"
 import "./lists.css"
 
 export function Tag({ tag }: { tag: string }) {
   const { t } = useI18n()
+  const placeOf = usePlaceOf()
   const [data, setData] = useState(() => known<{ notes: { path: string; title: string }[]; lines: Mention[] }>(apiUrl("/api/tag", { tag })))
   const [failed, setFailed] = useState(false)
   const load = () => void api.tag(tag).then((d) => (setData(d), setFailed(false)), () => setFailed(true))
@@ -57,7 +58,7 @@ export function Tag({ tag }: { tag: string }) {
             <Link key={n.path} href={notePath(n.path)} className="entry">
               <FileText className="icon" />
               <span className="cut">{n.title}</span>
-              <small>{folderOf(n.path)}</small>
+              <small>{placeOf(n.path)}</small>
             </Link>
           ))}
         </div>

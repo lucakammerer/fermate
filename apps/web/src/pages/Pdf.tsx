@@ -19,7 +19,7 @@ import { showPdf } from "../lib/pdf"
 import { markByKey, markByMouse, marks, placesOf } from "../lib/pdftext"
 import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
 import { drafts } from "../lib/unsaved"
-import { byPath, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
+import { byPath, coursePath, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
 import "./pdf.css"
 
 interface Marked {
@@ -87,7 +87,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
   const [linking, setLinking] = useState<string[]>([])
   const side = pane === "side"
   const phone = usePhone()
-  const panel = usePanel()
+  const [panel, showsPanel, togglePanel] = usePanel()
   const own = path.replace(/\.pdf$/i, " highlights.md")
   const other = side ? nav.file : beside
   /** What is marked goes into the note that is open next to the PDF, otherwise into one of its own. */
@@ -244,10 +244,10 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
   return (
     <div className={side ? "note pdf alone" : "note pdf"}>
       <div className="in">
-        <Bar title={title} path={[course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+        <Bar title={title} path={[course ? { href: coursePath(course.id), name: course.title } : { href: "/notes", name: t("notes") }]}>
           {pages > 0 && <span className="m fine word">{t("pageCount", { n: pages })}</span>}
           {!side && (
-            <button className="btn bare" onClick={panel.toggle} aria-pressed={panel.open} aria-label={t("nMarks", { n: highlights.length })}>
+            <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel} aria-label={t("nMarks", { n: highlights.length })}>
               <Highlighter className="icon" />
               {phone ? highlights.length : t("nMarks", { n: highlights.length })}
             </button>
@@ -262,7 +262,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
         <div ref={host} className="pdf-text" tabIndex={0} role="region" aria-label={t("pdfText")} onKeyDown={onKeyDown} />
       </div>
       {!side && (
-        <Panel ref={panel.ref} open={panel.open} label={t("highlights")}>
+        <Panel ref={panel} open={showsPanel} label={t("highlights")}>
           <h2>{highlights.length ? t("nMarks", { n: highlights.length }) : t("noMarks")}</h2>
           {highlights.length > 0 && (
             <div className="scroll">

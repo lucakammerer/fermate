@@ -16,7 +16,7 @@ export function usePanel() {
       el.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
     })
   }
-  return { ref, open, toggle }
+  return [ref, open, toggle] as const
 }
 
 export function Panel({ ref, open, label, children }: { ref: Ref<HTMLElement>; open: boolean; label: string; children: ReactNode }) {

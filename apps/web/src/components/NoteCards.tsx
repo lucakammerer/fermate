@@ -1,17 +1,18 @@
 import type { DueCard } from "@fermate/core"
+import type { Ref } from "react"
 import { Link } from "wouter"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"
-import { Panel, type usePanel } from "./Panel"
+import { Panel } from "./Panel"
 
 /** On one line, without the bullets of an answer that is a list. */
 const flat = (md: string) => renderInline(md.replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "").replace(/\s*\n\s*/g, ", "))
 
 /** The cards of a note. */
-export function NoteCards({ panel, path, cards, waiting, stateOf, onJump, onWrite }: { panel: ReturnType<typeof usePanel>; path: string; cards: DueCard[]; waiting: number; stateOf: (card: DueCard) => string; onJump: (line: number) => void; onWrite: () => void }) {
+export function NoteCards({ ref, open, path, cards, waiting, stateOf, onJump, onWrite }: { ref: Ref<HTMLElement>; open: boolean; path: string; cards: DueCard[]; waiting: number; stateOf: (card: DueCard) => string; onJump: (line: number) => void; onWrite: () => void }) {
   const { t } = useI18n()
   return (
-    <Panel ref={panel.ref} open={panel.open} label={t("cardsHere")}>
+    <Panel ref={ref} open={open} label={t("cardsHere")}>
       <h2>{cards.length ? t("nCards", { n: cards.length }) : t("courseNoCards")}</h2>
       {cards.length > 0 && (
         <div className="scroll">
