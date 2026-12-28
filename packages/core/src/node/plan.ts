@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import type { Review } from "../schedule"
 import { atomicWrite } from "./fs"
 import type { Vault } from "./vault"
@@ -48,7 +49,7 @@ function place(vault: Vault, file: PlannedFile, planned?: Map<string, Uint8Array
   const content = Buffer.from(file.content as string)
   for (let i = 0; ; i++) {
     const target = i ? path.replace(/(\.[^./]+)?$/, ` (imported${i > 1 ? ` ${i}` : ""})$1`) : path
-    const there = planned?.get(target) ?? onDisk(vault.abs(target))
+    const there = planned?.get(target) ?? onDisk(join(vault.root, target))
     if (there && content.equals(there)) return { path, target, action: "skip" }
     if (there !== undefined) continue
     planned?.set(target, content)
@@ -73,7 +74,7 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
         result.skipped.push(path)
         continue
       }
-      atomicWrite(vault.abs(target), f.content)
+      atomicWrite(join(vault.root, target), f.content)
       if (action === "rename") result.renamed.push({ from: path, to: target })
       else result.written.push(path)
       targets.push(target)

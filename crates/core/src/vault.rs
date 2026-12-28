@@ -923,6 +923,30 @@ impl Vault {
         })
     }
 
+    /// The path as in the index. Ignored files and those outside of the vault have none.
+    pub(crate) fn canonical(&self, path: &str) -> Result<String> {
+        // Bad zip files leave names with a backslash outside of Windows. There it separates folders
+        // only if there is no such file.
+        let file = self.root.join(path.trim_start_matches('/'));
+        let is_name = cfg!(not(windows)) && path.contains('\\') && file.exists();
+        let slashes = if is_name {
+            path.to_owned()
+        } else {
+            path.replace('\\', "/")
+        };
+        let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
+        let names: Vec<&str> = names.collect();
+        let is_visible = |name: &&str| {
+            // On Windows a drive like `C:` would replace the path in front of it.
+            let first = Path::new(name).components().next();
+            !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
+        };
+        if names.is_empty() || !names.iter().all(is_visible) {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        Ok(names.join("/"))
+    }
+
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
         let bytes = self.read_raw(path).map_err(|error| match error {
@@ -935,7 +959,7 @@ impl Vault {
     }
 
     pub fn read_raw(&self, path: &str) -> Result<Vec<u8>> {
-        self.bytes(&canonical(path)?)
+        self.bytes(&self.canonical(path)?)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -968,7 +992,7 @@ impl Vault {
         base: Base,
         save: Option<&SaveId>,
     ) -> Result<Written> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         self.change_file(&path, |vault| {
             let current = vault.source(&path)?;
             let current_hash = current.as_deref().map(hash);
@@ -1004,7 +1028,7 @@ impl Vault {
     }
 
     pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         self.change_file(&path, |vault| {
             vault.expect_free(&path)?;
             atomic_write(&vault.root.join(&path), content)
@@ -1036,7 +1060,7 @@ impl Vault {
         path: &str,
         change: impl FnOnce(&Self, &str) -> Result<String>,
     ) -> Result<Written> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let hash = self.change_file(&path, |vault| {
             let source = vault.source(&path)?.unwrap_or_default();
             let content = change(vault, &source)?;
@@ -1080,7 +1104,7 @@ impl Vault {
         path: &str,
         temp_ids: &[String],
     ) -> Result<HashMap<String, String>> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let mut ids = HashMap::new();
         self.edit_with(&path, |vault, source| {
             loop {
@@ -1129,10 +1153,10 @@ impl Vault {
 
     /// Moves a file and changes the links that would then lead to another file or nowhere.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
-        let from = canonical(from)?;
+        let from = self.canonical(from)?;
         let to = match FileKind::of(&from) {
-            FileKind::Note => canonical(&as_note(to))?,
-            _ => canonical(to)?,
+            FileKind::Note => self.canonical(&as_note(to))?,
+            _ => self.canonical(to)?,
         };
         let (_, updated) = self.move_and_relink(&from, &to, false)?;
         Ok(Renamed { path: to, updated })
@@ -1140,7 +1164,7 @@ impl Vault {
 
     /// Like `rename` for all files in a folder at once. Returns their new paths.
     pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
-        let (from, to) = (canonical(from)?, canonical(to)?);
+        let (from, to) = (self.canonical(from)?, self.canonical(to)?);
         if to.starts_with(&format!("{from}/")) {
             return Err(Error::InvalidPath(format!("{to} is inside of {from}")));
         }
@@ -1297,7 +1321,7 @@ impl Vault {
 
     /// Returns the path in the trash.
     pub fn trash(&mut self, path: &str) -> Result<String> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let (stem, extension) = split_extension(basename_of(&path));
         self.change_file(&path, |vault| {
             if !vault.root.join(&path).exists() {
@@ -2016,22 +2040,6 @@ fn begin(db: &Connection) -> rusqlite::Result<Option<Transaction<'_>>> {
 
 pub(crate) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
-}
-
-/// The path as in the index. Ignored files and those outside of the vault have none.
-pub(crate) fn canonical(path: &str) -> Result<String> {
-    let slashes = path.replace('\\', "/");
-    let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
-    let names: Vec<&str> = names.collect();
-    let is_visible = |name: &&str| {
-        // On Windows a drive like `C:` would replace the path in front of it.
-        let first = Path::new(name).components().next();
-        !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
-    };
-    if names.is_empty() || !names.iter().all(is_visible) {
-        return Err(Error::InvalidPath(path.to_owned()));
-    }
-    Ok(names.join("/"))
 }
 
 /// The extension has its dot, or is empty.

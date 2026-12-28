@@ -7,7 +7,7 @@ use crate::edit::new_block_id;
 use crate::markdown::{
     delimited, find_all, is_space, mask_inline, parse_note, strip_extension, trim, trim_start,
 };
-use crate::vault::{Error, Result, Vault, canonical};
+use crate::vault::{Error, Result, Vault};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -147,7 +147,7 @@ pub fn add_cards(
     heading: &str,
 ) -> Result<(String, Vec<Card>)> {
     let is_note = strip_extension(path, "md").is_some();
-    let path = canonical(&format!("{path}{}", if is_note { "" } else { ".md" }))?;
+    let path = vault.canonical(&format!("{path}{}", if is_note { "" } else { ".md" }))?;
     let mut ids: Vec<String> = Vec::new();
     while ids.len() < cards.len() {
         let id = new_block_id();

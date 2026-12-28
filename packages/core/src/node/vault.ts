@@ -334,7 +334,9 @@ export class Vault extends EventEmitter {
   }
 
   abs(rel: string): string {
-    const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "")
+    // Bad zip files leave names with a backslash outside of Windows. There it separates folders only if there is no such file.
+    const isName = sep === "/" && rel.includes("\\") && existsSync(join(this.root, rel))
+    const clean = (isName ? rel : rel.replace(/\\/g, "/")).replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
     if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
@@ -343,6 +345,7 @@ export class Vault extends EventEmitter {
     return full
   }
 
+  /** The path as in the index, where a `\` is always part of a name. From here on it is joined with the root, as `abs` could take it for a folder. */
   canonical(rel: string): string {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
@@ -700,7 +703,7 @@ export class Vault extends EventEmitter {
   }
 
   private source(rel: string): string | undefined {
-    const full = this.abs(rel)
+    const full = join(this.root, rel)
     return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
   }
 
@@ -730,11 +733,11 @@ export class Vault extends EventEmitter {
 
   private put(rel: string, content: string | Uint8Array): void {
     this.allow(rel, content)
-    atomicWrite(this.abs(rel), content)
+    atomicWrite(join(this.root, rel), content)
   }
 
   private expectFree(rel: string): void {
-    if (existsSync(this.abs(rel))) throw new Error(`Invalid path: ${rel} already exists`)
+    if (existsSync(join(this.root, rel))) throw new Error(`Invalid path: ${rel} already exists`)
   }
 
   async create(rel: string, content: string): Promise<{ path: string; hash: string }> {
@@ -842,7 +845,7 @@ export class Vault extends EventEmitter {
 
   /** The file or folder moves in one step after the links are changed, so a rename that was killed can be repeated. */
   private move(from: string, target: string, isFolder: boolean): { moved: string[]; updated: string[] } {
-    const [src, dest] = [this.abs(from), this.abs(target)]
+    const [src, dest] = [join(this.root, from), join(this.root, target)]
     const placeOf = (path: string) => placeAfter(path, from, target)
     const expectFree = () => {
       if (this.isLinked(target)) throw new Error(`Invalid path: ${target} is behind a link`)
@@ -899,7 +902,7 @@ export class Vault extends EventEmitter {
 
   private restore(note: string, before: string, after: string): void {
     try {
-      if (this.source(note) === after) atomicWrite(this.abs(note), before)
+      if (this.source(note) === after) atomicWrite(join(this.root, note), before)
     } catch {
       // The error that stopped the rename is the one to report.
     }
@@ -952,7 +955,7 @@ export class Vault extends EventEmitter {
 
   async trash(rel: string): Promise<{ path: string }> {
     rel = this.canonical(rel)
-    const src = this.abs(rel)
+    const src = join(this.root, rel)
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
     let dest = ""
     this.reindex(rel, () => {
