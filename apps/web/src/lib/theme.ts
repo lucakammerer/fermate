@@ -18,7 +18,8 @@ export const shown = (): "light" | "dark" => (root.dataset.theme === "dark" ? "d
 export function applyTheme() {
   const own = chosen()
   root.dataset.theme = own === "system" ? (system.matches ? "dark" : "light") : own
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.body).backgroundColor)
+  const { backgroundColor } = getComputedStyle(document.body)
+  document.querySelectorAll('meta[name="theme-color"]').forEach((bar) => bar.setAttribute("content", backgroundColor))
   for (const s of subs) s()
 }
 system.addEventListener("change", applyTheme)
