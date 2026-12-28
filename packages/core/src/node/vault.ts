@@ -37,6 +37,12 @@ export interface VaultOptions {
   now?: () => Date
 }
 
+/** The save `n` of an open page, which counts them, so that one whose answer got lost is not made again. */
+export interface SaveId {
+  page: string
+  n: number
+}
+
 const SCHEMA = 30
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
@@ -302,6 +308,8 @@ export class Vault extends EventEmitter {
   }
 
   private createTables(): void {
+    // Unlike the others, this one cannot be read from the notes again, so another version keeps it.
+    this.db.exec("CREATE TABLE IF NOT EXISTS saves (page TEXT PRIMARY KEY, n INTEGER)")
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
     if (version === SCHEMA) return
     // Deleting the file instead would take it from another program that has it open.
@@ -674,13 +682,15 @@ export class Vault extends EventEmitter {
     return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
   }
 
-  async write(rel: string, content: string, baseHash?: string | null): Promise<{ hash: string }> {
+  async write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
     rel = this.canonical(rel)
     this.reindex(rel, () => {
       const current = this.source(rel)
       const hash = current === undefined ? null : sha1(current)
-      if (baseHash !== undefined && hash !== baseHash) throw new ConflictError(rel, current ?? "", hash ?? "")
+      const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
+      if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
       atomicWrite(this.abs(rel), content)
+      if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
     })
     const hash = sha1(content)
     this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)

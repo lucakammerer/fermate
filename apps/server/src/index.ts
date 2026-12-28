@@ -3,7 +3,7 @@ import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
 import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } from "@fermate/core"
-import { ConflictError, GradedError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, setting, tagged, unlinked } from "@fermate/core/node"
+import { ConflictError, GradedError, NotFoundError, type SaveId, type Vault, dailyNote, linkMention, preview, saveAttachment, setting, tagged, unlinked } from "@fermate/core/node"
 import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@fermate/mcp"
 import { aiAvailable, generateCards } from "./ai"
 import { brake } from "./brake"
@@ -99,7 +99,7 @@ export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono 
 
   server.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
-    if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash }, 409)
+    if (err instanceof ConflictError) return c.json({ error: "conflict", path: err.path, current: err.current, hash: err.hash, arrived: err.arrived }, 409)
     if (err instanceof GradedError) return c.json({ error: "graded" }, 409)
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404)
     if (err instanceof EncodingError) return c.json({ error: err.message }, 422)
@@ -118,8 +118,8 @@ export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono 
   app.get("/api/files", (c) => c.json(vault.files()))
   app.get("/api/file", (c) => c.json(vault.read(path(c))))
   app.put("/api/file", async (c) => {
-    const body = await c.req.json<{ path: string; content: string; baseHash?: string | null }>()
-    return c.json(await vault.write(body.path, body.content, body.baseHash))
+    const body = await c.req.json<{ path: string; content: string; baseHash?: string | null; save?: SaveId }>()
+    return c.json(await vault.write(body.path, body.content, body.baseHash, body.save))
   })
   app.post("/api/file", async (c) => {
     const body = await c.req.json<{ path: string; content?: string }>()

@@ -20,7 +20,7 @@ use fermate_core::fsrs::{Rating, State as Learned};
 use fermate_core::markdown::basename;
 use fermate_core::new_cards::{self, NewCard};
 use fermate_core::notes::{self, Highlight};
-use fermate_core::vault::{Base, Error, Event, FileInfo, FileKind, Shown, Vault};
+use fermate_core::vault::{Base, Error, Event, FileInfo, FileKind, SaveId, Shown, Vault};
 use fermate_core::watch::lock;
 use futures_util::{Stream, stream};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -178,9 +178,9 @@ fn failure(error: Error) -> Response {
             path,
             current,
             hash,
+            arrived,
         } => {
-            let conflict =
-                json!({ "error": "conflict", "path": path, "current": current, "hash": hash });
+            let conflict = json!({ "error": "conflict", "path": path, "current": current, "hash": hash, "arrived": arrived });
             return (StatusCode::CONFLICT, Json(conflict)).into_response();
         }
         Error::Graded(_) => return failed(StatusCode::CONFLICT, "graded"),
@@ -242,6 +242,7 @@ struct Save {
     /// Null if the note should not exist yet, missing if it does not matter.
     #[serde(default, deserialize_with = "present")]
     base_hash: Option<Option<String>>,
+    save: Option<SaveId>,
 }
 
 fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
@@ -364,7 +365,7 @@ async fn save(State(api): Api, Json(note): Json<Save>) -> Response {
             Some(None) => Base::New,
             Some(Some(hash)) => Base::Hash(hash),
         };
-        vault.write(&note.path, &note.content, base)
+        vault.save(&note.path, &note.content, base, note.save.as_ref())
     };
     api.json(write).await
 }

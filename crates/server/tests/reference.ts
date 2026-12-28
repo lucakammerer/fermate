@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs"
 import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 import type { DueCard, VaultEvent } from "../../../packages/core/src/index"
-import { Vault } from "../../../packages/core/src/node/vault"
+import { type SaveId, Vault } from "../../../packages/core/src/node/vault"
 import { startServer } from "../../../apps/server/src/index"
 
 const [rustUrl, rustDir, dir, webDir, now, withSite] = process.argv.slice(2)
@@ -46,6 +46,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   }
   const get = (path: string, params: Record<string, string> = {}) => call("GET", `/api/${path}?${new URLSearchParams(params)}`)
   const post = (path: string, body?: unknown) => call("POST", `/api/${path}`, body)
+  const saved = ({ hash, error, current, arrived }: Record<string, unknown>) => ({ hash, error, current, arrived })
   const onlyHash = (data: unknown) => (data as { hash: string }).hash
 
   const live = await fetch(`${base}/api/events`, { headers: login })
@@ -72,12 +73,13 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   for (const target of ["cache-hierarchy.svg", "Caches in a Nutshell.pdf", "none.png"]) await get("embed", { target })
 
   const { hash } = await get("file", { path: "Inbox.md" })
-  const save = (path: string, content: string, baseHash?: string | null) => call("PUT", "/api/file", { path, content, baseHash }, onlyHash)
+  const save = (path: string, content: string, baseHash?: string | null, save?: SaveId) => call("PUT", "/api/file", { path, content, baseHash, save }, saved)
   await save("Inbox.md", "# Inbox\n\n- Ä >> B\n- C <> D\n- {{E}} and {{F}}\n", hash)
   await save("Inbox.md", "lost", hash)
   await save("Inbox.md", "lost", null)
   await save("New.md", "- a\n", null)
   await save("New.md", "- b\n")
+  for (const n of [1, 1, 2]) await save("New.md", `- ${n}\n`, undefined, { page: "p", n })
   await post("file", { path: "Bio/Cell", content: "# Cell\n\nThe [[New]] note #bio\n" })
   await post("file", { path: "Bio/Cell" })
   await post("file", { path: "Empty" })
