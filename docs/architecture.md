@@ -44,7 +44,7 @@
 
 ## Data flow
 
-**Starting.** The server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. Without them, as in development, the app asks the API.
+**Starting.** The TypeScript server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. The Rust server does not do this yet. Without the answers the app asks the API and shows its first picture a little later.
 
 **Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.fermate/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
