@@ -18,7 +18,7 @@ const rules = {
   "login in an address": /\b[a-z]+:\/\/[^\s/:@"'`$<]+:[^\s/@"'`$<{]+@/,
   "value of a secret": /(secret|token|passw(or)?d|api_?key)["']?\s*[:=]\s*["'`]?(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{24,}/i,
   "folder of a person": /(\/Users|\/home)\/(?!you\b|runner\b|node\b)[a-z][\w.-]+/,
-  "address of a computer": /\b(?!0\.|127\.|10\.|1\.2\.3\.4|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)\d{1,3}(\.\d{1,3}){3}\b(?![\w.-]*")/,
+  "address of a computer": /\b(?!0\.|127\.|10\.|1\.2\.3\.4|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)\d{1,3}(\.\d{1,3}){3}\b(?!\/\d|[\w.-]*")/,
   "mail address": /\b(?!you@|git@)[\w.+-]{2,}@(?!example\.|example\b)[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|de|org|net|io|dev|me|eu)\b/i,
 }
 /** What may stand there: the imprint of the website and the address of the commits. */

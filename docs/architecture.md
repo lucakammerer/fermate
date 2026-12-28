@@ -38,7 +38,7 @@
 ## Two ways to run
 
 - `fermate serve`, and the image by default: the app on `/` with one vault. Beyond this computer only with a password.
-- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. Every visitor gets a copy of `demo/`, bound to a cookie and deleted after 60 minutes, with limits on size and number. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
+- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. All visitors read the same sample made from `demo/`. The first change makes a copy, bound to a cookie and deleted 60 minutes later, with limits on size, number and the requests of one address. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
 
 ## Data flow
 

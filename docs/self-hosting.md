@@ -14,7 +14,7 @@ The notes are in `./notes`, or where `FERMATE_NOTES` points to.
 
 ## The folder
 
-The server never runs as root. It takes the user that owns the mounted folder, so your files stay yours. If Docker had to make the folder, or it belongs to root, it is given to user 1000, the first user on most Linux systems. If your number is another one, make the folder yourself before the first start. With `--user` the server runs as that user and changes nothing.
+The server gives up root before it starts and takes the user that owns the mounted folder, so your files stay yours. If Docker had to make the folder, or it belongs to root, it is given to user 1000, the first user on most Linux systems. If your number is another one, make the folder yourself before the first start. With `--user` the server runs as that user and changes nothing.
 
 ## Behind a proxy
 
@@ -51,4 +51,4 @@ Back up the folder. The notes and `.fermate/reviews.jsonl` are all that matters.
 
 ## The demo
 
-[compose.demo.yaml](../compose.demo.yaml) runs the website on `/` and the app with sample notes on `/demo/`. Every visitor gets a copy that is deleted after 60 minutes. It needs no volume and no password. Run it only behind a proxy that sets the address of the visitor itself, because the limits for one address depend on it.
+[compose.demo.yaml](../compose.demo.yaml) runs the website on `/` and the app with sample notes on `/demo/`. Whoever changes something gets a copy, which is deleted 60 minutes later. It needs no volume and no password. Run it only behind a proxy that writes the address of the visitor into `X-Forwarded-For`, because the limits for one address depend on it. Behind Cloudflare the address in `CF-Connecting-IP` counts.

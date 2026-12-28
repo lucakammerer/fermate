@@ -2,10 +2,11 @@
 # Runs a command of Fermate as the user that owns the mounted folder, and not as root.
 set -eu
 
+demo=${FERMATE_DEMO:-0}
 as=
 if [ "$(id -u)" = 0 ]; then
   as="su-exec node"
-  if [ -z "${FERMATE_DEMO:-}" ]; then
+  if [ "$demo" = 0 ]; then
     owner=$(stat -c %u:%g "$FERMATE_VAULT")
     if [ "$(awk '{ print $2; exit }' /proc/self/uid_map)" != 0 ]; then
       # In rootless Docker and Podman root is the user who started the container, and the files belong to him.
@@ -19,7 +20,7 @@ if [ "$(id -u)" = 0 ]; then
   fi
 fi
 
-if [ "${1:-}" = serve ] && [ -z "${FERMATE_DEMO:-}" ] && [ -z "$(ls -A "$FERMATE_VAULT")" ]; then
+if [ "${1:-}" = serve ] && [ "$demo" = 0 ] && [ -z "$(ls -A "$FERMATE_VAULT")" ]; then
   $as node fermate.js init > /dev/null
 fi
 exec $as node fermate.js "$@"
