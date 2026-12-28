@@ -1,0 +1,7 @@
+# Credits
+
+- Photo on the page Today, `apps/web/src/photo.jpg`: [Unsplash](https://unsplash.com/photos/1XQZ6e77qeI)
+- The PDF in `demo/` has parts of the font [Inter](https://github.com/rsms/inter) in it, SIL Open Font License 1.1
+- Icons of the interface: [Lucide](https://lucide.dev), ISC license
+- Formulas and their fonts: [KaTeX](https://katex.org), MIT license
+- Sample notes, their picture and their PDF, and the sign of Fermate were made for this repository

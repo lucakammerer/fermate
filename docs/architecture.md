@@ -26,15 +26,23 @@
 | Path | Role |
 | --- | --- |
 | `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@fermate/core/node` adds the `Vault` service. |
-| `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app. |
-| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. Its look is one CSS file, see [design](DESIGN.md). |
+| `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app, and the public demo. |
+| `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. See [design](design.md). `site/` is the website: plain HTML, CSS and a little TypeScript with the card parser and the planner of the core. |
 | `packages/mcp` | `createMcpServer(vault)` with ten tools, stdio and stateless HTTP transports. |
 | `packages/anki` | AnkiConnect sync, `.apkg` export and import, a mock AnkiConnect server for tests. |
 | `packages/importers` | Folder or zip in, `ImportPlan` out. |
 | `packages/cli` | `fermate` command. Bundles every package and the web build into `dist/`. |
 | `plugins/obsidian` | Status bar due count, review modal, card highlighting. |
+| `crates/*` | Port of the packages above to Rust, in progress. Both sides get the same input in the tests. The image runs the TypeScript server. |
+
+## Two ways to run
+
+- `fermate serve`, and the image by default: the app on `/` with one vault. Beyond this computer only with a password.
+- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. Every visitor gets a copy of `demo/`, bound to a cookie and deleted after 60 minutes, with limits on size and number. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
 
 ## Data flow
+
+**Starting.** The server puts the answers of the first API calls into the page, so the first picture is the finished one. `startUrls` in `packages/core/src/start.ts` says which answers a page needs. Without them, as in development, the app asks the API.
 
 **Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.fermate/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
@@ -58,4 +66,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` drives tabs, dialogs, reviews, undo, saving, live external edits, search, courses, a phone by touch and an empty vault; `pnpm screenshots` writes `docs/screenshots`.
+Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` makes pictures.
