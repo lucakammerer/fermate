@@ -1,11 +1,12 @@
 import type { FileInfo } from "@fermate/core"
-import { BookOpenText, FileText } from "lucide-react"
+import { BookOpenText, Calendar, ChevronLeft, FileText, GraduationCap } from "lucide-react"
 import { Link } from "wouter"
 import { Bar } from "../components/Bar"
+import { endDemo, isDemo, isFramed } from "../lib/demo"
 import { useI18n } from "../lib/i18n"
 import { byPath, fileHref, folderOf, nameOf, notePath, useVault } from "../lib/vault"
 
-/** All notes: those of each course, then the others. On the phone it stands for the sidebar. */
+/** All notes: those of each course, then the others. On the phone it stands for the sidebar, so it leads to all that the dock has no room for. */
 export function Notes() {
   const { t } = useI18n()
   const { files, courses } = useVault()
@@ -43,6 +44,22 @@ export function Notes() {
           {list(rest)}
         </section>
       )}
+      <nav className="entries sec phone" aria-label={t("menu")}>
+        <Link href="/plan" className="entry">
+          <Calendar className="icon" />
+          {t("planner")}
+        </Link>
+        <Link href="/courses" className="entry">
+          <GraduationCap className="icon" />
+          {t("courses")}
+        </Link>
+        {isDemo && !isFramed && (
+          <button className="entry" onClick={endDemo}>
+            <ChevronLeft className="icon" />
+            {t("endDemo")}
+          </button>
+        )}
+      </nav>
     </div>
   )
 }

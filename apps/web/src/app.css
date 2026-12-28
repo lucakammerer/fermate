@@ -147,7 +147,6 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .btn.big { height: 48px; border-radius: 14px; font-size: 16px; }
 .btn.wide { width: 100%; }
 .btn:disabled { opacity: 0.28; pointer-events: none; }
-.btn.phone { display: none; }
 :is(.btn, .tile):active { transform: scale(0.965); transition-duration: 0.08s; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -233,6 +232,8 @@ textarea.input { resize: vertical; }
 .toast button { height: 32px; margin-right: -10px; padding: 0 12px; border-radius: 9px; color: #f0b765; font-weight: 600; white-space: nowrap; transition: background-color 0.15s; }
 .toast button:hover { background: rgb(255 255 255 / 0.1); }
 
+.phone { display: none; }
+
 /* What a view says when it has nothing to show, and what the app has to say */
 
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 60%; padding: 60px 24px; text-align: center; }
@@ -259,6 +260,7 @@ textarea.input { resize: vertical; }
   .word { display: none; }
   .app, .app.wide { display: flex; flex-direction: column; }
   .side, .desk { display: none; }
+  .phone { display: block; }
   .btn.phone { display: inline-flex; }
   .main, .wide .main { flex: 1; padding: 0; }
   .topbar, .pane .topbar { height: 50px; padding: 0 8px; }
