@@ -485,7 +485,7 @@
 - **Ten wrong logins, then an address waits for the rest of the minute.** Also with the right password, as otherwise the answer would tell a guesser. Requests without a login do not count, because every first visit is one. The address is the last one in `X-Forwarded-For`, which the proxy writes itself. Without a proxy it can be made up; then only the length of the password helps. Both servers compared passwords in constant time before.
 - **The manifest is loaded with the login.** Browsers leave it out for a manifest unless the page asks for it, so the app could not be installed behind a password.
 - **The image is built by GitHub and only on demand.** main moves many times a day and each build costs minutes. It is started as on the server and asked for its pages, its 401s and a note after a restart before it is uploaded. The last stage is Alpine: smaller, and its `wget` does the health check in place of a new Node process every 30 seconds.
-- **`GYRUS_DEMO=1` fills only an empty folder.** One file of any kind is enough to leave it alone.
+- **`GYRUS_DEMO=1` fills only an empty folder.** One file of any kind is enough to leave it alone. The folder itself is never removed: in the container it is the volume, and the server may not change what lies around it.
 - **Left as it was: `/mcp` in the Rust server.** It does not exist there yet, so `/app/mcp` leads to the page of the app after the login.
 
 ## New design: the note (28 December)
