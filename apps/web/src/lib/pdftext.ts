@@ -17,6 +17,67 @@ function linesOf(host: HTMLElement): HTMLElement[][] {
   return lines
 }
 
+interface Caret {
+  node: Node
+  offset: number
+}
+
+/** The place in the text that is closest to a point, in its line as long as there is one. Between two columns it is in that of `from`. */
+function caretAt(host: HTMLElement, x: number, y: number, from = x): Caret | undefined {
+  const words = [...host.querySelectorAll<HTMLElement>(".textLayer span:not(.markedContent)")].filter((el) => el.textContent!.trim()).map((el) => ({ el, r: el.getBoundingClientRect() }))
+  if (!words.length) return
+  const off = (r: DOMRect) => Math.abs(y - (r.top + r.bottom) / 2)
+  const outside = (r: DOMRect) => Math.max(0, off(r) - r.height / 2)
+  const near = words.reduce((a, b) => (outside(b.r) - outside(a.r) || off(b.r) - off(a.r)) < 0 ? b : a).r
+  const line = words.filter(({ r }) => Math.abs(r.top + r.bottom - near.top - near.bottom) < near.height)
+  const before = line.filter(({ r }) => r.left <= x).sort((a, b) => b.r.right - a.r.right)[0]
+  const after = line.filter(({ r }) => r.right >= x).sort((a, b) => a.r.left - b.r.left)[0]
+  const { el, r } = (from <= x ? (before ?? after) : (after ?? before))!
+  const node = el.firstChild!
+  const all = node.textContent!.length
+  if (x <= r.left || x >= r.right) return { node, offset: x <= r.left ? 0 : all }
+  const hit = document.caretPositionFromPoint?.(x, (r.top + r.bottom) / 2)
+  return { node, offset: hit?.offsetNode === node ? hit.offset : Math.round(((x - r.left) / r.width) * all) }
+}
+
+/** Marks text with the mouse. The browser takes the end of the page, or of another line, for a pointer that is not on a word. */
+export function markByMouse(host: HTMLElement): () => void {
+  let start: { x: number; y: number; caret: Caret } | undefined
+  let at: { x: number; y: number } | undefined
+  const mark = () => {
+    if (!start || !at) return
+    const s = window.getSelection()!
+    const { caret, x } = start
+    const end = caretAt(host, at.x, at.y, x)
+    if (!end || (s.anchorNode === caret.node && s.anchorOffset === caret.offset && s.focusNode === end.node && s.focusOffset === end.offset)) return
+    s.setBaseAndExtent(caret.node, caret.offset, end.node, end.offset)
+  }
+  const onDown = (e: MouseEvent) => {
+    at = undefined
+    const caret = e.button === 0 && e.detail === 1 && !e.shiftKey ? caretAt(host, e.clientX, e.clientY) : undefined
+    start = caret && { x: e.clientX, y: e.clientY, caret }
+  }
+  const onMove = (e: MouseEvent) => {
+    if (!start || !(e.buttons & 1)) return void (start = undefined)
+    if (!at && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 3) return
+    at = { x: e.clientX, y: e.clientY }
+    mark()
+  }
+  const onUp = () => (mark(), (start = undefined))
+  host.addEventListener("mousedown", onDown)
+  window.addEventListener("mousemove", onMove)
+  // Before anything reads what is marked.
+  window.addEventListener("mouseup", onUp, true)
+  // The browser marks by itself after each move, and while the page is scrolled at its edge.
+  document.addEventListener("selectionchange", mark)
+  return () => {
+    host.removeEventListener("mousedown", onDown)
+    window.removeEventListener("mousemove", onMove)
+    window.removeEventListener("mouseup", onUp, true)
+    document.removeEventListener("selectionchange", mark)
+  }
+}
+
 const lineAt = (lines: HTMLElement[][], node: Node | null) => lines.findIndex((l) => l.some((el) => el.contains(node)))
 
 /** Marks text with the keys: up and down take the next line, with Shift one line more, left and right move the start by a word, with Shift the end. False for any other key. */

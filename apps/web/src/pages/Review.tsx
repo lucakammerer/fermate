@@ -14,6 +14,7 @@ import { usePhone } from "../lib/media"
 import { renderMarkdown } from "../lib/render"
 import { ReviewSession, progress } from "../lib/review"
 import { tabs } from "../lib/tabs"
+import { drafts } from "../lib/unsaved"
 import { fileHref, notePath, titleOf, useVault } from "../lib/vault"
 import "./views.css"
 
@@ -63,7 +64,8 @@ export function Review() {
 
   useEffect(() => {
     last = { of, session }
-    void session.refresh()
+    // What was just typed can still be on its way, and it can change the cards.
+    void drafts.saveAll().then(session.refresh)
   }, [of, session])
   useVaultEvents((e) => {
     if (e.type === "reviews") void session.refresh()

@@ -62,7 +62,7 @@ function Exams({ courses }: { courses: CourseStats[] }) {
   )
 }
 
-/** The last opened files, or in a new browser those that were changed last. */
+/** The last opened files, and as long as there are few those that were changed last. */
 function Recent() {
   const { t } = useI18n()
   const { files, courses } = useVault()
@@ -71,7 +71,7 @@ function Recent() {
   const pages = files.filter((f) => f.kind !== "asset" && !/^templates\//i.test(f.path))
   const opened = recent.flatMap((p) => pages.find((f) => f.path === p) ?? [])
   const changed = pages.filter((f) => !recent.includes(f.path) && !courses.some((c) => c.path === f.path)).sort((a, b) => b.mtime - a.mtime)
-  const tiles = (opened.length ? opened : changed).slice(0, 3)
+  const tiles = [...opened, ...changed].slice(0, 3)
   if (!tiles.length) return null
   return (
     <section className="sec">

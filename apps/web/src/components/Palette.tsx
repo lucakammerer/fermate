@@ -9,7 +9,7 @@ import { examDay } from "../lib/exam"
 import { toPage } from "../lib/focus"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
-import { cardLine, nearHit, renderSnippet } from "../lib/render"
+import { renderHit } from "../lib/render"
 import { tabs } from "../lib/tabs"
 import { setTheme, shown } from "../lib/theme"
 import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
@@ -51,6 +51,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
   const phone = usePhone()
   const [q, setQ] = useState("")
   const [hits, setHits] = useState<SearchHit[]>([])
+  const [asked, setAsked] = useState("")
   const [sel, setSel] = useState(0)
   const list = useRef<HTMLUListElement>(null)
   const typed = q.trim()
@@ -58,7 +59,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
   useEffect(() => {
     if (typed.length < 2) return setHits([])
     let live = true
-    const id = setTimeout(() => api.search(typed, 24).then((h) => live && setHits(h), () => live && setHits([])), 90)
+    const id = setTimeout(() => api.search(typed, 24).then((h) => live && (setHits(h), setAsked(typed)), () => live && setHits([])), 90)
     return () => {
       live = false
       clearTimeout(id)
@@ -111,7 +112,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
       group,
       icon,
       title: h.title,
-      html: renderSnippet(nearHit(cardLine(h.snippet.replace(/^\s*[-*+]\s+/, "")), phone ? 14 : 44)),
+      html: renderHit(h.snippet.replace(/^\s*[-*+]\s+/, ""), phone ? 14 : 44),
       hint: h.title || nameOf(h.path),
       run: go(`${notePath(h.path)}?line=${h.line}`),
     })
@@ -121,9 +122,10 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
       ...hits.filter(isCard).slice(0, 6).map(line(t("cards"), Cards)),
       ...hits.filter((h) => !isCard(h)).slice(0, 6).map(line(t("inText"), FileText)),
     ]
+    // Enter before the hits are there, or without any, searches and makes no note.
     const own: Item[] = [
-      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
       { id: "all", icon: Search, title: t("searchAll", { name: typed }), run: go(`/search?q=${encodeURIComponent(typed)}`) },
+      { id: "create", icon: Plus, title: t("createNamed", { name: typed }), run: (tab) => void actions.createNote(typed, "", tab || newTab ? "tab" : "here") },
       { id: "capture", icon: Inbox, title: `${t("capture")}: ${typed}`, run: () => void actions.capture(typed) },
     ]
     return [...found, ...own]
@@ -131,6 +133,7 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, courses, hits, typed, t, lang, newTab, setLang, locale, phone])
 
+  const nothing = asked === typed && typed.length > 1 && items.every((x) => !x.group)
   useEffect(() => setSel(0), [typed])
   useEffect(() => {
     list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" })
@@ -157,6 +160,9 @@ export function Palette({ newTab, onClose }: { newTab: boolean; onClose: () => v
         <Search className="icon" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("searchPlaceholder")} aria-label={t("search")} role="combobox" aria-expanded aria-controls="found" aria-activedescendant={`found-${sel}`} autoComplete="off" spellCheck={false} />
       </div>
+      <p role="status" className={nothing ? "m none" : "sr"}>
+        {nothing && t("noResults")}
+      </p>
       <ul ref={list} id="found" role="listbox" aria-label={t("results")}>
         {items.map((item, i) => (
           <li key={item.id} role="presentation" className={item.group ? "" : "own"}>

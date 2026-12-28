@@ -5,7 +5,7 @@ import { ask, askPlace, say, sure, tell } from "./dialog"
 import { yaml } from "./drafts"
 import { useI18n } from "./i18n"
 import { base } from "./base"
-import { tabs, withSide } from "./tabs"
+import { parse, tabs, withSide } from "./tabs"
 import { drafts } from "./unsaved"
 import { folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
 
@@ -96,10 +96,11 @@ export function useActions() {
     async remove(path: string) {
       if (!(await sure({ title: t("deleteTitle", { name: titleOf(files, path) }), text: t("deleteText"), action: t("delete"), danger: true }))) return
       const name = titleOf(files, path)
+      const wasOpen = tabs.state.tabs.some((x) => parse(x.href).file === path)
       const old = await drafts.trash(path).catch(failed)
       if (!old) return
       follow((p) => (p === path ? null : p))
-      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), tabs.go(base + notePath(path))), tell))
+      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), wasOpen && tabs.open(base + notePath(path))), tell))
     },
     async renameFolder(dir: string, course?: Course) {
       const old = course?.title ?? nameOf(dir)

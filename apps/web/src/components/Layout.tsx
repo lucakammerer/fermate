@@ -87,7 +87,8 @@ export function Layout({ children, onSearch, onNewTab }: { children: ReactNode; 
   const page = parse(href).path
   const last = useRef(page)
   useEffect(() => {
-    if (last.current !== page) toPage({ ifLost: true })
+    // Or it is still on the link in the sidebar, and there are many more before the page.
+    if (last.current !== page) toPage({ ifLost: !document.activeElement?.closest(".side") })
     last.current = page
   }, [page])
   // Also a link to the page that is open already.
