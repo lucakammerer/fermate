@@ -115,14 +115,12 @@ export function renderInline(md: string): string {
   return sanitize(marked.parseInline(md, { async: false }))
 }
 
-/** The part of a hit that can be seen in one line: it starts close to the word that was found, not in a formula. */
-export function nearHit(line: string, lead: number): string {
+/** The part of a hit that can be seen in one line: it starts close to the word that was found. */
+function nearHit(line: string, lead: number): string {
   const at = line.indexOf("[[[")
   if (at <= lead) return line
   const space = line.indexOf(" ", at - lead)
-  let from = space < 0 || space > at ? at : space + 1
-  if ((line.slice(0, from).match(/\$/g)?.length ?? 0) % 2) from = line.lastIndexOf("$", from - 1)
-  return `… ${line.slice(from)}`
+  return `… ${line.slice(space < 0 || space > at ? at : space + 1)}`
 }
 
 /** The line of a card with an arrow in place of the signs between question and answer. */
@@ -133,7 +131,7 @@ export function cardLine(line: string): string {
   return line.slice(0, d.index).trimEnd() + (answer && ` → ${answer}`)
 }
 
-export function renderSnippet(s: string): string {
+function renderSnippet(s: string): string {
   return renderInline(
     s
       .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
@@ -148,4 +146,18 @@ export function renderSnippet(s: string): string {
       .split("\u0003")
       .join("</b>"),
   )
+}
+
+const FORMULA = /(?<!\\)(\$\$?)(?=\S)((?:\\.|[^$\\])+)(?<!\s)\1/g
+const isTex = (s: string) => /\\[a-z]|[\^_]/i.test(s)
+
+/** One line of a note with the words that were found in bold. The server cuts it at both ends, also inside of a formula. With `lead` the first one stands at most that many letters from the start. */
+export function renderHit(snippet: string, lead = Infinity): string {
+  const formulas: string[] = []
+  const mark = (tex: string, shown: string) => (tex.includes("[[[") ? `[[[${shown}]]]` : shown)
+  const line = snippet
+    .replace(/^…([^$]*)(?<!\\)\$\$?/, (all, tex: string) => (isTex(tex) ? mark(tex, "…") : all))
+    .replace(FORMULA, (_, _signs, tex: string) => mark(tex, `\uE000${formulas.push(math(tex.replace(/\[\[\[|\]\]\]/g, ""), false)) - 1}\uE001`))
+    .replace(/(?<!\\)\$\$?(?=\S)([^$]*)…$/, (all, tex: string) => (/^\d/.test(tex) && !isTex(tex) ? all : mark(tex, "…")))
+  return renderSnippet(nearHit(cardLine(line), lead)).replace(/\uE000(\d+)\uE001/g, (_, i: string) => formulas[Number(i)])
 }
