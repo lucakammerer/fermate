@@ -3429,6 +3429,23 @@ fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
 
 #[cfg(unix)]
 #[test]
+fn the_file_that_a_link_leads_to_is_written_and_the_link_stays() {
+    let (dir, mut vault) = vault_with(&[("a.md", "")]);
+    let (other, _) = vault_with(&[("Inbox.md", "a\n")]);
+    let (file, link) = (other.path().join("Inbox.md"), dir.path().join("Inbox.md"));
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    vault.append("Inbox.md", "b").unwrap();
+    let text = content(&vault, "Inbox.md") + "c\n";
+    vault.write("Inbox.md", &text, Base::Any).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\nb\nc\n");
+    assert_eq!(std::fs::read_link(&link).unwrap(), file);
+    std::fs::remove_file(&file).unwrap();
+    assert!(vault.append("Inbox.md", "d").is_err());
+    assert_eq!(std::fs::read_link(&link).unwrap(), file);
+}
+
+#[cfg(unix)]
+#[test]
 fn files_behind_links_stay_out_of_the_vault_when_they_change() {
     let outside = tempfile::tempdir().unwrap();
     let write = |content| std::fs::write(outside.path().join("a.md"), content).unwrap();

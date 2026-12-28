@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { EventEmitter, once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -341,6 +341,21 @@ describe("vault", () => {
     await new Promise((r) => setTimeout(r, 300))
     writeFileSync(join(dir, "Bio/Sub/later.md"), "- later >> card\n")
     await waitFor(() => paths().includes("Bio/Sub/later.md"))
+  })
+
+  it("writes to the file that a link leads to, and the link stays", async () => {
+    const dir = vaultWith({ "a.md": "" })
+    const file = join(vaultWith({ "Inbox.md": "a\n" }), "Inbox.md")
+    const link = join(dir, "Inbox.md")
+    symlinkSync(file, link)
+    const v = await open(dir)
+    await v.append("Inbox.md", "b")
+    await v.write("Inbox.md", `${v.read("Inbox.md").content}c\n`)
+    expect(readFileSync(file, "utf8")).toBe("a\nb\nc\n")
+    expect(readlinkSync(link)).toBe(file)
+    rmSync(file)
+    await expect(v.append("Inbox.md", "d")).rejects.toThrow("ENOENT")
+    expect(readlinkSync(link)).toBe(file)
   })
 
   it("notices changes in a vault that is opened through a link", async () => {
