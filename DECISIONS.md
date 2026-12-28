@@ -515,7 +515,6 @@
 - **Links and pictures work on cards.** A link opens a tab of its own, so that the review stays as it is. Pictures go through `/api/embed`, as in the editor.
 - **The kind of a card and "before the exam" are gone from the page.** Both answered nothing that the person asks there. The second one is the title of the grade.
 - **The columns per day are gone.** The study plan says in words what was done, and its days show what comes. Days without cards are left out.
-- **The study plan is about courses, as before.** Cards outside a course are reviewed, but stand in no plan. Both cores and the MCP tools agree on that, so it stays.
 - **A new course opens its settings, with the cursor in the exam date.** The date is what a course is made for. Its empty note opened before.
 - **The date is saved when its year is whole.** The field sends every digit, and the year 2 was written into the file. The aim is a list from 75 to 97 %, so nothing can be typed that the app refuses.
 - **The search page finds while typing** and shows of a note only the lines with the words in them. A note whose title fits was listed with every line it has.
@@ -542,3 +541,13 @@
 - **Impressum and Datenschutz are links to lucakammerer.de.** One place for both sites, so that they cannot differ.
 - **The header is light also in dark mode**, because the photo is.
 - **`pnpm e2e` looks at the website too** when the app is below `/app`: only files from the own server, below 600 KB, no cookie, every button leads to the app.
+
+## New design: what the second stranger did not find (28 December)
+
+- **The study plan has every card that the queue has.** Cards without a course stood in no plan, so its numbers did not match those of Today, and a vault without a course had no plan at all. In both cores and in the MCP tool `get_study_plan` they are now the last item of a day, with an empty id and title. For the same reason a course whose exam is over is planned again, as its cards still come.
+- **The page marks text in a PDF by itself.** The words of a PDF are many small elements, and next to them the browser takes the end of the page or of another line. The page looks for the closest line and marks up to its end. The browser still scrolls and marks single words and lines by double and triple click.
+- **Learning waits until everything typed is saved.** The key of a card without an id changes with its line, so a queue from before the save led to "This card no longer exists".
+- **A hit shows formulas whole or as "…".** The server cuts a hit after 14 words, also inside of a formula. A formula in which the word was found is bold as a whole.
+- **The sidebar goes to the tab that already shows a page.** A second tab for the same page is made with Cmd or Ctrl, the middle button or "+". Links inside of a page open in their tab, as before.
+- **Enter in the search window without a hit searches everything** and makes no note, also when the hits are not there yet.
+- **The arrow in a card stays in the accent colour of the template.** It has 3.6 to 1 on the light tint. It is a sign and no text, which needs 3 to 1.

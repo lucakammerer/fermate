@@ -34,7 +34,15 @@ const newId = () => Math.random().toString(36).slice(2, 10)
 const read = <T>(json: string | null): T | undefined => (json ? (JSON.parse(json) as T) : undefined)
 
 const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/")
-export const decodePath = (p: string) => p.split("/").map(decodeURIComponent).join("/")
+const decode = (name: string) => {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    // The router has decoded it before, and there is a % in the name.
+    return name
+  }
+}
+export const decodePath = (p: string) => p.split("/").map(decode).join("/")
 
 /** The address without the base path, and the file that it shows. */
 export function parse(href: string): { path: string; params: URLSearchParams; file?: string } {
@@ -94,6 +102,15 @@ export class Tabs {
     const { active } = this.state
     this.page.history[replace || href === this.href ? "replaceState" : "pushState"]({ tab: active }, "", href)
     this.set({ tabs: this.changed(active, href), came: "link" })
+  }
+
+  /** For the sidebar: what is open already is shown there, not a second time. */
+  readonly show = (href: string) => {
+    const bare = (x: string) => withSide(x, null)
+    if (bare(href) === bare(this.href)) return this.go(href)
+    const tab = this.state.tabs.find((t) => bare(t.href) === bare(href))
+    if (tab) this.select(tab.id)
+    else this.go(href)
   }
 
   open(href: string, { background = false } = {}): void {
@@ -204,9 +221,9 @@ const goInside = (href: string, options?: { replace?: boolean }) => {
   tabs.go(both ? withSide(href, side) : href, options)
 }
 
-/** The hooks of a `Router` for one tab, or for the frame around them. */
+/** The hooks of a `Router` for one tab, or for the sidebar around them. */
 export function routerOf(id?: string): { hook: BaseLocationHook; searchHook: BaseSearchHook } {
-  const go = id ? goInside : tabs.go
+  const go = id ? goInside : tabs.show
   const useHref = () => useSyncExternalStore(tabs.subscribe, () => (id ? tabs.of(id) : tabs.href))
   const usePath: BaseLocationHook = () => [useHref().split("?")[0], go]
   const useQuery: BaseSearchHook = () => useHref().split("?")[1] ?? ""

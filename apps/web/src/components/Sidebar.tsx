@@ -63,6 +63,8 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
   const note = file.kind === "note"
   const on = shown === file.path
   const pinned = pins.includes(file.path)
+  // It has the same title as its PDF.
+  const ofPdf = file.path.endsWith(" highlights.md") && nameOf(file.path) !== file.title
   return (
     <Row
       few
@@ -79,7 +81,7 @@ function FileRow({ file, depth, icon: Icon, shared: { shown } }: { file: FileInf
       <Link href={fileHref(file)} title={file.path} aria-current={on ? "page" : undefined} className={`nav${on ? " on" : ""}${Icon ? "" : " sub"}`} style={{ "--depth": depth ?? 0 } as CSSProperties} draggable onDragStart={(e: DragEvent) => e.dataTransfer.setData(DRAGGED, file.path)}>
         {Icon && <Icon className="icon" />}
         <span className="cut">{note ? file.title : nameOf(file.path).replace(/\.pdf$/i, "")}</span>
-        {file.kind === "pdf" && <small>PDF</small>}
+        {(file.kind === "pdf" || ofPdf) && <small>{ofPdf ? t("highlights") : "PDF"}</small>}
       </Link>
     </Row>
   )

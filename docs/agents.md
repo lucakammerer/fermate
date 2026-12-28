@@ -84,7 +84,7 @@ Claude Desktop does not inherit your shell's PATH. If `gyrus` is not found, use 
 | `get_due_cards` | Today's queue with answers. |
 | `quiz` | The next due card without its answer, for asking you. |
 | `grade_card` | Record `again`, `hard`, `good` or `easy` for a card key. |
-| `get_study_plan` | Exam dates, remaining new cards and a day by day plan. |
+| `get_study_plan` | Exam dates, remaining new cards and a day by day plan. Cards without a course have an empty course in it. |
 | `stats` | Due, new, retention, streak, exam readiness, forecast and recent activity. |
 
 ## Prompts that work well

@@ -385,6 +385,26 @@ await page.locator("[data-pane=side] .textLayer span", { hasText: "LRU evicts" }
 await page.locator("[data-pane=side] button", { hasText: "Add to the note" }).click()
 check(await until(() => /^- LRU evicts .* \[\[Caches in a Nutshell\.pdf#page=2\]\] \^g-/m.test(read("Rechnerarchitektur/Marks.md"))), "what is marked in a PDF goes into the note next to it")
 await page.locator("main .cm-line", { hasText: "LRU evicts" }).waitFor()
+{
+  const lines = page.locator("[data-pane=side] .textLayer span")
+  /** Drags the mouse over a line, `out` pixels further than its ends. */
+  const drag = async (text, out, steps) => {
+    const line = lines.filter({ hasText: text }).first()
+    await line.scrollIntoViewIfNeeded()
+    const r = await line.boundingBox()
+    const y = r.y + r.height / 2
+    await page.mouse.move(r.x - out, y)
+    await page.mouse.down()
+    await page.mouse.move(r.x + r.width + out, y + 2, { steps })
+    await page.mouse.up()
+    return page.evaluate(() => window.getSelection().toString())
+  }
+  await lines.filter({ hasText: "temporal locality" }).waitFor()
+  const marked = []
+  for (const text of ["A cache keeps recently used memory blocks close to the CPU.", "With 64 byte blocks the offset has 6 bits.", "AMAT = hit time + miss rate x miss penalty"]) for (const [out, steps] of [[1, 9], [15, 1]]) if ((await drag(text, out, steps)) !== text) marked.push(text)
+  check(!marked.length, `the mouse marks a line of a PDF and nothing else, also beside its words ${marked.join(" ")}`)
+  await page.keyboard.press("Escape")
+}
 
 // From here with the keyboard only.
 const focused = (selector) => page.evaluate((x) => !!document.activeElement?.matches(x), selector)
@@ -424,14 +444,27 @@ await page.waitForTimeout(300)
 check(await focused(".pdf-text"), "and the focus is back in the PDF")
 check((await page.evaluate(() => window.CSS.highlights.get("kept").size)) >= 2, "what was kept is coloured in the PDF")
 
-writeFileSync(join(vault, "Written.md"), "# Written\n")
+writeFileSync(join(vault, "Written.md"), "# Written\n\n- one\n- ")
 await page.waitForTimeout(300)
 await fresh("Written.md")
 await page.locator("main button", { hasText: "Write a card" }).click()
 await page.keyboard.type("What is it?")
 await page.keyboard.press("Tab")
 await page.keyboard.type("a card")
-check(await until(() => read("Written.md").endsWith("- What is it? >> a card")), "tab goes from the question of a new card to its answer")
+check(await until(() => read("Written.md") === "# Written\n\n- one\n- What is it? >> a card"), "a new card takes the empty bullet, and tab goes from its question to its answer")
+// The change of the card is still on its way when the review starts.
+await page.route("**/api/file", async (r) => (await page.waitForTimeout(r.request().method() === "PUT" ? 900 : 0), await r.continue()))
+await page.locator("main:visible a", { hasText: "Study this card" }).waitFor()
+await page.locator("main:visible .cm-content").press("Tab")
+await page.locator("main:visible a", { hasText: "Study this card" }).click()
+await page.waitForSelector("main:visible .rev .card-body")
+await page.keyboard.press("Space")
+await page.keyboard.press("4")
+await page.locator("main:visible .btn", { hasText: "Back to Written" }).waitFor()
+check((await page.locator("main:visible [role=alert]").count()) === 0 && /\n {2}- What is it\? >> a card \^g-\w+$/.test(read("Written.md").trimEnd()), "a card can be learned right after it was changed")
+await page.unroute("**/api/file")
+await page.goBack()
+await page.waitForSelector("main:visible .cm-content")
 const failed = []
 const onAnswer = (r) => r.status() >= 400 && failed.push(r.url())
 page.on("response", onAnswer)
@@ -442,7 +475,7 @@ await page.waitForTimeout(1500)
 check(!failed.length, `and nothing asks for it any more ${failed.join(" ")}`)
 page.off("response", onAnswer)
 await page.locator("[role=status] button", { hasText: "Undo" }).click()
-check(await until(() => existsSync(join(vault, "Written.md")) && read("Written.md").endsWith(">> a card")), "undo brings a deleted note back")
+check(await until(() => existsSync(join(vault, "Written.md")) && read("Written.md").includes(">> a card")), "undo brings a deleted note back")
 
 writeFileSync(join(vault, "Conflict.md"), "- a\n")
 await page.waitForTimeout(300)
@@ -683,6 +716,29 @@ check(readFileSync(join(vault, "Odd.md"), "utf8") === odd, "properties that cann
 await page.goto(`${base}/plan`, { waitUntil: "networkidle" })
 check((await page.locator("main .day").count()) > 1 && (await page.locator("main").innerText()).includes("last 7 days"), "the study plan shows the next days and what was done")
 
+writeFileSync(join(vault, "Loose.md"), "- without a course >> in the plan too\n- second >> card\n")
+await page.waitForTimeout(600)
+await page.goto(base, { waitUntil: "networkidle" })
+const numbers = async (selector) => (await page.locator(selector).first().innerText()).match(/\d+ (?:due|new)/g)?.join(", ")
+const today = await numbers("main .hero p")
+await page.goto(`${base}/plan`, { waitUntil: "networkidle" })
+check(!!today && (await numbers("main .day > .m")) === today, `the study plan has the same cards for today as the start page (${today})`)
+
+const planLink = page.locator(".side a[href='/plan']")
+await page.locator(".side a[href='/']").first().click()
+await planLink.focus()
+await page.keyboard.press("Enter")
+await page.waitForURL(/plan$/)
+check((await tabTo("main a, main button", 1)) === 1, "after a link of the sidebar the keyboard goes on in the page")
+
+writeFileSync(join(vault, "Tex.md"), "- Determinant of a 2x2 matrix of numbers >> $\\det \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} = ad - bc + 0 + 0 + 0 + 0 + 0$\n")
+await page.waitForTimeout(600)
+for (const word of ["begin", "determinant"]) {
+  await page.goto(`${base}/search?q=${word}`, { waitUntil: "networkidle" })
+  const hit = await page.locator("main:visible .hit", { hasText: "2x2" }).last().innerText()
+  check(!/[\\$<]/.test(hit), `a hit shows no code of a formula (${hit.trim()})`)
+}
+
 await page.goto(`${base}/search`, { waitUntil: "networkidle" })
 await page.keyboard.type("cache")
 await page.locator("main .lines .hit").first().waitFor()
@@ -913,9 +969,13 @@ stop()
       .filter((e) => e.offsetParent && !e.closest(".top") && e.getBoundingClientRect().height < 43.5)
       .map((e) => e.outerHTML.slice(0, 80)),
   )
+  /** Buttons whose words touch their edges. */
+  const tight = () => tab.evaluate(() =>
+    [...document.querySelectorAll("main .btn")].filter((e) => e.offsetParent && parseFloat(window.getComputedStyle(e).paddingLeft) < 8).map((e) => e.outerHTML.slice(0, 80)),
+  )
   const fits = async (view) => {
     await tab.waitForTimeout(350)
-    const found = await small()
+    const found = [...(await small()), ...(await tight())]
     check(!(await wide()) && !found.length, `${view} fits a phone and a finger ${found.join(" ")}`)
   }
   const go = async (text) => {

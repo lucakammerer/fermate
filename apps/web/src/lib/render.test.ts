@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest"
-import { linkLabel, nearHit, renderMarkdown, renderSnippet } from "./render"
+import { linkLabel, renderHit, renderMarkdown } from "./render"
 
 it("shows formulas and code whole and hides ids in a line of their own", () => {
   const text = (md: string) => renderMarkdown(md).replace(/<[^>]*>|[^!-~]/g, "")
@@ -36,12 +36,24 @@ it("asks for pictures below the address of the app", async () => {
 })
 
 it("shows a hit in the name of a picture without the signs around it", () => {
-  expect(renderSnippet("See ![[[[[cache]]]-hierarchy.svg]] and [[Caches|the [[[cache]]] note]]")).toBe("See <b>cache</b>-hierarchy.svg and the <b>cache</b> note")
-  expect(renderSnippet("writes it back. [[[[[Caches]]] in a…")).toBe("writes it back. <b>Caches</b> in a…")
+  expect(renderHit("See ![[[[[cache]]]-hierarchy.svg]] and [[Caches|the [[[cache]]] note]]")).toBe("See <b>cache</b>-hierarchy.svg and the <b>cache</b> note")
+  expect(renderHit("writes it back. [[[[[Caches]]] in a…")).toBe("writes it back. <b>Caches</b> in a…")
 })
 
 it("shows a hit from close before the word that was found", () => {
-  expect(nearHit("Write-Back → Änderungen werden erst beim [[[Verdrängen]]] geschrieben", 14)).toBe("… erst beim [[[Verdrängen]]] geschrieben")
-  expect(nearHit("If $a + b + c + d$ is [[[zero]]]", 14)).toBe("… $a + b + c + d$ is [[[zero]]]")
-  expect(nearHit("A [[[cache]]] is small", 14)).toBe("A [[[cache]]] is small")
+  expect(renderHit("Write-Back >> Änderungen werden erst beim [[[Verdrängen]]] geschrieben", 14)).toBe("… erst beim <b>Verdrängen</b> geschrieben")
+  expect(renderHit("A [[[cache]]] is small", 14)).toBe("A <b>cache</b> is small")
+})
+
+it("shows formulas in a hit whole or not at all", () => {
+  const text = (hit: string, lead?: number) => renderHit(hit, lead).replace(/<(?!\/?b>)[^>]*>|\u200b/g, "").replace(/\u2212/g, "-")
+  expect(text("All of it, if $a + b + c + d$ is [[[zero]]]", 14)).toBe("… if a+b+c+d is <b>zero</b>")
+  expect(text("Determinant of a 2x2 [[[matrix]]] >> $\\det \\begin{pmatrix} a & b \\\\ c & d…")).toBe("Determinant of a 2x2 <b>matrix</b> → …")
+  expect(text("…\\\\ c & d \\end{pmatrix}$ of a [[[matrix]]] is $ad - bc$")).toBe("… of a <b>matrix</b> is ad-bc")
+  expect(text("The value $\\[[[det]]] A$ and $\\[[[det]]] \\begin{pmatrix} a…")).toBe("The value <b>detA</b> and <b>…</b>")
+  const matrix = renderHit("A [[[matrix]]] $\\begin{pmatrix} a & b \\end{pmatrix}$")
+  expect(matrix).toContain("mtable")
+  expect(matrix).not.toMatch(/amp|error/)
+  expect(text("It [[[costs]]] $5 and $6, not $x$…")).toBe("It <b>costs</b> $5 and $6, not x…")
+  expect(text("…it [[[costs]]] $5 and…")).toBe("…it <b>costs</b> $5 and…")
 })

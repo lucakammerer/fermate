@@ -33,7 +33,7 @@ function Day({ day, max, exams, several }: { day: PlanDay; max: number; exams: P
             <i style={{ width: `${(total / max) * 100}%` }} />
           </div>
         )}
-        {several && total > 0 && <p className="m fine cut">{day.items.map((x) => `${x.title} ${x.reviews + x.new}`).join(", ")}</p>}
+        {several && total > 0 && <p className="m fine cut">{day.items.map((x) => `${x.title || t("notes")} ${x.reviews + x.new}`).join(", ")}</p>}
       </div>
       <span className="m">{cards || (exams.length ? "" : t("free"))}</span>
     </li>
@@ -57,19 +57,11 @@ export function Plan() {
         </button>
       </Empty>
     ) : null
-  if (!courses.length)
-    return (
-      <Empty title={t("noPlan")} text={t("noPlanText")}>
-        <button className="btn" onClick={() => void actions.newCourse()}>
-          {t("newCourse")}
-        </button>
-      </Empty>
-    )
   if (!stats.total)
     return (
-      <Empty title={t("noPlan")} text={t("noCardsYetText")}>
-        <button className="btn" onClick={() => void actions.newNote()}>
-          {t("newNote")}
+      <Empty title={t("noPlan")} text={t(courses.length ? "noCardsYetText" : "noPlanText")}>
+        <button className="btn" onClick={() => void (courses.length ? actions.newNote() : actions.newCourse())}>
+          {t(courses.length ? "newNote" : "newCourse")}
         </button>
       </Empty>
     )
@@ -78,6 +70,7 @@ export function Plan() {
   // Days without anything to do are left out, except today.
   const days = plan.days.filter((d, i) => !i || d.items.length || plan.courses.some((c) => c.exam === d.day))
   const shown = all ? days : days.slice(0, FIRST)
+  const several = plan.courses.length + Number(plan.days.some((d) => d.items.some((x) => !x.title))) > 1
   const week = stats.heatmap.slice(-7).reduce((s, d) => s + d.count, 0)
   const past = [
     t("weekLine", { n: week }),
@@ -101,7 +94,7 @@ export function Plan() {
 
       <ol className="days">
         {shown.map((d) => (
-          <Day key={d.day} day={d} max={max} exams={plan.courses.filter((c) => c.exam === d.day)} several={plan.courses.length > 1} />
+          <Day key={d.day} day={d} max={max} exams={plan.courses.filter((c) => c.exam === d.day)} several={several} />
         ))}
       </ol>
       {shown.length < days.length && (
@@ -110,22 +103,24 @@ export function Plan() {
         </button>
       )}
 
-      <section className="sec">
-        <h2>{t("courses")}</h2>
-        {plan.courses.map((c) => (
-          <div key={c.id} className="row">
-            <div>
-              <div className="split">
-                <Link href={`/courses?course=${encodeURIComponent(c.id)}`} className="b cut">
-                  {c.title}
-                </Link>
-                <span className="m">{c.exam ? `${new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(dayOf(c.exam))}, ${examLabel(t, c.daysLeft)}` : t("noExam")}</span>
+      {plan.courses.length > 0 && (
+        <section className="sec">
+          <h2>{t("courses")}</h2>
+          {plan.courses.map((c) => (
+            <div key={c.id} className="row">
+              <div>
+                <div className="split">
+                  <Link href={`/courses?course=${encodeURIComponent(c.id)}`} className="b cut">
+                    {c.title}
+                  </Link>
+                  <span className="m">{c.exam ? `${new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(dayOf(c.exam))}, ${examLabel(t, c.daysLeft)}` : t("noExam")}</span>
+                </div>
+                <p className="m fine">{c.newRemaining ? t("planCourseLine", { n: c.newRemaining, perDay: c.newPerDay }) : t("planNoNew")}</p>
               </div>
-              <p className="m fine">{c.newRemaining ? t("planCourseLine", { n: c.newRemaining, perDay: c.newPerDay }) : t("planNoNew")}</p>
             </div>
-          </div>
-        ))}
-      </section>
+          ))}
+        </section>
+      )}
 
       <section className="sec">
         <h2>{t("past")}</h2>
