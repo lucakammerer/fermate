@@ -3483,6 +3483,17 @@ fn no_file_is_taken_away_from_behind_a_link() {
     assert!(outside.path().join("b.md").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_trash_is_not_used_as_a_folder() {
+    let outside = tempfile::tempdir().unwrap();
+    let (dir, mut vault) = vault_with(&[("Bio/a.md", CARD), (".trash/old.md", "")]);
+    // Obsidian moves a link that is deleted there as it is.
+    std::os::unix::fs::symlink(outside.path(), dir.path().join(".trash/Bio")).unwrap();
+    assert_eq!(vault.trash("Bio/a.md").unwrap(), ".trash/Bio 2/a.md");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn a_vault_answers_while_a_change_waits_for_another_program() {
     let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));

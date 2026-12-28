@@ -1128,6 +1128,14 @@ aliases: ['${"`"}', DNA]
     expect(readdirSync(outside)).toEqual(["b.md"])
   })
 
+  it("does not use a link in the trash as a folder", async () => {
+    const [dir, outside] = [vaultWith({ "Bio/a.md": CARD, ".trash/old.md": "" }), vaultWith({})]
+    // Obsidian moves a link that is deleted there as it is.
+    symlinkSync(outside, join(dir, ".trash/Bio"))
+    expect(await (await open(dir)).trash("Bio/a.md")).toEqual({ path: ".trash/Bio 2/a.md" })
+    expect(readdirSync(outside)).toEqual([])
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
