@@ -9,8 +9,8 @@ const source = resolve(import.meta.dirname, "../demo-vault")
 
 const isEmpty = !existsSync(target) || !readdirSync(target).length
 if (args.includes("--if-empty") && !isEmpty) process.exit(0)
+if (args.includes("--reset")) rmSync(target, { recursive: true, force: true })
 if (args.includes("--reset") || isEmpty) {
-  rmSync(target, { recursive: true, force: true })
   mkdirSync(target, { recursive: true })
   cpSync(source, target, { recursive: true, filter: (s) => !s.includes(".gyrus") })
 }

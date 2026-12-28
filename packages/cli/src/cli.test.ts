@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -30,13 +30,19 @@ it("does not serve other computers without a password", () => {
 })
 
 it("fills only an empty vault with the demo", () => {
-  const demo = () => spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "../../../scripts/demo.ts"), dir, "--if-empty"], { encoding: "utf8" })
-  writeFileSync(join(dir, "Mine.md"), "- a >> b ^g-aaaaaa\n")
-  expect([demo().status, readdirSync(dir)]).toEqual([0, ["Mine.md"]])
-  rmSync(join(dir, "Mine.md"))
-  expect(demo().stdout).toContain("Demo vault")
-  expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8")).toContain('"seed"')
-  const inbox = join(dir, "Inbox.md")
+  const vault = join(dir, "vault")
+  mkdirSync(vault)
+  const demo = () => spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "../../../scripts/demo.ts"), vault, "--if-empty"], { encoding: "utf8" })
+  writeFileSync(join(vault, "Mine.md"), "- a >> b ^g-aaaaaa\n")
+  expect([demo().status, readdirSync(vault)]).toEqual([0, ["Mine.md"]])
+  rmSync(join(vault, "Mine.md"))
+  // The volume of a container is an empty folder that cannot be removed.
+  chmodSync(dir, 0o555)
+  const { stdout, stderr } = demo()
+  chmodSync(dir, 0o755)
+  expect([stdout, stderr]).toEqual([expect.stringContaining("Demo vault"), ""])
+  expect(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")).toContain('"seed"')
+  const inbox = join(vault, "Inbox.md")
   writeFileSync(inbox, "mine")
   demo()
   expect(readFileSync(inbox, "utf8")).toBe("mine")
