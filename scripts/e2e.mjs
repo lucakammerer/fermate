@@ -667,7 +667,7 @@ for (const stops of [false, true]) {
   writeFileSync(join(vault, folder, "Conflict.md"), "- theirs\n")
   await tab.waitForSelector("text=This note changed on disk")
   if (stops) stop()
-  await tab.locator("aside a[href='/review']").click()
+  await tab.locator("aside a[href$='/review']").click()
   await tab.waitForSelector(".cm-content", { state: "detached" })
   await tab.waitForTimeout(300)
   if (stops) await start(port)
