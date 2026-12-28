@@ -1,4 +1,4 @@
-import { type ImportPlan, emptyPlan } from "@gyrus/core/node"
+import { type ImportPlan, emptyPlan } from "@fermate/core/node"
 import { type Source, isNote, join2, text } from "./source"
 
 const ITEM = /^\s*([-*+]|\d+[.)])\s/

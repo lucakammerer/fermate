@@ -1,4 +1,4 @@
-import { lineEnding } from "@gyrus/core"
+import { lineEnding } from "@fermate/core"
 
 const BREAK = /\r\n?|\n/g
 

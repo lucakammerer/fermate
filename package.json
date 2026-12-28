@@ -1,5 +1,5 @@
 {
-  "name": "gyrus",
+  "name": "fermate",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test": "vitest run",
-    "gyrus": "node packages/cli/dist/gyrus.js",
+    "fermate": "node packages/cli/dist/fermate.js",
     "screenshots": "node scripts/screenshots.mjs",
     "demo": "tsx scripts/demo.ts",
     "e2e": "node scripts/e2e.mjs",

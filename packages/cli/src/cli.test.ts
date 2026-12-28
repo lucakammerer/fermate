@@ -5,28 +5,28 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { pathToFileURL } from "node:url"
-import { Vault } from "@gyrus/core/node"
+import { Vault } from "@fermate/core/node"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { doctor } from "./doctor"
 import { reviewTerminal } from "./review"
 
 let dir: string
-beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "gyrus-cli-"))))
+beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "fermate-cli-"))))
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
-const gyrus = (cwd: string, args: string[], vault?: string) => {
-  const env = { ...process.env, GYRUS_VAULT: vault }
-  if (vault === undefined) delete env.GYRUS_VAULT
+const fermate = (cwd: string, args: string[], vault?: string) => {
+  const env = { ...process.env, FERMATE_VAULT: vault }
+  if (vault === undefined) delete env.FERMATE_VAULT
   const r = spawnSync(process.execPath, ["--import", tsx, join(import.meta.dirname, "main.ts"), ...args], { cwd, encoding: "utf8", input: "", env })
   return { status: r.status, output: r.stdout + r.stderr }
 }
 
 it("does not serve other computers without a password", () => {
-  vi.stubEnv("GYRUS_PASSWORD", "").stubEnv("GYRUS_SITE", "1")
-  const { status, output } = gyrus(dir, ["serve", "--host", "0.0.0.0", "--port", "0"], dir)
+  vi.stubEnv("FERMATE_PASSWORD", "").stubEnv("FERMATE_SITE", "1")
+  const { status, output } = fermate(dir, ["serve", "--host", "0.0.0.0", "--port", "0"], dir)
   vi.unstubAllEnvs()
-  expect([status, output]).toEqual([1, "gyrus: Set GYRUS_PASSWORD before serving on 0.0.0.0\n"])
+  expect([status, output]).toEqual([1, "fermate: Set FERMATE_PASSWORD before serving on 0.0.0.0\n"])
 })
 
 it("fills only an empty vault with the demo", () => {
@@ -41,7 +41,7 @@ it("fills only an empty vault with the demo", () => {
   const { stdout, stderr } = demo()
   chmodSync(dir, 0o755)
   expect([stdout, stderr]).toEqual([expect.stringContaining("Demo vault"), ""])
-  expect(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")).toContain('"seed"')
+  expect(readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8")).toContain('"seed"')
   const inbox = join(vault, "Inbox.md")
   writeFileSync(inbox, "mine")
   demo()
@@ -49,28 +49,28 @@ it("fills only an empty vault with the demo", () => {
 })
 
 describe("the vault of a command", () => {
-  it("is for init the one that --vault or GYRUS_VAULT names", () => {
+  it("is for init the one that --vault or FERMATE_VAULT names", () => {
     const here = join(dir, "here")
     mkdirSync(here)
     const [a, b] = [join(dir, "a"), join(dir, "b")]
-    gyrus(here, ["init"], a)
-    gyrus(here, ["init", "--vault", b], a)
+    fermate(here, ["init"], a)
+    fermate(here, ["init", "--vault", b], a)
     expect([a, b].map((vault) => existsSync(join(vault, "Welcome.md")))).toEqual([true, true])
     expect(readdirSync(here)).toEqual([])
-    expect(gyrus(here, ["doctor"], join(dir, "gone")).output).toContain(`gyrus init "${join(dir, "gone")}"`)
+    expect(fermate(here, ["doctor"], join(dir, "gone")).output).toContain(`fermate init "${join(dir, "gone")}"`)
   })
 
   it("is not the current folder if ids would get into a project that is no vault", () => {
     const readme = join(dir, "README.md")
     writeFileSync(readme, "Call std::sort to sort.\n")
     for (const args of [["review"], ["mcp"], ["anki", "sync", "--url", "http://127.0.0.1:9"]]) {
-      expect(gyrus(dir, args)).toMatchObject({ status: 1, output: expect.stringContaining("is not a vault") })
+      expect(fermate(dir, args)).toMatchObject({ status: 1, output: expect.stringContaining("is not a vault") })
     }
     expect(readdirSync(dir)).toEqual(["README.md"])
     expect(readFileSync(readme, "utf8")).toBe("Call std::sort to sort.\n")
     // A folder that was named is meant, also before its first use.
-    expect(gyrus(dir, ["review", "--vault", "."]).output).toContain("2 cards due")
-    expect(gyrus(dir, ["review"]).output).toContain("2 cards due")
+    expect(fermate(dir, ["review", "--vault", "."]).output).toContain("2 cards due")
+    expect(fermate(dir, ["review"]).output).toContain("2 cards due")
   })
 })
 

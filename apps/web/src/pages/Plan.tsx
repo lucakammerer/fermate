@@ -1,4 +1,4 @@
-import type { PlanCourse, PlanDay } from "@gyrus/core"
+import type { PlanCourse, PlanDay } from "@fermate/core"
 import { useEffect, useState } from "react"
 import { Link } from "wouter"
 import { Empty } from "../components/Empty"

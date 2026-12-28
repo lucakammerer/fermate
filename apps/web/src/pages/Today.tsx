@@ -1,4 +1,4 @@
-import type { CourseStats } from "@gyrus/core"
+import type { CourseStats } from "@fermate/core"
 import { BookOpenText, FileText, Plus } from "lucide-react"
 import { Link } from "wouter"
 import { Empty } from "../components/Empty"

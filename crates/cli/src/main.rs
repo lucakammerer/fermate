@@ -8,10 +8,10 @@ use std::io::{self, ErrorKind, StdoutLock, Write};
 use std::path::{Component, PathBuf};
 use std::process::ExitCode;
 
-use gyrus_core::edit::new_block_id;
-use gyrus_core::new_cards::{add_cards, card_markdown};
-use gyrus_core::vault::{Error, Vault};
-use gyrus_server::ai::Ai;
+use fermate_core::edit::new_block_id;
+use fermate_core::new_cards::{add_cards, card_markdown};
+use fermate_core::vault::{Error, Vault};
+use fermate_server::ai::Ai;
 use jiff::{Timestamp, tz::TimeZone};
 use tokio::runtime::Builder;
 
@@ -23,12 +23,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const VAULT: Opt = Opt {
     flags: "-v, --vault <dir>",
-    about: "vault directory (default: $GYRUS_VAULT or cwd)",
+    about: "vault directory (default: $FERMATE_VAULT or cwd)",
     default: None,
 };
 
 const PROGRAM: Command = Command {
-    name: "gyrus",
+    name: "fermate",
     args: "",
     about: "Local-first notes, flashcards and study planning on plain Markdown",
     options: &[Opt {
@@ -129,7 +129,7 @@ fn main() -> ExitCode {
         }
     };
     run(&matches).unwrap_or_else(|error| {
-        let _ = writeln!(io::stderr(), "gyrus: {error}");
+        let _ = writeln!(io::stderr(), "fermate: {error}");
         ExitCode::FAILURE
     })
 }
@@ -140,7 +140,7 @@ fn run(matches: &Matches) -> Result<ExitCode> {
         ["init"] => {
             let dir = matches.args.first().cloned();
             let root = resolve(&dir.unwrap_or_else(|| vault_name(matches)))?;
-            let data = root.join(".gyrus");
+            let data = fermate_core::vault_dir(&root);
             fs::create_dir_all(&data).map_err(|error| Error::File(data, error))?;
             let welcome = root.join("Welcome.md");
             if !welcome.exists() {
@@ -235,7 +235,7 @@ fn resolve(dir: &str) -> io::Result<PathBuf> {
 
 /// Empty if nobody names one, which is the current folder.
 fn vault_name(matches: &Matches) -> String {
-    let from_env = || env::var_os("GYRUS_VAULT").unwrap_or_default();
+    let from_env = || fermate_core::setting("VAULT").unwrap_or_default();
     let name = matches.option("--vault").map(str::to_owned);
     name.unwrap_or_else(|| from_env().to_string_lossy().into_owned())
 }
@@ -246,11 +246,11 @@ fn open_vault(matches: &Matches, adds_ids: bool) -> Result<Vault> {
     let root = resolve(&name)?;
     let shown = root.display();
     if !root.exists() {
-        return Err(format!("No vault at {shown}. Run gyrus init \"{shown}\" first.").into());
+        return Err(format!("No vault at {shown}. Run fermate init \"{shown}\" first.").into());
     }
     // Without a name it can be any other project.
-    if adds_ids && name.is_empty() && !root.join(".gyrus").exists() {
-        return Err(format!("{shown} is not a vault, and this command would write card ids into its notes. Name your vault with --vault or GYRUS_VAULT, or run gyrus init here first.").into());
+    if adds_ids && name.is_empty() && !fermate_core::vault_dir(&root).exists() {
+        return Err(format!("{shown} is not a vault, and this command would write card ids into its notes. Name your vault with --vault or FERMATE_VAULT, or run fermate init here first.").into());
     }
     if !root.is_dir() {
         return Err(format!("Vault not found: {}", root.display()).into());

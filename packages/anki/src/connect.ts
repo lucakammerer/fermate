@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs"
-import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@gyrus/core"
-import { type Vault, atomicWrite, ownFile, sha1 } from "@gyrus/core/node"
+import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@fermate/core"
+import { type Vault, atomicWrite, ownFile, sha1 } from "@fermate/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
-const MODEL = "Gyrus"
+/** The note type and the root deck. A collection from when Fermate was called Gyrus keeps the old name. */
+export const ANKI_NAMES = ["Fermate", "Gyrus"]
 const MUTATING = new Set(["addNote", "addNotes", "updateNoteFields", "changeDeck", "deleteNotes", "createDeck", "createModel", "setDueDate"])
 
 export class AnkiConnect {
@@ -54,7 +55,7 @@ export interface SyncReport {
   pulledNotes: number
   pulledReviews: number
   dueUpdates: number
-  /** Texts of Anki that differ from the ones in Gyrus, which count. */
+  /** Texts of Anki that differ from the ones in Fermate, which count. */
   conflicts: { key: string; front: string; back: string }[]
   skipped: string[]
 }
@@ -67,12 +68,14 @@ function fields(n: NoteInfo): string[] {
     .map((f) => f.value)
 }
 
-const isPushed = (n: NoteInfo) => n.modelName === MODEL && !!n.fields.Key?.value
+const isPushed = (n: NoteInfo) => ANKI_NAMES.includes(n.modelName) && !!n.fields.Key?.value
 
 export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string; inbox?: string; client?: AnkiConnect } = {}): Promise<SyncReport> {
   const anki = opts.client ?? new AnkiConnect(opts.url)
-  const root = opts.deck ?? "Gyrus"
   const inbox = opts.inbox ?? "Anki Inbox.md"
+  const models = await anki.call<string[]>("modelNames")
+  const MODEL = ANKI_NAMES.find((name) => models.includes(name)) ?? ANKI_NAMES[0]
+  const root = opts.deck ?? MODEL
   const file = ownFile(vault.dir, "anki.json")
   const state: SyncState = JSON.parse(readFileSync(file, "utf8") || '{ "notes": {}, "reviews": {} }')
   const before = JSON.stringify(state)
@@ -100,7 +103,6 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   }
 
   const decks = await anki.call<string[]>("deckNames")
-  const models = await anki.call<string[]>("modelNames")
   if (!models.includes(MODEL)) {
     await anki.call("createModel", {
       modelName: MODEL,
@@ -151,7 +153,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     report.deleted += stale.length
   }
 
-  // `anki.json` can be gone. A note from Anki is then found by its id in the vault and a card from Gyrus by its key.
+  // `anki.json` can be gone. A note from Anki is then found by its id in the vault and a card from Fermate by its key.
   const inboxId = (noteId: number) => {
     const hash = sha1(String(noteId))
     let n = 6
@@ -240,7 +242,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
         deckName: r.deck,
         modelName: MODEL,
         fields: { Front: r.front, Back: r.back, Key: card.key, Source: `${card.path}#^${card.blockId}` },
-        tags: ["gyrus"],
+        tags: ["fermate"],
         options: { allowDuplicate: true },
       })),
     })

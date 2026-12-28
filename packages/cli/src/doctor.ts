@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type Link, isUndo, parseNote } from "@gyrus/core"
-import type { Vault } from "@gyrus/core/node"
+import { type Link, isUndo, parseNote } from "@fermate/core"
+import type { Vault } from "@fermate/core/node"
 
 export interface Finding {
   level: "error" | "warn" | "info"

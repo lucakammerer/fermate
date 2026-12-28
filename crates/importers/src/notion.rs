@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
-use gyrus_core::cards::find_delimiter;
-use gyrus_core::markdown::{is_space, strip_extension, trim, trim_end};
-use gyrus_core::plan::ImportPlan;
+use fermate_core::cards::find_delimiter;
+use fermate_core::markdown::{is_space, strip_extension, trim, trim_end};
+use fermate_core::plan::ImportPlan;
 use serde_json::Value;
 
 use crate::source::Files;

@@ -1,4 +1,4 @@
-import { APP_NAME, type Course, type FileInfo, daysUntil } from "@gyrus/core"
+import { APP_NAME, type Course, type FileInfo, daysUntil } from "@fermate/core"
 import { BookOpenText, Calendar, ChevronDown, ChevronRight, Columns2, Ellipsis, ExternalLink, FileText, Folder, FolderInput, FolderOpen, GraduationCap, Hash, House, type LucideIcon, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react"
 import { Link, useLocation } from "wouter"
@@ -13,12 +13,12 @@ import { byPath, fileHref, folderOf, nameOf, notePath, titleOf, useVault } from 
 import { Mark } from "./Mark"
 import { Cards } from "./icons"
 
-const DRAGGED = "text/gyrus-path"
+const DRAGGED = "text/fermate-path"
 
 /** Folds that the user has set, by path. The others open with the note that is shown. */
 function useFolds() {
-  const [folds, setFolds] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("gyrus.tree") ?? "{}"))
-  useEffect(() => keep("gyrus.tree", JSON.stringify(folds)), [folds])
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("fermate.tree") ?? "{}"))
+  useEffect(() => keep("fermate.tree", JSON.stringify(folds)), [folds])
   return { folds, fold: (path: string, open: boolean) => setFolds((f) => ({ ...f, [path]: open })) }
 }
 

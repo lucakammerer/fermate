@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, Write};
 
-use gyrus_core::vault::Vault;
+use fermate_core::vault::Vault;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;

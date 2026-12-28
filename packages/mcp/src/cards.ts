@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
-import { type CardRow, findDelimiter, hasCloze, maskInline, newBlockId, parseCards } from "@gyrus/core"
-import type { Vault } from "@gyrus/core/node"
+import { type CardRow, findDelimiter, hasCloze, maskInline, newBlockId, parseCards } from "@fermate/core"
+import type { Vault } from "@fermate/core/node"
 
 export type CardInput = { front: string; back?: string; type?: "basic" | "reverse" | "concept" | "descriptor" | "cloze" | "multiline" }
 

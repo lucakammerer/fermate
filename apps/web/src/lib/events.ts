@@ -1,4 +1,4 @@
-import type { VaultEvent } from "@gyrus/core"
+import type { VaultEvent } from "@fermate/core"
 import { useEffect, useRef } from "react"
 import { base } from "./base"
 

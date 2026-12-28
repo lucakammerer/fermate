@@ -1,46 +1,46 @@
-# Using Gyrus with agents
+# Using Fermate with agents
 
-Gyrus ships an MCP server, so any MCP client can search your notes, write cards and run review sessions with you. Everything an agent does ends up in your Markdown files and in `.gyrus/reviews.jsonl`, exactly like edits from the web app or Obsidian.
+Fermate ships an MCP server, so any MCP client can search your notes, write cards and run review sessions with you. Everything an agent does ends up in your Markdown files and in `.fermate/reviews.jsonl`, exactly like edits from the web app or Obsidian.
 
-## Get the `gyrus` command
+## Get the `fermate` command
 
 ```sh
 pnpm install
 pnpm build
-cd packages/cli && pnpm link --global   # puts `gyrus` on your PATH
+cd packages/cli && pnpm link --global   # puts `fermate` on your PATH
 ```
 
-Without linking, use `node /path/to/gyrus/packages/cli/dist/gyrus.js` wherever this page says `gyrus`.
+Without linking, use `node /path/to/fermate/packages/cli/dist/fermate.js` wherever this page says `fermate`.
 
 There are two transports:
 
 | Transport | Command or URL | Use when |
 | --- | --- | --- |
-| stdio | `gyrus mcp --vault ~/Notes` | the client starts Gyrus itself (Claude Code, Codex, Claude Desktop) |
-| HTTP | `http://127.0.0.1:4747/mcp` | `gyrus serve` is already running, for example in Docker |
+| stdio | `fermate mcp --vault ~/Notes` | the client starts Fermate itself (Claude Code, Codex, Claude Desktop) |
+| HTTP | `http://127.0.0.1:4747/mcp` | `fermate serve` is already running, for example in Docker |
 
 Both can run at the same time on the same vault. Each process watches the files and the review log, so changes from one show up in the other.
 
-`gyrus mcp` needs `--vault` or `GYRUS_VAULT`, unless it starts in a folder that already has a `.gyrus`.
+`fermate mcp` needs `--vault` or `FERMATE_VAULT`, unless it starts in a folder that already has a `.fermate`.
 
-Without a password the server answers only on localhost. Docker, `gyrus serve -H <host>` and a proxy with a host name of its own need `GYRUS_PASSWORD`, and then `/mcp` asks for the login too. Set `GYRUS_TOKEN` in addition, and agents send `Authorization: Bearer <token>` instead of the password.
+Without a password the server answers only on localhost. Docker, `fermate serve -H <host>` and a proxy with a host name of its own need `FERMATE_PASSWORD`, and then `/mcp` asks for the login too. Set `FERMATE_TOKEN` in addition, and agents send `Authorization: Bearer <token>` instead of the password.
 
 ## Claude Code
 
 ```sh
-claude mcp add gyrus -- gyrus mcp --vault ~/Notes
+claude mcp add fermate -- fermate mcp --vault ~/Notes
 ```
 
 or, with the server running:
 
 ```sh
-claude mcp add --transport http gyrus http://127.0.0.1:4747/mcp
+claude mcp add --transport http fermate http://127.0.0.1:4747/mcp
 ```
 
-With `GYRUS_TOKEN` set, for example in Docker:
+With `FERMATE_TOKEN` set, for example in Docker:
 
 ```sh
-claude mcp add --transport http gyrus http://127.0.0.1:4747/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http fermate http://127.0.0.1:4747/mcp --header "Authorization: Bearer <token>"
 ```
 
 Use `--scope project` to store the server in the project's `.mcp.json` instead of your user settings.
@@ -50,8 +50,8 @@ Use `--scope project` to store the server in the project's `.mcp.json` instead o
 Add to `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.gyrus]
-command = "gyrus"
+[mcp_servers.fermate]
+command = "fermate"
 args = ["mcp", "--vault", "/Users/you/Notes"]
 ```
 
@@ -62,15 +62,15 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config) and resta
 ```json
 {
   "mcpServers": {
-    "gyrus": {
-      "command": "gyrus",
+    "fermate": {
+      "command": "fermate",
       "args": ["mcp", "--vault", "/Users/you/Notes"]
     }
   }
 }
 ```
 
-Claude Desktop does not inherit your shell's PATH. If `gyrus` is not found, use the absolute path to `node` as `command` and `["/path/to/gyrus/packages/cli/dist/gyrus.js", "mcp", "--vault", "..."]` as `args`.
+Claude Desktop does not inherit your shell's PATH. If `fermate` is not found, use the absolute path to `node` as `command` and `["/path/to/fermate/packages/cli/dist/fermate.js", "mcp", "--vault", "..."]` as `args`.
 
 ## Tools
 
@@ -96,11 +96,11 @@ Claude Desktop does not inherit your shell's PATH. If `gyrus` is not found, use 
 
 ## AI card generation without an agent
 
-The web app and the CLI can suggest cards for a note on their own using the Anthropic API. Set `ANTHROPIC_API_KEY` before `gyrus serve` and a "Generate cards" panel appears next to each note, or run:
+The web app and the CLI can suggest cards for a note on their own using the Anthropic API. Set `ANTHROPIC_API_KEY` before `fermate serve` and a "Generate cards" panel appears next to each note, or run:
 
 ```sh
-gyrus cards generate "03 Caches"           # print suggestions
-gyrus cards generate "03 Caches" --apply   # append them to the note
+fermate cards generate "03 Caches"           # print suggestions
+fermate cards generate "03 Caches" --apply   # append them to the note
 ```
 
 Generation uses `claude-sonnet-5-5` with structured output. Nothing is sent anywhere unless you trigger it.

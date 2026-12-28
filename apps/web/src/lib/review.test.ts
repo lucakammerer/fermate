@@ -1,4 +1,4 @@
-import { type DueCard, type LogEntry, type Review, isUndo, undoneIds } from "@gyrus/core"
+import { type DueCard, type LogEntry, type Review, isUndo, undoneIds } from "@fermate/core"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ApiError } from "./api"
 import { ReviewSession, progress } from "./review"

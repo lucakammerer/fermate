@@ -6,15 +6,15 @@ import { setTimeout } from "node:timers"
 import { URL } from "node:url"
 import { chromium } from "playwright-core"
 
-const base = process.env.GYRUS_URL ?? "http://127.0.0.1:4747"
+const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
 const vault = process.argv[2]
 if (!vault) throw new Error("usage: node scripts/e2e.mjs <vault dir>")
 const { homedir } = await import("node:os")
 const { readdirSync } = await import("node:fs")
 const cache = join(homedir(), ".cache/ms-playwright")
 const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
-// With GYRUS_PASSWORD the browser logs in.
-const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
+// With FERMATE_PASSWORD the browser logs in.
+const httpCredentials = process.env.FERMATE_PASSWORD ? { username: "fermate", password: process.env.FERMATE_PASSWORD } : undefined
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
 // High enough for the editor to draw a whole note.
 const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
@@ -39,7 +39,7 @@ const pick = async (tab, item) => {
   await tab.locator("main button[aria-label='More']").click()
   await tab.locator("[role=menuitem]", { hasText: item }).click()
 }
-const reviews = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n").length
+const reviews = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").length
 
 await page.goto(`${base}/review`, { waitUntil: "networkidle" })
 const before = reviews()
@@ -52,9 +52,9 @@ check(reviews() === before + 1, "space + 3 grades a card")
 await page.keyboard.press("u")
 await page.waitForTimeout(400)
 check((await page.locator(".card-body").first().innerText()) === q1, "u brings the card back")
-check(readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
+check(readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").includes('"undo"'), "undo is logged")
 
-const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
 {
   /** Opens a review of four cards in a note of its own. Returns the page and what was logged since. */
   const deck = async (name, open = page) => {
@@ -203,7 +203,7 @@ const reviewed = () => readFileSync(join(vault, ".gyrus/reviews.jsonl"), "utf8")
   await page.locator(".q a", { hasText: "Inbox" }).click()
   await page.waitForURL(/note\/Inbox/)
   check((await page.locator("[role=tab]", { hasText: "Study" }).count()) > 0, "a link on a card opens beside the review, in a tab of its own")
-  await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs")))
+  await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("fermate.tabs")))
 
   const touch = await browser.newPage({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   const tap = await deck("tap", touch)
@@ -300,7 +300,7 @@ await page.waitForURL(/01%20Vector%20Spaces/)
 check(true, "clicking a link opens the note")
 
 // Every address that was typed in has a tab of its own by now.
-await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs")))
+await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("fermate.tabs")))
 await fresh("Linear Algebra/01 Vector Spaces.md")
 const names = async () => (await page.locator("[role=tab]").allInnerTexts()).map((x) => x.trim()).join(", ")
 const shown = page.locator("[role=tab][aria-selected=true]")
@@ -812,7 +812,7 @@ const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/ht
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
 const other = await browser.newPage({ httpCredentials })
 await other.goto(`http://127.0.0.1:${website.address().port}`)
-const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".gyrus")).join("\n")
+const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".fermate")).join("\n")
 const [filesBefore, reviewsBefore] = [files(), reviews()]
 const attacks = ["undo", "daily", "upload?name=attack.txt"].map((path) => `${base}/api/${path}`)
 await other.evaluate((urls) => Promise.allSettled(urls.map((url) => fetch(url, { method: "POST", mode: "no-cors", credentials: "include", body: "attack" }))), attacks)

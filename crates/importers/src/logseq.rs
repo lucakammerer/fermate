@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use gyrus_core::markdown::{is_space, strip_extension, trim, trim_end, trim_start};
-use gyrus_core::plan::ImportPlan;
+use fermate_core::markdown::{is_space, strip_extension, trim, trim_end, trim_start};
+use fermate_core::plan::ImportPlan;
 use serde_json::Value;
 
 use crate::source::Files;

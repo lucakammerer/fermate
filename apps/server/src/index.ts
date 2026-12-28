@@ -2,9 +2,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import type { Server } from "node:http"
 import { extname, join, normalize } from "node:path"
 import { serve } from "@hono/node-server"
-import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } from "@gyrus/core"
-import { ConflictError, GradedError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, tagged, unlinked } from "@gyrus/core/node"
-import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@gyrus/mcp"
+import { APP_NAME, EncodingError, type Grade4, type VaultEvent, newBlockId } from "@fermate/core"
+import { ConflictError, GradedError, NotFoundError, type Vault, dailyNote, linkMention, preview, saveAttachment, setting, tagged, unlinked } from "@fermate/core/node"
+import { CardError, type CardInput, addCards, cardMarkdown, handleHttp, literal } from "@fermate/mcp"
 import { aiAvailable, generateCards } from "./ai"
 import { brake } from "./brake"
 
@@ -15,6 +15,7 @@ import { bearerAuth } from "hono/bearer-auth"
 import { HTTPException } from "hono/http-exception"
 import { secureHeaders } from "hono/secure-headers"
 import { streamSSE } from "hono/streaming"
+import { timingSafeEqual } from "hono/utils/buffer"
 import { tryDecode } from "hono/utils/url"
 
 export interface ServerOptions {
@@ -84,12 +85,12 @@ export function createApp({ vault, webDir, site, extend }: ServerOptions): Hono 
 
   const base = site ? "/app" : ""
   const app = server.basePath(base || "/")
-  const password = process.env.GYRUS_PASSWORD
-  const token = process.env.GYRUS_TOKEN
+  const password = setting("PASSWORD")
+  const token = setting("TOKEN")
   if (password || token) app.use("*", brake())
   if (token) app.use("/mcp", bearerAuth({ token }))
   if (password) {
-    const auth = basicAuth({ username: "gyrus", password, realm: APP_NAME })
+    const auth = basicAuth({ realm: APP_NAME, verifyUser: (_name, given) => timingSafeEqual(given, password) })
     app.use("*", (c, next) => (c.req.path === `${base}/mcp` && token ? next() : auth(c, next)))
   } else {
     // Without a password the server only listens on loopback; checking Host blocks DNS rebinding from websites.

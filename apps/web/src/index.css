@@ -1,7 +1,7 @@
 /* In a layer, so that what the app adds comes behind it. */
 @import "./design.css" layer(design);
 
-[data-app="gyrus"] { --photo: url(./gyrus.jpg); }
+[data-app="fermate"] { --photo: url(./fermate.jpg); }
 html, body, #root { height: 100%; }
 
 /* What notes and cards show: Markdown from lib/render.ts */

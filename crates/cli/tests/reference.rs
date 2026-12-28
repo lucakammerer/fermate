@@ -32,7 +32,7 @@ fn programs() -> [Command; 2] {
         .arg(repository().join("node_modules/tsx/dist/loader.mjs"))
         .arg(repository().join("packages/cli/src/main.ts"));
     let hour = TimeZone::UTC.to_datetime(Timestamp::now()).hour();
-    [node, Command::new(env!("CARGO_BIN_EXE_gyrus"))].map(|mut program| {
+    [node, Command::new(env!("CARGO_BIN_EXE_fermate"))].map(|mut program| {
         let kept = ["PATH", "HOME", "TMPDIR"].map(|name| (name, std::env::var_os(name)));
         let kept = kept
             .into_iter()
@@ -112,7 +112,7 @@ fn files(root: &Path) -> Files {
     found
 }
 
-/// Only the length is left of an id that Gyrus made.
+/// Only the length is left of an id that Fermate made.
 fn without_new_ids(text: &str) -> String {
     let mut parts = text.split("^g-");
     let first = parts.next().unwrap().to_owned();
@@ -157,7 +157,7 @@ fn demo(root: &Path) {
             let (path, to) = (entry.path(), to.join(entry.file_name()));
             if !path.is_dir() {
                 write(&to, fs::read(&path).unwrap());
-            } else if entry.file_name() != ".gyrus" {
+            } else if entry.file_name() != ".fermate" {
                 copy(&path, &to);
             }
         }
@@ -170,7 +170,7 @@ fn demo(root: &Path) {
         format!("{{\"id\":\"old-{i}\",\"key\":\"{key}\",\"rating\":3,\"ts\":\"{time:.3}\"}}\n")
     });
     write(
-        &vault.join(".gyrus/reviews.jsonl"),
+        &vault.join(".fermate/reviews.jsonl"),
         reviews.collect::<String>(),
     );
 }
@@ -269,7 +269,7 @@ fn init_matches() {
     assert_eq!(answer.stdout, "Vault ready at ~/b/notes\n");
     assert!(files["b/notes/Welcome.md"].contains(">> Canberra\n"));
 
-    let env = [("GYRUS_VAULT", "~/other")];
+    let env = [("FERMATE_VAULT", "~/other")];
     for (args, place) in [
         (&["init"][..], "other/Welcome.md"),
         (&["init", "--vault", "b"], "b/Welcome.md"),
@@ -295,7 +295,7 @@ fn init_on_a_file_names_it() {
         let output = output.output().unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.starts_with("gyrus: ") && error.contains("/file/.gyrus"),
+            error.starts_with("fermate: ") && error.contains("/file/.fermate"),
             "{error}"
         );
         assert_eq!(output.status.code(), Some(1));
@@ -306,20 +306,20 @@ fn init_on_a_file_names_it() {
 
 #[test]
 fn vaults_are_found_the_same_way() {
-    let (answer, _) = compare(&["doctor"], &[("GYRUS_VAULT", "~/vault")], demo);
+    let (answer, _) = compare(&["doctor"], &[("FERMATE_VAULT", "~/vault")], demo);
     assert!(answer.stdout.contains(" 2 courses\n"));
-    compare(&["doctor", "-vvault"], &[("GYRUS_VAULT", "~/no")], demo);
+    compare(&["doctor", "-vvault"], &[("FERMATE_VAULT", "~/no")], demo);
     compare(&["doctor", "--vault=x/../vault/"], &[], demo);
-    // The folder it runs in, which has no `.gyrus` yet.
+    // The folder it runs in, which has no `.fermate` yet.
     let (_, files) = compare(&["doctor"], &[], demo);
-    assert!(files.contains_key(".gyrus/index.db"));
-    compare(&["doctor"], &[("GYRUS_VAULT", "")], demo);
+    assert!(files.contains_key(".fermate/index.db"));
+    compare(&["doctor"], &[("FERMATE_VAULT", "")], demo);
 
     let (answer, files) = compare(&["doctor", "--vault", "no/vault"], &[], |_| {});
-    let expected = "gyrus: No vault at ~/no/vault. Run gyrus init \"~/no/vault\" first.\n";
+    let expected = "fermate: No vault at ~/no/vault. Run fermate init \"~/no/vault\" first.\n";
     assert_eq!((answer.stderr.as_str(), answer.code), (expected, Some(1)));
     assert_eq!(files, Files::new());
-    compare(&["review"], &[("GYRUS_VAULT", "no")], |_| {});
+    compare(&["review"], &[("FERMATE_VAULT", "no")], |_| {});
     // Ids of cards would get into a project that is no vault.
     let project = |root: &Path| write(&root.join("README.md"), "Call std::sort to sort.\n");
     let (answer, files) = compare(&["review"], &[], project);
@@ -374,7 +374,7 @@ fn doctor_matches() {
     }
 }
 
-/// As in `gyrus doctor | head -1`.
+/// As in `fermate doctor | head -1`.
 #[test]
 fn a_reader_that_stops_early_is_no_error() {
     for (last, code) in [("", 0), ("- a ^same\n- b ^same\n", 1)] {
@@ -572,7 +572,7 @@ fn review_in_a_terminal_matches() {
         output.ends_with("\r\n9 cards reviewed, 0 left.\r\n"),
         "{output}"
     );
-    let log = &files[".gyrus/reviews.jsonl"];
+    let log = &files[".fermate/reviews.jsonl"];
     // Four of the demo vault, ten new ones and one undo.
     assert_eq!(log.lines().count(), 15, "{log}");
     assert_eq!(files["Session/Cards.md"].matches("^g-id6").count(), 3);
@@ -707,7 +707,7 @@ fn errors_of_cards_generate_match() {
         (status, error.to_string())
     };
     let (refused, ..) = compare_generate(&["Inbox"], &[error("400 X")]);
-    assert!(refused.stderr.starts_with("gyrus: 400 {"), "{refused:?}");
+    assert!(refused.stderr.starts_with("fermate: 400 {"), "{refused:?}");
     let busy = [
         error("429 X"),
         error("529 X"),
@@ -730,7 +730,7 @@ fn errors_of_cards_generate_match() {
     let (declined, ..) = compare_generate(&["Inbox"], &[message(NO_CARDS, "refusal")]);
     assert!(declined.stderr.contains("declined"), "{declined:?}");
 
-    for note in ["Missing", "./Missing.md", "../Inbox.md", ".gyrus/x"] {
+    for note in ["Missing", "./Missing.md", "../Inbox.md", ".fermate/x"] {
         let (answer, ..) = compare_generate(&[note], &[]);
         assert_eq!(answer.code, Some(1), "{note}");
     }
@@ -739,15 +739,15 @@ fn errors_of_cards_generate_match() {
     let (answer, files) = compare(&generate, &[], demo);
     assert_eq!(
         answer.stderr,
-        "gyrus: Set ANTHROPIC_API_KEY to generate cards\n"
+        "fermate: Set ANTHROPIC_API_KEY to generate cards\n"
     );
-    assert!(!files.contains_key("vault/.gyrus/index.db"));
+    assert!(!files.contains_key("vault/.fermate/index.db"));
     let nobody = [
         ("ANTHROPIC_AUTH_TOKEN", "a"),
         ("ANTHROPIC_BASE_URL", "http://127.0.0.1:1"),
     ];
     let (answer, _) = compare(&generate, &nobody, demo);
-    assert_eq!(answer.stderr, "gyrus: Connection error.\n");
+    assert_eq!(answer.stderr, "fermate: Connection error.\n");
 }
 
 /// Half an answer, as at the limit of tokens. Each program adds the words of its JSON parser.
@@ -765,7 +765,7 @@ fn a_broken_answer_adds_no_cards() {
         let output = program.current_dir(dir.path()).output().unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.starts_with("gyrus: Failed to parse structured output"),
+            error.starts_with("fermate: Failed to parse structured output"),
             "{error}"
         );
         assert_eq!(output.status.code(), Some(1));

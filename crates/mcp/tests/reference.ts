@@ -35,7 +35,7 @@ function files(dir: string) {
   const review = (line: string) => line && JSON.stringify({ ...JSON.parse(line), id: undefined }, ["key", "rating", "ts", "src"])
   const paths = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(dir.length + 1)).sort()
   return paths
-    .filter((path) => !/^\.gyrus\/(index|turn|lock)\.db/.test(path))
+    .filter((path) => !/^\.fermate\/(index|turn|lock)\.db/.test(path))
     .map((path) => {
       const text = readFileSync(join(dir, path), "utf8")
       return [path, name(path.endsWith(".jsonl") ? text.split("\n").map(review).join("\n") : text)]

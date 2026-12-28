@@ -2,16 +2,16 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } fro
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { APP_NAME } from "@gyrus/core"
-import { Vault } from "@gyrus/core/node"
+import { APP_NAME } from "@fermate/core"
+import { Vault } from "@fermate/core/node"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { expect, it } from "vitest"
 import { createApp, startServer } from "./index"
 
 it("serves MCP over HTTP and maps write conflicts to 409", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-http-"))
-  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  const dir = mkdtempSync(join(tmpdir(), "fermate-http-"))
+  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".fermate") })
   const vault = await Vault.open(dir)
   const server = await startServer({ vault, port: 0 })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -32,7 +32,7 @@ it("serves MCP over HTTP and maps write conflicts to 409", async () => {
 })
 
 it("grades a card as it was shown and undoes the review it is asked to", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-review-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-review-"))
   writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n")
   const vault = await Vault.open(dir)
   try {
@@ -62,28 +62,28 @@ it("grades a card as it was shown and undoes the review it is asked to", async (
 })
 
 it("locks everything but health behind the password and /mcp behind the token", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-auth-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-auth-"))
   const vault = await Vault.open(dir)
-  process.env.GYRUS_PASSWORD = "pw"
-  process.env.GYRUS_TOKEN = "tok"
+  process.env.FERMATE_PASSWORD = "pw"
+  process.env.FERMATE_TOKEN = "tok"
   try {
     const app = createApp({ vault })
-    const basic = { authorization: `Basic ${btoa("gyrus:pw")}` }
+    const basic = { authorization: `Basic ${btoa("fermate:pw")}` }
     expect((await app.request("/api/health")).status).toBe(200)
     const refused = await app.request("/api/files")
     expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, `Basic realm="${APP_NAME}"`])
     expect((await app.request("/api/files", { headers: basic })).status).toBe(200)
     expect((await app.request("/mcp", { method: "POST" })).status).toBe(401)
   } finally {
-    delete process.env.GYRUS_PASSWORD
-    delete process.env.GYRUS_TOKEN
+    delete process.env.FERMATE_PASSWORD
+    delete process.env.FERMATE_TOKEN
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
 it("tells the web app where a link leads and what its anchor is", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-links-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-links-"))
   mkdirSync(join(dir, "Bio"))
   for (const path of ["README.md", "Bio/README.md", "Bio/a.md", "C# basics.md"]) writeFileSync(join(dir, path), "")
   const vault = await Vault.open(dir)
@@ -101,7 +101,7 @@ it("tells the web app where a link leads and what its anchor is", async () => {
 })
 
 it("rejects foreign Host headers without a password", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-host-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-host-"))
   const vault = await Vault.open(dir)
   try {
     const app = createApp({ vault })
@@ -114,7 +114,7 @@ it("rejects foreign Host headers without a password", async () => {
 })
 
 it("keeps the text of a PDF highlight and of its card as text", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-highlight-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-highlight-"))
   const vault = await Vault.open(dir)
   try {
     const app = createApp({ vault })
@@ -134,7 +134,7 @@ it("keeps the text of a PDF highlight and of its card as text", async () => {
 })
 
 it("counts all due cards after a long break", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-due-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-due-"))
   writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
   const vault = await Vault.open(dir)
   try {
@@ -148,13 +148,13 @@ it("counts all due cards after a long break", async () => {
 })
 
 it.each([undefined, "pw"])("refuses writes that another website sends, password %s", async (password) => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-origin-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-origin-"))
   const vault = await Vault.open(dir)
-  if (password) process.env.GYRUS_PASSWORD = password
+  if (password) process.env.FERMATE_PASSWORD = password
   try {
     const app = createApp({ vault })
     const post = async (path: string, from: object) =>
-      (await app.request(`http://localhost:4747${path}`, { method: "POST", headers: { host: "localhost:4747", authorization: `Basic ${btoa("gyrus:pw")}`, ...from } })).status
+      (await app.request(`http://localhost:4747${path}`, { method: "POST", headers: { host: "localhost:4747", authorization: `Basic ${btoa("fermate:pw")}`, ...from } })).status
     for (const from of [
       { origin: "https://attacker.example", "sec-fetch-site": "cross-site" },
       { origin: "http://localhost:3000", "sec-fetch-site": "same-site" },
@@ -169,7 +169,7 @@ it.each([undefined, "pw"])("refuses writes that another website sends, password 
     const own = "http://localhost:4747"
     for (const from of [{}, { origin: own, "sec-fetch-site": "same-origin" }, { origin: own }, { origin: "https://localhost:4747" }]) expect(await post("/api/daily", from), JSON.stringify(from)).toBe(200)
   } finally {
-    delete process.env.GYRUS_PASSWORD
+    delete process.env.FERMATE_PASSWORD
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
   }

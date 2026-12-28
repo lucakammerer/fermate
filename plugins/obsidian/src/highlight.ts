@@ -1,10 +1,10 @@
-import { findDelimiter, hasCloze } from "@gyrus/core"
+import { findDelimiter, hasCloze } from "@fermate/core"
 import { RangeSetBuilder } from "@codemirror/state"
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view"
 
-const line = Decoration.line({ class: "gyrus-card" })
-const delim = Decoration.mark({ class: "gyrus-delim" })
-const cloze = Decoration.mark({ class: "gyrus-cloze" })
+const line = Decoration.line({ class: "fermate-card" })
+const delim = Decoration.mark({ class: "fermate-delim" })
+const cloze = Decoration.mark({ class: "fermate-cloze" })
 const MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/
 
 function build(view: EditorView): DecorationSet {
@@ -55,9 +55,9 @@ export function highlightRendered(el: HTMLElement): void {
       if (!m || node.parentElement?.closest("code")) continue
       const after = node.splitText(m.index)
       after.splitText(m[0].length)
-      const span = createSpan({ cls: "gyrus-delim", text: m[0] })
+      const span = createSpan({ cls: "fermate-delim", text: m[0] })
       after.replaceWith(span)
-      li.addClass("gyrus-card")
+      li.addClass("fermate-card")
     }
   }
 }

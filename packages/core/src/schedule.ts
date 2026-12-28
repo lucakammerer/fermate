@@ -69,13 +69,18 @@ function isEntry(e: unknown): e is LogEntry {
   return isDay(ts.slice(0, 10)) && TIME.test(ts.slice(10)) && !Number.isNaN(Date.parse(ts))
 }
 
-export const REVIEW_LOG = ".gyrus/reviews.jsonl"
+/** Where a vault keeps its index and the review log. Fermate was called Gyrus before, and vaults from then stay as they are. */
+export const DATA_DIRS = [".fermate", ".gyrus"] as const
+
+export const dataDir = (exists: (dir: string) => boolean) => (!exists(DATA_DIRS[0]) && exists(DATA_DIRS[1]) ? DATA_DIRS[1] : DATA_DIRS[0])
+
+export const REVIEW_LOG = "reviews.jsonl"
 
 /** The log or a copy that a folder sync left next to it. Each tool has other names for them. */
-export const isReviewLog = (path: string) => /^\.gyrus\/reviews[^/]*\.jsonl$/.test(path)
+export const isReviewLog = (path: string) => /^\.(fermate|gyrus)\/reviews[^/]*\.jsonl$/.test(path)
 
 /** To be read before the log, so that undo takes back the last review of the log. */
-export const conflictCopies = (paths: string[]) => paths.filter((p) => isReviewLog(p) && p !== REVIEW_LOG).sort()
+export const conflictCopies = (paths: string[]) => paths.filter((p) => isReviewLog(p) && !p.endsWith(`/${REVIEW_LOG}`)).sort()
 
 /**
  * Every review once, as conflict copies share most of their lines with the log.

@@ -1,4 +1,4 @@
-import { type Backlink, type DueCard, decodeTarget } from "@gyrus/core"
+import { type Backlink, type DueCard, decodeTarget } from "@fermate/core"
 import { snippet } from "@codemirror/autocomplete"
 import { EditorSelection, EditorState, Text } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"

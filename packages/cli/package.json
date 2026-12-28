@@ -1,26 +1,26 @@
 {
-  "name": "@gyrus/cli",
+  "name": "@fermate/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
   "bin": {
-    "gyrus": "./dist/gyrus.js"
+    "fermate": "./dist/fermate.js"
   },
   "scripts": {
     "typecheck": "tsc -p .",
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@gyrus/core": "workspace:*",
-    "@gyrus/server": "workspace:*",
+    "@fermate/core": "workspace:*",
+    "@fermate/server": "workspace:*",
     "commander": "^15.0.0",
-    "@gyrus/mcp": "workspace:*",
-    "@gyrus/anki": "workspace:*",
-    "@gyrus/importers": "workspace:*"
+    "@fermate/mcp": "workspace:*",
+    "@fermate/anki": "workspace:*",
+    "@fermate/importers": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
-    "@gyrus/web": "workspace:*"
+    "@fermate/web": "workspace:*"
   }
 }

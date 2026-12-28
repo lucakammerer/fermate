@@ -1,64 +1,64 @@
-.gyrus-card .gyrus-delim,
-.cm-line.gyrus-card .gyrus-delim {
+.fermate-card .fermate-delim,
+.cm-line.fermate-card .fermate-delim {
   color: #f25c05;
   font-weight: 700;
 }
-.gyrus-cloze {
+.fermate-cloze {
   color: #f25c05;
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-.gyrus-status.gyrus-has-due {
+.fermate-status.fermate-has-due {
   color: #f25c05;
   cursor: pointer;
 }
-.gyrus-modal {
+.fermate-modal {
   width: min(44rem, 94vw);
   border-radius: 0;
 }
-.gyrus-modal .gyrus-head {
+.fermate-modal .fermate-head {
   display: flex;
   justify-content: space-between;
   border-bottom: 1px solid var(--background-modifier-border);
   padding-bottom: 0.5rem;
   font-weight: 650;
 }
-.gyrus-modal .gyrus-muted {
+.fermate-modal .fermate-muted {
   color: var(--text-muted);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.gyrus-modal .gyrus-context {
+.fermate-modal .fermate-context {
   margin-top: 0.75rem;
   font-size: 0.85em;
 }
-.gyrus-modal .gyrus-row {
+.fermate-modal .fermate-row {
   display: grid;
   grid-template-columns: 6rem 1fr;
   gap: 1rem;
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--background-modifier-border);
 }
-.gyrus-modal .gyrus-label {
+.fermate-modal .fermate-label {
   color: var(--text-muted);
   font-size: 0.85em;
   font-weight: 650;
 }
-.gyrus-modal .gyrus-front {
+.fermate-modal .fermate-front {
   font-size: 1.4em;
 }
-.gyrus-modal .gyrus-bar {
+.fermate-modal .fermate-bar {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 0;
   margin-top: 1rem;
 }
-.gyrus-modal .gyrus-bar .mod-cta {
+.fermate-modal .fermate-bar .mod-cta {
   grid-column: 1 / -1;
   border-radius: 0;
 }
-.gyrus-modal .gyrus-grade {
+.fermate-modal .fermate-grade {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -67,15 +67,15 @@
   border-radius: 0;
   box-shadow: none;
 }
-.gyrus-modal .gyrus-grade:hover {
+.fermate-modal .fermate-grade:hover {
   color: #f25c05;
 }
-.gyrus-modal .gyrus-done {
+.fermate-modal .fermate-done {
   padding: 2rem 0;
   font-size: 1.6em;
   font-weight: 800;
 }
-.gyrus-modal mark.cloze {
+.fermate-modal mark.cloze {
   background: none;
   color: #f25c05;
   font-weight: 650;

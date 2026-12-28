@@ -1,18 +1,18 @@
 [package]
-name = "gyrus-cli"
+name = "fermate-cli"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [[bin]]
-name = "gyrus"
+name = "fermate"
 path = "src/main.rs"
 
 [dependencies]
 crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows"] }
-gyrus-core = { path = "../core" }
-gyrus-server = { path = "../server" }
+fermate-core = { path = "../core" }
+fermate-server = { path = "../server" }
 jiff = "1.1.1"
 tokio = { version = "1.55.0", features = ["rt"] }
 

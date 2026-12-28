@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Vault } from "@gyrus/core/node"
+import { Vault } from "@fermate/core/node"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -19,12 +19,12 @@ const call = async (name: string, args: Record<string, unknown> = {}) => {
 }
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "gyrus-mcp-"))
-  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  dir = mkdtempSync(join(tmpdir(), "fermate-mcp-"))
+  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".fermate") })
   vault = await Vault.open(dir)
   client = new Client({ name: "test", version: "1" })
   // `crates/mcp/tests/reference.rs` runs these tests with the server in Rust.
-  if (process.env.GYRUS_MCP) return client.connect(new StdioClientTransport({ command: process.env.GYRUS_MCP, args: ["--vault", dir] }))
+  if (process.env.FERMATE_MCP) return client.connect(new StdioClientTransport({ command: process.env.FERMATE_MCP, args: ["--vault", dir] }))
   const [a, b] = InMemoryTransport.createLinkedPair()
   await createMcpServer(vault).connect(a)
   await client.connect(b)

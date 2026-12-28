@@ -1,4 +1,4 @@
-import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@gyrus/core"
+import type { Backlink, Course, DueCard, FileInfo, PlanCourse, PlanDay, SearchHit, Stats } from "@fermate/core"
 import { base } from "./base"
 
 export interface Mention {

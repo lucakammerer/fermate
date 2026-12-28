@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { Vault } from "@gyrus/core/node"
+import { Vault } from "@fermate/core/node"
 import type { Hono } from "hono"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createApp } from "./index"
 
-const login = { authorization: `Basic ${btoa("gyrus:pw")}` }
+const login = { authorization: `Basic ${btoa("fermate:pw")}` }
 const PAGE = '<html data-base="/"><link href="/icon.svg"><script src="/assets/app-1.js"></script>'
 let root: string
 let vault: Vault
@@ -14,10 +14,10 @@ let app: Hono
 
 /** As a proxy asks: http inside, with the name of the website and the address of the visitor. */
 const ask = (path: string, init: RequestInit = {}, from = "203.0.113.7") =>
-  app.request(`http://gyrus.example${path}`, { ...init, headers: { "x-forwarded-for": from, "x-forwarded-proto": "https", ...(init.headers as Record<string, string>) } })
+  app.request(`http://fermate.example${path}`, { ...init, headers: { "x-forwarded-for": from, "x-forwarded-proto": "https", ...(init.headers as Record<string, string>) } })
 
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), "gyrus-site-"))
+  root = mkdtempSync(join(tmpdir(), "fermate-site-"))
   const files = {
     "vault/Secret.md": "secret words >> hidden\n",
     "vault/a.svg": "<svg/>",
@@ -33,7 +33,7 @@ beforeEach(async () => {
     writeFileSync(join(root, path), text)
   }
   vault = await Vault.open(join(root, "vault"))
-  vi.stubEnv("GYRUS_PASSWORD", "pw")
+  vi.stubEnv("FERMATE_PASSWORD", "pw")
   app = createApp({ vault, webDir: join(root, "web"), site: true })
 })
 afterEach(async () => {
@@ -93,17 +93,17 @@ it("serves the app below /app/ after the login", async () => {
 })
 
 it("refuses writes that another website sends, also behind a proxy", async () => {
-  const daily = async (from: Record<string, string>) => (await ask("/app/api/daily", { method: "POST", headers: { host: "gyrus.example", ...login, ...from } })).status
+  const daily = async (from: Record<string, string>) => (await ask("/app/api/daily", { method: "POST", headers: { host: "fermate.example", ...login, ...from } })).status
   const theirs: Record<string, string>[] = [{ origin: "https://attacker.example", "sec-fetch-site": "cross-site" }, { origin: "https://attacker.example" }, { origin: "null" }]
   for (const from of theirs) expect(await daily(from), JSON.stringify(from)).toBe(403)
   expect(existsSync(join(root, "vault/Daily"))).toBe(false)
   // https outside, http inside.
-  const own: Record<string, string>[] = [{ origin: "https://gyrus.example", "sec-fetch-site": "same-origin" }, { origin: "https://gyrus.example" }]
+  const own: Record<string, string>[] = [{ origin: "https://fermate.example", "sec-fetch-site": "same-origin" }, { origin: "https://fermate.example" }]
   for (const from of own) expect(await daily(from), JSON.stringify(from)).toBe(200)
 })
 
 it("takes the token for /app/mcp and only there", async () => {
-  vi.stubEnv("GYRUS_TOKEN", "tok")
+  vi.stubEnv("FERMATE_TOKEN", "tok")
   app = createApp({ vault, webDir: join(root, "web"), site: true })
   const post = async (path: string, authorization: string) => {
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
@@ -130,7 +130,7 @@ it("says at the start that the website is missing", () => {
 
 it("stops an address that guesses passwords for a minute", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
-  const guess = (from: string, password: string) => ask("/app/api/files", { headers: { authorization: `Basic ${btoa(`gyrus:${password}`)}` } }, from)
+  const guess = (from: string, password: string) => ask("/app/api/files", { headers: { authorization: `Basic ${btoa(`fermate:${password}`)}` } }, from)
   for (let i = 0; i < 20; i++) expect((await ask("/app/", {}, "203.0.113.1")).status).toBe(401)
   for (let i = 0; i < 10; i++) expect((await guess("203.0.113.1", `guess ${i}`)).status).toBe(401)
   const stopped = await guess("203.0.113.1", "pw")

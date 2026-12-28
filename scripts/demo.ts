@@ -12,7 +12,7 @@ if (args.includes("--if-empty") && !isEmpty) process.exit(0)
 if (args.includes("--reset")) rmSync(target, { recursive: true, force: true })
 if (args.includes("--reset") || isEmpty) {
   mkdirSync(target, { recursive: true })
-  cpSync(source, target, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  cpSync(source, target, { recursive: true, filter: (s) => !s.includes(".fermate") })
 }
 
 let seed = 42
@@ -45,5 +45,5 @@ cards.forEach((c, i) => {
 })
 entries.sort((a, b) => a.ts.localeCompare(b.ts))
 await vault.close()
-writeFileSync(join(target, ".gyrus/reviews.jsonl"), entries.map((e) => JSON.stringify(e)).join("\n") + "\n")
+writeFileSync(join(target, ".fermate/reviews.jsonl"), entries.map((e) => JSON.stringify(e)).join("\n") + "\n")
 console.log(`Demo vault at ${target}: ${cards.length} reviewed cards, ${entries.length} reviews over ${days} days`)

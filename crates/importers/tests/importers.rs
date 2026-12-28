@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exports::{Export, edit_headers, export, fixtures, write_folder, zipped, zipped_with};
-use gyrus_core::plan::{Action, ImportPlan, apply_plan, resolve_plan};
-use gyrus_core::vault::Vault;
-use gyrus_importers::{Kind, import};
+use fermate_core::plan::{Action, ImportPlan, apply_plan, resolve_plan};
+use fermate_core::vault::Vault;
+use fermate_importers::{Kind, import};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tempfile::TempDir;

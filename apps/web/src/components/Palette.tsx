@@ -1,4 +1,4 @@
-import { type SearchHit, findDelimiter, hasCloze } from "@gyrus/core"
+import { type SearchHit, findDelimiter, hasCloze } from "@fermate/core"
 import { BookOpenText, Calendar, CircleHelp, FileText, GraduationCap, House, Inbox, Languages, type LucideIcon, Moon, Plus, Search, SlidersHorizontal } from "lucide-react"
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useActions } from "../lib/actions"

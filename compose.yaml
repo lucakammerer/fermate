@@ -1,12 +1,12 @@
 services:
-  gyrus:
+  fermate:
     build: .
     ports:
       - "127.0.0.1:4747:4747"
     volumes:
-      - ${GYRUS_VAULT_DIR:-./vault}:/vault
+      - ${FERMATE_VAULT_DIR:-./vault}:/vault
     environment:
       - ANTHROPIC_API_KEY
-      - GYRUS_TOKEN
-      - GYRUS_PASSWORD=${GYRUS_PASSWORD:?set GYRUS_PASSWORD}
+      - FERMATE_TOKEN
+      - FERMATE_PASSWORD=${FERMATE_PASSWORD:?set FERMATE_PASSWORD}
     restart: unless-stopped

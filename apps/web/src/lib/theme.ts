@@ -3,7 +3,7 @@ import { keep } from "./keep"
 
 export type Theme = "light" | "dark" | "system"
 
-const KEY = "gyrus.theme"
+const KEY = "fermate.theme"
 const system = matchMedia("(prefers-color-scheme: dark)")
 const subs = new Set<() => void>()
 const root = document.documentElement

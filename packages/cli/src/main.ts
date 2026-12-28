@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { exportApkg, importApkg, syncAnki } from "@gyrus/anki"
-import { APP_NAME } from "@gyrus/core"
-import { IMPORTERS, readSource } from "@gyrus/importers"
-import { addCards, cardMarkdown, serveStdio } from "@gyrus/mcp"
-import { AI_MODEL, aiAvailable, generateCards, startServer } from "@gyrus/server"
+import { ANKI_NAMES, exportApkg, importApkg, syncAnki } from "@fermate/anki"
+import { APP_NAME } from "@fermate/core"
+import { setting, vaultDir } from "@fermate/core/node"
+import { IMPORTERS, readSource } from "@fermate/importers"
+import { addCards, cardMarkdown, serveStdio } from "@fermate/mcp"
+import { AI_MODEL, aiAvailable, generateCards, startServer } from "@fermate/server"
 import { Command } from "commander"
 import { doctor } from "./doctor"
 import { runPlan } from "./importing"
@@ -13,14 +14,14 @@ import { reviewTerminal } from "./review"
 import { openVault, vaultPath } from "./vault"
 
 const here = dirname(fileURLToPath(import.meta.url))
-const program = new Command("gyrus").description("Local-first notes, flashcards and study planning on plain Markdown").version("0.1.0")
-const vaultOpt = (cmd: Command) => cmd.option("-v, --vault <dir>", "vault directory (default: $GYRUS_VAULT or cwd)")
+const program = new Command("fermate").description("Local-first notes, flashcards and study planning on plain Markdown").version("0.1.0")
+const vaultOpt = (cmd: Command) => cmd.option("-v, --vault <dir>", "vault directory (default: $FERMATE_VAULT or cwd)")
 
 vaultOpt(program.command("init [dir]"))
   .description("create a new vault")
   .action((dir: string | undefined, o: { vault?: string }) => {
     const root = vaultPath(dir ?? o.vault)
-    mkdirSync(join(root, ".gyrus"), { recursive: true })
+    mkdirSync(vaultDir(root), { recursive: true })
     const welcome = join(root, "Welcome.md")
     if (!existsSync(welcome)) {
       writeFileSync(
@@ -57,10 +58,10 @@ vaultOpt(program.command("serve"))
   .option("-p, --port <port>", "port", "4747")
   .option("-H, --host <host>", "host", "127.0.0.1")
   .action(async (o: { vault?: string; port: string; host: string }) => {
-    if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !process.env.GYRUS_PASSWORD) throw new Error(`Set GYRUS_PASSWORD before serving on ${o.host}`)
+    if (!["127.0.0.1", "localhost", "::1"].includes(o.host) && !setting("PASSWORD")) throw new Error(`Set FERMATE_PASSWORD before serving on ${o.host}`)
     const vault = await openVault(o.vault, { watch: true })
-    const webDir = process.env.GYRUS_WEB_DIR ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
-    const server = await startServer({ vault, webDir, site: !!process.env.GYRUS_SITE, port: Number(o.port), hostname: o.host })
+    const webDir = setting("WEB_DIR") ?? [join(here, "web"), join(here, "../../../apps/web/dist")].find((d) => existsSync(d))
+    const server = await startServer({ vault, webDir, site: !!setting("SITE"), port: Number(o.port), hostname: o.host })
     const stop = async () => {
       server.close()
       server.closeAllConnections()
@@ -135,8 +136,8 @@ const exp = program.command("export").description("export cards")
 vaultOpt(exp.command("apkg <file>"))
   .description("write an Anki package with all cards and their review history")
   .option("-c, --course <id>", "only one course (folder name)")
-  .option("-d, --deck <name>", "root deck name", "Gyrus")
-  .action(async (file: string, o: { vault?: string; course?: string; deck: string }) => {
+  .option("-d, --deck <name>", `root deck name (default: ${ANKI_NAMES[0]})`)
+  .action(async (file: string, o: { vault?: string; course?: string; deck?: string }) => {
     const vault = await openVault(o.vault)
     const bytes = exportApkg(vault, { course: o.course, deck: o.deck })
     writeFileSync(file, bytes)
@@ -148,8 +149,8 @@ const anki = program.command("anki").description("Anki integration")
 vaultOpt(anki.command("sync"))
   .description("two-way sync with Anki through AnkiConnect (Anki must be running)")
   .option("-u, --url <url>", "AnkiConnect URL", "http://127.0.0.1:8765")
-  .option("-d, --deck <name>", "root deck name", "Gyrus")
-  .action(async (o: { vault?: string; url: string; deck: string }) => {
+  .option("-d, --deck <name>", `root deck name (default: ${ANKI_NAMES[0]})`)
+  .action(async (o: { vault?: string; url: string; deck?: string }) => {
     const vault = await openVault(o.vault, { addsIds: true })
     const r = await syncAnki(vault, { url: o.url, deck: o.deck })
     console.log(
@@ -161,6 +162,6 @@ vaultOpt(anki.command("sync"))
   })
 
 await program.parseAsync().catch((e: Error) => {
-  console.error(`gyrus: ${e.message}`)
+  console.error(`fermate: ${e.message}`)
   process.exitCode = 1
 })

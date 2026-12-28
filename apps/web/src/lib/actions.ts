@@ -1,4 +1,4 @@
-import type { Course } from "@gyrus/core"
+import type { Course } from "@fermate/core"
 import type { Place } from "../editor/preview"
 import { api } from "./api"
 import { ask, askPlace, say, sure, tell } from "./dialog"

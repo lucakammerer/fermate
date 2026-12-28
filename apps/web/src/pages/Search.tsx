@@ -1,4 +1,4 @@
-import type { SearchHit } from "@gyrus/core"
+import type { SearchHit } from "@fermate/core"
 import { Plus } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "wouter"

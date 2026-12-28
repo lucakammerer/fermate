@@ -2,7 +2,7 @@
 **/dist
 .git
 .run
-**/.gyrus
+**/.fermate
 docs/screenshots
 plugins/obsidian/main.js
 target

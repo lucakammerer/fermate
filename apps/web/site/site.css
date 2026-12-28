@@ -7,7 +7,7 @@ body { padding: 10px; background: var(--panel); }
 .btn { min-height: 46px; padding: 0 22px; border-radius: 99px; font-size: 15px; }
 
 /* The photo is as light at night, so what stands on it keeps the light colours. The build resolves light-dark() on <html>, so color-scheme does nothing here. */
-.top { --ink: #191816; --panel: #ffffff; --accent: #c2622d; border-radius: 24px; padding: 0 32px; overflow: hidden; color: var(--ink); background: #e9d5b9 url(../src/gyrus.jpg) center 60% / cover; }
+.top { --ink: #191816; --panel: #ffffff; --accent: #c2622d; border-radius: 24px; padding: 0 32px; overflow: hidden; color: var(--ink); background: #e9d5b9 url(../src/fermate.jpg) center 60% / cover; }
 nav { display: flex; align-items: center; gap: 26px; padding: 20px 0; font-weight: 500; }
 nav .brand { margin: 0 auto 0 -8px; font-size: 17px; }
 .to { padding: 12px 0; }

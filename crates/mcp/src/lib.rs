@@ -1,10 +1,10 @@
-//! The tools of Gyrus for agents, over the Model Context Protocol.
+//! The tools of Fermate for agents, over the Model Context Protocol.
 
 mod schema;
 mod stdio;
 mod tools;
 
-use gyrus_core::vault::Vault;
+use fermate_core::vault::Vault;
 use serde_json::{Value, json};
 
 pub use stdio::serve_stdio;
@@ -34,7 +34,7 @@ pub fn answer(vault: &mut Vault, message: &Value, now: i64) -> Option<String> {
             Ok(json!({
                 "protocolVersion": asked.unwrap_or(&VERSIONS[0]),
                 "capabilities": { "tools": { "listChanged": true } },
-                "serverInfo": { "name": "gyrus", "version": "0.1.0" },
+                "serverInfo": { "name": "fermate", "version": "0.1.0" },
                 "instructions": INSTRUCTIONS,
             })
             .to_string())

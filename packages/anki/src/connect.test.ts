@@ -1,7 +1,7 @@
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
-import { Vault } from "@gyrus/core/node"
+import { Vault } from "@fermate/core/node"
 import { afterEach, expect, it } from "vitest"
 import { AnkiConnect, syncAnki } from "./connect"
 import { MockAnki } from "./mock"
@@ -25,15 +25,15 @@ function files(dir: string): Record<string, string> {
 }
 
 it("syncs both ways and a repeated sync changes nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
-  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
+  cpSync(join(import.meta.dirname, "../../../demo-vault"), dir, { recursive: true, filter: (s) => !s.includes(".fermate") })
   const vault = await Vault.open(dir)
   const mock = new MockAnki()
   const url = await mock.listen()
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
-  mock.addNote("Basic", "Gyrus", { Front: "Made in <b>Anki</b>", Back: "on the phone" })
-  mock.models.add("Gyrus")
-  const odd = mock.addNote("Gyrus", "Gyrus", { Front: "x << 1", Back: "", Key: "" })
+  mock.addNote("Basic", "Fermate", { Front: "Made in <b>Anki</b>", Back: "on the phone" })
+  mock.models.add("Fermate")
+  const odd = mock.addNote("Fermate", "Fermate", { Front: "x << 1", Back: "", Key: "" })
 
   const first = await syncAnki(vault, { client: new AnkiConnect(url) })
   expect(first.added).toBe(vault.cards().length - 1)
@@ -42,7 +42,7 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
   expect(vault.cards().every((c) => c.blockId)).toBe(true)
 
   // It has the text of every card, also of those in private notes.
-  expect(statSync(join(dir, ".gyrus/anki.json")).mode & 0o077).toBe(0)
+  expect(statSync(join(dir, ".fermate/anki.json")).mode & 0o077).toBe(0)
 
   const quiet = new AnkiConnect(url)
   const snapshot = files(dir)
@@ -72,7 +72,7 @@ it("syncs both ways and a repeated sync changes nothing", async () => {
 })
 
 it("leaves notes that are not valid UTF-8 alone and syncs the rest", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
   const latin1 = Buffer.from("- Länge >> Meter\n- Größe >> Maß ^g-latin1\n", "latin1")
   writeFileSync(join(dir, "Alt.md"), latin1)
   writeFileSync(join(dir, "Neu.md"), "- Fläche >> Quadratmeter\n")
@@ -91,19 +91,19 @@ it("leaves notes that are not valid UTF-8 alone and syncs the rest", async () =>
 })
 
 it("loses and doubles nothing when anki.json is gone", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-anki-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
   writeFileSync(join(dir, "Geo.md"), "- Capital of Italy >> Rom ^g-italy1\n- Capital of France >> Paris ^g-france\n")
   const vault = await Vault.open(dir)
   const mock = new MockAnki()
   const url = await mock.listen()
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
-  mock.addNote("Basic", "Gyrus", { Front: "Made in Anki", Back: "on the phone" })
-  const own = mock.addNote("Gyrus", "Gyrus", { Front: "Made as Gyrus", Back: "on the desktop", Key: "" })
+  mock.addNote("Basic", "Fermate", { Front: "Made in Anki", Back: "on the phone" })
+  const own = mock.addNote("Fermate", "Fermate", { Front: "Made as Fermate", Back: "on the desktop", Key: "" })
   const sync = () => syncAnki(vault, { client: new AnkiConnect(url) })
   await sync()
   const inbox = readFileSync(join(dir, "Anki Inbox.md"), "utf8")
 
-  rmSync(join(dir, ".gyrus/anki.json"))
+  rmSync(join(dir, ".fermate/anki.json"))
   const italy = [...mock.notes.values()].find((n) => n.fields.Key === "g-italy1:f")!
   italy.fields.Back = "<b>Rome</b>"
   // Nobody knows which side is newer, so the text that is replaced has to be in the report.
@@ -119,4 +119,19 @@ it("loses and doubles nothing when anki.json is gone", async () => {
   await vault.trash("Anki Inbox.md")
   expect((await sync()).deleted).toBe(0)
   expect(mock.notes.has(own)).toBe(true)
+})
+
+it("goes on with the notes from when Fermate was called Gyrus", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
+  writeFileSync(join(dir, "a.md"), "- Q >> A ^g-aaaaaa\n")
+  const vault = await Vault.open(dir)
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => vault.close(), () => mock.close())
+  mock.models.add("Gyrus")
+  const old = mock.addNote("Gyrus", "Gyrus", { Front: "Q", Back: "A", Key: "g-aaaaaa:f", Source: "" })
+  const report = await syncAnki(vault, { client: new AnkiConnect(url) })
+  expect(report).toMatchObject({ added: 0, pulledNotes: 0, conflicts: [] })
+  expect([...mock.notes.keys()]).toEqual([old])
+  expect([...mock.decks]).not.toContain("Fermate")
 })

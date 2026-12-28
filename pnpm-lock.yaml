@@ -41,10 +41,10 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^0.135.0
         version: 0.135.0(zod@4.6.7)
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@gyrus/mcp':
+      '@fermate/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
       '@hono/node-server':
@@ -87,7 +87,7 @@ importers:
       '@codemirror/view':
         specifier: ^6.43.15
         version: 6.43.15
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@lezer/highlight':
@@ -133,7 +133,7 @@ importers:
 
   packages/anki:
     dependencies:
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../core
       fflate:
@@ -146,26 +146,26 @@ importers:
 
   packages/cli:
     dependencies:
-      '@gyrus/anki':
+      '@fermate/anki':
         specifier: workspace:*
         version: link:../anki
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../core
-      '@gyrus/importers':
+      '@fermate/importers':
         specifier: workspace:*
         version: link:../importers
-      '@gyrus/mcp':
+      '@fermate/mcp':
         specifier: workspace:*
         version: link:../mcp
-      '@gyrus/server':
+      '@fermate/server':
         specifier: workspace:*
         version: link:../../apps/server
       commander:
         specifier: ^15.0.0
         version: 15.0.0
     devDependencies:
-      '@gyrus/web':
+      '@fermate/web':
         specifier: workspace:*
         version: link:../../apps/web
       esbuild:
@@ -186,7 +186,7 @@ importers:
 
   packages/importers:
     dependencies:
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../core
       fflate:
@@ -199,7 +199,7 @@ importers:
 
   packages/mcp:
     dependencies:
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../core
       '@modelcontextprotocol/sdk':
@@ -215,7 +215,7 @@ importers:
 
   plugins/obsidian:
     dependencies:
-      '@gyrus/core':
+      '@fermate/core':
         specifier: workspace:*
         version: link:../../packages/core
     devDependencies:

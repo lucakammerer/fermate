@@ -1,13 +1,13 @@
 # Decisions
 
-Short log of choices made while building Gyrus unattended. Newest last within each milestone.
+Short log of choices made while building Fermate unattended. Newest last within each milestone.
 
 ## Milestone 1: Core
 
 - **TypeScript 6.0, not 7.** typescript-eslint supports TypeScript below 6.1 only. Packages export their `src/*.ts` directly and are type checked with `tsc --noEmit`; only deliverables (web app, CLI bundle, Obsidian plugin) are built.
 - **`node:sqlite` instead of better-sqlite3.** Node 22.13+ ships SQLite 3.5x with FTS5, so there is no native build step, which keeps installs, Docker images and disk usage small.
-- **The index is a cache.** `.gyrus/index.db` can be deleted at any time and is rebuilt from the Markdown files and `.gyrus/reviews.jsonl`. A schema version bump simply drops and rebuilds it. Reviews are not in it: they are replayed from the JSONL log when the vault opens.
-- **Lossless block segmentation.** The parser splits a file into blocks that cover every byte, and every write is a splice on the original text. Gyrus never re-serializes a file from a tree, so untouched files and untouched regions stay byte-exact, including CRLF line endings, tabs and missing trailing newlines.
+- **The index is a cache.** `.fermate/index.db` can be deleted at any time and is rebuilt from the Markdown files and `.fermate/reviews.jsonl`. A schema version bump simply drops and rebuilds it. Reviews are not in it: they are replayed from the JSONL log when the vault opens.
+- **Lossless block segmentation.** The parser splits a file into blocks that cover every byte, and every write is a splice on the original text. Fermate never re-serializes a file from a tree, so untouched files and untouched regions stay byte-exact, including CRLF line endings, tabs and missing trailing newlines.
 - **Card ids are written lazily.** A new card has a temporary key derived from a hash of its path and block source. The `^g-xxxxxx` id is inserted only when the card is first reviewed, synced or created by an agent. Opening, indexing or serving a vault never modifies a note.
 - **Card state is a replay.** Scheduling state is computed by replaying the review log through ts-fsrs. Undo appends a tombstone (`{"undo": "<review id>"}`) instead of rewriting the log, which keeps the log append-only and safe for several writers (web, MCP stdio, Obsidian plugin).
 - **Cloze beats delimiters.** A block containing `{{cloze}}` produces cloze cards only. Each `{{...}}` is its own card unless Anki-style `{{c1::...}}` groups them.
@@ -32,20 +32,20 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 
 ## Milestone 3: Agents
 
-- **One tool set, two transports.** `createMcpServer(vault)` is shared by stdio (`gyrus mcp`) and HTTP (`/mcp` on the web server). HTTP is stateless: every request gets a fresh server and a web-standard streamable transport with JSON responses, which fits Hono without Node request adapters.
+- **One tool set, two transports.** `createMcpServer(vault)` is shared by stdio (`fermate mcp`) and HTTP (`/mcp` on the web server). HTTP is stateless: every request gets a fresh server and a web-standard streamable transport with JSON responses, which fits Hono without Node request adapters.
 - **Agent-created cards get ids immediately.** `create_cards` writes `^g-xxxxxx` ids so the returned keys stay valid; lazy ids (milestone 1) only apply to cards a human typed.
 - **`quiz` hides the answer.** The agent asks the user, then calls `grade_card`. `reveal: true` returns the answer when the agent should judge a free-form reply.
 - **Trimmed `stats` for agents.** The MCP `stats` tool returns 30 days of activity and a 14 day forecast instead of the full year, to save tokens.
-- **Optional bearer token.** `GYRUS_TOKEN` protects `/mcp` when the server is exposed beyond localhost. The default bind address is 127.0.0.1.
+- **Optional bearer token.** `FERMATE_TOKEN` protects `/mcp` when the server is exposed beyond localhost. The default bind address is 127.0.0.1.
 - **AI card generation lives in the server package.** `generateCards` uses `@anthropic-ai/sdk` structured outputs (`messages.create` with a Zod schema) on `claude-sonnet-5-5` at medium effort, and checks for a refusal stop reason before it parses the answer. It runs only when `ANTHROPIC_API_KEY` is set and the user asks, and suggestions are shown for confirmation before anything is written. Server-side model fallbacks are not enabled because a declined request simply returns no cards.
 - **CLI commands arrive with their milestone.** `import`, `export apkg` and `anki sync` are added in milestones 4 and 5 together with the code they call.
 
 ## Milestone 4: Anki
 
-- **Gyrus owns existence and schedule.** Every directional card becomes one note of a dedicated `Gyrus` note type (Front, Back, Key, Source) in `Gyrus::<course>` decks. Cards deleted in Gyrus are deleted in Anki; notes deleted in Anki come back on the next sync. Reviews done in Anki are imported into `reviews.jsonl` (ids `anki-<revlog id>`), replayed through FSRS, and the resulting due dates are pushed back with `setDueDate`. Anki's own scheduler never decides anything.
-- **Edits flow both ways where it is unambiguous.** An Anki edit to a single-line forward card (`>>`, `::`) is written back into the Markdown block. Other card shapes (clozes, multi-line, reverse sides) are reported as skipped. If both sides changed since the last sync, Gyrus wins and the conflict is reported.
-- **Notes created in Anki land in `Anki Inbox.md`.** Any unknown note in the Gyrus deck tree becomes a `>>` card with a stable id derived from the Anki note id.
-- **Idempotency by state, not by luck.** `.gyrus/anki.json` stores for each card key the note id, a hash of what was sent, the field values last seen and the last pushed due date. A sync only issues mutating AnkiConnect calls for differences, so a second sync makes zero writes in Anki and in the vault. The test drives a mock AnkiConnect server and asserts exactly that.
+- **Fermate owns existence and schedule.** Every directional card becomes one note of a dedicated `Fermate` note type (Front, Back, Key, Source) in `Fermate::<course>` decks. Cards deleted in Fermate are deleted in Anki; notes deleted in Anki come back on the next sync. Reviews done in Anki are imported into `reviews.jsonl` (ids `anki-<revlog id>`), replayed through FSRS, and the resulting due dates are pushed back with `setDueDate`. Anki's own scheduler never decides anything.
+- **Edits flow both ways where it is unambiguous.** An Anki edit to a single-line forward card (`>>`, `::`) is written back into the Markdown block. Other card shapes (clozes, multi-line, reverse sides) are reported as skipped. If both sides changed since the last sync, Fermate wins and the conflict is reported.
+- **Notes created in Anki land in `Anki Inbox.md`.** Any unknown note in the Fermate deck tree becomes a `>>` card with a stable id derived from the Anki note id.
+- **Idempotency by state, not by luck.** `.fermate/anki.json` stores for each card key the note id, a hash of what was sent, the field values last seen and the last pushed due date. A sync only issues mutating AnkiConnect calls for differences, so a second sync makes zero writes in Anki and in the vault. The test drives a mock AnkiConnect server and asserts exactly that.
 - **`.apkg` uses the legacy schema 11 collection.** It is written with `node:sqlite` and zipped with fflate, which every Anki version imports. Review history is exported as revlog rows and imported back as reviews. The newer zstd-compressed `collection.anki21b` format is detected and rejected with instructions to export with "Support older Anki versions".
 - **Imports are plans.** `importApkg` returns an `ImportPlan` (files, reviews, warnings) that the CLI prints as a dry run. Applying it never overwrites: identical files are skipped, different ones are written next to the original as `name (imported).md`.
 
@@ -55,17 +55,17 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 - **RemNote.** Markdown exports already use RemNote's card syntax and are copied with `#[[tags]]` normalized. TXT card exports (the format RemNote imports and the `remnote-flashcards` skill produces) become list items, so `>>`, `<>`, `>>>` and indented answers work as is. The JSON backup is supported best effort: top-level rems with children become notes, rems with a back side become `>>` cards, references become wikilinks.
 - **Logseq.** `pages/a___b.md` and `a%2Fb.md` become `a/b.md`, journals become `Journal/YYYY-MM-DD.md`. Page properties become frontmatter, `id::` becomes a `^lq-...` block id so `((uuid))` refs and embeds turn into `[[Page#^id]]`, `#card` blocks become `>>>` cards with their children as the answer, `{{cloze x}}` becomes `{{x}}`, TODO and DONE become task boxes. UI properties (`collapsed`, `card-*` scheduling) are dropped. Remaining block properties are written as `key: value` so they do not turn into concept cards.
 - **Notion.** The 32 character ids are removed from every path, relative links become wikilinks, images become embeds, the property lines under a database page title become frontmatter and every CSV export becomes a Markdown table note (`_all.csv` duplicates are skipped).
-- **Markdown folders** are copied byte for byte, skipping `.obsidian`, `.trash` and `.gyrus`.
+- **Markdown folders** are copied byte for byte, skipping `.obsidian`, `.trash` and `.fermate`.
 
 ## Milestone 6: Deploy
 
-- **The CLI bundle is the whole server.** esbuild bundles the CLI, server, MCP, Anki and importer code with all npm dependencies into one `gyrus.js` (about 3 MB) and copies the web build next to it. The runtime image is `node:24-slim` plus that folder, with no `node_modules` and no native modules.
-- **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `gyrus init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY`, `GYRUS_TOKEN` and the required `GYRUS_PASSWORD` through. The image has a health check and the server closes the vault cleanly on SIGTERM.
+- **The CLI bundle is the whole server.** esbuild bundles the CLI, server, MCP, Anki and importer code with all npm dependencies into one `fermate.js` (about 3 MB) and copies the web build next to it. The runtime image is `node:24-slim` plus that folder, with no `node_modules` and no native modules.
+- **Container defaults.** The image runs as the `node` user, keeps the vault in the `/vault` volume, runs `fermate init` on start (a no-op on an existing vault) and binds 0.0.0.0 inside the container. Compose publishes it on 127.0.0.1:4747 only, and passes `ANTHROPIC_API_KEY`, `FERMATE_TOKEN` and the required `FERMATE_PASSWORD` through. The image has a health check and the server closes the vault cleanly on SIGTERM.
 - **The demo runs on a copy.** `pnpm demo` copies `demo-vault/` to the git-ignored `.run/demo-vault`, moves the exam dates to 3 and 7 weeks from today and simulates 40 days of review history, so the running demo never dirties tracked files and always has an exam three weeks out.
 
 ## Milestone 7: Obsidian plugin
 
-- **Same core, same log.** The plugin bundles the browser-safe `@gyrus/core` entry (parser, FSRS replay, queue selection) and reads and appends `.gyrus/reviews.jsonl` through the vault adapter. Reviews done in Obsidian, the web app, the CLI and agents end up in one history. Queue selection and lazy id assignment were moved out of the Node-only `Vault` into pure core functions (`dueQueue`, `assignIds`) so the plugin and the server cannot disagree about what is due.
+- **Same core, same log.** The plugin bundles the browser-safe `@fermate/core` entry (parser, FSRS replay, queue selection) and reads and appends `.fermate/reviews.jsonl` through the vault adapter. Reviews done in Obsidian, the web app, the CLI and agents end up in one history. Queue selection and lazy id assignment were moved out of the Node-only `Vault` into pure core functions (`dueQueue`, `assignIds`) so the plugin and the server cannot disagree about what is due.
 - **No index in Obsidian.** The plugin parses only notes that contain card syntax on load and on change. That is fast enough for vaults with thousands of notes and avoids SQLite in the plugin.
 - **Writes use Obsidian's API.** A card's `^g-` id is inserted with `vault.process`, which is atomic inside Obsidian, so the editor never sees a stale file.
 - **Highlighting in both modes.** A CodeMirror view plugin marks card lines, delimiters and clozes in the editor; a post processor marks delimiters in reading view. Styling uses the signal color and Obsidian's own variables for everything else, so it fits any theme.
@@ -84,7 +84,7 @@ Short log of choices made while building Gyrus unattended. Newest last within ea
 
 ## Remote access
 
-- **Login with HTTP Basic Auth, required off localhost.** When `GYRUS_PASSWORD` is set, every route except `/api/health` asks for user `gyrus` and that password, and `gyrus serve` refuses to bind anything but a loopback address without it, so a misconfigured deploy fails instead of exposing the vault. Health stays open for container health checks and returns nothing but `ok`. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `GYRUS_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.
+- **Login with HTTP Basic Auth, required off localhost.** When `FERMATE_PASSWORD` is set, every route except `/api/health` asks for user `fermate` and that password, and `fermate serve` refuses to bind anything but a loopback address without it, so a misconfigured deploy fails instead of exposing the vault. Health stays open for container health checks and returns nothing but `ok`. Browsers send it along with fetches, server-sent events and the service worker, so the app needs no login screen. If `FERMATE_TOKEN` is also set, `/mcp` takes the bearer token instead, so agents do not need the password. Use it behind HTTPS when the server is reachable from the internet.
 
 ## Redesign (2026-10-20)
 

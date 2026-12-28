@@ -1,5 +1,5 @@
 {
-  "name": "@gyrus/obsidian",
+  "name": "@fermate/obsidian",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@gyrus/core": "workspace:*"
+    "@fermate/core": "workspace:*"
   },
   "devDependencies": {
     "@codemirror/state": "^6.7.6",

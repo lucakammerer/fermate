@@ -1,5 +1,5 @@
 /* The look that both apps share, see docs/DESIGN.md. Plain CSS without a build step: copy this file and fonts/ next to it.
-   Put data-app="gyrus" or data-app="folder" on <html>. It follows the system, data-theme="light" or "dark" overrules it. */
+   Put data-app="fermate" or data-app="folder" on <html>. It follows the system, data-theme="light" or "dark" overrules it. */
 
 @font-face { font-family: Inter; font-weight: 400 600; font-display: swap; src: url(./fonts/inter-greek.woff2) format("woff2"); unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF; }
 @font-face { font-family: Inter; font-weight: 400 600; font-display: swap; src: url(./fonts/inter-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
@@ -24,7 +24,7 @@
   --serif: Newsreader, Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-[data-app="gyrus"] { --frame: light-dark(#efe6da, #2a241e); --accent: light-dark(#c2622d, #eb9560); --tint: light-dark(#fbeee2, #3a2a1e); --frame-mute: light-dark(#625e57, #a19c94); }
+[data-app="fermate"] { --frame: light-dark(#efe6da, #2a241e); --accent: light-dark(#c2622d, #eb9560); --tint: light-dark(#fbeee2, #3a2a1e); --frame-mute: light-dark(#625e57, #a19c94); }
 [data-app="folder"] { --frame: light-dark(#dfe7e8, #1f2829); --accent: light-dark(#27697a, #74bccd); --tint: light-dark(#e6f1f3, #1e3338); --frame-mute: light-dark(#5a605f, #a19c94); }
 [data-theme="light"] { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }

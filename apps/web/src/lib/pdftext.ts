@@ -1,4 +1,4 @@
-import { findDelimiter } from "@gyrus/core"
+import { findDelimiter } from "@fermate/core"
 import type { Highlight as Kept } from "./highlights"
 
 /** The words of a page are in many small elements. These are the lines that a reader sees. */

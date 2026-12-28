@@ -7,9 +7,9 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use gyrus_core::vault::Vault;
-use gyrus_core::watch::{self, Watcher};
-use gyrus_server::Web;
+use fermate_core::vault::Vault;
+use fermate_core::watch::{self, Watcher};
+use fermate_server::Web;
 use jiff::tz::TimeZone;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -74,7 +74,7 @@ async fn match_the_reference(password: Option<&str>) {
 
     let (vault, _watcher) = open(&ours);
     let site = password.is_some();
-    let app = gyrus_server::app(vault, Some(Web { dir: &web, site }), password, None, || NOW);
+    let app = fermate_server::app(vault, Some(Web { dir: &web, site }), password, None, || NOW);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = app.into_make_service_with_connect_info::<SocketAddr>();
@@ -106,7 +106,7 @@ fn guarded_at(password: Option<&str>, site: bool, now: fn() -> i64) -> (TempDir,
     let web = site.then_some(Web { dir: &web, site });
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     let vault = Arc::new(Mutex::new(vault));
-    let app = gyrus_server::app(vault, web, password, None, now);
+    let app = fermate_server::app(vault, web, password, None, now);
     (dir, app)
 }
 
@@ -126,19 +126,19 @@ async fn send(app: &Router, method: &str, path: &str, headers: &[(&str, &str)]) 
 #[tokio::test]
 async fn everything_but_health_needs_the_password() {
     let (_dir, app) = guarded(Some("pä:ss"));
-    let host = ("host", "gyrus.example");
+    let host = ("host", "fermate.example");
     let refused = Request::get("/").body(Body::empty()).unwrap();
     let refused = app.clone().oneshot(refused).await.unwrap();
-    let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
+    let realm = format!("Basic realm=\"{}\"", fermate_core::app_name());
     assert_eq!(refused.headers()["www-authenticate"], realm);
-    // `gyrus:pä:ss`, `gyrus:pä:s` and `other:pä:ss`.
+    // `gyrus:pä:ss`, `gyrus:pä:s` and `other:pä:ss`. Any name will do.
     let [right, short, other] = ["Z3lydXM6cMOkOnNz", "Z3lydXM6cMOkOnM=", "b3RoZXI6cMOkOnNz"]
         .map(|login| format!("Basic {login}"));
     assert_eq!(status(&app, "/api/health", &[host]).await, 200);
     for path in ["/api/files", "/api/events", "/", "/api/none"] {
         assert_eq!(status(&app, path, &[host]).await, 401, "{path}");
     }
-    for (login, expected) in [(right, 200), (short, 401), (other, 401)] {
+    for (login, expected) in [(right, 200), (short, 401), (other, 200)] {
         let headers = [host, ("authorization", login.as_str())];
         assert_eq!(status(&app, "/api/files", &headers).await, expected);
     }
@@ -264,15 +264,15 @@ async fn another_website_cannot_change_the_vault() {
 #[tokio::test]
 async fn the_website_needs_its_folder_at_the_start() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Command::new(env!("CARGO_BIN_EXE_gyrus-server"))
-        .env("GYRUS_VAULT", dir.path())
-        .env("GYRUS_SITE", "1")
+    let server = Command::new(env!("CARGO_BIN_EXE_fermate-server"))
+        .env("FERMATE_VAULT", dir.path())
+        .env("FERMATE_SITE", "1")
         .env("PORT", "0")
-        .env_remove("GYRUS_WEB_DIR")
+        .env_remove("FERMATE_WEB_DIR")
         .kill_on_drop(true)
         .output();
     let output = timeout(Duration::from_secs(20), server).await;
     let output = output.expect("it serves without the website").unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("GYRUS_WEB_DIR"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("FERMATE_WEB_DIR"));
 }

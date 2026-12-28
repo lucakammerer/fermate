@@ -4,7 +4,7 @@ import { Drafts } from "./drafts"
 import { onVaultEvent } from "./events"
 import { Pages } from "./pages"
 
-export const drafts = new Drafts(api, localStorage, new Pages(new BroadcastChannel("gyrus.pages")))
+export const drafts = new Drafts(api, localStorage, new Pages(new BroadcastChannel("fermate.pages")))
 drafts.restore()
 onVaultEvent((e) => drafts.event(e))
 window.addEventListener("online", () => void drafts.saveAll())

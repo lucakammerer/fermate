@@ -4,7 +4,7 @@ tags: [meta]
 ---
 # Welcome
 
-This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let an agent work on it through MCP. The app keeps a search index and your review history in `.gyrus/`.
+This vault is plain Markdown. Open it in Obsidian, edit it in any editor, or let an agent work on it through MCP. The app keeps a search index and your review history in `.fermate/`.
 
 ## Courses
 - [[Linear Algebra/course|Linear Algebra]] with the exam on 2026-11-09

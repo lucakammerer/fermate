@@ -111,7 +111,7 @@ async function answers(dir: string, { links, searches, ids, previews, tags, zone
 
 /** What a vault answers with the index that Rust left there, and with one of its own. */
 async function vault(dir: string, questions: Questions) {
-  const index = join(dir, ".gyrus/index.db")
+  const index = join(dir, ".fermate/index.db")
   const schema = () => {
     const db = new DatabaseSync(index)
     const version = db.prepare("PRAGMA user_version").get()!.user_version
@@ -129,8 +129,8 @@ const errorKind = (e: Error) => ("code" in e ? "File" : e.message.startsWith("In
 
 /** The logs of a vault, with the same names for the ids that it gave. */
 function reviewLogs(dir: string) {
-  const names = readdirSync(join(dir, ".gyrus")).filter((name) => name.endsWith(".jsonl")).sort()
-  const logs = names.map((name) => [name, readFileSync(join(dir, ".gyrus", name), "utf8")])
+  const names = readdirSync(join(dir, ".fermate")).filter((name) => name.endsWith(".jsonl")).sort()
+  const logs = names.map((name) => [name, readFileSync(join(dir, ".fermate", name), "utf8")])
   const ids = [...new Set(logs.flatMap(([, log]) => log.match(/\b[ru][0-9a-z]{9,}\b/g) ?? []))]
   const parse = (line: string) => {
     try {
@@ -178,8 +178,8 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
       return [resolvePlan(vault, plan), applyPlan(vault, plan)]
     },
     changeLog(name, text, flag) {
-      if (flag) writeFileSync(join(dir, ".gyrus", name), text, { flag })
-      else rmSync(join(dir, ".gyrus", name), { force: true })
+      if (flag) writeFileSync(join(dir, ".fermate", name), text, { flag })
+      else rmSync(join(dir, ".fermate", name), { force: true })
       return vault.loadReviews()
     },
   }
@@ -195,7 +195,7 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
   }
   await vault.close()
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
-  const notes = files.map((file) => [relative(dir, file), file] as const).filter(([path]) => !path.startsWith(".gyrus"))
+  const notes = files.map((file) => [relative(dir, file), file] as const).filter(([path]) => !path.startsWith(".fermate"))
   const answer = JSON.stringify({ results, logs: reviewLogs(dir), files: Object.fromEntries(notes.map(([path, file]) => [path, readFileSync(file, "latin1")])) })
   // All vaults of a test together would take several hundred megabytes.
   rmSync(dir, { recursive: true })

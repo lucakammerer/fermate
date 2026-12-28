@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod"
-import { cardMarkdown } from "@gyrus/mcp"
+import { cardMarkdown } from "@fermate/mcp"
 import { z } from "zod"
 
 export const AI_MODEL = "claude-sonnet-5-5"

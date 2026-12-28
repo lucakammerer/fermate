@@ -1,4 +1,4 @@
-import type { DueCard } from "@gyrus/core"
+import type { DueCard } from "@fermate/core"
 import { Link } from "wouter"
 import { useI18n } from "../lib/i18n"
 import { renderInline } from "../lib/render"

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { Vault, applyPlan, resolvePlan } from "@gyrus/core/node"
+import { Vault, applyPlan, resolvePlan } from "@fermate/core/node"
 import { afterEach, describe, expect, it } from "vitest"
 import { IMPORTERS, readSource } from "./index"
 
@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 function fixture(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-src-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-src-"))
   dirs.push(dir)
   for (const [p, c] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, p)), { recursive: true })
@@ -61,7 +61,7 @@ describe("importers", () => {
 
   it("copies Markdown byte for byte, dry runs first and never overwrites", async () => {
     const src = fixture({ "a.md": "# A\r\n\r\n- x >> y\r\n", "img/p.png": "\u0000\u0001", ".obsidian/app.json": "{}" })
-    const vaultDir = mkdtempSync(join(tmpdir(), "gyrus-dst-"))
+    const vaultDir = mkdtempSync(join(tmpdir(), "fermate-dst-"))
     dirs.push(vaultDir)
     mkdirSync(join(vaultDir, "Imported"))
     writeFileSync(join(vaultDir, "Imported/a.md"), "mine\n")

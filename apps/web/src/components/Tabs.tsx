@@ -1,4 +1,4 @@
-import { APP_NAME } from "@gyrus/core"
+import { APP_NAME } from "@fermate/core"
 import { ArrowLeft, ArrowRight, BookOpenText, Calendar, FileText, GraduationCap, Hash, House, type LucideIcon, Menu, Plus, Search, SlidersHorizontal, X } from "lucide-react"
 import { type KeyboardEvent, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
@@ -8,7 +8,7 @@ import { type Tab, parse, tabs, useTabs } from "../lib/tabs"
 import { nameOf, titleOf, useVault } from "../lib/vault"
 import { Cards } from "./icons"
 
-const DRAGGED = "text/gyrus-tab"
+const DRAGGED = "text/fermate-tab"
 
 /** What an address is called in its tab. */
 function useTitles(): (href: string) => [icon: LucideIcon, title: string] {

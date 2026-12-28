@@ -7,8 +7,8 @@ import { startServer } from "../../../apps/server/src/index"
 
 const [rustUrl, rustDir, dir, webDir, now, withSite] = process.argv.slice(2)
 const site = withSite === "site"
-if (site) process.env.GYRUS_PASSWORD = "pw"
-const login: Record<string, string> = site ? { Authorization: `Basic ${btoa("gyrus:pw")}` } : {}
+if (site) process.env.FERMATE_PASSWORD = "pw"
+const login: Record<string, string> = site ? { Authorization: `Basic ${btoa("fermate:pw")}` } : {}
 const HEADERS = ["cache-control", "content-security-policy", "content-type", "cross-origin-opener-policy", "cross-origin-resource-policy", "referrer-policy", "x-content-type-options", "x-frame-options"]
 
 /** Reads the events of a server until one is about this path. */
@@ -54,7 +54,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   for (const path of [maps, "Inbox.md"]) {
     for (const about of ["file", "backlinks", "cards", "due", "unlinked", "raw"]) await get(about, { path })
   }
-  for (const path of ["", "none.md", "../out.md", ".gyrus/reviews.jsonl"]) for (const about of ["file", "raw"]) await get(about, { path })
+  for (const path of ["", "none.md", "../out.md", ".fermate/reviews.jsonl"]) for (const about of ["file", "raw"]) await get(about, { path })
   for (const course of ["Linear Algebra", "none"]) for (const about of ["due", "stats"]) await get(about, { course })
   await get("due", { path: "Linear Algebra/" })
   await get("due", { limit: "3" })

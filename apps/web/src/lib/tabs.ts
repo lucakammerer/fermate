@@ -27,8 +27,8 @@ export interface Page {
   localStorage: Pick<Storage, "getItem" | "setItem">
 }
 
-const TABS = "gyrus.tabs"
-const RECENT = "gyrus.recent"
+const TABS = "fermate.tabs"
+const RECENT = "fermate.recent"
 const MAX_RECENT = 12
 const newId = () => Math.random().toString(36).slice(2, 10)
 const read = <T>(json: string | null): T | undefined => (json ? (JSON.parse(json) as T) : undefined)

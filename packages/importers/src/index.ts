@@ -1,4 +1,4 @@
-import type { ImportPlan } from "@gyrus/core/node"
+import type { ImportPlan } from "@fermate/core/node"
 import { importLogseq } from "./logseq"
 import { importMarkdown } from "./markdown"
 import { importNotion } from "./notion"

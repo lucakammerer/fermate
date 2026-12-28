@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-            Markdown vault (source of truth)                 .gyrus/
+            Markdown vault (source of truth)                 .fermate/
    notes/*.md  course.md  *.pdf  attachments          index.db (cache)  reviews.jsonl  anki.json
         │                                                     │               │
         ▼                                                     ▼               ▼
@@ -18,29 +18,29 @@
   Hono REST + SSE   MCP tools        AnkiConnect,     RemNote, Logseq,    core only, no Node
   serves apps/web   stdio and /mcp   .apkg            Notion, Markdown
         ▲                ▲                 ▲                 ▲
-        └──────────────── packages/cli (one esbuild bundle: gyrus.js) ──────────┘
+        └──────────────── packages/cli (one esbuild bundle: fermate.js) ──────────┘
 ```
 
 ## Packages
 
 | Path | Role |
 | --- | --- |
-| `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@gyrus/core/node` adds the `Vault` service. |
+| `packages/core` | Everything about Markdown, cards and scheduling. The main entry is pure TypeScript and runs in the browser and in Obsidian. `@fermate/core/node` adds the `Vault` service. |
 | `apps/server` | Hono app: REST API, server-sent events, `/mcp`, AI card suggestions, static web app. |
 | `apps/web` | React 19, Vite, CodeMirror 6, KaTeX, pdf.js. Its look is one CSS file, see [design](DESIGN.md). |
 | `packages/mcp` | `createMcpServer(vault)` with ten tools, stdio and stateless HTTP transports. |
 | `packages/anki` | AnkiConnect sync, `.apkg` export and import, a mock AnkiConnect server for tests. |
 | `packages/importers` | Folder or zip in, `ImportPlan` out. |
-| `packages/cli` | `gyrus` command. Bundles every package and the web build into `dist/`. |
+| `packages/cli` | `fermate` command. Bundles every package and the web build into `dist/`. |
 | `plugins/obsidian` | Status bar due count, review modal, card highlighting. |
 
 ## Data flow
 
-**Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.gyrus/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
+**Reading.** `Vault.open` walks the vault (skipping dot folders and `node_modules`), reparses files whose mtime or size changed, and stores files, block ids, links, tags, cards and an FTS5 table in `.fermate/index.db`. Only the user who made this file can read it, as it has the text of private notes. Every other user of the same folder gets an `index-<user id>.db` with the notes that they may read. Courses come from `course.md` frontmatter. The review log is read incrementally from the last byte offset and replayed through FSRS into an in-memory map of card states.
 
 **Writing.** All note writes go through `Vault.edit` or `Vault.write`: a re-read of the current file, a splice or a hash check, `atomicWrite` (temp file in the same folder with the permissions of the note, fsync, rename) and the update of the index. All of it happens under the lock of `lock.db`, so the server, the CLI and the MCP server never overwrite each other. The lock of `turn.db` decides who is next. Both files are always empty, so a folder sync has no reason to replace them. When it replaces `index.db`, the next write notices and opens the new one. Every write emits an event. A rename changes the links first and moves the note or the whole folder last, so one that was killed can be repeated. A folder in `.trash/` can be used by the same users as its original. Nothing re-serializes a whole file, so bytes outside the edited block never change.
 
-**Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `gyrus mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `gyrus mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
+**Watching.** chokidar watches the vault. Edits of other programs (Obsidian, an editor, git, `fermate mcp`) reindex the file and are pushed to browsers over `/api/events`. The editor reloads a clean document or offers a conflict choice when you have unsaved changes. Appends to `reviews.jsonl` from other processes (a second server, `fermate mcp`, the Obsidian plugin) are picked up the same way, and so are the conflict copies a folder sync leaves next to it.
 
 **Typing.** `apps/web/src/lib/drafts.ts` owns the text of every open note, the editors only show it. It has one queue for saves, renames and looks at the disk, so a note never conflicts with its own save. After a rename the note is read again, as its own links can have changed. Text that is not saved outlives its editor: it is sent again until there is an answer, a page that closes puts it into `localStorage`, and the next page goes on with it once the first one is gone. A note that moves takes its text along, found by the hash of its last saved version when another program moved it.
 
@@ -48,8 +48,8 @@
 
 ## Invariants
 
-- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` can be deleted at any time, `lock.db` and `turn.db` while no Gyrus program runs, and a damaged `index.db` is deleted when the vault opens or a search or write fails because of it.
-- `anki.json` remembers what the last Anki sync saw. Without it the next sync finds the notes again, by their `Key` field or, for notes that were made in Anki, by the id in the vault that is made from their number. It cannot tell which side changed since, so sync before you delete it: where the texts differ, the one from Gyrus replaces the one in Anki, and the sync prints what was replaced. Only notes of another note type than Gyrus keep the text that they have in Anki. Cards deleted in Gyrus since the last sync stay in Anki, and notes from Anki whose line was deleted in the vault can come back to the inbox.
+- The Markdown files and `reviews.jsonl` with its conflict copies are the only state that matters. `index.db` can be deleted at any time, `lock.db` and `turn.db` while no Fermate program runs, and a damaged `index.db` is deleted when the vault opens or a search or write fails because of it.
+- `anki.json` remembers what the last Anki sync saw. Without it the next sync finds the notes again, by their `Key` field or, for notes that were made in Anki, by the id in the vault that is made from their number. It cannot tell which side changed since, so sync before you delete it: where the texts differ, the one from Fermate replaces the one in Anki, and the sync prints what was replaced. Only notes of another note type than Fermate keep the text that they have in Anki. Cards deleted in Fermate since the last sync stay in Anki, and notes from Anki whose line was deleted in the vault can come back to the inbox.
 - Opening, indexing or serving a vault never modifies a note.
 - Untouched files and untouched parts of edited files are byte-exact (tested on the demo vault, which includes CRLF line endings, tabs and a file without a trailing newline).
 - Importers never overwrite: identical files are skipped, others get an `(imported)` suffix.

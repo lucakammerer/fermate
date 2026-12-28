@@ -10,7 +10,7 @@ const contrast = (a: string, b: string) => {
   return (light + 0.05) / (dark + 0.05)
 }
 
-it.each([["gyrus", 0], ["gyrus", 1], ["folder", 0], ["folder", 1]] as const)("text can be read on every ground (%s, theme %i)", (app, theme) => {
+it.each([["fermate", 0], ["fermate", 1], ["folder", 0], ["folder", 1]] as const)("text can be read on every ground (%s, theme %i)", (app, theme) => {
   const own = css.match(new RegExp(`\\[data-app="${app}"\\] \\{.*`))![0]
   const color = Object.fromEntries([...(css + own).matchAll(/--([\w-]+): light-dark\((#\w{6}), (#\w{6})\)/g)].map((m) => [m[1], m[2 + theme]]))
   // The last hue in the file is that of the other app, so the own one is read again behind it.

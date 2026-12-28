@@ -17,14 +17,14 @@ const dirs: string[] = []
 const vaults: Vault[] = []
 
 function copyDemo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-"))
-  cpSync(DEMO, dir, { recursive: true, filter: (s) => !s.includes(".gyrus") })
+  const dir = mkdtempSync(join(tmpdir(), "fermate-"))
+  cpSync(DEMO, dir, { recursive: true, filter: (s) => !s.includes(".fermate") })
   dirs.push(dir)
   return dir
 }
 
 function vaultWith(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-"))
   dirs.push(dir)
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(dir, path, ".."), { recursive: true })
@@ -169,7 +169,7 @@ describe("vault", () => {
     const v = await open(dir)
     const fresh = v.cards().filter((c) => !c.blockId).slice(0, 12)
     await Promise.all(fresh.map((c) => v.grade(c.key, 3)))
-    const lines = readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")
+    const lines = readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")
     expect(lines.map((l) => JSON.parse(l).key).every((k: string) => k.startsWith("g-"))).toBe(true)
     expect(new Set(lines.map((l) => JSON.parse(l).key)).size).toBe(fresh.length)
   })
@@ -181,7 +181,7 @@ describe("vault", () => {
     v.on("event", (e) => events.push(e.type === "file" ? e.path : e.type))
     writeFileSync(join(dir, "Inbox.md"), "- Fresh card >> from outside ^g-ext001\n")
     await waitFor(() => !!v.cardByKey("g-ext001:f"))
-    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), `${JSON.stringify({ id: "rx", key: "g-ext001:f", rating: 3, ts: new Date().toISOString() })}\n`)
+    appendFileSync(join(dir, ".fermate/reviews.jsonl"), `${JSON.stringify({ id: "rx", key: "g-ext001:f", rating: 3, ts: new Date().toISOString() })}\n`)
     await waitFor(() => !!v.state("g-ext001:f"))
     expect(events).toContain("Inbox.md")
     expect(events).toContain("reviews")
@@ -207,7 +207,7 @@ describe("vault", () => {
       "Old.md": "old\n",
       "Gone.md": "gone\n",
       "Theirs.md": "- Theirs >> Card\n",
-      ".gyrus/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
+      ".fermate/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
     })
     const v = await open(dir, true)
     const other = await open(dir)
@@ -335,7 +335,7 @@ describe("vault", () => {
     symlinkSync(dir, link)
     const v = await open(link, true)
     writeFileSync(join(dir, "Bio/Cell.md"), CARD)
-    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("a", "2026-10-01"))
+    writeFileSync(join(dir, ".fermate/reviews.jsonl"), reviewLine("a", "2026-10-01"))
     await waitFor(() => v.state(KEY)?.history.length === 1 && v.cards().length === 1)
   })
 
@@ -360,7 +360,7 @@ describe("vault", () => {
     expect(second.key).toBe(first.key)
     // Also when the server was started again in between.
     expect(await send(await open(dir))).toMatchObject({ key: first.key, reps: 1 })
-    expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(1)
+    expect(readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(1)
   })
 
   it("refuses the grade of a card that was graded since it was shown", async () => {
@@ -381,7 +381,7 @@ describe("vault", () => {
     expect(v.undo("unknown")).toBeUndefined()
     expect([v.undo("mine")?.key, v.undo("mine")?.key]).toEqual([KEY, KEY])
     expect(v.state(KEY)?.history.map((h) => h.rating)).toEqual([1])
-    expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(3)
+    expect(readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(3)
   })
 
   it("replays reviews imported out of order", async () => {
@@ -399,7 +399,7 @@ describe("vault", () => {
     const review = { id: "ok", key, rating: 3, ts: "2026-10-19T08:12:44.120Z" }
     const broken = [null, 5, { ...review, rating: 0 }, { ...review, rating: "3" }, { ...review, ts: undefined }, { ...review, ts: "2026-02-30T08:00:00Z" }, { ...review, id: undefined }]
     Object.assign(review, { ms: {}, src: [] })
-    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), [...broken, review].map((e) => `${JSON.stringify(e)}\n`).join(""))
+    writeFileSync(join(dir, ".fermate/reviews.jsonl"), [...broken, review].map((e) => `${JSON.stringify(e)}\n`).join(""))
     const v = await open(dir)
     expect(v.state(key)?.history.map((h) => h.id)).toEqual(["ok"])
     expect(v.due().map((c) => c.key)).toContain(key)
@@ -407,10 +407,10 @@ describe("vault", () => {
 
   it("opens with a log of 300,000 reviews", async () => {
     const dir = copyDemo()
-    mkdirSync(join(dir, ".gyrus"))
+    mkdirSync(join(dir, ".fermate"))
     const start = Date.UTC(2020, 0, 1)
     const review = (_: unknown, i: number) => `${JSON.stringify({ id: `r${i}`, key: `g-${i % 10_000}:f`, rating: 3, ts: new Date(start + i * 600_000).toISOString() })}\n`
-    writeFileSync(join(dir, ".gyrus/reviews.jsonl"), Array.from({ length: 300_000 }, review).join(""))
+    writeFileSync(join(dir, ".fermate/reviews.jsonl"), Array.from({ length: 300_000 }, review).join(""))
     const v = await open(dir)
     expect(v.reviewEntries()).toHaveLength(300_000)
     expect(v.state("g-9999:f")?.history).toHaveLength(30)
@@ -418,7 +418,7 @@ describe("vault", () => {
 
   it("keeps the next review when a crash left half a line", async () => {
     const dir = copyDemo()
-    const log = join(dir, ".gyrus/reviews.jsonl")
+    const log = join(dir, ".fermate/reviews.jsonl")
     const v = await open(dir)
     const { key } = v.cards().find((c) => c.blockId)!
     const first = JSON.stringify({ id: "first", key, rating: 3, ts: "2026-10-19T08:00:00Z" })
@@ -433,8 +433,8 @@ describe("vault", () => {
 
   it("counts every line with a byte order mark and without a last line ending", async () => {
     const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": `\uFEFF${line("a", 1)}${line("b", 2).trimEnd()}` })
-    const append = (text: string) => appendFileSync(join(dir, ".gyrus/reviews.jsonl"), text)
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/reviews.jsonl": `\uFEFF${line("a", 1)}${line("b", 2).trimEnd()}` })
+    const append = (text: string) => appendFileSync(join(dir, ".fermate/reviews.jsonl"), text)
     const v = await open(dir)
     const history = () => v.state(KEY)?.history.map((h) => h.id)
     expect(history()).toEqual(["a", "b"])
@@ -477,13 +477,13 @@ describe("vault", () => {
   it("makes a card due when the button said, also after a clock that was ahead", async () => {
     // The phone is five minutes ahead.
     const phone = (id: string, time: string) => `${JSON.stringify({ id, key: KEY, rating: 1, ts: `2026-10-19T${time}:00Z` })}\n`
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": phone("phone", "10:05") })
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/reviews.jsonl": phone("phone", "10:05") })
     const v = await open(dir)
     const now = new Date("2026-10-19T10:02:00Z")
     const shown = v.due({ now })[0].intervals[3]
     expect((await v.grade(KEY, 3, { now })).due).toBe(shown)
     // Also when the phone has only just logged.
-    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), phone("later", "10:20"))
+    appendFileSync(join(dir, ".fermate/reviews.jsonl"), phone("later", "10:20"))
     await v.grade(KEY, 3, { now })
     expect(v.state(KEY)?.history.map((h) => h.id).indexOf("later")).toBe(2)
     expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
@@ -491,15 +491,15 @@ describe("vault", () => {
 
   // Root reads every file.
   it.skipIf(process.getuid?.() === 0)("changes nothing when a conflict copy cannot be read", async () => {
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") + reviewLine("b", "2026-10-10") })
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/reviews.jsonl": reviewLine("a", "2026-10-01") + reviewLine("b", "2026-10-10") })
     const v = await open(dir)
-    const copy = join(dir, ".gyrus/reviews (copy).jsonl")
+    const copy = join(dir, ".fermate/reviews (copy).jsonl")
     writeFileSync(copy, reviewLine("x", "2026-10-02"))
     chmodSync(copy, 0)
     expect(() => v.loadReviews()).toThrow("EACCES")
     rmSync(copy)
     v.loadReviews()
-    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("older", "2026-10-05"))
+    appendFileSync(join(dir, ".fermate/reviews.jsonl"), reviewLine("older", "2026-10-05"))
     v.loadReviews()
     expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
   })
@@ -519,7 +519,7 @@ describe("vault", () => {
     const review = (id: string, key: string, rating: number, day: string) => `${JSON.stringify({ id, key, rating, ts: `${day}T08:00:00Z` })}\n`
     const other = "g-bbbbbb:f"
     const log = [review("a", KEY, 4, "2026-10-01"), review("b", other, 4, "2026-10-01"), review("c", KEY, 1, "2026-10-15"), review("d", other, 3, "2026-10-15")]
-    const v = await open(vaultWith({ "Bio/course.md": "", "Bio/Cell.md": CARD, "Physics.md": "- Proton >> positive ^g-bbbbbb\n", ".gyrus/reviews.jsonl": log.join("") }))
+    const v = await open(vaultWith({ "Bio/course.md": "", "Bio/Cell.md": CARD, "Physics.md": "- Proton >> positive ^g-bbbbbb\n", ".fermate/reviews.jsonl": log.join("") }))
     const now = new Date("2026-10-15T09:00:00Z")
     expect(v.stats(undefined, now)).toMatchObject({ reviewsToday: 2, retention: 0.5 })
     expect(v.stats("Bio", now)).toMatchObject({ reviewsToday: 1, retention: 0 })
@@ -527,7 +527,7 @@ describe("vault", () => {
 
   it("schedules the same after an append as after opening", async () => {
     const dir = copyDemo()
-    const log = join(dir, ".gyrus/reviews.jsonl")
+    const log = join(dir, ".fermate/reviews.jsonl")
     const { key } = (await open(dir)).cards().find((c) => c.blockId)!
     const review = (id: string, ts: string) => `${JSON.stringify({ id, key, rating: 3, ts })}\n`
     const first = review("first", "2026-10-19T09:00:00Z")
@@ -550,7 +550,7 @@ describe("vault", () => {
     const roots = [copyDemo(), copyDemo()]
     const [a, b] = [await open(roots[0], true), await open(roots[1], true)]
     const { key } = a.cards().find((c) => c.blockId)!
-    const read = (root: string, name = "reviews.jsonl") => readFileSync(join(root, ".gyrus", name), "utf8")
+    const read = (root: string, name = "reviews.jsonl") => readFileSync(join(root, ".fermate", name), "utf8")
     const history = (v: Vault) => v.state(key)?.history.map((h) => h.ts)
 
     let day = 1
@@ -566,7 +566,7 @@ describe("vault", () => {
     }
     await grade(a, 3)
     await grade(a, 3)
-    writeFileSync(join(roots[1], ".gyrus/reviews.jsonl"), read(roots[0]))
+    writeFileSync(join(roots[1], ".fermate/reviews.jsonl"), read(roots[0]))
     await expect.poll(() => history(b), { timeout: 4000 }).toEqual(counted)
 
     undo(b)
@@ -579,8 +579,8 @@ describe("vault", () => {
       }
       const [kept, copy] = [read(roots[i]), read(roots[1 - i])]
       for (const [root, v] of [[roots[0], a], [roots[1], b]] as const) {
-        writeFileSync(join(root, ".gyrus", name), copy)
-        if (read(root) !== kept) writeFileSync(join(root, ".gyrus/reviews.jsonl"), kept)
+        writeFileSync(join(root, ".fermate", name), copy)
+        if (read(root) !== kept) writeFileSync(join(root, ".fermate/reviews.jsonl"), kept)
         await expect.poll(() => history(v), { timeout: 4000 }).toEqual(counted)
         expect(v.state(key)).toEqual((await open(root)).state(key))
       }
@@ -609,8 +609,8 @@ describe("vault", () => {
   it("schedules a review from before those in a conflict copy", async () => {
     const dir = vaultWith({
       "Bio.md": CARD,
-      ".gyrus/reviews.jsonl": reviewLine("laptop", "2026-10-01"),
-      ".gyrus/reviews (conflicted copy).jsonl": reviewLine("phone", "2026-10-10"),
+      ".fermate/reviews.jsonl": reviewLine("laptop", "2026-10-01"),
+      ".fermate/reviews (conflicted copy).jsonl": reviewLine("phone", "2026-10-10"),
     })
     const v = await open(dir)
     v.importReviews([{ id: "anki", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }])
@@ -619,11 +619,11 @@ describe("vault", () => {
   })
 
   it("keeps running next to a conflict copy it may not read", async () => {
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") })
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/reviews.jsonl": reviewLine("a", "2026-10-01") })
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     await open(dir, true)
-    writeFileSync(join(dir, ".gyrus/reviews (conflicted copy).jsonl"), "", { mode: 0 })
-    appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("b", "2026-10-02"))
+    writeFileSync(join(dir, ".fermate/reviews (conflicted copy).jsonl"), "", { mode: 0 })
+    appendFileSync(join(dir, ".fermate/reviews.jsonl"), reviewLine("b", "2026-10-02"))
     // Root reads every file, so nothing fails there.
     if (process.getuid?.() !== 0) await expect.poll(() => errors.mock.calls.length, { timeout: 4000 }).toBeGreaterThan(0)
     errors.mockRestore()
@@ -694,7 +694,7 @@ describe("vault", () => {
       "Bio/course.md": "---\nexam: 2026-10-12\n---\n",
       "Bio/Cell.md": CARD,
       "Chemistry/course.md": "",
-      ".gyrus/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
+      ".fermate/reviews.jsonl": ["2026-10-01", "2026-10-02", "2026-10-06"].map((day) => reviewLine(day, day)).join(""),
     })
     const v = await open(dir)
     const before = v.state(KEY)
@@ -939,7 +939,7 @@ aliases: ['${"`"}', DNA]
     const v = await open(vaultWith({ "Cell.md": "", "a.md": note("Cell") }))
     await v.rename("Cell.md", "Lecture #3's")
     expect(v.read("a.md").content).toBe(note("Lecture #3's"))
-    // YAML reads two links here, but the name is whole for Gyrus.
+    // YAML reads two links here, but the name is whole for Fermate.
     const list = await open(vaultWith({ "Cell.md": "", "a.md": "---\nup: [[Cell]]\nsee: 'It''s [[Cell]]'\n---\n[[Cell]]\n" }))
     await list.rename("Cell.md", "Newton's, laws")
     expect(list.read("a.md").content).toBe("---\nup: [[Newton's, laws]]\nsee: 'It''s [[Newton''s, laws]]'\n---\n[[Newton's, laws]]\n")
@@ -1190,7 +1190,7 @@ aliases: ['${"`"}', DNA]
       index.exec("BEGIN IMMEDIATE; UPDATE files SET title = 'Bio'")
       console.log("locked")
       setTimeout(() => index.exec("COMMIT"), 5500)`
-    const other = spawn(process.execPath, ["-e", script, join(dir, ".gyrus/index.db")], { stdio: ["ignore", "pipe", "inherit"] })
+    const other = spawn(process.execPath, ["-e", script, join(dir, ".fermate/index.db")], { stdio: ["ignore", "pipe", "inherit"] })
     const exit = once(other, "exit")
     await once(other.stdout, "data")
     const graded = await v.grade(v.cards()[0].key, 3)
@@ -1200,7 +1200,7 @@ aliases: ['${"`"}', DNA]
 
   it("opens with every other card and review while another program deletes files", async () => {
     const cards = Array.from({ length: 50 }, (_, i) => [`${i}.md`, `- question ${i} >> answer\n`])
-    const dir = vaultWith({ ...Object.fromEntries(cards), "z/Cell.md": CARD, ".gyrus/reviews.jsonl": reviewLine("a", "2026-10-01") })
+    const dir = vaultWith({ ...Object.fromEntries(cards), "z/Cell.md": CARD, ".fermate/reviews.jsonl": reviewLine("a", "2026-10-01") })
     const script = `
       const { mkdirSync, rmSync, writeFileSync } = require("node:fs")
       process.chdir(process.argv[1])
@@ -1208,11 +1208,11 @@ aliases: ['${"`"}', DNA]
         for (let i = 0; i < 10; i++) {
           mkdirSync("gone/" + i, { recursive: true })
           for (let j = 0; j < 5; j++) writeFileSync("gone/" + i + "/" + j + ".md", "- gone >> gone")
-          writeFileSync(".gyrus/reviews (" + i + ").jsonl", "")
+          writeFileSync(".fermate/reviews (" + i + ").jsonl", "")
         }
         for (let i = 0; i < 10; i++) {
           rmSync("gone/" + i, { recursive: true })
-          rmSync(".gyrus/reviews (" + i + ").jsonl")
+          rmSync(".fermate/reviews (" + i + ").jsonl")
         }
         if (round === 0) console.log("running")
       }`
@@ -1316,7 +1316,7 @@ aliases: ['${"`"}', DNA]
   })
 
   it("watches nothing after it failed to open, or the program would never end", async () => {
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/reviews.jsonl/folder": "" })
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/reviews.jsonl/folder": "" })
     await expect(open(dir, true)).rejects.toThrow("EISDIR")
     await waitFor(() => !process.getActiveResourcesInfo().includes("FSEventWrap"))
   })
@@ -1345,8 +1345,8 @@ aliases: ['${"`"}', DNA]
   }, 300_000)
 
   it("updates an old index in place, as another program may have it open", async () => {
-    const dir = vaultWith({ "Bio.md": CARD, ".gyrus/index.db": "" })
-    const other = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    const dir = vaultWith({ "Bio.md": CARD, ".fermate/index.db": "" })
+    const other = new DatabaseSync(join(dir, ".fermate/index.db"))
     other.exec("PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 13")
     await open(dir)
     expect(other.prepare("SELECT key FROM cards").all()).toEqual([{ key: KEY }])
@@ -1357,7 +1357,7 @@ aliases: ['${"`"}', DNA]
     const notes = Array.from({ length: 40 }, (_, i) => [`${i}.md`, `- question ${i} >> answer [[${i + 1}]]\n`])
     const dir = vaultWith({ ...Object.fromEntries(notes), "log.md": "" })
     await (await Vault.open(dir)).close()
-    const index = join(dir, ".gyrus/index.db")
+    const index = join(dir, ".fermate/index.db")
     const pagesOf = (file: Buffer) => Array.from({ length: file.length / 4096 }, (_, i) => file.subarray(i * 4096, (i + 1) * 4096))
     const older = pagesOf(readFileSync(index))
     const changed = await Vault.open(dir)
@@ -1387,7 +1387,7 @@ aliases: ['${"`"}', DNA]
   it("does not parse notes again that only have another time, as in an index from another device", async () => {
     const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "" })
     await (await Vault.open(dir)).close()
-    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    const index = new DatabaseSync(join(dir, ".fermate/index.db"))
     const files = () => index.prepare("SELECT id, path, mtime FROM files ORDER BY path").all()
     // Some syncs only keep whole seconds.
     utimesSync(join(dir, "Bio.md"), 1_700_000_000, 1_700_000_000)
@@ -1403,7 +1403,7 @@ aliases: ['${"`"}', DNA]
   it("searches, reads changes and reports an edit as saved after damage that only shows in use", async () => {
     const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA of a heart\n", "Cell.md": "- Cell >> small\n" })
     const damage = () => {
-      const index = new DatabaseSync(join(dir, ".gyrus/index.db"), { defensive: false })
+      const index = new DatabaseSync(join(dir, ".fermate/index.db"), { defensive: false })
       index.exec("UPDATE fts_data SET block = x'ffffffffffffffff' WHERE id >= 10")
       index.close()
     }
@@ -1431,9 +1431,9 @@ aliases: ['${"`"}', DNA]
     damage()
     expect(unlinked(other, "Heart.md")).toHaveLength(1)
     // The new index is kept, not made again for each search.
-    rmSync(join(dir, ".gyrus/index.db"))
+    rmSync(join(dir, ".fermate/index.db"))
     expect(other.search("nucleus")).toHaveLength(3)
-    expect(existsSync(join(dir, ".gyrus/index.db"))).toBe(false)
+    expect(existsSync(join(dir, ".fermate/index.db"))).toBe(false)
   })
 
   // A copy may write into the file that is there instead of replacing it.
@@ -1444,7 +1444,7 @@ aliases: ['${"`"}', DNA]
         const [v, other] = [await open(dir), await open(dir)]
         const events: string[] = []
         v.on("event", (e) => events.push(e.path))
-        const index = join(dir, ".gyrus/index.db")
+        const index = join(dir, ".fermate/index.db")
         writeFileSync(index, damage(readFileSync(index)))
         if (isSearched) {
           expect(v.search("nucleus")).toHaveLength(1)
@@ -1465,7 +1465,7 @@ aliases: ['${"`"}', DNA]
     const v = await open(dir)
     await v.grade(KEY, 3)
     for (const [damage, title] of [["ALTER TABLE files RENAME fm TO damaged", "Cells"], ["ALTER TABLE cards RENAME data TO damaged", "Biology"]]) {
-      const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+      const index = new DatabaseSync(join(dir, ".fermate/index.db"))
       index.exec(damage)
       index.close()
       await v.write("Bio/course.md", `---\ntitle: ${title}\n---\n`)
@@ -1476,7 +1476,7 @@ aliases: ['${"`"}', DNA]
 
   it("counts no review twice and loses none because of a damaged index", async () => {
     const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "" })
-    const [v, index] = [await open(dir), join(dir, ".gyrus/index.db")]
+    const [v, index] = [await open(dir), join(dir, ".fermate/index.db")]
     const reps = (vault: Vault) => vault.state(KEY)?.card.reps
     const damage = async () => {
       // After an edit, the cards are read again.
@@ -1508,7 +1508,7 @@ aliases: ['${"`"}', DNA]
   it("can repeat a rename that a damaged index stopped", async () => {
     const dir = vaultWith({ "Bio.md": CARD, "Cell.md": "See [[Bio]].\n" })
     const v = await open(dir)
-    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    const index = new DatabaseSync(join(dir, ".fermate/index.db"))
     index.exec("DROP TABLE links")
     index.close()
     await expect(async () => v.rename("Bio.md", "Biology.md")).rejects.toThrow("no such table")
@@ -1521,7 +1521,7 @@ aliases: ['${"`"}', DNA]
     const dir = vaultWith({ "Bio.md": CARD })
     for (const name of ["turn.db", "lock.db"]) {
       await (await Vault.open(dir)).close()
-      writeFileSync(join(dir, ".gyrus", name), "damaged".repeat(1000))
+      writeFileSync(join(dir, ".fermate", name), "damaged".repeat(1000))
       const v = await open(dir)
       await v.append("Bio.md", `- ${name} >> kept`)
     }
@@ -1532,7 +1532,7 @@ aliases: ['${"`"}', DNA]
     const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n\nSee [[Cell]].\n", "Cell.md": "- Cell >> small\n" })
     for (const sql of ["DELETE FROM files WHERE path = 'Bio.md'", "DELETE FROM fts WHERE rowid >> 32 = (SELECT id FROM files WHERE path = 'Bio.md')"]) {
       await (await Vault.open(dir)).close()
-      const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+      const index = new DatabaseSync(join(dir, ".fermate/index.db"))
       expect(index.prepare(sql).run().changes).toBeGreaterThan(0)
       index.close()
       const v = await open(dir)
@@ -1545,7 +1545,7 @@ aliases: ['${"`"}', DNA]
   it("keeps an index whose note has nothing to search in", async () => {
     const dir = vaultWith({ "Empty.md": "- \u00a0\n" })
     await (await Vault.open(dir)).close()
-    const index = new DatabaseSync(join(dir, ".gyrus/index.db"))
+    const index = new DatabaseSync(join(dir, ".fermate/index.db"))
     index.exec("UPDATE files SET title = 'kept'")
     index.close()
     expect((await open(dir)).files()).toMatchObject([{ title: "kept" }])
@@ -1554,13 +1554,13 @@ aliases: ['${"`"}', DNA]
   it("makes a damaged index again and leaves the one of another user", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await open(dir)
-    const ofAnother = () => readFileSync(join(dir, ".gyrus/index.db"))
+    const ofAnother = () => readFileSync(join(dir, ".fermate/index.db"))
     const before = ofAnother()
     const uid = process.geteuid!() + 1
     const user = vi.spyOn(process, "geteuid").mockReturnValue(uid)
     try {
       const v = await open(dir)
-      const damage = () => writeFileSync(join(dir, `.gyrus/index-${uid}.db`), "damaged".repeat(1000), { flag: "r+" })
+      const damage = () => writeFileSync(join(dir, `.fermate/index-${uid}.db`), "damaged".repeat(1000), { flag: "r+" })
       damage()
       expect(v.search("nucleus")).toHaveLength(1)
       damage()
@@ -1580,8 +1580,8 @@ aliases: ['${"`"}', DNA]
     for (const name of ["turn.db", "lock.db"]) {
       const dir = vaultWith({ "Bio.md": CARD })
       await (await Vault.open(dir)).close()
-      rmSync(join(dir, ".gyrus", name))
-      link(join(dir, "Bio.md"), join(dir, ".gyrus", name))
+      rmSync(join(dir, ".fermate", name))
+      link(join(dir, "Bio.md"), join(dir, ".fermate", name))
       await expect(Vault.open(dir)).rejects.toThrow("file is not a database")
       expect(readFileSync(join(dir, "Bio.md"), "utf8")).toBe(CARD)
     }
@@ -1592,9 +1592,9 @@ aliases: ['${"`"}', DNA]
     const dir = vaultWith({ "Bio.md": CARD })
     const other = await open(dir)
     for (const name of ["turn.db", "lock.db"]) {
-      chmodSync(join(dir, ".gyrus", name), 0o444)
-      await expect(Vault.open(dir)).rejects.toThrow(`permission denied, access '${join(dir, ".gyrus", name)}'`)
-      chmodSync(join(dir, ".gyrus", name), 0o600)
+      chmodSync(join(dir, ".fermate", name), 0o444)
+      await expect(Vault.open(dir)).rejects.toThrow(`permission denied, access '${join(dir, ".fermate", name)}'`)
+      chmodSync(join(dir, ".fermate", name), 0o600)
     }
     await other.append("Bio.md", "- still >> works")
   })
@@ -1612,8 +1612,8 @@ aliases: ['${"`"}', DNA]
     const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: ["ignore", "pipe", "inherit"] })
     const exit = once(program, "exit")
     await once(program.stdout, "data")
-    writeFileSync(join(dir, ".gyrus/synced"), "damaged")
-    renameSync(join(dir, ".gyrus/synced"), join(dir, ".gyrus/index.db"))
+    writeFileSync(join(dir, ".fermate/synced"), "damaged")
+    renameSync(join(dir, ".fermate/synced"), join(dir, ".fermate/index.db"))
     const v = await open(dir)
     expect(v.cards()).toHaveLength(2)
     await v.append("Bio.md", "- c >> d")
@@ -1624,7 +1624,7 @@ aliases: ['${"`"}', DNA]
   it("keeps what two programs append while a sync replaces the index with an older one", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await (await Vault.open(dir)).close()
-    const place = (name: string) => join(dir, ".gyrus", name)
+    const place = (name: string) => join(dir, ".fermate", name)
     cpSync(place("index.db"), place("older"))
     const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
       const v = await Vault.open(process.argv[1])
@@ -1656,7 +1656,7 @@ aliases: ['${"`"}', DNA]
     const dir = vaultWith({ "Cell.md": CARD, "links.md": "", "Secret.md": "" })
     const v = await open(dir, true)
     const other = await open(dir)
-    const place = (name: string) => join(dir, ".gyrus", name)
+    const place = (name: string) => join(dir, ".fermate", name)
     cpSync(place("index.db"), place("synced"))
     await v.append("Secret.md", "newer than the index")
     const events: string[] = []
@@ -1678,7 +1678,7 @@ aliases: ['${"`"}', DNA]
   it("keeps the damaged index's replacement that another program made meanwhile", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await (await Vault.open(dir)).close()
-    const [index, rebuilt] = [join(dir, ".gyrus/index.db"), join(dir, ".gyrus/rebuilt")]
+    const [index, rebuilt] = [join(dir, ".fermate/index.db"), join(dir, ".fermate/rebuilt")]
     cpSync(index, rebuilt)
     const other = new DatabaseSync(rebuilt)
     other.exec("UPDATE files SET title = 'Rebuilt'")
@@ -1693,7 +1693,7 @@ aliases: ['${"`"}', DNA]
         require("node:fs").renameSync("rebuilt", "index.db")
         turn.exec("ROLLBACK")
       }, 500)`
-    const program = spawn(process.execPath, ["-e", script, join(dir, ".gyrus")], { stdio: ["ignore", "pipe", "inherit"] })
+    const program = spawn(process.execPath, ["-e", script, join(dir, ".fermate")], { stdio: ["ignore", "pipe", "inherit"] })
     const exit = once(program, "exit")
     await once(program.stdout, "data")
     const v = await open(dir)
@@ -1704,7 +1704,7 @@ aliases: ['${"`"}', DNA]
   it("does not delete an index that another program keeps locked", async () => {
     const dir = vaultWith({ "Bio.md": CARD })
     await (await Vault.open(dir)).close()
-    const index = join(dir, ".gyrus/index.db")
+    const index = join(dir, ".fermate/index.db")
     const other = new DatabaseSync(index)
     other.exec("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE")
     const before = statSync(index).ino
@@ -1774,22 +1774,22 @@ aliases: ['${"`"}', DNA]
   })
 
   it("keeps what only the owner may read private in the index, the trash and new folders", async () => {
-    const dir = vaultWith({ "Secret.md": CARD, "Private/Sub/a.md": "", "Private/Sub/b.md": "", "Private/Sub/c.md": "", "Hall/Room/a.md": "", "Bio/a.md": "", ".gyrus/index.db": "", ".trash/Private/old.md": "" })
+    const dir = vaultWith({ "Secret.md": CARD, "Private/Sub/a.md": "", "Private/Sub/b.md": "", "Private/Sub/c.md": "", "Hall/Room/a.md": "", "Bio/a.md": "", ".fermate/index.db": "", ".trash/Private/old.md": "" })
     const mode = (path: string) => (statSync(join(dir, path)).mode & 0o777).toString(8)
-    const index = join(dir, ".gyrus/index.db")
+    const index = join(dir, ".fermate/index.db")
     chmodSync(join(dir, "Secret.md"), 0o600)
-    for (const [path, mode] of [["Private", 0o700], ["Private/Sub", 0o755], ["Bio", 0o750], ["Hall", 0o711], ["Hall/Room", 0o750], [".trash/Private", 0o755], [".gyrus/index.db", 0o644]] as const) chmodSync(join(dir, path), mode)
+    for (const [path, mode] of [["Private", 0o700], ["Private/Sub", 0o755], ["Bio", 0o750], ["Hall", 0o711], ["Hall/Room", 0o750], [".trash/Private", 0o755], [".fermate/index.db", 0o644]] as const) chmodSync(join(dir, path), mode)
     const v = await open(dir)
-    expect(mode(".gyrus/index.db")).toBe("600")
+    expect(mode(".fermate/index.db")).toBe("600")
     // A sync may give its copy other permissions.
     cpSync(index, `${index}.synced`)
     chmodSync(`${index}.synced`, 0o644)
     renameSync(`${index}.synced`, index)
     await v.append("Secret.md", "- a >> b")
-    expect(mode(".gyrus/index.db")).toBe("600")
+    expect(mode(".fermate/index.db")).toBe("600")
     rmSync(index)
     await v.append("Secret.md", "- c >> d")
-    expect(mode(".gyrus/index.db")).toBe("600")
+    expect(mode(".fermate/index.db")).toBe("600")
 
     // The old folder in the trash shows its names to everyone.
     expect(await v.trash("Private/Sub/a.md")).toEqual({ path: ".trash/Private 2/Sub/a.md" })
@@ -1829,7 +1829,7 @@ aliases: ['${"`"}', DNA]
       const other = await open(dir)
       expect(other.files().map((f) => f.path)).toEqual(["Bio.md", "Group/a.md", "Later/e.md"])
       expect(other.search("Secret")).toEqual([])
-      const index = `.gyrus/index-${uid + 1}.db`
+      const index = `.fermate/index-${uid + 1}.db`
       expect(statSync(join(dir, index)).mode & 0o777).toBe(0o600)
       await other.append("Bio.md", "- a >> b")
       await expect(other.create("Shared/Secret.md", "")).rejects.toThrow("EACCES")
@@ -2161,3 +2161,15 @@ async function waitFor(fn: () => boolean, ms = 4000) {
     await new Promise((r) => setTimeout(r, 25))
   }
 }
+
+it("goes on in the folder of a vault from when Fermate was called Gyrus", async () => {
+  const dir = vaultWith({ "a.md": CARD, ".gyrus/reviews.jsonl": reviewLine("1", "2026-01-01"), ".gyrus/reviews (1).jsonl": reviewLine("2", "2026-01-02") })
+  const v = await open(dir, true)
+  expect(v.state(KEY)!.history).toHaveLength(2)
+  await v.grade(KEY, 3)
+  expect(readFileSync(join(dir, ".gyrus/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(2)
+  appendFileSync(join(dir, ".gyrus/reviews.jsonl"), reviewLine("3", "2026-01-03"))
+  await waitFor(() => v.state(KEY)!.history.length === 4)
+  expect(existsSync(join(dir, ".fermate"))).toBe(false)
+  expect(existsSync(join((await open(vaultWith({ "a.md": CARD }))).root, ".gyrus"))).toBe(false)
+})

@@ -1,5 +1,5 @@
 [package]
-name = "gyrus-server"
+name = "fermate-server"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -9,7 +9,7 @@ publish = false
 axum = "0.8.9"
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false }
-gyrus-core = { path = "../core" }
+fermate-core = { path = "../core" }
 jiff = "1.1.1"
 mime_guess = "2.0.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }

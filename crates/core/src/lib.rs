@@ -1,3 +1,6 @@
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod access;
@@ -25,4 +28,24 @@ pub fn app_name() -> &'static str {
         name.expect("brand.json has the name").to_owned()
     });
     &NAME
+}
+
+/// Where a vault keeps its index and the review log. Fermate was called Gyrus before, and vaults
+/// from then stay as they are.
+pub(crate) const DATA_DIRS: [&str; 2] = [".fermate", ".gyrus"];
+
+/// The folder of Fermate in this vault, also when it is not there yet.
+pub fn vault_dir(root: &Path) -> PathBuf {
+    let [new, old] = DATA_DIRS.map(|name| root.join(name));
+    if !new.exists() && old.exists() {
+        old
+    } else {
+        new
+    }
+}
+
+/// The setting `FERMATE_<name>`, or the one from when Fermate was called Gyrus.
+pub fn setting(name: &str) -> Option<OsString> {
+    let values = ["FERMATE", "GYRUS"].map(|app| env::var_os(format!("{app}_{name}")));
+    values.into_iter().flatten().find(|value| !value.is_empty())
 }

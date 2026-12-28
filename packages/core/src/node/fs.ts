@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { dataDir } from "../schedule"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
@@ -151,3 +152,6 @@ export class GradedError extends Error {
     super(`Already graded: ${key}`)
   }
 }
+
+/** The folder of Fermate in this vault, also when it is not there yet. */
+export const vaultDir = (root: string) => join(root, dataDir((dir) => existsSync(join(root, dir))))

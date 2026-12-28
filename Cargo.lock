@@ -426,12 +426,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "gyrus-cli"
+name = "fermate-cli"
 version = "0.1.0"
 dependencies = [
  "crossterm",
- "gyrus-core",
- "gyrus-server",
+ "fermate-core",
+ "fermate-server",
  "jiff",
  "rustix",
  "serde_json",
@@ -440,7 +440,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gyrus-core"
+name = "fermate-core"
 version = "0.1.0"
 dependencies = [
  "fastrand",
@@ -460,11 +460,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "gyrus-importers"
+name = "fermate-importers"
 version = "0.1.0"
 dependencies = [
  "fastrand",
- "gyrus-core",
+ "fermate-core",
  "indexmap",
  "jiff",
  "serde_json",
@@ -473,11 +473,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "gyrus-mcp"
+name = "fermate-mcp"
 version = "0.1.0"
 dependencies = [
  "fastrand",
- "gyrus-core",
+ "fermate-core",
  "jiff",
  "serde",
  "serde_json",
@@ -485,13 +485,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "gyrus-server"
+name = "fermate-server"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64",
  "futures-util",
- "gyrus-core",
+ "fermate-core",
  "jiff",
  "mime_guess",
  "reqwest",

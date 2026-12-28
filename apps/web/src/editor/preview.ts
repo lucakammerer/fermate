@@ -1,4 +1,4 @@
-import { findDelimiter, hasCloze, maskInline } from "@gyrus/core"
+import { findDelimiter, hasCloze, maskInline } from "@fermate/core"
 import { foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language"
 import { type EditorState, Facet, Prec, type Range, StateEffect, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view"

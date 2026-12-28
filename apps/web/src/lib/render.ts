@@ -1,4 +1,4 @@
-import { findDelimiter, parseBlocks } from "@gyrus/core"
+import { findDelimiter, parseBlocks } from "@fermate/core"
 import katex from "katex"
 import { Marked } from "marked"
 import { base } from "./base"

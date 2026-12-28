@@ -1,5 +1,5 @@
 {
-  "name": "@gyrus/server",
+  "name": "@fermate/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
-    "@gyrus/core": "workspace:*",
-    "@gyrus/mcp": "workspace:*",
+    "@fermate/core": "workspace:*",
+    "@fermate/mcp": "workspace:*",
     "@hono/node-server": "^2.1.5",
     "hono": "^4.13.13",
     "zod": "^4.6.7"

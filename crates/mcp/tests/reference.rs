@@ -6,9 +6,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use gyrus_core::edit::new_block_id;
-use gyrus_core::vault::Vault;
-use gyrus_mcp::answer;
+use fermate_core::edit::new_block_id;
+use fermate_core::vault::Vault;
+use fermate_mcp::answer;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -24,7 +24,7 @@ fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
         let (from, to) = (entry.path(), to.join(entry.file_name()));
-        if entry.file_name() == ".gyrus" {
+        if entry.file_name() == ".fermate" {
             continue;
         } else if from.is_dir() {
             copy_dir(&from, &to);
@@ -51,7 +51,7 @@ fn the_old_tests_pass_over_stdio() {
         .args(["node_modules/vitest/vitest.mjs", "run"])
         .arg("packages/mcp/src/mcp.test.ts")
         .current_dir(repository())
-        .env("GYRUS_MCP", env!("CARGO_BIN_EXE_gyrus-mcp"))
+        .env("FERMATE_MCP", env!("CARGO_BIN_EXE_fermate-mcp"))
         .status()
         .expect("node is installed");
     assert!(status.success());
@@ -60,7 +60,7 @@ fn the_old_tests_pass_over_stdio() {
 #[test]
 fn the_program_sees_changes_of_others_and_survives_a_broken_line() {
     let dir = tempfile::tempdir().unwrap();
-    let mut server = Command::new(env!("CARGO_BIN_EXE_gyrus-mcp"))
+    let mut server = Command::new(env!("CARGO_BIN_EXE_fermate-mcp"))
         .arg("--vault")
         .arg(dir.path())
         .stdin(Stdio::piped())
@@ -92,7 +92,7 @@ fn the_program_sees_changes_of_others_and_survives_a_broken_line() {
     let now = Timestamp::now();
     let review = json!({ "id": "r1", "key": "g-aaaaaa:f", "rating": 4, "ts": now.to_string() });
     fs::write(
-        dir.path().join(".gyrus/reviews.jsonl"),
+        dir.path().join(".fermate/reviews.jsonl"),
         format!("{review}\n"),
     )
     .unwrap();
@@ -121,15 +121,15 @@ fn a_vault_without_a_name_is_the_current_folder() {
     let dir = tempfile::tempdir().unwrap();
     // The first use needs a name, as the folder can be any other project.
     for (args, is_vault) in [(&[][..], false), (&["--vault", "."], true), (&[], true)] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gyrus-mcp"))
+        let output = Command::new(env!("CARGO_BIN_EXE_fermate-mcp"))
             .args(args)
-            .env("GYRUS_VAULT", "")
+            .env("FERMATE_VAULT", "")
             .current_dir(dir.path())
             .stdin(Stdio::null())
             .output()
             .unwrap();
         assert_eq!(output.status.success(), is_vault, "{args:?}");
-        assert_eq!(dir.path().join(".gyrus").is_dir(), is_vault);
+        assert_eq!(dir.path().join(".fermate").is_dir(), is_vault);
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(error.contains(" is not a vault, "), !is_vault, "{error}");
     }

@@ -46,6 +46,7 @@ use crate::stats::{
     CardRef, Stats, StudyPlan, compute_stats, day_of, days_left, due_queue, is_in_course,
     study_plan,
 };
+use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
 const SCHEMA: i64 = 30;
@@ -334,7 +335,7 @@ pub struct Vault {
 impl Vault {
     pub fn open(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
         let root = root.into();
-        let dir = root.join(".gyrus");
+        let dir = vault_dir(&root);
         // Not `create_dir_all`, which would make a vault of any mistyped path.
         match fs::create_dir(&dir) {
             Err(error) if error.kind() != ErrorKind::AlreadyExists => {
@@ -1625,7 +1626,7 @@ impl LinksAfter<'_> {
         })
     }
 
-    /// Gyrus still finds a file in the new folder of the note by the old path, but other programs
+    /// Fermate still finds a file in the new folder of the note by the old path, but other programs
     /// need the one from there.
     fn is_near(&self, link: &str, file: &str) -> bool {
         let (old, new) = (folder_of(self.from), folder_of(self.to));
@@ -1832,7 +1833,7 @@ fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
 }
 
 fn index_path(root: &Path) -> Result<PathBuf> {
-    let dir = root.join(".gyrus");
+    let dir = vault_dir(root);
     own_file(&dir, "index.db").map_err(file_error(&dir))
 }
 

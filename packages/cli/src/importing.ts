@@ -1,6 +1,6 @@
-import { parseCards } from "@gyrus/core"
-import type { ImportPlan, Vault } from "@gyrus/core/node"
-import { applyPlan, resolvePlan } from "@gyrus/core/node"
+import { parseCards } from "@fermate/core"
+import type { ImportPlan, Vault } from "@fermate/core/node"
+import { applyPlan, resolvePlan } from "@fermate/core/node"
 
 export function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): void {
   const steps = resolvePlan(vault, plan)

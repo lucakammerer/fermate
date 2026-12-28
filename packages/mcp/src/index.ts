@@ -1,5 +1,5 @@
-import { type DueCard, type Grade4, parseBlocks, subtreeEnd } from "@gyrus/core"
-import type { Vault } from "@gyrus/core/node"
+import { type DueCard, type Grade4, parseBlocks, subtreeEnd } from "@fermate/core"
+import type { Vault } from "@fermate/core/node"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
@@ -26,7 +26,7 @@ const brief = (c: DueCard, withBack = true) => ({
 })
 
 export function createMcpServer(vault: Vault): McpServer {
-  const server = new McpServer({ name: "gyrus", version: "0.1.0" }, { instructions: "This is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
+  const server = new McpServer({ name: "fermate", version: "0.1.0" }, { instructions: "This is a Markdown vault with spaced repetition. Notes are Markdown files; flashcards are list items like `- Question >> Answer`. Use search and read before editing, update_block for small edits, create_cards to add flashcards, quiz and grade_card to run a review session." })
 
   server.registerTool(
     "search",

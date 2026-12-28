@@ -5,8 +5,8 @@ import { join } from "node:path"
 import { URL } from "node:url"
 import { chromium } from "playwright-core"
 
-const base = process.env.GYRUS_URL ?? "http://127.0.0.1:4747"
-// "site" makes the pictures of the website, from a server with GYRUS_SITE=1 and a demo vault. Any other word is a folder for those of the docs.
+const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
+// "site" makes the pictures of the website, from a server with FERMATE_SITE=1 and a demo vault. Any other word is a folder for those of the docs.
 const forSite = process.argv[2] === "site"
 const out = forSite ? "apps/web/site/shots" : (process.argv[2] ?? "docs/screenshots")
 const only = process.argv[3]
@@ -52,8 +52,8 @@ const viewports = [
   { name: "mobile", width: 390, height: 844, scale: 2 },
 ]
 
-// With GYRUS_PASSWORD the browser logs in.
-const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
+// With FERMATE_PASSWORD the browser logs in.
+const httpCredentials = process.env.FERMATE_PASSWORD ? { username: "fermate", password: process.env.FERMATE_PASSWORD } : undefined
 const box = (locator) => locator.boundingBox()
 const phone = { width: 390, height: 844 }
 const sitePictures = [
@@ -107,7 +107,7 @@ for (const theme of forSite ? ["light", "dark"] : []) {
     const ctx = await browser.newContext({ httpCredentials, viewport: p, deviceScaleFactor: p.scale, colorScheme: theme, locale: "de-DE", timezoneId: "Europe/Berlin" })
     const page = await ctx.newPage()
     const root = new URL(base).pathname.replace(/\/$/, "")
-    if (p.tabs) await ctx.addInitScript((tabs) => localStorage.setItem("gyrus.tabs", JSON.stringify(tabs)), p.tabs.map((path, id) => ({ id: String(id), href: root + path })))
+    if (p.tabs) await ctx.addInitScript((tabs) => localStorage.setItem("fermate.tabs", JSON.stringify(tabs)), p.tabs.map((path, id) => ({ id: String(id), href: root + path })))
     await page.goto(base + p.path, { waitUntil: "networkidle" })
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(400)
@@ -127,13 +127,13 @@ for (const theme of forSite ? [] : ["light", "dark"]) {
   for (const vp of viewports) {
     const ctx = await browser.newContext({ httpCredentials, viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.scale, colorScheme: theme, locale: "en-GB" })
     await ctx.addInitScript((t) => {
-      localStorage.setItem("gyrus.theme", t)
-      localStorage.setItem("gyrus.lang", "en")
+      localStorage.setItem("fermate.theme", t)
+      localStorage.setItem("fermate.lang", "en")
     }, theme)
     const page = await ctx.newPage()
     for (const p of pages) {
       if ((only && p.name !== only) || (p.only && p.only !== vp.name)) continue
-      await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("gyrus.tabs"))).catch(() => {})
+      await page.evaluate(() => [window.sessionStorage, window.localStorage].forEach((s) => s.removeItem("fermate.tabs"))).catch(() => {})
       await page.goto(base + p.path, { waitUntil: "networkidle" })
       await page.waitForTimeout(300)
       await p.action?.(page)

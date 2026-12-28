@@ -1,4 +1,4 @@
-import { type Course, dayBeforeExam } from "@gyrus/core"
+import { type Course, dayBeforeExam } from "@fermate/core"
 import { CircleHelp, Ellipsis, FileText, GraduationCap, Pencil, Undo2 } from "lucide-react"
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"

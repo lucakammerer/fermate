@@ -12,6 +12,7 @@ use rusqlite::ErrorCode;
 
 use crate::review_log::is_review_log;
 use crate::vault::{Error, Event, Result, Vault, WriteLock, is_ignored};
+use crate::vault_dir;
 
 /// How long nothing may change before the files are read, as programs write them in parts.
 const PAUSE: Duration = Duration::from_millis(80);
@@ -54,7 +55,7 @@ pub fn open(
     // If this came first, changes between the reading and the watching would be missed.
     let mut vault = Vault::open(&root, tz)?;
     vault.on_event(listener);
-    let write_lock = WriteLock::open(&root.join(".gyrus"))?;
+    let write_lock = WriteLock::open(&vault_dir(&root))?;
     let vault = Arc::new(Mutex::new(vault));
 
     let watched = Arc::clone(&vault);
@@ -152,7 +153,7 @@ mod tests {
         let mut vault = Vault::open(dir.path(), jiff::tz::TimeZone::UTC).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
         vault.on_event(move |event| drop(sender.send(event)));
-        std::fs::write(dir.path().join(".gyrus/index.db"), "damaged".repeat(1000)).unwrap();
+        std::fs::write(dir.path().join(".fermate/index.db"), "damaged".repeat(1000)).unwrap();
         std::fs::create_dir(dir.path().join("Bio")).unwrap();
         std::fs::write(dir.path().join("Bio/new.md"), "- new >> card").unwrap();
         vault.refresh(&BTreeSet::from(["Bio".to_owned()]));

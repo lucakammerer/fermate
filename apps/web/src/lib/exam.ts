@@ -1,4 +1,4 @@
-import { daysUntil } from "@gyrus/core"
+import { daysUntil } from "@fermate/core"
 import type { useI18n } from "./i18n"
 
 /** A day like "2027-01-17" as a date at noon, which no time zone moves to another day. */

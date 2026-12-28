@@ -1,5 +1,5 @@
 {
-  "name": "@gyrus/web",
+  "name": "@fermate/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
-    "@gyrus/core": "workspace:*",
+    "@fermate/core": "workspace:*",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.1",
     "katex": "^0.19.0",

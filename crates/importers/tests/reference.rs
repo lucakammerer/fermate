@@ -8,8 +8,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use exports::{BLOCK, Export, edit_headers, fixtures, write_folder, zipped};
-use gyrus_core::plan::ImportPlan;
-use gyrus_importers::{Kind, import};
+use fermate_core::plan::ImportPlan;
+use fermate_importers::{Kind, import};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

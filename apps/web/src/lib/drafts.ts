@@ -1,4 +1,4 @@
-import type { VaultEvent } from "@gyrus/core"
+import type { VaultEvent } from "@fermate/core"
 import { keepLineBreaks } from "../editor/lines"
 import { ApiError, type api } from "./api"
 import type { Pages } from "./pages"
@@ -6,7 +6,7 @@ import type { Pages } from "./pages"
 const TYPING_MS = 700
 const RETRY_MS = 5000
 const MOVE_MS = 500
-const PREFIX = "gyrus.draft."
+const PREFIX = "fermate.draft."
 
 type Disk = Pick<typeof api, "file" | "save" | "rename" | "renameFolder" | "trash">
 type Show = (text: string, undoable: boolean) => void

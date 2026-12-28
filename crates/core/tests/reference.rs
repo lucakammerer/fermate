@@ -6,21 +6,21 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
-use gyrus_core::cards::{Card, cards_from_note};
-use gyrus_core::course::{course_from_note, schedule_opts};
-use gyrus_core::edit::{assign_ids, find_block_by_id, replace_block_text};
-use gyrus_core::fsrs::Rating;
-use gyrus_core::markdown::{
+use fermate_core::cards::{Card, cards_from_note};
+use fermate_core::course::{course_from_note, schedule_opts};
+use fermate_core::edit::{assign_ids, find_block_by_id, replace_block_text};
+use fermate_core::fsrs::Rating;
+use fermate_core::markdown::{
     Block, BlockKind, Link, extract_links, extract_tags, indent_width, mask_inline, parse_blocks,
     parse_note,
 };
-use gyrus_core::notes::{
+use fermate_core::notes::{
     daily_note, link_mention, preview as preview_note, save_attachment, tagged, unlinked,
 };
-use gyrus_core::plan::{Action, ImportPlan, PlannedFile, apply_plan, resolve_plan};
-use gyrus_core::schedule::{Review, counting_reviews, last_review, parse_log, preview, replay};
-use gyrus_core::stats::{CardRef, DayCount, Stats, compute_stats, due_queue, study_plan};
-use gyrus_core::vault::{Base, DueCard, Error, FileInfo, FileKind, Vault, Written};
+use fermate_core::plan::{Action, ImportPlan, PlannedFile, apply_plan, resolve_plan};
+use fermate_core::schedule::{Review, counting_reviews, last_review, parse_log, preview, replay};
+use fermate_core::stats::{CardRef, DayCount, Stats, compute_stats, due_queue, study_plan};
+use fermate_core::vault::{Base, DueCard, Error, FileInfo, FileKind, Vault, Written};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -1504,7 +1504,7 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.ends_with(".gyrus") {
+        if path.ends_with(".fermate") {
             continue;
         } else if path.is_dir() {
             files.extend(snapshot(&path));
@@ -1960,7 +1960,7 @@ fn run_step(dir: &Path, vault: &mut Vault, step: &Value) -> Result<Value, Error>
             json!(vault.import_reviews(&reviews.map(review).collect::<Vec<_>>())?)
         }
         "changeLog" => {
-            let log = dir.join(".gyrus").join(path);
+            let log = dir.join(".fermate").join(path);
             match text(3) {
                 "" => drop(std::fs::remove_file(log)),
                 flag => {
@@ -2003,7 +2003,7 @@ fn name_new_ids(answer: &Value) -> Value {
 /// Like `reviewLogs` in `reference.ts`.
 fn review_logs(dir: &Path) -> Value {
     let mut logs = BTreeMap::new();
-    for entry in std::fs::read_dir(dir.join(".gyrus")).unwrap() {
+    for entry in std::fs::read_dir(dir.join(".fermate")).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name().into_string().unwrap();
         if name.ends_with(".jsonl") {

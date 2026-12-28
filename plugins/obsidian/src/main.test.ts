@@ -61,10 +61,9 @@ vi.mock("obsidian", () => {
 })
 
 const { TFile } = await import("obsidian")
-const { default: GyrusPlugin } = await import("./main")
+const { default: FermatePlugin } = await import("./main")
 
-function fakeApp(files: Record<string, string | Buffer>) {
-  const hidden = new Map<string, string>()
+function fakeApp(files: Record<string, string | Buffer>, hidden = new Map<string, string>()) {
   const vault = {
     getMarkdownFiles: () => Object.keys(files).map((p) => new (TFile as unknown as new (p: string) => object)(p)),
     getAbstractFileByPath: (p: string) => (p in files ? new (TFile as unknown as new (p: string) => object)(p) : null),
@@ -73,7 +72,7 @@ function fakeApp(files: Record<string, string | Buffer>) {
     process: async (f: { path: string }, fn: (s: string) => string) => (files[f.path] = fn(String(files[f.path]))),
     on: () => ({}),
     adapter: {
-      exists: async (p: string) => hidden.has(p) || p === ".gyrus",
+      exists: async (p: string) => [...hidden.keys()].some((path) => path === p || path.startsWith(`${p}/`)),
       read: async (p: string) => hidden.get(p)!,
       write: async (p: string, d: string) => void hidden.set(p, d),
       append: async (p: string, d: string) => void hidden.set(p, (hidden.get(p) ?? "") + d),
@@ -85,7 +84,7 @@ function fakeApp(files: Record<string, string | Buffer>) {
 }
 
 /** Grades the first card in the dialog. In how many minutes was it to be due, and in how many is it? */
-async function gradeInDialog(plugin: InstanceType<typeof GyrusPlugin>, label: string, course?: string) {
+async function gradeInDialog(plugin: InstanceType<typeof FermatePlugin>, label: string, course?: string) {
   const button = (text: string) => vi.waitFor(() => dialog.content.button(text) ?? expect.fail(`No button ${text}`))
   const { key } = plugin.queue(course)[0]
   const reviews = plugin.states.get(key)?.history.length ?? 0
@@ -103,7 +102,7 @@ it("counts due cards, writes ids on first review and logs undo", async () => {
     "Bio/course.md": "---\ntitle: Biology\nexam: 2030-01-01\n---\n# Biology\n",
     "Bio/Cells.md": "# Cells\n\n- Mitochondria >> powerhouse\n- Nucleus :: holds the DNA\n",
   })
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   expect(plugin.courses.map((c) => c.title)).toEqual(["Biology"])
@@ -112,7 +111,7 @@ it("counts due cards, writes ids on first review and logs undo", async () => {
   await plugin.grade(plugin.queue()[0], 4, 1200)
   const id = /\^(g-[a-z0-9]{6})/.exec(String(files["Bio/Cells.md"]))![1]
   expect(files["Bio/Cells.md"]).toBe(`# Cells\n\n- Mitochondria >> powerhouse ^${id}\n- Nucleus :: holds the DNA\n`)
-  expect(JSON.parse(hidden.get(".gyrus/reviews.jsonl")!.trim()).key).toBe(`${id}:f`)
+  expect(JSON.parse(hidden.get(".fermate/reviews.jsonl")!.trim()).key).toBe(`${id}:f`)
   expect(plugin.queue()).toHaveLength(2)
 
   expect(await plugin.undo()).toBe(`${id}:f`)
@@ -123,7 +122,7 @@ it("counts due cards, writes ids on first review and logs undo", async () => {
 it("does not grade a card whose id would garble a note in another encoding", async () => {
   const latin1 = Buffer.from("- Größe >> Maß\n", "latin1")
   const { app, files, hidden } = fakeApp({ "Alt.md": latin1 })
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   await expect(plugin.grade(plugin.queue()[0], 3, 1200)).rejects.toThrow("Alt.md is not valid UTF-8")
@@ -133,8 +132,8 @@ it("does not grade a card whose id would garble a note in another encoding", asy
 
 it("keeps the next review when a crash left half a line", async () => {
   const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
-  hidden.set(".gyrus/reviews.jsonl", '{"id":"torn","key":"g-aa')
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  hidden.set(".fermate/reviews.jsonl", '{"id":"torn","key":"g-aa')
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   await plugin.grade(plugin.queue()[0], 4, 1200)
@@ -145,16 +144,16 @@ it("counts the reviews in a conflict copy once and undoes its own", async () => 
   const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
   const review = (id: string, day: number) => `${JSON.stringify({ id, key: "g-aaaaaa:f", rating: 3, ts: `2026-10-0${day}T08:00:00Z` })}\n`
   const copy = review("shared", 1) + review("phone", 3)
-  hidden.set(".gyrus/reviews.jsonl", review("shared", 1) + review("laptop", 2))
-  hidden.set(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl", copy)
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  hidden.set(".fermate/reviews.jsonl", review("shared", 1) + review("laptop", 2))
+  hidden.set(".fermate/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl", copy)
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   const history = () => plugin.states.get("g-aaaaaa:f")?.history.map((h) => h.id)
   expect(history()).toEqual(["shared", "laptop", "phone"])
   await plugin.undo()
   expect(history()).toEqual(["shared", "phone"])
-  expect(hidden.get(".gyrus/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl")).toBe(copy)
+  expect(hidden.get(".fermate/reviews.sync-conflict-20261003-120000-ABCDEFG.jsonl")).toBe(copy)
 })
 
 it("makes a card due when the button said, also after a clock that was ahead", async () => {
@@ -162,8 +161,8 @@ it("makes a card due when the button said, also after a clock that was ahead", a
   onTestFinished(() => void vi.useRealTimers())
   const { app, hidden } = fakeApp({ "Bio.md": "- Nucleus >> DNA ^g-aaaaaa\n" })
   // The phone is five minutes ahead.
-  hidden.set(".gyrus/reviews.jsonl", `${JSON.stringify({ id: "phone", key: "g-aaaaaa:f", rating: 1, ts: "2026-10-19T10:05:00Z" })}\n`)
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  hidden.set(".fermate/reviews.jsonl", `${JSON.stringify({ id: "phone", key: "g-aaaaaa:f", rating: 1, ts: "2026-10-19T10:05:00Z" })}\n`)
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   const { shown, minutes } = await gradeInDialog(plugin, "3 Good")
@@ -175,7 +174,7 @@ it("shows the interval that a copied note in another course gets", async () => {
   onTestFinished(() => void vi.useRealTimers())
   const note = "- Nucleus >> DNA ^g-aaaaaa\n"
   const { app } = fakeApp({ "Bio/course.md": "", "Bio/Cells.md": note, "Exam/course.md": "---\nexam: 2026-10-22\n---\n", "Exam/Cells.md": note })
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
   const { shown, minutes } = await gradeInDialog(plugin, "4 Easy", "Exam")
@@ -189,11 +188,22 @@ it("schedules 100,000 reviews of 30,000 cards in seconds", async () => {
   const { app, hidden } = fakeApp(Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`Bio ${n}.md`, note(n)])))
   // The last cards take the longest to find.
   const review = (_: unknown, i: number) => `${JSON.stringify({ id: `r${i}`, key: `g-${29_000 + (i % 1000)}:f`, rating: 3, ts: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString() })}\n`
-  hidden.set(".gyrus/reviews.jsonl", Array.from({ length: 100_000 }, review).join(""))
-  const plugin = new (GyrusPlugin as unknown as new (app: unknown) => InstanceType<typeof GyrusPlugin>)(app)
+  hidden.set(".fermate/reviews.jsonl", Array.from({ length: 100_000 }, review).join(""))
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   const start = performance.now()
   await plugin.refresh()
   expect(plugin.states.size).toBe(1000)
   expect(performance.now() - start).toBeLessThan(4000)
 }, 60_000)
+
+it("goes on with the log of a vault from when Fermate was called Gyrus", async () => {
+  const log = ".gyrus/reviews.jsonl"
+  const { app, hidden } = fakeApp({ "a.md": "- Q >> A ^g-aaaaaa\n" }, new Map([[log, '{"id":"1","key":"g-aaaaaa:f","rating":3,"ts":"2026-01-01T08:00:00Z"}\n']]))
+  const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
+  plugin.status = plugin.addStatusBarItem() as never
+  await plugin.refresh()
+  await plugin.grade(plugin.queue()[0], 3, 1200)
+  expect(plugin.states.get("g-aaaaaa:f")!.history).toHaveLength(2)
+  expect([...hidden.keys()]).toEqual([log])
+})

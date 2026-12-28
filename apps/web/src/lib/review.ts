@@ -1,4 +1,4 @@
-import { type DueCard, dayKey, newId } from "@gyrus/core"
+import { type DueCard, dayKey, newId } from "@fermate/core"
 import { ApiError, type api } from "./api"
 
 type Api = Pick<typeof api, "due" | "grade" | "undo">

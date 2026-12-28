@@ -1,6 +1,6 @@
 # Quellen
 
-- `gyrus.jpg`: Foto von Unsplash, freie Lizenz, https://unsplash.com/photos/1XQZ6e77qeI
+- `fermate.jpg`: Foto von Unsplash, freie Lizenz, https://unsplash.com/photos/1XQZ6e77qeI
 - `fonts/inter-*.woff2`: Inter (variabel, 400 bis 600), https://github.com/rsms/inter, SIL Open Font License 1.1, siehe `fonts/OFL-Inter.txt`
 - `fonts/newsreader-*.woff2`: Newsreader (variabel, 400 bis 500, optische Größe), https://github.com/productiontype/Newsreader, SIL Open Font License 1.1, siehe `fonts/OFL-Newsreader.txt`
 

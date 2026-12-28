@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
-use gyrus_core::markdown::{Link, parse_note};
-use gyrus_core::schedule::LogEntry;
-use gyrus_core::vault::{Error, FileKind, Vault};
+use fermate_core::markdown::{Link, parse_note};
+use fermate_core::schedule::LogEntry;
+use fermate_core::vault::{Error, FileKind, Vault};
 
 use crate::Result;
 

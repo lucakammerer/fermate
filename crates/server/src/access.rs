@@ -9,7 +9,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gyrus_core::watch::lock;
+use fermate_core::watch::lock;
 use subtle::ConstantTimeEq;
 
 /// After so many wrong logins an address has to wait for the rest of the minute.
@@ -19,8 +19,7 @@ const WAIT_MS: i64 = 60_000;
 #[derive(Clone)]
 pub enum Guard {
     Password {
-        /// The `Authorization` that it asks for.
-        login: HeaderValue,
+        password: String,
         /// How many wrong logins came from an address, and until when they count.
         wrong: Arc<Mutex<HashMap<String, (u32, i64)>>>,
         now: fn() -> i64,
@@ -33,15 +32,11 @@ pub enum Guard {
 impl Guard {
     pub fn new(password: Option<&str>, now: fn() -> i64) -> Self {
         match password {
-            Some(password) => {
-                let login = STANDARD.encode(format!("gyrus:{password}"));
-                let login = HeaderValue::try_from(format!("Basic {login}"));
-                Self::Password {
-                    login: login.expect("base64 is ASCII"),
-                    wrong: Arc::default(),
-                    now,
-                }
-            }
+            Some(password) => Self::Password {
+                password: password.to_owned(),
+                wrong: Arc::default(),
+                now,
+            },
             None => Self::Localhost,
         }
     }
@@ -49,7 +44,11 @@ impl Guard {
     pub async fn check(self, request: Request, next: Next) -> Response {
         let headers = request.headers();
         match self {
-            Self::Password { login, wrong, now } => {
+            Self::Password {
+                password,
+                wrong,
+                now,
+            } => {
                 let (now, address) = (now(), address(&request));
                 let mut wrong = lock(&wrong);
                 wrong.retain(|_, (_, until)| *until > now);
@@ -62,11 +61,11 @@ impl Guard {
                     return (StatusCode::TOO_MANY_REQUESTS, wait, error).into_response();
                 }
                 let given = headers.get(header::AUTHORIZATION);
-                if !given.is_some_and(|given| given.as_bytes().ct_eq(login.as_bytes()).into()) {
+                if !given.is_some_and(|given| has_password(given, &password)) {
                     if given.is_some() {
                         wrong.entry(address).or_insert((0, now + WAIT_MS)).0 += 1;
                     }
-                    let realm = format!("Basic realm=\"{}\"", gyrus_core::app_name());
+                    let realm = format!("Basic realm=\"{}\"", fermate_core::app_name());
                     let realm = [(header::WWW_AUTHENTICATE, realm)];
                     return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
                 }
@@ -80,6 +79,17 @@ impl Guard {
         }
         next.run(request).await
     }
+}
+
+/// Any name will do.
+fn has_password(login: &HeaderValue, password: &str) -> bool {
+    let login = login.as_bytes().strip_prefix(b"Basic ");
+    let login = login.and_then(|login| STANDARD.decode(login).ok());
+    let given = login.as_deref().and_then(|login| {
+        let end = login.iter().position(|byte| *byte == b':')?;
+        Some(&login[end + 1..])
+    });
+    given.is_some_and(|given| given.ct_eq(password.as_bytes()).into())
 }
 
 /// Where a request comes from. A proxy writes what it sees at the end of the header; what comes

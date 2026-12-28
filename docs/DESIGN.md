@@ -1,6 +1,6 @@
 # Design
 
-OpenGyrus (this repository) and the second app look alike and read alike. Only the hue and the picture differ. The parts live in one plain CSS file, `apps/web/src/design.css`, with `fonts/` next to it. The other app copies both as they are, so a change is made here first.
+Fermate (this repository) and the second app look alike and read alike. Only the hue and the picture differ. The parts live in one plain CSS file, `apps/web/src/design.css`, with `fonts/` next to it. The other app copies both as they are, so a change is made here first.
 
 The goal is a familiar app that nobody has to explain. When in doubt, take the part that people know from other apps, and leave out what nobody asked for.
 
@@ -19,7 +19,7 @@ The goal is a familiar app that nobody has to explain. When in doubt, take the p
 
 ## Tokens
 
-Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the system. `data-theme="light"` or `"dark"` on the same element overrules it.
+Put `data-app="fermate"` or `data-app="folder"` on `<html>`. The theme follows the system. `data-theme="light"` or `"dark"` on the same element overrules it.
 
 | Token | Light | Dark | For |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
 | `--soft` | `#f6f4f0` | `#272523` | quiet button, row under the mouse |
 | `--hover` | ink 5.5 % | white 7 % | rows on the frame |
 | `--ok`, `--bad` | `#2f7d4f`, `#a8321f` | `#79c797`, `#f2917c` | done, errors and deleting |
-| `--frame` | gyrus `#efe6da`, folder `#dfe7e8` | `#2a241e`, `#1f2829` | frame, sidebar, tabs |
+| `--frame` | fermate `#efe6da`, folder `#dfe7e8` | `#2a241e`, `#1f2829` | frame, sidebar, tabs |
 | `--accent` | `#c2622d`, `#27697a` | `#eb9560`, `#74bccd` | marks |
 | `--tint` | `#fbeee2`, `#e6f1f3` | `#3a2a1e`, `#1e3338` | cards in the text, notices |
 | `--frame-mute` | `#625e57`, `#5a605f` | `#a19c94` | `--mute` on the frame |
@@ -47,7 +47,7 @@ Put `data-app="gyrus"` or `data-app="folder"` on `<html>`. The theme follows the
 ```html
 <div class="app">
   <aside class="side">
-    <a class="brand"><span class="mark"><svg/></span>OpenGyrus</a>
+    <a class="brand"><span class="mark"><svg/></span>Fermate</a>
     <button class="search"><svg class="icon"/>Suchen<kbd>⌘K</kbd></button>
     <a class="nav on"><svg class="icon"/>Heute<small>33</small></a>
     <div class="side-list"> <!-- only this scrolls: search and settings stay in sight -->
@@ -110,7 +110,7 @@ In React the parts with behaviour are `components/Dialog.tsx` (`Modal`, focus go
 
 ## Name, mark, icon
 
-The name stands only in `brand.json`. TypeScript reads it as `APP_NAME` from `@gyrus/core`, Rust with `gyrus_core::app_name()`, Vite puts it into the page and the manifest. A test finds every other place. It is provisional. The repository, packages, commands, `.gyrus`, storage keys, the Anki deck and ids keep "gyrus".
+The name stands only in `brand.json`. TypeScript reads it as `APP_NAME` from `@fermate/core`, Rust with `fermate_core::app_name()`, Vite puts it into the page and the manifest. A test finds every other place. It is provisional. The repository, packages, commands, `.fermate`, storage keys, the Anki deck and ids keep "fermate".
 
 The mark is a circle with one fold of the brain in it, on an ink square with round corners. `public/icon.svg` and `.mark` show the same.
 

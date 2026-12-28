@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-app="gyrus" data-base="/">
+<html lang="en" data-app="fermate" data-base="/">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -10,7 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <script>
       try {
-        const own = localStorage.getItem("gyrus.theme")
+        const own = localStorage.getItem("fermate.theme") ?? localStorage.getItem("gyrus.theme")
         document.documentElement.dataset.theme = own === "dark" || own === "light" ? own : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
       } catch {}
     </script>

@@ -11,6 +11,7 @@ import {
   type CardState,
   type Grade4,
   type LogEntry,
+  DATA_DIRS,
   REVIEW_LOG,
   type Review,
   type ScheduleOpts,
@@ -29,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1 } from "./fs"
+import { ConflictError, GradedError, atomicWrite, commonAccess, ifPresent, ifShared, isFolderLike, makeFolderLike, moveFile, ownFile, sha1, vaultDir } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -189,7 +190,7 @@ export class Vault extends EventEmitter {
   ) {
     super()
     this.now = opts.now ?? (() => new Date())
-    this.dir = join(root, ".gyrus")
+    this.dir = vaultDir(root)
     mkdirSync(this.dir, { recursive: true })
     this.turn = this.openLock("turn.db")
     this.lock = this.openLock("lock.db")
@@ -543,7 +544,7 @@ export class Vault extends EventEmitter {
       followSymlinks: false,
       ignored: (p: string) => {
         const rel = relative(root, p).split(sep).join("/")
-        if (rel === "" || rel === ".gyrus" || isReviewLog(rel)) return false
+        if (rel === "" || DATA_DIRS.some((dir) => dir === rel) || isReviewLog(rel)) return false
         return rel.split("/").some(isIgnored)
       },
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
@@ -578,14 +579,14 @@ export class Vault extends EventEmitter {
   }
 
   private get reviewsFile(): string {
-    return join(this.root, REVIEW_LOG)
+    return join(this.dir, REVIEW_LOG)
   }
 
   loadReviews(): boolean {
     // Later, an error would lose what was just read or say that nothing was written. Moved cards are scheduled again here, and if that saw the new entries, they would count twice.
     this.repaired(() => this.cards())
     const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
-    const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).flatMap((path) => {
+    const copies = conflictCopies(files.map((e) => `${fileName(this.dir)}/${e.name}`)).flatMap((path) => {
       const stat = statSync(join(this.root, path), { throwIfNoEntry: false })
       return stat ? [{ path, stat }] : []
     })
@@ -870,7 +871,7 @@ export class Vault extends EventEmitter {
     }
     const isSame = (a?: Lead, b?: Lead) => a?.path === b?.path && a?.anchor === b?.anchor
     const [oldFolder, newFolder] = [folderOf(from), folderOf(to)]
-    /** Gyrus still finds a file in the new folder of the note by the old path, but other programs need the one from there. */
+    /** Fermate still finds a file in the new folder of the note by the old path, but other programs need the one from there. */
     const isNear = (target: string, { path }: Lead) => {
       const name = target.split("#")[0]
       return newFolder !== oldFolder && path.startsWith(newFolder || "/") && [name, oldFolder + name].includes(path)

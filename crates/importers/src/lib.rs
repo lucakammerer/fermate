@@ -10,8 +10,8 @@ mod text;
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
-use gyrus_core::markdown::strip_extension;
-use gyrus_core::plan::{ImportPlan, PlannedFile};
+use fermate_core::markdown::strip_extension;
+use fermate_core::plan::{ImportPlan, PlannedFile};
 
 use source::{Files, read_source};
 

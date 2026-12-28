@@ -1,4 +1,4 @@
-import type { Backlink } from "@gyrus/core"
+import type { Backlink } from "@fermate/core"
 import type { ReactNode } from "react"
 import { Link } from "wouter"
 import type { Mention } from "../lib/api"

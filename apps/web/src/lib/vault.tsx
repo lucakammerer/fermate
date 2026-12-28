@@ -1,4 +1,4 @@
-import type { Course, FileInfo, Stats } from "@gyrus/core"
+import type { Course, FileInfo, Stats } from "@fermate/core"
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { api } from "./api"
 import { useI18n } from "./i18n"
@@ -34,10 +34,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [courses, setCourses] = useState<Course[]>([])
   const [stats, setStats] = useState<Stats | null>(null)
   const [offline, setOffline] = useState(false)
-  const [pins, setPins] = useState<string[]>(() => JSON.parse(localStorage.getItem("gyrus.pins") ?? "[]"))
+  const [pins, setPins] = useState<string[]>(() => JSON.parse(localStorage.getItem("fermate.pins") ?? "[]"))
   useTabs()
   const side = parse(tabs.href).params.get("side")
-  useEffect(() => keep("gyrus.pins", JSON.stringify(pins)), [pins])
+  useEffect(() => keep("fermate.pins", JSON.stringify(pins)), [pins])
   const togglePin = useCallback((path: string) => setPins((p) => (p.includes(path) ? p.filter((x) => x !== path) : [...p, path])), [])
   const movePins = useCallback((to: (path: string) => string | null) => setPins((p) => p.map(to).filter((x) => x !== null)), [])
   const setSide = useCallback((path: string | null) => tabs.go(withSide(tabs.href, path)), [])

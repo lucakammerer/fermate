@@ -1,9 +1,9 @@
 use std::error::Error;
 
-use gyrus_core::fsrs::{Rating, State};
-use gyrus_core::markdown::{parse_blocks, subtree_end, trim, trim_end};
-use gyrus_core::new_cards::{NewCard, add_cards};
-use gyrus_core::vault::{DueCard, Error as VaultError, Vault};
+use fermate_core::fsrs::{Rating, State};
+use fermate_core::markdown::{parse_blocks, subtree_end, trim, trim_end};
+use fermate_core::new_cards::{NewCard, add_cards};
+use fermate_core::vault::{DueCard, Error as VaultError, Vault};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::ser::PrettyFormatter;

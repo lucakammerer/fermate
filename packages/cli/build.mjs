@@ -4,7 +4,7 @@ import { build } from "esbuild"
 rmSync("dist", { recursive: true, force: true })
 await build({
   // The demo data is for the container. It finds its notes in the same way as in the repository.
-  entryPoints: { gyrus: "src/main.ts", "scripts/demo": "../../scripts/demo.ts" },
+  entryPoints: { fermate: "src/main.ts", "scripts/demo": "../../scripts/demo.ts" },
   bundle: true,
   platform: "node",
   format: "esm",
@@ -15,5 +15,5 @@ await build({
   },
   logLevel: "warning",
 })
-cpSync("../../demo-vault", "dist/demo-vault", { recursive: true, filter: (path) => !path.includes(".gyrus") })
+cpSync("../../demo-vault", "dist/demo-vault", { recursive: true, filter: (path) => !path.includes(".fermate") })
 if (existsSync("../../apps/web/dist")) cpSync("../../apps/web/dist", "dist/web", { recursive: true })

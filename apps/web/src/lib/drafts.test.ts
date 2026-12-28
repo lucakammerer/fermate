@@ -1,4 +1,4 @@
-import type { VaultEvent } from "@gyrus/core"
+import type { VaultEvent } from "@fermate/core"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { ApiError, api } from "./api"
 import { type Draft, Drafts, statusOf } from "./drafts"
@@ -750,8 +750,8 @@ test("the title in a note follows its new name, and only the title", async () =>
 test("text that an older version of the app kept is not lost", async () => {
   server.files.set("Bio/a.b.md", "one\r\ntwo\r\n")
   server.files.set("c.md", "theirs")
-  shelf.setItem("gyrus.draft.Bio/a.b.md", JSON.stringify({ content: "one\r\ntwo\r\nthree\r\n", hash: hashOf("one\r\ntwo\r\n") }))
-  shelf.setItem("gyrus.draft.c.md", JSON.stringify({ content: "mine", hash: hashOf("before") }))
+  shelf.setItem("fermate.draft.Bio/a.b.md", JSON.stringify({ content: "one\r\ntwo\r\nthree\r\n", hash: hashOf("one\r\ntwo\r\n") }))
+  shelf.setItem("fermate.draft.c.md", JSON.stringify({ content: "mine", hash: hashOf("before") }))
   const page = start()
   await pass(1000)
   expect(server.files.get("Bio/a.b.md")).toBe("one\r\ntwo\r\nthree\r\n")

@@ -25,4 +25,4 @@ export function fromAnkiHtml(html: string): string {
     .trim()
 }
 
-export const clozeToGyrus = (s: string) => s.replace(/\{\{c(\d+)::([\s\S]*?)(?:::[^}]*)?\}\}/g, "{{c$1::$2}}")
+export const clozeToMarkdown = (s: string) => s.replace(/\{\{c(\d+)::([\s\S]*?)(?:::[^}]*)?\}\}/g, "{{c$1::$2}}")

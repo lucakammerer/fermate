@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from "node:readline"
-import { type DueCard, type Grade4, type Review, isUndo, lastReview } from "@gyrus/core"
-import type { Vault } from "@gyrus/core/node"
+import { type DueCard, type Grade4, type Review, isUndo, lastReview } from "@fermate/core"
+import type { Vault } from "@fermate/core/node"
 
 const plain = (s: string) => s.replace(/<mark class="cloze">([\s\S]*?)<\/mark>/g, "\x1b[38;5;202m$1\x1b[0m")
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`

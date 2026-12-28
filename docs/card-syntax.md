@@ -1,6 +1,6 @@
 # Card syntax
 
-Gyrus reads flashcards straight out of your Markdown, using RemNote's syntax. A card is a list item, paragraph or heading that contains one of the delimiters below. Everything else in the note stays a note.
+Fermate reads flashcards straight out of your Markdown, using RemNote's syntax. A card is a list item, paragraph or heading that contains one of the delimiters below. Everything else in the note stays a note.
 
 ## Single line
 
@@ -53,17 +53,17 @@ Every `{{...}}` becomes its own card, with the other clozes shown. To hide sever
 
 - `$inline$` and `$$display$$` math is rendered with KaTeX on both sides of a card.
 - Delimiters inside inline code, math, wikilinks and URLs are ignored, so `` `a >> b` `` and `[[Note::Section]]` stay text. Fenced code blocks never contain cards.
-- `::` outside code always makes a concept card. This conflicts with Dataview's inline fields; Gyrus follows RemNote here.
+- `::` outside code always makes a concept card. This conflicts with Dataview's inline fields; Fermate follows RemNote here.
 
 ## Card ids
 
-When you first review a card, Gyrus appends a block id to its line:
+When you first review a card, Fermate appends a block id to its line:
 
 ```markdown
 - Rank-nullity theorem >> dim V = dim ker f + dim im f ^g-k2m9xq
 ```
 
-The id is a normal Obsidian block id, so `[[Linear Maps#^g-k2m9xq]]` links to the card. It keeps the review history attached when you edit or move the card. Cards you never reviewed carry no id, and Gyrus does not touch their files. Cards created by agents or by Anki sync get an id immediately. If a line already has an id (`^my-id`), that id is used.
+The id is a normal Obsidian block id, so `[[Linear Maps#^g-k2m9xq]]` links to the card. It keeps the review history attached when you edit or move the card. Cards you never reviewed carry no id, and Fermate does not touch their files. Cards created by agents or by Anki sync get an id immediately. If a line already has an id (`^my-id`), that id is used.
 
 ## Courses and exam mode
 
@@ -88,7 +88,7 @@ new_per_day: 20
 
 ## Reviews
 
-Reviews are appended to `.gyrus/reviews.jsonl`, one JSON object per line:
+Reviews are appended to `.fermate/reviews.jsonl`, one JSON object per line:
 
 ```json
 {"id":"rmh3x2k9f1a","key":"g-k2m9xq:f","rating":3,"ts":"2026-10-19T08:12:44.120Z","ms":5200,"src":"web"}
@@ -96,4 +96,4 @@ Reviews are appended to `.gyrus/reviews.jsonl`, one JSON object per line:
 
 The key is the block id plus a variant: `f` forward, `b` backward, `c1`, `c2`, ... for cloze groups. Ratings are 1 again, 2 hard, 3 good, 4 easy. Undo appends `{"id":"...","undo":"<review id>"}`. The schedule is rebuilt from this log with FSRS, so the file is all you need to back up your progress.
 
-When two devices review offline, a folder sync may keep a second log next to it, such as `reviews.sync-conflict-*.jsonl` or `reviews (conflicted copy).jsonl`. Gyrus reads every `.gyrus/reviews*.jsonl` and counts each review once. Keep these copies: they can hold reviews that are nowhere else.
+When two devices review offline, a folder sync may keep a second log next to it, such as `reviews.sync-conflict-*.jsonl` or `reviews (conflicted copy).jsonl`. Fermate reads every `.fermate/reviews*.jsonl` and counts each review once. Keep these copies: they can hold reviews that are nowhere else.

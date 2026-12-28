@@ -1,4 +1,4 @@
-import { isCodeItem, withoutId } from "@gyrus/core"
+import { isCodeItem, withoutId } from "@fermate/core"
 import { type ChangeSpec, EditorSelection, EditorState, type Extension, type SelectionRange, type StateCommand, type Transaction, type TransactionSpec } from "@codemirror/state"
 import { keymap } from "@codemirror/view"
 import { readNote } from "./blocks"

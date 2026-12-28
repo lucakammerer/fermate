@@ -1,5 +1,5 @@
-import { findDelimiter } from "@gyrus/core"
-import { type ImportPlan, emptyPlan } from "@gyrus/core/node"
+import { findDelimiter } from "@fermate/core"
+import { type ImportPlan, emptyPlan } from "@fermate/core/node"
 import { type Source, isNote, join2, text } from "./source"
 
 const ID = /\s+[0-9a-f]{32}(?=$|\.[^./]+$)/i

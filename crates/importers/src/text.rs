@@ -1,7 +1,7 @@
 //! The patterns that the exports have in common. JavaScript decides what a space or a line is, as
 //! in the core.
 
-use gyrus_core::markdown::is_space;
+use fermate_core::markdown::is_space;
 
 /// `TextDecoder` in JavaScript, which removes a byte order mark.
 pub fn decode(bytes: &[u8]) -> String {

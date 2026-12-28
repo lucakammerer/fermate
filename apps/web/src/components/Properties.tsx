@@ -1,4 +1,4 @@
-import { DEFAULT_NEW_PER_DAY } from "@gyrus/core"
+import { DEFAULT_NEW_PER_DAY } from "@fermate/core"
 import { type FormEvent, type InputHTMLAttributes, useState } from "react"
 import { useI18n } from "../lib/i18n"
 import { propertiesOf, withProperties } from "../lib/properties"

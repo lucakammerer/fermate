@@ -3,8 +3,8 @@
 use std::env;
 use std::time::Duration;
 
-use gyrus_core::edit::new_block_id;
-use gyrus_core::new_cards::{NewCard, card_markdown};
+use fermate_core::edit::new_block_id;
+use fermate_core::new_cards::{NewCard, card_markdown};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Client, Error, Response, StatusCode, redirect};
 use serde::Deserialize;
@@ -66,7 +66,7 @@ impl Ai {
         }
         let base = var("ANTHROPIC_BASE_URL").unwrap_or("https://api.anthropic.com".into());
         let client = Client::builder()
-            .user_agent(concat!("gyrus/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("fermate/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_mins(10))
             // The key would go with the request to any other server.
             .redirect(redirect::Policy::none());

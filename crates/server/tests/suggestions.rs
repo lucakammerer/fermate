@@ -70,12 +70,12 @@ fn message(stop: &str, texts: &[&str]) -> (u16, String) {
 /// A server that says its address in the first line.
 async fn start(mut command: Command, vault: &Path, api: &str, key: &str) -> (Child, String) {
     command
-        .env("GYRUS_VAULT", vault)
+        .env("FERMATE_VAULT", vault)
         .env("PORT", "0")
         .env("ANTHROPIC_BASE_URL", api)
         .env("ANTHROPIC_API_KEY", key)
         .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
-        .env_remove("GYRUS_PASSWORD")
+        .env_remove("FERMATE_PASSWORD")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -83,7 +83,7 @@ async fn start(mut command: Command, vault: &Path, api: &str, key: &str) -> (Chi
     let mut line = String::new();
     let mut output = BufReader::new(server.stdout.as_mut().unwrap());
     output.read_line(&mut line).await.unwrap();
-    assert!(line.starts_with(gyrus_core::app_name()), "{line:?}");
+    assert!(line.starts_with(fermate_core::app_name()), "{line:?}");
     let url = line.split(' ').find(|word| word.starts_with("http"));
     let url = url.unwrap_or_else(|| panic!("no address in {line:?}"));
     (server, url.to_owned())
@@ -135,7 +135,7 @@ async fn requests_and_suggestions_match_the_reference_and_the_key_is_in_no_log()
     let limited = error(429, "rate_limit_error");
     let overloaded = error(529, "overloaded_error");
     let ended = (0, String::new());
-    // The answers of the API, all of which have to be asked for, and that of Gyrus.
+    // The answers of the API, all of which have to be asked for, and that of Fermate.
     let cases = [
         (vec![done.clone()], (200, suggested.clone())),
         (vec![message("end_turn", &[])], (200, json!([]))),
@@ -166,7 +166,7 @@ async fn requests_and_suggestions_match_the_reference_and_the_key_is_in_no_log()
     for is_rust in [false, true] {
         let command = || {
             if is_rust {
-                return Command::new(env!("CARGO_BIN_EXE_gyrus-server"));
+                return Command::new(env!("CARGO_BIN_EXE_fermate-server"));
             }
             let mut node = Command::new("node");
             node.args(["--import", "tsx", "apps/server/src/dev.ts"]);

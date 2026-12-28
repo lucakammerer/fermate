@@ -530,7 +530,7 @@ interface I18n {
 const Ctx = createContext<I18n | null>(null)
 
 function initial(): Lang {
-  const saved = localStorage.getItem("gyrus.lang")
+  const saved = localStorage.getItem("fermate.lang")
   if (saved === "en" || saved === "de") return saved
   return navigator.language.toLowerCase().startsWith("de") ? "de" : "en"
 }
@@ -538,7 +538,7 @@ function initial(): Lang {
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(initial)
   useEffect(() => {
-    keep("gyrus.lang", lang)
+    keep("fermate.lang", lang)
     document.documentElement.lang = lang
   }, [lang])
   const t = (k: Key, vars?: Record<string, string | number>) => {

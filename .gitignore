@@ -2,7 +2,7 @@ node_modules/
 dist/
 .env
 *.log
-.gyrus/
+.fermate/
 plugins/obsidian/main.js
 plugins/obsidian/manifest.json
 test-results/

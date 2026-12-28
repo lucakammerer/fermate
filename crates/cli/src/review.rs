@@ -2,9 +2,9 @@ use std::io::{self, IsTerminal, Write};
 
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use gyrus_core::fsrs::Rating;
-use gyrus_core::schedule::{LogEntry, last_review};
-use gyrus_core::vault::Vault;
+use fermate_core::fsrs::Rating;
+use fermate_core::schedule::{LogEntry, last_review};
+use fermate_core::vault::Vault;
 
 use crate::{Result, now};
 

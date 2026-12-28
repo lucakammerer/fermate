@@ -1,4 +1,4 @@
-import { type Block, displayMath, parseBlocks } from "@gyrus/core"
+import { type Block, displayMath, parseBlocks } from "@fermate/core"
 import { foldEffect, foldedRanges, unfoldEffect } from "@codemirror/language"
 import { type EditorState, type Range, StateEffect, StateField, type Text } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view"

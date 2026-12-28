@@ -7,7 +7,8 @@ interface Note {
   cards: number[]
 }
 
-const ORDER: Record<string, string[]> = { Gyrus: ["Front", "Back", "Key", "Source"], Basic: ["Front", "Back"] }
+const OWN = ["Front", "Back", "Key", "Source"]
+const ORDER: Record<string, string[]> = { Fermate: OWN, Gyrus: OWN, Basic: ["Front", "Back"] }
 
 export class MockAnki {
   decks = new Set(["Default"])

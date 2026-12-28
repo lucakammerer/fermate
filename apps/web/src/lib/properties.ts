@@ -1,4 +1,4 @@
-import { parseFrontmatter } from "@gyrus/core"
+import { parseFrontmatter } from "@fermate/core"
 import { yaml } from "./drafts"
 
 /** What stands above the text of a note, without the lines around it. */

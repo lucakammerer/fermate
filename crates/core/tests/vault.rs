@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
-use gyrus_core::fsrs::Rating;
-use gyrus_core::markdown::extract_links;
-use gyrus_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
-use gyrus_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
-use gyrus_core::schedule::Review;
-use gyrus_core::vault::{Base, Error, Event, Shown, Vault};
-use gyrus_core::watch::{self, Watcher};
+use fermate_core::fsrs::Rating;
+use fermate_core::markdown::extract_links;
+use fermate_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
+use fermate_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
+use fermate_core::schedule::Review;
+use fermate_core::vault::{Base, Error, Event, Shown, Vault};
+use fermate_core::watch::{self, Watcher};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
 use serde_json::json;
@@ -20,7 +20,7 @@ use tempfile::TempDir;
 
 const CARD: &str = "- Nucleus >> DNA ^g-aaaaaa\n";
 const KEY: &str = "g-aaaaaa:f";
-const LOG: &str = ".gyrus/reviews.jsonl";
+const LOG: &str = ".fermate/reviews.jsonl";
 
 fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
     let dir = tempfile::tempdir().unwrap();
@@ -164,12 +164,12 @@ fn card_paths(vault: &Vault) -> Vec<&str> {
     cards.map(|row| row.card.path.as_str()).collect()
 }
 
-/// Every file outside of `.gyrus` with its bytes.
+/// Every file outside of `.fermate` with its bytes.
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.is_dir() && !path.ends_with(".gyrus") {
+        if path.is_dir() && !path.ends_with(".fermate") {
             files.extend(snapshot(&path));
         } else if path.is_file() {
             files.insert(path.clone(), std::fs::read(path).unwrap());
@@ -278,7 +278,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
         "../b.md",
         "a/../../b.md",
         "..\\b.md",
-        ".gyrus/b.md",
+        ".fermate/b.md",
         "a/.b",
         "node_modules/b.md",
         "",
@@ -660,7 +660,7 @@ fn a_name_that_yaml_would_read_as_something_else_is_refused() {
     let (_dir, mut vault) = vault_with(&[("Cell.md", String::new()), ("a.md", note("Cell"))]);
     vault.rename("Cell.md", "Lecture #3's").unwrap();
     assert_eq!(content(&vault, "a.md"), note("Lecture #3's"));
-    // YAML reads two links here, but the name is whole for Gyrus.
+    // YAML reads two links here, but the name is whole for Fermate.
     let note = "---\nup: [[Cell]]\nsee: 'It''s [[Cell]]'\n---\n[[Cell]]\n";
     let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", note)]);
     vault.rename("Cell.md", "Newton's, laws").unwrap();
@@ -1157,7 +1157,7 @@ fn undo_takes_back_one_review_after_the_other() {
 #[test]
 fn imported_reviews_count_once_and_in_the_order_of_their_time() {
     // The phone reviewed offline, so the copy has a later review than the log.
-    let copy = ".gyrus/reviews (conflicted copy).jsonl";
+    let copy = ".fermate/reviews (conflicted copy).jsonl";
     let (dir, mut vault) = vault_with(&[
         ("Bio.md", CARD),
         (LOG, &review_line("laptop", "2026-10-01T08:00:00Z")),
@@ -1390,7 +1390,7 @@ fn an_append_schedules_the_same_as_opening() {
 #[test]
 fn the_reviews_in_conflict_copies_count_once_on_both_devices() {
     let devices = [(); 2].map(|()| Watched::new(vault_with(&[("Bio.md", CARD)])));
-    let path = |device: &Watched, name| device.dir.path().join(".gyrus").join(name);
+    let path = |device: &Watched, name| device.dir.path().join(".fermate").join(name);
     let read = |device: &Watched| std::fs::read_to_string(path(device, "reviews.jsonl")).unwrap();
     let mut counted = Vec::new();
     let mut now = 0;
@@ -2091,7 +2091,7 @@ fn the_files_of_both_are_kept_when_two_programs_apply_a_plan_at_once() {
 /// Another program that keeps the index locked as long as reading a large vault for the first time
 /// takes, and then has changed it with this.
 fn use_index(dir: &Path, sql: &str) -> std::thread::JoinHandle<()> {
-    let index = Connection::open(dir.join(".gyrus/index.db")).unwrap();
+    let index = Connection::open(dir.join(".fermate/index.db")).unwrap();
     index
         .execute_batch(&format!("BEGIN IMMEDIATE; {sql}"))
         .unwrap();
@@ -2124,7 +2124,7 @@ fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
     for round in 0..20 {
         let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
         drop(vault);
-        let index = dir.path().join(".gyrus/index.db");
+        let index = dir.path().join(".fermate/index.db");
         if round % 2 == 0 {
             std::fs::remove_file(index).unwrap();
         } else {
@@ -2147,7 +2147,7 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
     files.push(("log.md", String::new()));
     let (dir, vault) = vault_with(&files);
     drop(vault);
-    let index = dir.path().join(".gyrus/index.db");
+    let index = dir.path().join(".fermate/index.db");
     let older = std::fs::read(&index).unwrap();
     open(dir.path()).append("10.md", "- more").unwrap();
     let intact = std::fs::read(&index).unwrap();
@@ -2198,7 +2198,7 @@ fn damage_that_only_shows_in_use_stops_neither_the_search_nor_an_edit() {
     let (dir, mut vault) = vault_with(&notes);
     let other = open(dir.path());
     let damage = || {
-        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
         let sql = "UPDATE fts_data SET block = x'ffffffffffffffff' WHERE id >= 10";
         index.execute(sql, []).unwrap();
     };
@@ -2231,9 +2231,9 @@ fn damage_that_only_shows_in_use_stops_neither_the_search_nor_an_edit() {
     damage();
     assert_eq!(unlinked(&other, "Heart.md").unwrap().len(), 1);
     // The new index is kept, not made again for each search.
-    std::fs::remove_file(dir.path().join(".gyrus/index.db")).unwrap();
+    std::fs::remove_file(dir.path().join(".fermate/index.db")).unwrap();
     assert_eq!(found(&other).len(), 3);
-    assert!(!dir.path().join(".gyrus/index.db").exists());
+    assert!(!dir.path().join(".fermate/index.db").exists());
 }
 
 /// A copy may write into the file that is there instead of replacing it.
@@ -2247,7 +2247,7 @@ fn an_index_that_is_overwritten_stops_neither_an_edit_nor_what_follows_a_search(
             let (dir, mut vault) = vault_with(&[("Bio.md", "- Nucleus >> DNA\n")]);
             let mut other = open(dir.path());
             let events = listen(&mut vault);
-            let path = dir.path().join(".gyrus/index.db");
+            let path = dir.path().join(".fermate/index.db");
             let mut index = std::fs::read(&path).unwrap();
             damage(&mut index);
             std::fs::write(&path, index).unwrap();
@@ -2281,7 +2281,7 @@ fn an_edit_is_reported_as_saved_although_the_index_cannot_be_read_after_it() {
         ("ALTER TABLE files RENAME fm TO damaged", "Cells"),
         ("ALTER TABLE cards RENAME data TO damaged", "Biology"),
     ] {
-        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
         index.execute_batch(damage).unwrap();
         let course = format!("---\ntitle: {title}\n---\n");
         vault.write("Bio/course.md", &course, Base::Any).unwrap();
@@ -2293,7 +2293,7 @@ fn an_edit_is_reported_as_saved_although_the_index_cannot_be_read_after_it() {
 #[test]
 fn a_damaged_index_makes_no_review_count_twice_or_get_lost() {
     let (dir, mut vault) = vault_with(&[("Bio.md", CARD), ("Cell.md", "")]);
-    let index = dir.path().join(".gyrus/index.db");
+    let index = dir.path().join(".fermate/index.db");
     let reps = |vault: &Vault| vault.state(KEY).map_or(0, |state| state.card.reps);
     let damage = |vault: &mut Vault| {
         // After an edit, the cards are read again.
@@ -2329,7 +2329,7 @@ fn a_damaged_index_makes_no_review_count_twice_or_get_lost() {
 fn a_rename_that_a_damaged_index_stopped_can_be_repeated() {
     let notes = [("Bio.md", CARD), ("Cell.md", "See [[Bio]].\n")];
     let (dir, mut vault) = vault_with(&notes);
-    let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+    let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
     index.execute_batch("DROP TABLE links").unwrap();
     assert!(vault.rename("Bio.md", "Biology.md").is_err());
     assert_eq!(content(&vault, "Cell.md"), "See [[Bio]].\n");
@@ -2341,7 +2341,7 @@ fn a_rename_that_a_damaged_index_stopped_can_be_repeated() {
 fn a_vault_opens_when_a_file_of_the_write_lock_is_damaged() {
     let (dir, _) = vault_with(&[("Bio.md", CARD)]);
     for name in ["turn.db", "lock.db"] {
-        let path = dir.path().join(".gyrus").join(name);
+        let path = dir.path().join(".fermate").join(name);
         std::fs::write(path, "damaged".repeat(1000)).unwrap();
         let card = format!("- {name} >> kept");
         open(dir.path()).append("Bio.md", &card).unwrap();
@@ -2360,7 +2360,7 @@ fn an_index_whose_tables_are_from_different_times_is_made_again() {
         "DELETE FROM files WHERE path = 'Bio.md'",
         "DELETE FROM fts WHERE rowid >> 32 = (SELECT id FROM files WHERE path = 'Bio.md')",
     ] {
-        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
         assert!(index.execute(sql, []).unwrap() > 0);
         drop(index);
         let vault = open(dir.path());
@@ -2373,7 +2373,7 @@ fn an_index_whose_tables_are_from_different_times_is_made_again() {
 #[test]
 fn an_index_is_kept_whose_note_has_nothing_to_search_in() {
     let (dir, _) = vault_with(&[("Empty.md", "- \u{a0}\n")]);
-    let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+    let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
     index
         .execute("UPDATE files SET title = 'kept'", [])
         .unwrap();
@@ -2385,12 +2385,12 @@ fn an_index_is_kept_whose_note_has_nothing_to_search_in() {
 #[test]
 fn a_damaged_index_is_made_again_and_the_one_of_another_user_stays() {
     const NAME: &str = "a_damaged_index_is_made_again_and_the_one_of_another_user_stays";
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let dir = Path::new(&dir);
-        let of_another = || std::fs::read(dir.join(".gyrus/index.db")).unwrap();
+        let of_another = || std::fs::read(dir.join(".fermate/index.db")).unwrap();
         let before = of_another();
         let mut vault = open(dir);
-        let index = dir.join(".gyrus/index-12345.db");
+        let index = dir.join(".fermate/index-12345.db");
         assert!(index.exists());
         let damage = || std::fs::write(&index, "damaged".repeat(1000)).unwrap();
         damage();
@@ -2419,7 +2419,7 @@ fn a_file_of_the_write_lock_that_links_to_a_note_leaves_the_note_as_it_is() {
         let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
         drop(vault);
         let note = dir.path().join("Bio.md");
-        let file = dir.path().join(".gyrus").join(name);
+        let file = dir.path().join(".fermate").join(name);
         std::fs::remove_file(&file).unwrap();
         link(&note, &file, is_hard).unwrap();
         let opened = Vault::open(dir.path(), TimeZone::UTC);
@@ -2435,7 +2435,7 @@ fn a_vault_does_not_open_without_the_right_to_change_the_write_lock() {
     use std::os::unix::fs::PermissionsExt;
     let (dir, _other) = vault_with(&[("Bio.md", CARD)]);
     for name in ["turn.db", "lock.db"] {
-        let file = dir.path().join(".gyrus").join(name);
+        let file = dir.path().join(".fermate").join(name);
         let set_mode = |mode| {
             let permissions = std::fs::Permissions::from_mode(mode);
             std::fs::set_permissions(&file, permissions).unwrap();
@@ -2457,11 +2457,11 @@ fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_dama
         let note = std::fs::read_to_string(dir.join("Bio.md")).unwrap();
         note.contains(text)
     };
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let dir = Path::new(&dir);
         let mut vault = open(dir);
         vault.append("Bio.md", "- a >> b").unwrap();
-        std::fs::write(dir.join(".gyrus/running"), "").unwrap();
+        std::fs::write(dir.join(".fermate/running"), "").unwrap();
         while !is_in(dir, "- c >> d") {
             std::thread::yield_now();
         }
@@ -2472,10 +2472,10 @@ fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_dama
     drop(vault);
     let mut program = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", NAME])
-        .env("GYRUS_TEST_VAULT", dir.path())
+        .env("FERMATE_TEST_VAULT", dir.path())
         .spawn()
         .unwrap();
-    let place = |name| dir.path().join(".gyrus").join(name);
+    let place = |name| dir.path().join(".fermate").join(name);
     while !place("running").exists() {
         assert!(program.try_wait().unwrap().is_none(), "ended early");
         std::thread::yield_now();
@@ -2493,8 +2493,8 @@ fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_dama
 fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is_kept() {
     const NAME: &str =
         "what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is_kept";
-    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
-        let mut vault = open(Path::new(&std::env::var_os("GYRUS_TEST_VAULT").unwrap()));
+    if let Ok(program) = std::env::var("FERMATE_TEST_PROGRAM") {
+        let mut vault = open(Path::new(&std::env::var_os("FERMATE_TEST_VAULT").unwrap()));
         for i in 0..200 {
             vault.append("Bio.md", &format!("- {program} {i}")).unwrap();
         }
@@ -2502,7 +2502,7 @@ fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is
     }
     let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
     drop(vault);
-    let place = |name| dir.path().join(".gyrus").join(name);
+    let place = |name| dir.path().join(".fermate").join(name);
     std::fs::copy(place("index.db"), place("older")).unwrap();
     let replace = || {
         std::fs::copy(place("older"), place("synced")).unwrap();
@@ -2511,8 +2511,8 @@ fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is
     let append = |program| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", NAME])
-            .env("GYRUS_TEST_VAULT", dir.path())
-            .env("GYRUS_TEST_PROGRAM", program)
+            .env("FERMATE_TEST_VAULT", dir.path())
+            .env("FERMATE_TEST_PROGRAM", program)
             .spawn()
             .unwrap()
     };
@@ -2552,7 +2552,7 @@ fn changes_of_other_programs_are_known_and_reported_after_a_sync_replaced_the_in
     let notes = [("Cell.md", CARD), ("links.md", ""), ("Secret.md", "")];
     let watched = Watched::new(vault_with(&notes));
     let dir = watched.dir.path();
-    let place = |name| dir.join(".gyrus").join(name);
+    let place = |name| dir.join(".fermate").join(name);
     let set_mode = |mode| {
         let permissions = std::fs::Permissions::from_mode(mode);
         std::fs::set_permissions(dir.join("Secret.md"), permissions).unwrap();
@@ -2588,7 +2588,7 @@ fn changes_of_other_programs_are_known_and_reported_after_a_sync_replaced_the_in
 fn a_new_index_that_another_program_puts_in_the_place_of_a_damaged_one_is_kept() {
     let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
     drop(vault);
-    let place = |name| dir.path().join(".gyrus").join(name);
+    let place = |name| dir.path().join(".fermate").join(name);
     std::fs::copy(place("index.db"), place("rebuilt")).unwrap();
     let rebuilt = Connection::open(place("rebuilt")).unwrap();
     let sql = "UPDATE files SET title = 'Rebuilt'";
@@ -2611,7 +2611,7 @@ fn a_new_index_that_another_program_puts_in_the_place_of_a_damaged_one_is_kept()
 fn an_index_that_another_program_keeps_locked_is_not_deleted() {
     let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
     drop(vault);
-    let index = dir.path().join(".gyrus/index.db");
+    let index = dir.path().join(".fermate/index.db");
     let other = Connection::open(&index).unwrap();
     let lock = "PRAGMA journal_mode = DELETE; UPDATE files SET title = 'Kept'; BEGIN EXCLUSIVE";
     other.execute_batch(lock).unwrap();
@@ -2641,7 +2641,7 @@ fn a_vault_opens_with_every_other_card_and_review_while_files_are_deleted() {
                 .map(|i| dir.path().join(format!("gone/{i}")))
                 .collect();
             let note = |i| dir.path().join(format!("gone {i}.md"));
-            let copy = |i| dir.path().join(format!(".gyrus/reviews ({i}).jsonl"));
+            let copy = |i| dir.path().join(format!(".fermate/reviews ({i}).jsonl"));
             while !is_over.load(Ordering::Relaxed) {
                 for (i, folder) in folders.iter().enumerate() {
                     std::fs::create_dir_all(folder).unwrap();
@@ -2675,8 +2675,8 @@ fn a_vault_opens_with_every_other_card_and_review_while_files_are_deleted() {
 #[test]
 fn what_several_programs_write_to_the_same_note_at_once_is_kept() {
     const NAME: &str = "what_several_programs_write_to_the_same_note_at_once_is_kept";
-    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
-        let mut vault = open(Path::new(&std::env::var_os("GYRUS_TEST_VAULT").unwrap()));
+    if let Ok(program) = std::env::var("FERMATE_TEST_PROGRAM") {
+        let mut vault = open(Path::new(&std::env::var_os("FERMATE_TEST_VAULT").unwrap()));
         if program != "grade" {
             for i in 0..1000 {
                 vault.append("Bio.md", &format!("- {program} {i}")).unwrap();
@@ -2697,8 +2697,8 @@ fn what_several_programs_write_to_the_same_note_at_once_is_kept() {
     let programs = ["a", "b", "grade"].map(|program| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", NAME])
-            .env("GYRUS_TEST_VAULT", dir.path())
-            .env("GYRUS_TEST_PROGRAM", program)
+            .env("FERMATE_TEST_VAULT", dir.path())
+            .env("FERMATE_TEST_PROGRAM", program)
             .spawn()
             .unwrap()
     });
@@ -2731,8 +2731,8 @@ fn what_several_programs_write_to_the_same_note_at_once_is_kept() {
 fn links_are_kept_when_two_programs_rename_a_note_at_once_and_a_third_adds_some() {
     const NAME: &str =
         "links_are_kept_when_two_programs_rename_a_note_at_once_and_a_third_adds_some";
-    if let Ok(program) = std::env::var("GYRUS_TEST_PROGRAM") {
-        let dir = PathBuf::from(std::env::var_os("GYRUS_TEST_VAULT").unwrap());
+    if let Ok(program) = std::env::var("FERMATE_TEST_PROGRAM") {
+        let dir = PathBuf::from(std::env::var_os("FERMATE_TEST_VAULT").unwrap());
         let mut vault = open(&dir);
         let has = |path| dir.join(path).exists();
         if program != "link" {
@@ -2758,8 +2758,8 @@ fn links_are_kept_when_two_programs_rename_a_note_at_once_and_a_third_adds_some(
     let programs = ["X.md", "Y.md", "link"].map(|program| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", NAME])
-            .env("GYRUS_TEST_VAULT", dir.path())
-            .env("GYRUS_TEST_PROGRAM", program)
+            .env("FERMATE_TEST_VAULT", dir.path())
+            .env("FERMATE_TEST_PROGRAM", program)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -2792,7 +2792,7 @@ fn run_with_file_limit(test: &str, dir: &Path, setup: &str) -> std::process::Exi
         ])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", test])
-        .env("GYRUS_TEST_VAULT", dir)
+        .env("FERMATE_TEST_VAULT", dir)
         .stdout(std::process::Stdio::null())
         .status()
         .unwrap()
@@ -2803,7 +2803,7 @@ fn run_with_file_limit(test: &str, dir: &Path, setup: &str) -> std::process::Exi
 fn a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note() {
     use std::os::unix::process::ExitStatusExt;
     const NAME: &str = "a_write_that_is_killed_or_finds_the_disk_full_keeps_the_old_note";
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let result = open(Path::new(&dir)).write("a.md", &"x".repeat(4_000_000), Base::Any);
         assert!(matches!(result, Err(Error::File(..))), "{result:?}");
         return;
@@ -2863,7 +2863,7 @@ fn a_note_whose_permissions_cannot_be_kept_is_written_but_not_for_more_readers()
     use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
     const NAME: &str =
         "a_note_whose_permissions_cannot_be_kept_is_written_but_not_for_more_readers";
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let mut vault = open(Path::new(&dir));
         let cell = std::fs::File::open(Path::new(&dir).join("Cell.md")).unwrap();
         fchown(&cell, None, None).unwrap_err();
@@ -2923,7 +2923,7 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
         std::fs::set_permissions(path(place), PermissionsExt::from_mode(mode)).unwrap();
     };
     let mode = |place| std::fs::metadata(path(place)).unwrap().mode() & 0o777;
-    const INDEX: &str = ".gyrus/index.db";
+    const INDEX: &str = ".fermate/index.db";
     for (place, mode) in [
         ("Secret.md", 0o600),
         ("Private", 0o700),
@@ -2939,9 +2939,9 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
     let mut vault = open(dir.path());
     assert_eq!(mode(INDEX), 0o600);
     // A sync may give its copy other permissions.
-    std::fs::copy(path(INDEX), path(".gyrus/synced")).unwrap();
-    set_mode(".gyrus/synced", 0o644);
-    std::fs::rename(path(".gyrus/synced"), path(INDEX)).unwrap();
+    std::fs::copy(path(INDEX), path(".fermate/synced")).unwrap();
+    set_mode(".fermate/synced", 0o644);
+    std::fs::rename(path(".fermate/synced"), path(INDEX)).unwrap();
     vault.append("Secret.md", "- a >> b").unwrap();
     assert_eq!(mode(INDEX), 0o600);
     std::fs::remove_file(path(INDEX)).unwrap();
@@ -3004,13 +3004,13 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
     let set_mode = |dir: &Path, path, mode| {
         std::fs::set_permissions(dir.join(path), PermissionsExt::from_mode(mode)).unwrap();
     };
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let dir = Path::new(&dir);
         let mut other = open(dir);
         let files = other.files().unwrap().into_iter().map(|file| file.path);
         assert!(files.eq(["Bio.md", "Group/a.md", "Later/e.md"]));
         assert!(other.search("Secret", 9).unwrap().is_empty());
-        let index = std::fs::metadata(dir.join(".gyrus/index-12345.db")).unwrap();
+        let index = std::fs::metadata(dir.join(".fermate/index-12345.db")).unwrap();
         assert_eq!(index.mode() & 0o777, 0o600);
         other.append("Bio.md", "- a >> b").unwrap();
         let taken = other.create("Shared/Secret.md", "");
@@ -3072,7 +3072,7 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
     use std::os::unix::process::ExitStatusExt;
     const NAME: &str = "a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing";
     const NOTES: [&str; 3] = ["1.md", "Cell.md", "z.md"];
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let result = open(Path::new(&dir)).rename("Cell.md", "Bio/Zelle.md");
         assert!(matches!(result, Err(Error::File(..))), "{result:?}");
         return;
@@ -3326,7 +3326,7 @@ fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
     use std::os::unix::fs::PermissionsExt;
     let first = review_line("a", "2026-10-01T08:00:00Z");
     let watched = Watched::new(vault_with(&[("Bio.md", CARD), (LOG, &first)]));
-    let locked = ["Locked.md", ".gyrus/reviews (conflicted copy).jsonl"];
+    let locked = ["Locked.md", ".fermate/reviews (conflicted copy).jsonl"];
     let set_mode = |path, mode| {
         let permissions = std::fs::Permissions::from_mode(mode);
         std::fs::set_permissions(watched.dir.path().join(path), permissions).unwrap();
@@ -3391,7 +3391,7 @@ fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
 #[test]
 fn a_vault_answers_while_a_change_waits_for_another_program() {
     let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));
-    let other = Connection::open(watched.dir.path().join(".gyrus/lock.db")).unwrap();
+    let other = Connection::open(watched.dir.path().join(".fermate/lock.db")).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     watched.write("Cell.md", "- Cell >> small\n");
     // Until the change is noticed.
@@ -3407,10 +3407,10 @@ fn a_vault_answers_while_a_change_waits_for_another_program() {
 #[test]
 fn folders_whose_events_were_dropped_are_watched_too() {
     const NAME: &str = "folders_whose_events_were_dropped_are_watched_too";
-    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
         let dir = PathBuf::from(dir);
         let (vault, _watcher) = watch::open(&dir, TimeZone::UTC, |_| {}).unwrap();
-        std::fs::write(dir.join(".gyrus/ready"), "").unwrap();
+        std::fs::write(dir.join(".fermate/ready"), "").unwrap();
         for path in ["New/a.md", "New/b.md"] {
             if path == "New/b.md" {
                 std::fs::write(dir.join(path), "- a >> b\n").unwrap();
@@ -3427,10 +3427,10 @@ fn folders_whose_events_were_dropped_are_watched_too() {
     drop(vault);
     let mut program = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", NAME])
-        .env("GYRUS_TEST_VAULT", dir.path())
+        .env("FERMATE_TEST_VAULT", dir.path())
         .spawn()
         .unwrap();
-    while !dir.path().join(".gyrus/ready").exists() {
+    while !dir.path().join(".fermate/ready").exists() {
         assert!(program.try_wait().unwrap().is_none());
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -3449,4 +3449,24 @@ fn folders_whose_events_were_dropped_are_watched_too() {
     std::fs::write(dir.path().join("New/a.md"), "- a >> b\n").unwrap();
     signal("-CONT");
     assert!(program.wait().unwrap().success());
+}
+
+/// Fermate was called Gyrus before.
+#[test]
+fn a_vault_of_gyrus_goes_on_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join(".gyrus");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(dir.path().join("a.md"), "- Q >> A ^g-aaaaaa\n").unwrap();
+    let review = |id: &str, day: &str| {
+        format!(
+            "{{\"id\":\"{id}\",\"key\":\"g-aaaaaa:f\",\"rating\":3,\"ts\":\"{day}T08:00:00Z\"}}\n"
+        )
+    };
+    std::fs::write(old.join("reviews.jsonl"), review("1", "2026-01-01")).unwrap();
+    std::fs::write(old.join("reviews (1).jsonl"), review("2", "2026-01-02")).unwrap();
+    let vault = open(dir.path());
+    assert_eq!(vault.state("g-aaaaaa:f").unwrap().history.len(), 2);
+    assert!(old.join("index.db").exists());
+    assert!(!dir.path().join(".fermate").exists());
 }

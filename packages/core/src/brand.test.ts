@@ -14,7 +14,7 @@ it("writes the name of the app only in brand.json", () => {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: root, encoding: "utf8" }).split("\n")
   const sources = files.filter((f) => visible.test(f) && !f.endsWith(".test.ts") && existsSync(join(root, f)))
   expect(sources.length).toBeGreaterThan(60)
-  const name = new RegExp(`\\b(Gyrus|${brand.name})\\b`)
+  const name = new RegExp(`\\b(Fermate|${brand.name})\\b`)
   const found = sources.flatMap((f) =>
     readFileSync(join(root, f), "utf8")
       .split("\n")

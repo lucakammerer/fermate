@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
-use gyrus_core::markdown::strip_extension;
+use fermate_core::markdown::strip_extension;
 use indexmap::IndexMap;
 use zip::ZipArchive;
 use zip::result::ZipError;

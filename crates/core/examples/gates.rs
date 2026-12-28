@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use gyrus_core::notes::unlinked;
-use gyrus_core::vault::Vault;
+use fermate_core::notes::unlinked;
+use fermate_core::vault::Vault;
 use jiff::tz::TimeZone;
 
 /// The median and the slowest of nine runs.

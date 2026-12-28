@@ -1,4 +1,4 @@
-import type { Course, CourseStats } from "@gyrus/core"
+import type { Course, CourseStats } from "@fermate/core"
 import { Plus } from "lucide-react"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link, useSearchParams } from "wouter"

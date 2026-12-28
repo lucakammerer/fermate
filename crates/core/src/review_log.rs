@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::DATA_DIRS;
 use crate::schedule::{LogEntry, Review, parse_log};
 use crate::vault::{Result, file_error, if_present};
 
@@ -14,7 +15,7 @@ const NAME: &str = "reviews.jsonl";
 const TAIL: usize = 256;
 
 pub(crate) struct ReviewLog {
-    /// `.gyrus` of the vault.
+    /// `.fermate` of the vault.
     dir: PathBuf,
     /// Those of the copies come first, so that undo takes back the last review of the log.
     pub entries: Vec<LogEntry>,
@@ -142,7 +143,8 @@ fn is_log_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_review_log(path: &str) -> bool {
-    path.strip_prefix(".gyrus/").is_some_and(is_log_name)
+    path.split_once('/')
+        .is_some_and(|(dir, name)| DATA_DIRS.contains(&dir) && is_log_name(name))
 }
 
 fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {

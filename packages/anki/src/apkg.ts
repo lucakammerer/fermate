@@ -2,10 +2,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { type Grade4, type Review, State, startOfDay } from "@gyrus/core"
-import { type ImportPlan, type Vault, emptyPlan, sha1 } from "@gyrus/core/node"
+import { type Grade4, type Review, State, startOfDay } from "@fermate/core"
+import { type ImportPlan, type Vault, emptyPlan, sha1 } from "@fermate/core/node"
 import { strToU8, unzipSync, zipSync } from "fflate"
-import { clozeToGyrus, fromAnkiHtml, toAnkiHtml } from "./html"
+import { ANKI_NAMES } from "./connect"
+import { clozeToMarkdown, fromAnkiHtml, toAnkiHtml } from "./html"
 
 const idOf = (s: string) => parseInt(sha1(s).slice(0, 12), 16)
 const strip = (html: string) => html.replace(/<[^>]+>/g, "").trim()
@@ -48,7 +49,7 @@ const DCONF = {
 }
 
 function withTempDb<T>(fn: (db: DatabaseSync) => T, bytes: Uint8Array): T {
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-apkg-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-apkg-"))
   const file = join(dir, "collection.anki2")
   writeFileSync(file, bytes)
   const db = new DatabaseSync(file, { readOnly: true })
@@ -61,7 +62,7 @@ function withTempDb<T>(fn: (db: DatabaseSync) => T, bytes: Uint8Array): T {
 }
 
 export function exportApkg(vault: Vault, opts: { course?: string; deck?: string } = {}): Uint8Array {
-  const root = opts.deck ?? "Gyrus"
+  const root = opts.deck ?? "Fermate"
   const now = vault.now()
   const crt = Math.floor(startOfDay(now).getTime() / 1000)
   const mod = now.getTime()
@@ -79,7 +80,7 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
   const models = {
     [MODEL_ID]: {
       id: MODEL_ID,
-      name: "Gyrus",
+      name: "Fermate",
       type: 0,
       mod: Math.floor(mod / 1000),
       usn: -1,
@@ -98,7 +99,7 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
   }
   const conf = { activeDecks: [1], curDeck: 1, newSpread: 0, collapseTime: 1200, timeLim: 0, estTimes: true, dueCounts: true, curModel: String(MODEL_ID), nextPos: cards.length + 1, sortType: "noteFld", sortBackwards: false, addToCur: true }
 
-  const dir = mkdtempSync(join(tmpdir(), "gyrus-apkg-"))
+  const dir = mkdtempSync(join(tmpdir(), "fermate-apkg-"))
   const file = join(dir, "collection.anki2")
   const db = new DatabaseSync(file)
   try {
@@ -114,7 +115,7 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
       const back = toAnkiHtml(c.back)
       nid += 2
       const cid = nid + 1
-      note.run(nid, sha1(c.key).slice(0, 10), MODEL_ID, Math.floor(mod / 1000), "gyrus", [front, back, c.key, `${c.path}#^${c.blockId ?? ""}`].join("\x1f"), strip(front), parseInt(sha1(strip(front)).slice(0, 8), 16))
+      note.run(nid, sha1(c.key).slice(0, 10), MODEL_ID, Math.floor(mod / 1000), "fermate", [front, back, c.key, `${c.path}#^${c.blockId ?? ""}`].join("\x1f"), strip(front), parseInt(sha1(strip(front)).slice(0, 8), 16))
       const s = vault.state(c.key)
       const review = s && s.card.state === State.Review
       const days = review ? Math.max(0, Math.round((startOfDay(s.card.due).getTime() / 1000 - crt) / 86400)) : i
@@ -173,13 +174,13 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
       const file = `${folder}/${deck.split("::").map((p) => p.replace(/[\\/:*?"<>|]/g, "-")).join("/")}.md`
       const values = n.flds.split("\x1f")
       const named = Object.fromEntries((model?.flds ?? []).map((f) => [f.name, values[f.ord] ?? ""]))
-      const gyrusKey = model?.name === "Gyrus" ? named.Key : undefined
-      const keyId = gyrusKey?.split(":")[0]
+      const ownKey = ANKI_NAMES.includes(model?.name ?? "") ? named.Key : undefined
+      const keyId = ownKey?.split(":")[0]
       const id = keyId && !keyId.startsWith("h-") ? keyId : `g-${sha1(keyId ?? `${n.id}`).slice(0, 6)}`
       const list = lines.get(file) ?? [`# ${deck.split("::").pop()}`, ""]
       lines.set(file, list)
-      if (gyrusKey) {
-        const variant = gyrusKey.split(":")[1]
+      if (ownKey) {
+        const variant = ownKey.split(":")[1]
         const known = blocks.get(id)
         for (const c of own) keys.set(c.id, `${id}:${variant}`)
         if (known) {
@@ -199,7 +200,7 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
       }
       if (model?.type === 1) {
         const extra = fromAnkiHtml(values[1] ?? "")
-        list.push(`- ${clozeToGyrus(fromAnkiHtml(values[0] ?? "")).replace(/\n/g, " ")} ^${id}`, ...(extra ? [`  - ${extra.replace(/\n/g, " ")}`] : []))
+        list.push(`- ${clozeToMarkdown(fromAnkiHtml(values[0] ?? "")).replace(/\n/g, " ")} ^${id}`, ...(extra ? [`  - ${extra.replace(/\n/g, " ")}`] : []))
         for (const c of own) keys.set(c.id, `${id}:c${c.ord + 1}`)
         continue
       }
