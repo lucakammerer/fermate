@@ -394,12 +394,12 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
             return answer
           })
         : await ask(api)
-      return shown(c, answer, held)
+      return shown(answer, held)
     }),
   )
 
   /** An answer as the visitor may see it. */
-  const shown = async (c: Context, answer: Response, held: ReturnType<typeof hold>): Promise<Response> => {
+  const shown = async (answer: Response, held: ReturnType<typeof hold>): Promise<Response> => {
     // The text of an error can have a path of the server in it.
     if (answer.status >= 500) return Response.json({ error: answer.status === 503 ? "demo_full" : BUG }, { status: answer.status })
     const headers = new Headers(answer.headers)
