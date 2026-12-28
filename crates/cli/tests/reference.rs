@@ -233,7 +233,8 @@ fn help_and_wrong_usage_match() {
 #[test]
 fn help_lists_the_commands_of_the_reference() {
     const MISSING: [&str; 5] = [
-        "serve [options] run the web app and API ",
+        "serve [options] run the web app and API, or with FERMATE_DEMO=1 the website and a demo \
+         without a vault ",
         "mcp [options] run the MCP server on stdio for Claude Code, Codex or Claude Desktop ",
         "import [options] <kind> <source> import notes and cards (kind: remnote, logseq, notion, \
          markdown, apkg) from a folder or .zip. Shows a dry run unless --apply is given; never \
