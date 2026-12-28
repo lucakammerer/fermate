@@ -1327,7 +1327,7 @@ impl Vault {
         let mut n = 2;
         loop {
             let full = self.root.join(&folder);
-            match if_present(fs::metadata(&full).map_err(file_error(&full)))? {
+            match if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))? {
                 None => create_folder_like(&full, original).map_err(file_error(&full))?,
                 Some(found) if found.is_dir() && Access::of(&found).is_like(&original) => {}
                 Some(_) => {

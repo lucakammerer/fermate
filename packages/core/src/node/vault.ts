@@ -962,7 +962,7 @@ export class Vault extends EventEmitter {
     const original = statSync(join(this.root, path))
     for (let i = 1; ; i++) {
       const folder = join(parent, i === 1 ? fileName(path) : `${fileName(path)} ${i}`)
-      const found = ifPresent(() => statSync(folder))
+      const found = ifPresent(() => lstatSync(folder))
       if (!found) makeFolderLike(folder, original)
       else if (!found.isDirectory() || !isFolderLike(found, original)) continue
       return folder
