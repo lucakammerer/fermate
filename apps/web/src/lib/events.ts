@@ -16,6 +16,9 @@ const emit: Listener = (e) => {
   for (const l of listeners) l(e)
 }
 
+// A connection can look open long after the network has gone.
+globalThis.window?.addEventListener("online", () => emit({ type: "reconnect" }))
+
 function connect() {
   if (source || typeof EventSource === "undefined") return
   source = new EventSource(`${base}/api/events`)

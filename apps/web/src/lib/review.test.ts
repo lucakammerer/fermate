@@ -129,6 +129,15 @@ it("goes on with the next card when the queue cannot be loaded", async () => {
   expect(graded()).toEqual([["a", 3], ["b", 2]])
 })
 
+it("says so when it starts without a connection, and goes on when there is one", async () => {
+  const { api } = server()
+  const session = new ReviewSession({ ...api, due: vi.fn(api.due).mockRejectedValueOnce(new TypeError("Failed to fetch")) })
+  await session.refresh()
+  expect(session.state).toMatchObject({ queue: null, error: "offline" })
+  await session.refresh()
+  expect(session.state).toMatchObject({ queue: [{ key: "a" }, { key: "b" }, { key: "c" }], error: "" })
+})
+
 it("drops a card that another window graded", async () => {
   const { api, graded } = server()
   const [session, other] = [await open(api), await open(api)]

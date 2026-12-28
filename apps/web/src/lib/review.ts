@@ -90,7 +90,9 @@ export class ReviewSession {
     if (this.state.busy || this.state.unsure) return
     const load = ++this.loads
     const queue = await this.due()
-    if (!queue || load !== this.loads) return
+    if (load !== this.loads) return
+    if (!queue) return this.state.queue ?? this.set({ error: "offline" })
+    if (!this.state.queue) this.set({ error: "" })
     const last = this.state.done.at(-1)
     if (last && dayKey(last.to) !== dayKey(Date.now())) this.set({ done: [] })
     this.show(queue)
