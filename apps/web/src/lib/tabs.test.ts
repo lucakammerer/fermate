@@ -43,6 +43,20 @@ beforeEach(() => {
   tabs = new Tabs(w)
 })
 
+it("shows from the sidebar what is open already in its tab", () => {
+  tabs.go("/plan")
+  tabs.open("/note/A.md?side=B.md")
+  tabs.show("/plan")
+  expect(shown()).toBe("[/plan] /note/A.md?side=B.md")
+  tabs.show("/note/A.md")
+  expect(shown()).toBe("/plan [/note/A.md?side=B.md]")
+  tabs.show("/note/C.md")
+  expect(shown()).toBe("/plan [/note/C.md]")
+  back()
+  back()
+  expect(shown()).toBe("[/plan] /note/A.md?side=B.md")
+})
+
 it("goes back through links and tabs, also to a tab that was closed", () => {
   tabs.go("/note/A.md")
   tabs.open("/note/B.md")

@@ -24,6 +24,7 @@ import { type Draft, statusOf } from "../lib/drafts"
 import { useVaultEvents } from "../lib/events"
 import { examDay } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
+import { usePhone } from "../lib/media"
 import { goToPage, noteOpened } from "../lib/spot"
 import { tabs } from "../lib/tabs"
 import { drafts, useDrafts } from "../lib/unsaved"
@@ -74,6 +75,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [describing, setDescribing] = useState(false)
   const suggestions = useSuggestions()
   const side = pane === "side"
+  const phone = usePhone()
 
   useEffect(() => {
     filesRef.current = files
@@ -314,8 +316,9 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const v = view.current
     if (!v) return
     const { doc } = v.state
-    // The snippet takes over the indentation of the line it starts in.
-    if (doc.line(doc.lines).length) v.dispatch({ changes: { from: doc.length, insert: "\n" } })
+    // An empty bullet at the end is taken for it. The snippet takes over the indentation of the line it starts in.
+    const from = /(?<=^|\n)[ \t]*[-*+]\s*$/.exec(doc.toString())?.index ?? doc.length
+    v.dispatch({ changes: { from, to: doc.length, insert: from && doc.sliceString(from - 1, from) !== "\n" ? "\n" : "" } })
     const end = v.state.doc.length
     snippet(`- #{${t("question")}} >> #{${t("answer")}}`)(v, null, end, end)
     v.focus()
@@ -367,7 +370,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
             {pdfs.length > 0 && !beside && (
               <button className="btn bare" onClick={openPdf}>
                 <BookOpenText className="icon" />
-                {t("pdfBeside")}
+                {t(phone ? "openPdf" : "pdfBeside")}
               </button>
             )}
             <button className="btn bare" onClick={menu} aria-label={t("more")} aria-haspopup="menu">

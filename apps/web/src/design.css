@@ -98,8 +98,9 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015
 .tab.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
 .tab.before { box-shadow: -3px 0 0 -1px var(--accent); }
 .tab.after { box-shadow: 3px 0 0 -1px var(--accent); }
-.tab .shut { position: absolute; right: 5px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; opacity: 0; background: color-mix(in srgb, var(--ink) 6%, var(--frame)); color: var(--ink); }
-.tab.on .shut { background: var(--panel); }
+.tab .shut { position: absolute; right: 5px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; opacity: 0; color: var(--ink); }
+/* The name fades out below the cross. */
+.tab:has(.shut):hover > a, .tab:has(.shut:focus-visible) > a { mask-image: linear-gradient(to left, transparent 26px, #000 46px); }
 .tab:hover .shut, .tab .shut:focus-visible { opacity: 1; }
 .tab .shut:hover { background: color-mix(in srgb, var(--ink) 12%, var(--panel)); }
 .tab-new { position: sticky; right: 0; display: grid; place-items: center; width: 34px; height: 33px; border-radius: 9px; color: var(--mute); background: var(--frame); flex: none; }
@@ -153,7 +154,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.015
 .b { font-weight: 500; }
 .split { display: flex; justify-content: space-between; gap: 12px; }
 .split > .m { white-space: nowrap; }
-.split > a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.split > a:not(.btn):hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* A note with a column on its right */
 
@@ -241,6 +242,7 @@ dialog::backdrop { background: rgb(25 24 22 / 0.32); }
 .find-in input { flex: 1; min-width: 0; padding: 16px 0; font-size: 17px; color: var(--ink); outline: none; }
 .find-in input::placeholder { color: var(--mute); }
 .find ul { list-style: none; margin: 0; padding: 6px; max-height: min(56vh, 460px); overflow: auto; overscroll-behavior: contain; }
+.find .none { padding: 14px 18px 4px; }
 .find .lab { padding: 10px 10px 4px; }
 .find li:not(.own) + .own { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .hit { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 9px 10px; border-radius: 9px; text-align: left; }
@@ -259,7 +261,7 @@ dialog::backdrop { background: rgb(25 24 22 / 0.32); }
 .warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; border-radius: 12px; background: var(--tint); }
 .warn > :first-child { flex: 1 1 220px; }
 .warn.stay { position: sticky; bottom: 10px; z-index: 4; margin: 0 10px 10px; box-shadow: 0 4px 18px rgb(0 0 0 / 0.12); }
-.toast { position: fixed; z-index: 30; bottom: 22px; left: 50%; translate: -50%; padding: 10px 16px; border-radius: 99px; background: var(--ink); color: var(--panel); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); max-width: calc(100vw - 32px); }
+.toast { position: fixed; z-index: 30; bottom: 22px; inset-inline: 16px; width: fit-content; margin-inline: auto; padding: 10px 16px; border-radius: 99px; background: var(--ink); color: var(--panel); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); }
 .toast button { margin: -10px -10px -10px 6px; padding: 10px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Phone and touch */
@@ -300,7 +302,7 @@ dialog::backdrop { background: rgb(25 24 22 / 0.32); }
   .brand { min-height: 48px; }
   .search kbd { display: none; }
   .lab > a { margin: -14px 0; padding: 14px 0; }
-  .split > a { margin: -12px 0; padding: 12px 0; }
+  .split > a:not(.btn) { margin: -12px 0; padding: 12px 0; }
   .tabs { height: 52px; }
   .tab > :first-child { min-height: 44px; }
   .tab-new { width: 44px; height: 44px; }

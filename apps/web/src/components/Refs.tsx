@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import { Link } from "wouter"
 import type { Mention } from "../lib/api"
 import { useI18n } from "../lib/i18n"
-import { renderSnippet } from "../lib/render"
+import { renderHit } from "../lib/render"
 import { notePath } from "../lib/vault"
 
 interface Ref {
@@ -13,7 +13,7 @@ interface Ref {
   text: string
 }
 
-const snippet = (s: string) => renderSnippet(s.replace(/^\s*(?:[-*+]\s+(?:\[.\]\s+)?|#+\s+)/, "").replace(/\s\^[\w-]+$/, ""))
+const snippet = (s: string) => renderHit(s.replace(/^\s*(?:[-*+]\s+(?:\[.\]\s+)?|#+\s+)/, "").replace(/\s\^[\w-]+$/, ""))
 
 function List({ title, refs, children }: { title: string; refs: Ref[]; children: (ref: Ref) => ReactNode }) {
   if (!refs.length) return null

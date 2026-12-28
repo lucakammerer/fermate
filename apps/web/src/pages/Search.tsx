@@ -6,7 +6,7 @@ import { Lines } from "../components/Lines"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { useI18n } from "../lib/i18n"
-import { cardLine, renderSnippet } from "../lib/render"
+import { renderHit } from "../lib/render"
 import "./views.css"
 
 const PAUSE = 180
@@ -64,7 +64,7 @@ export function Search() {
           found && <p className="m fine count">{found.more ? t("firstHits", { n: found.hits.length }) : t("hits", { n: found.hits.length })}</p>
         )}
       </div>
-      {found && <Lines lines={found.hits.map((h) => ({ ...h, html: renderSnippet(cardLine(h.snippet)) }))} />}
+      {found && <Lines lines={found.hits.map((h) => ({ ...h, html: renderHit(h.snippet) }))} />}
     </div>
   )
 }

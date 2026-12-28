@@ -13,8 +13,9 @@ import { openMenu, say, tell } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
 import { type Highlight, parseHighlights } from "../lib/highlights"
 import { useI18n } from "../lib/i18n"
+import { usePhone } from "../lib/media"
 import { showPdf } from "../lib/pdf"
-import { markByKey, marks, placesOf } from "../lib/pdftext"
+import { markByKey, markByMouse, marks, placesOf } from "../lib/pdftext"
 import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
 import { parse, tabs } from "../lib/tabs"
 import { drafts } from "../lib/unsaved"
@@ -85,6 +86,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [linking, setLinking] = useState<string[]>([])
   const side = pane === "side"
+  const phone = usePhone()
   const own = path.replace(/\.pdf$/i, " highlights.md")
   const other = side ? parse(tabs.href).file : beside
   /** What is marked goes into the note that is open next to the PDF, otherwise into one of its own. */
@@ -135,8 +137,10 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
       onDrawn: colour,
       onError: () => setFailed(true),
     })
+    const letGo = markByMouse(el)
     const all = coloured.current
     return () => {
+      letGo()
       for (const range of [...all.values()].flat()) marks?.delete(range)
       all.clear()
       pdfClosed(path, go)
@@ -266,7 +270,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
             !beside && (
               <button className="btn bare" onClick={openNote} aria-haspopup="menu">
                 <FileText className="icon" />
-                {t("noteBeside")}
+                {t(phone ? "openNote" : "noteBeside")}
               </button>
             )
           )}
