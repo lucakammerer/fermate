@@ -610,6 +610,8 @@ for (const [way, leave] of Object.entries({
     if (way === "closing") tab = part === "text" ? await typingIn("Leaving.md", { text: read("Leaving.md") }) : await typingIn("Untitled.md", { text: "start\n" })
     else await tab.locator("main .cm-line", { hasText: "start" }).waitFor()
   }
+// The app has looked at the new file when this is over. A look that is under way at the end can hold the name back.
+await tab.waitForTimeout(800)
 await tab.locator("main .title [contenteditable]").click()
 await tab.keyboard.press("End")
 await tab.keyboard.type(" no more")
