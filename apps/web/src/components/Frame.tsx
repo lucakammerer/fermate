@@ -11,7 +11,7 @@ import { useI18n } from "../lib/i18n"
 import { keep } from "../lib/keep"
 import { type Left, type Way, copyOf, leave, pageArrives, pageLeaves, play, slides, wasSeen } from "../lib/motion"
 import { inside, nav, pageOf, parse, useNav } from "../lib/nav"
-import { notePath, pdfPath, useVault } from "../lib/vault"
+import { notePath, pdfPath, titleOf, useVault } from "../lib/vault"
 import { BarPlaces } from "./Bar"
 import { Note, Pdf } from "./Later"
 import { Sidebar } from "./Sidebar"
@@ -56,8 +56,9 @@ function returnTo(el: HTMLElement, top: number): () => void {
 
 function Side({ path }: { path: string }) {
   const { t } = useI18n()
-  const { setSide } = useVault()
+  const { files, setSide } = useVault()
   const ref = useRef<HTMLElement>(null)
+  const below = nav.file && titleOf(files, nav.file)
   const [at, setAt] = useState<Element | null>(null)
   const [tools, setTools] = useState<Element | null>(null)
   const places = useMemo(() => ({ path: at, tools, side: true }), [at, tools])
@@ -80,13 +81,17 @@ function Side({ path }: { path: string }) {
   return (
     <aside ref={ref} className="pane" data-pane="side">
       <div className="topbar">
+        <button className="btn bare over" onClick={() => setSide(null)}>
+          <ChevronLeft className="icon" />
+          <span className="cut">{below || t("back")}</span>
+        </button>
         <div ref={setAt} className="path" />
         <div className="tools">
           <div ref={setTools} style={{ display: "contents" }} />
           <Link href={isPdf ? pdfPath(path) : notePath(path)} className="btn bare" aria-label={t("open")} title={t("open")}>
             <Maximize2 className="icon" />
           </Link>
-          <button className="btn bare" onClick={() => setSide(null)} aria-label={t("close")}>
+          <button className="btn bare beside" onClick={() => setSide(null)} aria-label={t("close")}>
             <X className="icon" />
           </button>
         </div>
