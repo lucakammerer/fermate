@@ -5,9 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>%VITE_APP_NAME%</title>
     <meta name="description" content="Notes that become flashcards, planned until your exam, on plain Markdown" />
-    <meta name="theme-color" content="#efe6da" />
+    <meta name="theme-color" content="#efeeec" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#181716" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <!-- The first frame waits for the last thing that main.tsx adds. -->
+    <link rel="expect" href="#ready" blocking="render" />
     <script>
       try {
         const own = localStorage.getItem("fermate.theme") ?? localStorage.getItem("gyrus.theme")

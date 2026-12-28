@@ -26,7 +26,9 @@ system.addEventListener("change", applyTheme)
 export function setTheme(theme: Theme) {
   if (theme === "system") localStorage.removeItem(KEY)
   else keep(KEY, theme)
-  applyTheme()
+  // One picture fades into the other.
+  if (document.startViewTransition) document.startViewTransition(applyTheme)
+  else applyTheme()
 }
 
 export const useTheme = (): Theme => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), chosen)

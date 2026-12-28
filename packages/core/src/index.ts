@@ -6,6 +6,7 @@ export * from "./edit"
 export * from "./schedule"
 export * from "./stats"
 export * from "./course"
+export * from "./start"
 export * from "./types"
 
 /** What users call the app. It stands only in brand.json, which Rust and the builds read too. */

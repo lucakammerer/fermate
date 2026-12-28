@@ -1,63 +1,38 @@
-import type { CourseStats } from "@fermate/core"
-import { BookOpenText, FileText, Plus } from "lucide-react"
+import type { FileInfo } from "@fermate/core"
+import { BookOpenText, FileText } from "lucide-react"
+import { useEffect } from "react"
 import { Link } from "wouter"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
+import { Wait } from "../components/Wait"
 import { useActions } from "../lib/actions"
-import { examDay } from "../lib/exam"
+import { askAhead } from "../lib/api"
+import { base } from "../lib/base"
+import { examLabel } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
-import { useTabs } from "../lib/tabs"
+import { useNav } from "../lib/nav"
 import { fileHref, nameOf, notePath, usePlaceOf, useVault } from "../lib/vault"
+import photo from "../photo.jpg"
+import "./today.css"
 
-function Exam({ course, href }: { course: CourseStats; href: string }) {
-  const { t, locale } = useI18n()
-  const known = Math.round((course.readiness ?? 0) * 100)
-  return (
-    <div className="row">
-      <div>
-        <div className="split">
-          <Link href={href} className="b cut">
-            {course.title}
-          </Link>
-          <Link href={`/courses?course=${encodeURIComponent(course.id)}`} className="m" title={t("courseSettings")}>
-            {examDay(t, locale, course.exam!)}
-          </Link>
-        </div>
-        <div className="bar" role="img" aria-label={`${known} %`} title={`${known} %`}>
-          <i style={{ width: `${known}%` }} />
-        </div>
-      </div>
-    </div>
-  )
-}
+/** How long a card takes on the average, in seconds. */
+const CARD_S = 20
 
-function Exams({ courses }: { courses: CourseStats[] }) {
+function Courses() {
   const { t } = useI18n()
-  const { courses: all } = useVault()
-  const actions = useActions()
-  const next = courses.filter((c) => c.daysLeft !== undefined && c.daysLeft >= 0).sort((a, b) => a.daysLeft! - b.daysLeft!)
+  const { stats, courses } = useVault()
+  if (!stats?.courses.length) return null
   return (
-    <section className="card">
-      <h2>{t("exams")}</h2>
-      {next.map((c) => (
-        <Exam key={c.id} course={c} href={notePath(all.find((x) => x.id === c.id)?.path ?? "")} />
-      ))}
-      <p className="m fine" style={{ marginTop: next.length ? 8 : 0 }}>
-        {next.length ? t("barMeans") : courses.length ? t("noExamsYet") : t("noCoursesYet")}
-      </p>
-      {!next.length && (
-        <div className="acts" style={{ marginTop: 16 }}>
-          {courses.length ? (
-            <Link href="/courses" className="btn alt">
-              {t("enterExam")}
-            </Link>
-          ) : (
-            <button className="btn alt" onClick={() => void actions.newCourse()}>
-              <Plus className="icon" />
-              {t("newCourse")}
-            </button>
-          )}
-        </div>
-      )}
+    <section className="sec">
+      <h2>{t("courses")}</h2>
+      <div className="tiles">
+        {stats.courses.map((c) => (
+          <Link key={c.id} href={notePath(courses.find((x) => x.id === c.id)?.path ?? "")} className="tile">
+            <b className="cut">{c.title}</b>
+            <span className="m">{[t("examWhen", { when: examLabel(t, c.daysLeft) }), c.due ? t("cardsDue", { n: c.due }) : t("nothingDue")].join(", ")}</span>
+          </Link>
+        ))}
+      </div>
     </section>
   )
 }
@@ -66,27 +41,24 @@ function Exams({ courses }: { courses: CourseStats[] }) {
 function Recent() {
   const { t } = useI18n()
   const { files, courses } = useVault()
-  const { recent } = useTabs()
+  const { recent } = useNav()
   const placeOf = usePlaceOf()
   const pages = files.filter((f) => f.kind !== "asset" && !/^templates\//i.test(f.path))
   const opened = recent.flatMap((p) => pages.find((f) => f.path === p) ?? [])
   const changed = pages.filter((f) => !recent.includes(f.path) && !courses.some((c) => c.path === f.path)).sort((a, b) => b.mtime - a.mtime)
-  const tiles = [...opened, ...changed].slice(0, 3)
-  if (!tiles.length) return null
+  const shown: FileInfo[] = [...opened, ...changed].slice(0, 3)
+  if (!shown.length) return null
   return (
     <section className="sec">
-      <h2>{t("goOn")}</h2>
-      <div className="g3">
-        {tiles.map((f) => {
-          const Icon = f.kind === "pdf" ? BookOpenText : FileText
-          return (
-            <Link key={f.path} href={fileHref(f)} className="tile">
-              <Icon className="icon ic" />
-              <b className="cut">{f.kind === "pdf" ? nameOf(f.path) : f.title}</b>
-              <span className="m cut">{placeOf(f.path)}</span>
-            </Link>
-          )
-        })}
+      <h2>{t("recent")}</h2>
+      <div className="entries">
+        {shown.map((f) => (
+          <Link key={f.path} href={fileHref(f)} className="entry">
+            {f.kind === "pdf" ? <BookOpenText className="icon" /> : <FileText className="icon" />}
+            <span className="cut">{f.kind === "pdf" ? nameOf(f.path) : f.title}</span>
+            <small>{placeOf(f.path)}</small>
+          </Link>
+        ))}
       </div>
     </section>
   )
@@ -96,61 +68,57 @@ export function Today() {
   const { t, locale } = useI18n()
   const { stats, offline, refresh } = useVault()
   const actions = useActions()
+  // The first card is there when somebody starts to study.
+  useEffect(() => askAhead(`${base}/review`), [stats])
+  const bar = <Bar title={t("today")} />
   if (!stats)
-    return offline ? (
-      <Empty title={t("offlineTitle")} text={t("noAnswer")}>
-        <button className="btn" onClick={refresh}>
-          {t("retry")}
-        </button>
-      </Empty>
-    ) : null
+    return (
+      <>
+        {bar}
+        {offline ? (
+          <Empty title={t("offlineTitle")} text={t("noAnswer")}>
+            <button className="btn" onClick={refresh}>
+              {t("retry")}
+            </button>
+          </Empty>
+        ) : (
+          <Wait />
+        )}
+      </>
+    )
 
   const queue = stats.queue ?? stats.due
   const tomorrow = stats.forecast[1]?.count ?? 0
-  const newNote = (alt: boolean) => (
-    <button className={alt ? "btn alt" : "btn"} onClick={() => void actions.newNote()}>
-      <Plus className="icon" />
-      {t("newNote")}
-    </button>
-  )
-
+  const picture = <img src={photo} alt="" className="photo" decoding="sync" draggable={false} />
   return (
     <div className="in">
+      {bar}
       <div className="head">
         <div>
           <h1>{t("today")}</h1>
           <p>{new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</p>
         </div>
-        {stats.total > 0 && newNote(true)}
       </div>
-      <div className="g2">
-        <section className="card hero">
-          {queue > 0 ? (
-            <>
-              <h2>{t("cardsWaiting", { n: queue })}</h2>
-              <p>{t("dueNew", { due: stats.due, fresh: stats.newToday ?? 0 })}</p>
-              <Link href="/review" className="btn">
-                {t("startReview")}
-              </Link>
-            </>
-          ) : stats.total ? (
-            <>
-              <h2>{t("allDone")}</h2>
-              <p>{tomorrow ? t("tomorrowDue", { n: tomorrow }) : t("allDoneText")}</p>
-              <Link href="/plan" className="btn">
-                {t("openPlan")}
-              </Link>
-            </>
-          ) : (
-            <>
-              <h2>{t("noCardsYet")}</h2>
-              <p>{t("noCardsYetText")}</p>
-              {newNote(false)}
-            </>
+      {queue > 0 ? (
+        <Link href="/review" className="hero" data-card>
+          {picture}
+          <strong>{t("nCards", { n: queue })}</strong>
+          <span>{t("dueToday", { min: Math.max(1, Math.round((queue * CARD_S) / 60)) })}</span>
+          <em>{t("review")}</em>
+        </Link>
+      ) : (
+        <div className="hero">
+          {picture}
+          <strong>{t(stats.total ? "allDone" : "noCardsYet")}</strong>
+          <span>{stats.total ? (tomorrow ? t("tomorrowDue", { n: tomorrow }) : t("allDoneText")) : t("noCardsYetText")}</span>
+          {!stats.total && (
+            <button className="btn" onClick={() => void actions.newNote()}>
+              {t("newNote")}
+            </button>
           )}
-        </section>
-        <Exams courses={stats.courses} />
-      </div>
+        </div>
+      )}
+      <Courses />
       <Recent />
     </div>
   )

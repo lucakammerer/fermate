@@ -1,15 +1,17 @@
 import type { VaultEvent } from "@fermate/core"
 import { useEffect, useRef } from "react"
+import { cameWithData, forgetAhead } from "./api"
 import { base } from "./base"
 
-/** After a reconnect anything can have changed, as the events in between are lost. */
+/** After a reconnect, and after the start of a page that came with its data, anything can have changed, as the events in between are lost. */
 export type LiveEvent = VaultEvent | { type: "reconnect" }
 type Listener = (e: LiveEvent) => void
 const listeners = new Set<Listener>()
 let source: EventSource | undefined
-let lost = false
+let lost = cameWithData
 
 const emit: Listener = (e) => {
+  forgetAhead()
   for (const l of listeners) l(e)
 }
 

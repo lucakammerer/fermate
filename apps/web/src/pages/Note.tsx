@@ -2,13 +2,13 @@ import { type Backlink, type DueCard, decodeTarget } from "@fermate/core"
 import { snippet } from "@codemirror/autocomplete"
 import { EditorSelection, EditorState, Text } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { BookOpenText, Calendar, Ellipsis, FolderInput, List, Maximize2, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react"
+import { BookOpenText, Calendar, Ellipsis, FolderInput, List, Pencil, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react"
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useSearchParams } from "wouter"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
 import { Generate, useSuggestions } from "../components/Generate"
 import { type Heading, NoteCards } from "../components/NoteCards"
-import { Over } from "../components/Over"
 import { Properties } from "../components/Properties"
 import { Refs } from "../components/Refs"
 import { textStart } from "../editor/blocks"
@@ -25,10 +25,10 @@ import { useVaultEvents } from "../lib/events"
 import { examDay } from "../lib/exam"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
+import { nav } from "../lib/nav"
 import { goToPage, noteOpened } from "../lib/spot"
-import { tabs } from "../lib/tabs"
 import { drafts, useDrafts } from "../lib/unsaved"
-import { byPath, folderOf, nameOf, notePath, pdfPath, useVault } from "../lib/vault"
+import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
 import "./note.css"
 
 const outlineOf = (doc: string): Heading[] => {
@@ -47,7 +47,7 @@ const outlineOf = (doc: string): Heading[] => {
 /** On a phone the focus would open the keyboard over half of the note. */
 const hasMouse = () => matchMedia("(pointer: fine)").matches
 
-export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
+export default function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
   const { files, aliases, courses, pins, togglePin, side: beside, setSide } = useVault()
   const actions = useActions()
@@ -55,10 +55,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   const [params] = useSearchParams()
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  /** What the editor was like when its tab was left: cursor, folds and what can be undone. */
-  const kept = useRef<{ state: EditorState; focus: boolean } | null>(null)
   const owner = useRef<Draft | null>(null)
-  const seen = useRef("#")
   const filesRef = useRef(files)
   const aliasesRef = useRef(aliases)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -139,7 +136,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
   })
   const openLink = useCallback(
     async (target: string, place: Place, isMarkdown = false) => {
-      const show = (href: string) => (place === "tab" ? tabs.open(base + href, { background: true }) : navigate(href))
+      const show = (href: string) => (place === "tab" ? void window.open(base + href, "_blank") : navigate(href))
       if (target.startsWith("#")) return show(`/tag/${encodeURIComponent(target.slice(1))}`)
       if (/^[a-z]+:/i.test(target)) return void window.open(target, "_blank", "noopener")
       const link = decodeTarget(target)
@@ -153,7 +150,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       }
       if (/\.pdf$/i.test(p)) {
         const page = Number(/^page=(\d+)/.exec(anchor)?.[1])
-        const isBeside = p === tabs.beside
+        const isBeside = p === nav.beside
         if (page && (isBeside || place === "side")) goToPage(p, page)
         if (isBeside && place !== "tab") return
         return place === "side" ? setSide(p) : show(`${pdfPath(p)}${page ? `?page=${page}` : ""}`)
@@ -174,10 +171,9 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const open = (d: Draft) => {
       if (cancelled || !host.current) return
       const content = d.text
-      const old = kept.current
       const v = new EditorView({
         parent: host.current,
-        state: old?.state ?? EditorState.create({
+        state: EditorState.create({
           doc: content,
           selection: { anchor: textStart(Text.of(content.split("\n"))) },
           extensions: [
@@ -201,12 +197,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
       })
       view.current = v
       owner.current = d
-      if (old) show(content, false)
       drafts.attach(d, show)
       setDraft(d)
       close = () => {
         drafts.release(d, show)
-        kept.current = { state: v.state, focus: v.hasFocus }
         v.destroy()
         view.current = null
       }
@@ -214,8 +208,6 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
         v.dispatch({ selection: d.cursor, scrollIntoView: true })
         v.focus()
         d.cursor = undefined
-      } else if (old) {
-        if (old.focus) v.focus()
       } else if (takeFresh(path)) {
         v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })
         v.focus()
@@ -232,11 +224,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, missing])
 
-  // Not again when the tab is only shown again.
+  // Not again when somebody comes back to where they had scrolled.
   const spot = `${params.get("line") ?? ""}#${params.get("anchor") ?? ""}`
   useEffect(() => {
-    if (!draft || side || spot === seen.current) return
-    seen.current = spot
+    if (!draft || side || nav.places.has(nav.state.at)) return
     const [row, anchor] = [params.get("line"), params.get("anchor")]
     const lines = draft.text.split("\n")
     const line = row
@@ -288,6 +279,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const [title, text, action, run] = missing === "missing" ? ([t("noteMissing"), path, t(side ? "close" : "toToday"), () => (side ? setSide(null) : navigate("/"))] as const) : ([t("offlineTitle"), t("noAnswer"), t("retry"), () => setFailed(null)] as const)
     return (
       <Empty title={title} text={text}>
+        <Bar title={name} path={[{ href: "/notes", name: t("notes") }]} />
         <button className="btn" onClick={run}>
           {action}
         </button>
@@ -305,7 +297,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   const toEnd = (e: MouseEvent) => {
     const v = view.current
-    if (!v || !(e.target as HTMLElement).matches(".note, .note > .in, .refs, .in > :not(.over, .warn)")) return
+    if (!v || !(e.target as HTMLElement).matches(".note, .note > .in, .refs, .in > :not(.warn)")) return
     e.preventDefault()
     v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })
     v.focus()
@@ -342,35 +334,26 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
 
   const [day, left] = own?.exam ? examDay(t, locale, own.exam).split(/(?=, )/) : []
   const exam = settings && (
-    <Link href={settings} className="btn bare" title={t("courseSettings")}>
+    <Link href={settings} className="btn bare" aria-label={t("courseSettings")}>
       <Calendar className="icon" />
-      <span>
+      <span className="word">
         {day ? t("examOf", { name: day }) : t("enterExam")}
-        {left && <span className="wide-word">{left}</span>}
+        {left}
       </span>
     </Link>
   )
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Over place={exam ?? (course ? <Link href={notePath(course.path)}>{course.title}</Link> : folderOf(path) || t("notes"))}>
-        {isSaving && <span className="m late">{t("saving")}</span>}
-        {side ? (
+      <Bar title={draft ? titleOf(files, path) : name} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+        {isSaving && <span className="m fine late">{t("saving")}</span>}
+        {!side && (
           <>
-            <Link href={notePath(path)} className="btn bare">
-              <Maximize2 className="icon" />
-              {t("open")}
-            </Link>
-            <button className="btn bare" onClick={() => setSide(null)} aria-label={t("close")}>
-              <X className="icon" />
-            </button>
-          </>
-        ) : (
-          <>
+            {exam}
             {pdfs.length > 0 && !beside && (
-              <button className="btn bare" onClick={openPdf}>
+              <button className="btn bare" onClick={openPdf} aria-label={t(phone ? "openPdf" : "pdfBeside")}>
                 <BookOpenText className="icon" />
-                {t(phone ? "openPdf" : "pdfBeside")}
+                <span className="word">{t("pdfBeside")}</span>
               </button>
             )}
             <button className="btn bare" onClick={menu} aria-label={t("more")} aria-haspopup="menu">
@@ -378,7 +361,7 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
             </button>
           </>
         )}
-      </Over>
+      </Bar>
       {draft?.theirs ? (
         <div className="warn top" role="alert">
           <span>{t(gone ? "deletedMeanwhile" : "conflict")}</span>

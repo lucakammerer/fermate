@@ -4,7 +4,7 @@ const isShown = (el: Element | null) => !!el && el !== document.body && el.check
 export function toPage({ ifLost = false, beside = false } = {}): void {
   // By then a window that was on top has given the focus back.
   requestAnimationFrame(() => {
-    const page = [...document.querySelectorAll<HTMLElement>(beside ? "aside.panel" : "main.panel")].find(isShown)
+    const page = [...document.querySelectorAll<HTMLElement>(beside ? ".pane .view" : "main.view")].find(isShown)
     const at = document.activeElement
     if (!page || (isShown(at) && (ifLost || page.contains(at)))) return
     page.focus({ preventScroll: true })

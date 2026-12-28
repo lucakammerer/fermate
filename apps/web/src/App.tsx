@@ -1,16 +1,20 @@
-import { Suspense, lazy, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, Route, Router, Switch } from "wouter"
+import { Bar } from "./components/Bar"
 import { Dialogs } from "./components/Dialog"
 import { Empty } from "./components/Empty"
-import { Layout } from "./components/Layout"
+import { Frame } from "./components/Frame"
+import { Note, Pdf } from "./components/Later"
 import { Palette } from "./components/Palette"
 import { Shortcuts } from "./components/Shortcuts"
 import { base } from "./lib/base"
+import { useDemoEnd } from "./lib/demo"
 import { helps, openHelp } from "./lib/dialog"
 import { I18nProvider, useI18n } from "./lib/i18n"
-import { routerOf, tabs } from "./lib/tabs"
-import { VaultProvider, decodePath } from "./lib/vault"
+import { decodePath, outside } from "./lib/nav"
+import { VaultProvider } from "./lib/vault"
 import { Courses } from "./pages/Courses"
+import { Notes } from "./pages/Notes"
 import { Plan } from "./pages/Plan"
 import { Review } from "./pages/Review"
 import { Search } from "./pages/Search"
@@ -18,85 +22,78 @@ import { Settings } from "./pages/Settings"
 import { Tag } from "./pages/Tag"
 import { Today } from "./pages/Today"
 
-const Pdf = lazy(() => import("./pages/Pdf"))
-const Note = lazy(() => import("./pages/Note").then((m) => ({ default: m.Note })))
-const router = routerOf()
-
-/** A link opens in its tab. With Cmd, Ctrl or the middle button it gets one of its own, as in a browser. */
-function openInTab(e: MouseEvent) {
-  if (e.defaultPrevented || (e.button !== 1 && !(e.button === 0 && (e.metaKey || e.ctrlKey)))) return
-  const link = (e.target as Element).closest<HTMLAnchorElement>("a[href]")
-  if (!link || link.target || link.origin !== location.origin || link.getAttribute("href") === "#") return
-  e.preventDefault()
-  tabs.open(link.pathname + link.search, { background: !e.shiftKey })
-}
-
 function Missing() {
   const { t } = useI18n()
   return (
-    <Empty title={t("pageMissing")}>
-      <Link href="/" className="btn">
-        {t("toToday")}
-      </Link>
-    </Empty>
+    <>
+      <Bar title={t("notFound")} />
+      <Empty title={t("pageMissing")}>
+        <Link href="/" className="btn">
+          {t("toToday")}
+        </Link>
+      </Empty>
+    </>
   )
 }
 
-export function App() {
-  const [search, setSearch] = useState<"here" | "tab" | null>(null)
+function Pages() {
+  return (
+    <Switch>
+      <Route path="/" component={Today} />
+      <Route path="/review" component={Review} />
+      <Route path="/notes" component={Notes} />
+      <Route path="/courses" component={Courses} />
+      <Route path="/plan" component={Plan} />
+      <Route path="/search" component={Search} />
+      <Route path="/settings" component={Settings} />
+      <Route path="/tag/:tag">{(p) => <Tag tag={decodeURIComponent(p.tag)} />}</Route>
+      <Route path="/note/*">{(p) => <Note path={decodePath(p["*"])} />}</Route>
+      <Route path="/pdf/*">{(p) => <Pdf path={decodePath(p["*"])} />}</Route>
+      <Route component={Missing} />
+    </Switch>
+  )
+}
+
+function Fermate() {
+  const { t } = useI18n()
+  const [searching, setSearching] = useState(false)
   const help = helps.use()
+  const end = useDemoEnd()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault()
-        setSearch("here")
+        setSearching(true)
       } else if (e.key === "?" && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) openHelp()
     }
     window.addEventListener("keydown", onKey)
-    document.addEventListener("click", openInTab)
-    document.addEventListener("auxclick", openInTab)
-    return () => {
-      window.removeEventListener("keydown", onKey)
-      document.removeEventListener("click", openInTab)
-      document.removeEventListener("auxclick", openInTab)
-    }
+    return () => window.removeEventListener("keydown", onKey)
   }, [])
 
+  if (end)
+    return (
+      <Empty title={t(end === "demo_full" ? "demoFull" : "demoOver")}>
+        <a href={`${base}/`} className="btn">
+          {t("restart")}
+        </a>
+      </Empty>
+    )
   return (
-    <I18nProvider>
-      <Router {...router} base={base}>
-        <VaultProvider>
-          <Layout onSearch={() => setSearch("here")} onNewTab={() => setSearch("tab")}>
-            <Switch>
-              <Route path="/" component={Today} />
-              <Route path="/review" component={Review} />
-              <Route path="/courses" component={Courses} />
-              <Route path="/plan" component={Plan} />
-              <Route path="/search" component={Search} />
-              <Route path="/settings" component={Settings} />
-              <Route path="/tag/:tag">{(p) => <Tag key={p.tag} tag={decodeURIComponent(p.tag)} />}</Route>
-              <Route path="/note/*">
-                {(p) => (
-                  <Suspense fallback={null}>
-                    <Note key={p["*"]} path={decodePath(p["*"])} />
-                  </Suspense>
-                )}
-              </Route>
-              <Route path="/pdf/*">
-                {(p) => (
-                  <Suspense fallback={null}>
-                    <Pdf key={p["*"]} path={decodePath(p["*"])} />
-                  </Suspense>
-                )}
-              </Route>
-              <Route component={Missing} />
-            </Switch>
-          </Layout>
-          {search && <Palette key={search} newTab={search === "tab"} onClose={() => setSearch(null)} />}
-          {help && <Shortcuts onClose={() => helps.drop(help)} />}
-          <Dialogs />
-        </VaultProvider>
-      </Router>
-    </I18nProvider>
+    <VaultProvider>
+      <Frame onSearch={() => setSearching(true)}>
+        <Pages />
+      </Frame>
+      {searching && <Palette onClose={() => setSearching(false)} />}
+      {help && <Shortcuts onClose={() => helps.drop(help)} />}
+      <Dialogs />
+    </VaultProvider>
   )
 }
+
+export const App = () => (
+  <I18nProvider>
+    <Router {...outside} base={base}>
+      <Fermate />
+    </Router>
+  </I18nProvider>
+)

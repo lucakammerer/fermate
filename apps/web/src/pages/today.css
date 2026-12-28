@@ -1,0 +1,8 @@
+/* The card with what is due. It becomes the first card to study, see morph() in lib/motion.ts. */
+.hero { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 216px; padding: 24px; border-radius: 18px; background: #7a5b3d; color: #ffffff; text-align: left; overflow: hidden; }
+.hero .photo { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center 70%; transition: transform 0.9s var(--sm); }
+.hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgb(48 30 16 / 0.42), rgb(48 30 16 / 0.12)); }
+a.hero:hover .photo { transform: scale(1.035); }
+.hero strong { font-size: 34px; font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; }
+.hero span { margin-top: 6px; }
+.hero em, .hero .btn { display: flex; align-items: center; height: 38px; margin-top: auto; padding: 0 20px; border-radius: 11px; background: #ffffff; color: #1d1d1f; font-size: 14px; font-style: normal; font-weight: 600; }

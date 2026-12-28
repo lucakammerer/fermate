@@ -1,14 +1,16 @@
 import type { PlanCourse, PlanDay } from "@fermate/core"
-import { useEffect, useState } from "react"
+import { type CSSProperties, useEffect, useState } from "react"
 import { Link } from "wouter"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
+import { Wait } from "../components/Wait"
 import { useActions } from "../lib/actions"
-import { api } from "../lib/api"
+import { api, known } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { dayOf, examLabel } from "../lib/exam"
 import { percent, useI18n } from "../lib/i18n"
 import { useVault } from "../lib/vault"
-import "./views.css"
+import "./lists.css"
 
 /** How many days are shown at first. */
 const FIRST = 14
@@ -30,7 +32,7 @@ function Day({ day, max, exams, several }: { day: PlanDay; max: number; exams: P
         ))}
         {total > 0 && (
           <div className="bar" aria-hidden>
-            <i style={{ width: `${(total / max) * 100}%` }} />
+            <i style={{ "--part": total / max } as CSSProperties} />
           </div>
         )}
         {several && total > 0 && <p className="m fine cut">{day.items.map((x) => `${x.title || t("notes")} ${x.reviews + x.new}`).join(", ")}</p>}
@@ -44,22 +46,30 @@ export function Plan() {
   const { t, locale } = useI18n()
   const { stats, due, courses, offline, refresh } = useVault()
   const actions = useActions()
-  const [plan, setPlan] = useState<{ courses: PlanCourse[]; days: PlanDay[] } | null>(null)
+  const [plan, setPlan] = useState(() => known<{ courses: PlanCourse[]; days: PlanDay[] }>("/api/plan"))
   const [all, setAll] = useState(false)
   const load = () => void api.plan().then(setPlan, () => {})
   useEffect(load, [])
   useVaultEvents(load)
+  const bar = <Bar title={t("planner")} />
   if (!plan || !stats)
     return offline ? (
       <Empty title={t("offlineTitle")} text={t("noAnswer")}>
+        {bar}
         <button className="btn" onClick={() => (refresh(), load())}>
           {t("retry")}
         </button>
       </Empty>
-    ) : null
+    ) : (
+      <>
+        {bar}
+        <Wait />
+      </>
+    )
   if (!stats.total)
     return (
       <Empty title={t("noPlan")} text={t(courses.length ? "noCardsYetText" : "noPlanText")}>
+        {bar}
         <button className="btn" onClick={() => void (courses.length ? actions.newNote() : actions.newCourse())}>
           {t(courses.length ? "newNote" : "newCourse")}
         </button>
@@ -79,7 +89,8 @@ export function Plan() {
   ]
 
   return (
-    <div className="in narrow">
+    <div className="in">
+      {bar}
       <div className="head">
         <div>
           <h1>{t("planner")}</h1>

@@ -1,33 +1,44 @@
+import { apiUrl } from "@fermate/core"
 import { FileText } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link } from "wouter"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
 import { Lines } from "../components/Lines"
-import { type Mention, api } from "../lib/api"
+import { Wait } from "../components/Wait"
+import { type Mention, api, known } from "../lib/api"
 import { useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { cardLine, renderInline } from "../lib/render"
 import { folderOf, notePath } from "../lib/vault"
-import "./views.css"
+import "./lists.css"
 
 export function Tag({ tag }: { tag: string }) {
   const { t } = useI18n()
-  const [data, setData] = useState<{ notes: { path: string; title: string }[]; lines: Mention[] } | null>(null)
+  const [data, setData] = useState(() => known<{ notes: { path: string; title: string }[]; lines: Mention[] }>(apiUrl("/api/tag", { tag })))
   const [failed, setFailed] = useState(false)
   const load = () => void api.tag(tag).then((d) => (setData(d), setFailed(false)), () => setFailed(true))
   useEffect(load, [tag])
   useVaultEvents(load)
+  const bar = <Bar title={`#${tag}`} path={[{ href: "/notes", name: t("notes") }]} />
   if (!data)
     return failed ? (
       <Empty title={t("offlineTitle")} text={t("noAnswer")}>
+        {bar}
         <button className="btn" onClick={load}>
           {t("retry")}
         </button>
       </Empty>
-    ) : null
+    ) : (
+      <>
+        {bar}
+        <Wait />
+      </>
+    )
   if (!data.notes.length && !data.lines.length)
     return (
       <Empty title={`#${tag}`} text={t("tagUnused")}>
+        {bar}
         <Link href="/" className="btn">
           {t("toToday")}
         </Link>
@@ -35,17 +46,18 @@ export function Tag({ tag }: { tag: string }) {
     )
   const lines = data.lines.map((l) => ({ ...l, html: renderInline(cardLine(l.text.replace(/^[-*+]\s+(\[.\]\s+)?/, "").replace(/\s+\^[A-Za-z0-9-]+$/, ""))) }))
   return (
-    <div className="in narrow">
+    <div className="in">
+      {bar}
       <div className="head">
         <h1>#{tag}</h1>
       </div>
       {data.notes.length > 0 && (
-        <div className="g3">
+        <div className="entries">
           {data.notes.map((n) => (
-            <Link key={n.path} href={notePath(n.path)} className="tile">
-              <FileText className="icon ic" />
-              <b className="cut">{n.title}</b>
-              <span className="m cut">{folderOf(n.path) || t("notes")}</span>
+            <Link key={n.path} href={notePath(n.path)} className="entry">
+              <FileText className="icon" />
+              <span className="cut">{n.title}</span>
+              <small>{folderOf(n.path)}</small>
             </Link>
           ))}
         </div>

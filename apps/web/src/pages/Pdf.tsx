@@ -1,11 +1,9 @@
-import "./pdf.css"
-import "./note.css"
-import { BookmarkPlus, FileText, Maximize2, Plus, X } from "lucide-react"
+import { BookmarkPlus, FileText, Plus } from "lucide-react"
 import { type KeyboardEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "wouter"
 import { Modal } from "../components/Dialog"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
-import { Over } from "../components/Over"
 import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
@@ -14,12 +12,14 @@ import { useVaultEvents } from "../lib/events"
 import { type Highlight, parseHighlights } from "../lib/highlights"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
+import { nav } from "../lib/nav"
 import { showPdf } from "../lib/pdf"
 import { markByKey, markByMouse, marks, placesOf } from "../lib/pdftext"
 import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
-import { parse, tabs } from "../lib/tabs"
 import { drafts } from "../lib/unsaved"
-import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
+import { byPath, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
+import "./note.css"
+import "./pdf.css"
 
 interface Marked {
   text: string
@@ -75,10 +75,9 @@ function CardForm({ text, onClose, onSave }: { text: string; onClose: () => void
 export default function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t } = useI18n()
   const [params] = useSearchParams()
-  const { files, side: beside, setSide } = useVault()
+  const { files, courses, side: beside, setSide } = useVault()
   const actions = useActions()
   const host = useRef<HTMLDivElement>(null)
-  const seen = useRef("")
   const [pages, setPages] = useState(0)
   const [failed, setFailed] = useState(false)
   const [marked, setMarked] = useState<Marked | null>(null)
@@ -88,7 +87,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
   const side = pane === "side"
   const phone = usePhone()
   const own = path.replace(/\.pdf$/i, " highlights.md")
-  const other = side ? parse(tabs.href).file : beside
+  const other = side ? nav.file : beside
   /** What is marked goes into the note that is open next to the PDF, otherwise into one of its own. */
   const target = isNote(other) ? other : own
 
@@ -130,9 +129,6 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
         setPages(n)
         const page = pdfOpened(path, go)
         if (page) go(page)
-        // Not again when the tab is only shown again.
-        else if (wanted && seen.current !== wanted) go(Number(wanted))
-        seen.current = wanted
       },
       onDrawn: colour,
       onError: () => setFailed(true),
@@ -149,9 +145,8 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, failed, go])
   useEffect(() => {
-    if (!pages || !wanted || seen.current === wanted) return
-    seen.current = wanted
-    go(Number(wanted))
+    // Not again when somebody comes back to where they had scrolled.
+    if (pages && wanted && !nav.places.has(nav.state.at)) go(Number(wanted))
   }, [pages, wanted, go])
 
   /** Whether the last text was marked with the keyboard, which then gets the focus back. */
@@ -178,12 +173,12 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     }
     const type = touch ? "selectionchange" : "mouseup"
     document.addEventListener(type, later)
-    const panel = host.current?.closest(".panel")
-    panel?.addEventListener("scroll", read, { passive: true })
+    const view = host.current?.closest(".view")
+    view?.addEventListener("scroll", read, { passive: true })
     return () => {
       clearTimeout(timer)
       document.removeEventListener(type, later)
-      panel?.removeEventListener("scroll", read)
+      view?.removeEventListener("scroll", read)
     }
   }, [read])
 
@@ -221,6 +216,7 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     loadHighlights().catch(() => {})
   }
 
+  const course = courses.find((c) => c.id && path.startsWith(`${c.id}/`))
   const title = nameOf(path).replace(/\.pdf$/i, "")
   const openNote = (e: MouseEvent) => {
     const near = files.filter((f) => f.kind === "note" && folderOf(f.path) === folderOf(path) && !linking.includes(f.path)).sort(byPath)
@@ -246,35 +242,15 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
   return (
     <div className={side ? "note pdf alone" : "note pdf"}>
       <div className="in">
-        <Over
-          place={
-            <>
-              <span className="b" style={{ color: "var(--ink)" }}>
-                {title}
-              </span>
-              {pages > 0 && `, ${t("pageCount", { n: pages })}`}
-            </>
-          }
-        >
-          {side ? (
-            <>
-              <Link href={pdfPath(path)} className="btn bare">
-                <Maximize2 className="icon" />
-                {t("open")}
-              </Link>
-              <button className="btn bare" onClick={() => setSide(null)} aria-label={t("close")}>
-                <X className="icon" />
-              </button>
-            </>
-          ) : (
-            !beside && (
-              <button className="btn bare" onClick={openNote} aria-haspopup="menu">
-                <FileText className="icon" />
-                {t(phone ? "openNote" : "noteBeside")}
-              </button>
-            )
+        <Bar title={title} path={[course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+          {pages > 0 && <span className="m fine word">{t("pageCount", { n: pages })}</span>}
+          {!side && !beside && (
+            <button className="btn bare" onClick={openNote} aria-haspopup="menu" aria-label={t(phone ? "openNote" : "noteBeside")}>
+              <FileText className="icon" />
+              <span className="word">{t("noteBeside")}</span>
+            </button>
           )}
-        </Over>
+        </Bar>
         <div ref={host} className="pdf-text" tabIndex={0} role="region" aria-label={t("pdfText")} onKeyDown={onKeyDown} />
       </div>
       {!side && (

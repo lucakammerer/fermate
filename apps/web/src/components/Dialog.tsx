@@ -1,28 +1,40 @@
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { ApiError } from "../lib/api"
-import { type Dialog, type Menu, dialogs, menus, useSaid } from "../lib/dialog"
+import { type Dialog, type Menu, type Note, dialogs, menus, useSaid } from "../lib/dialog"
 import { useI18n } from "../lib/i18n"
+import { opens, shows, unfolds } from "../lib/motion"
 
 const GAP = 8
 
-/** Everything that opens on top of the page. `at` puts it at a point, as far as it fits. */
-export function Modal({ className = "dialog", label, text, at, onClose, onKeyDown, children }: { className?: string; label: string; text?: string; at?: { x: number; y: number }; onClose: () => void; onKeyDown?: (e: KeyboardEvent) => void; children: ReactNode }) {
+/** Below `at` or above it, and from its other edge where it would not fit. */
+function placeAt(el: HTMLElement, at: Menu["at"]) {
+  el.style.maxHeight = `${innerHeight - 2 * GAP}px`
+  const [w, h] = [el.offsetWidth, el.offsetHeight]
+  const isRight = at.left + w > innerWidth - GAP
+  const isBelow = at.bottom + 6 + h < innerHeight - GAP
+  el.style.left = `${Math.max(GAP, Math.min(isRight ? at.right - w : at.left, innerWidth - w - GAP))}px`
+  el.style.top = `${isBelow ? at.bottom + (at.top === at.bottom ? 0 : 6) : Math.max(GAP, at.top - h - 6)}px`
+  el.style.transformOrigin = `${isRight ? "100%" : "0"} ${isBelow ? "0" : "100%"}`
+}
+
+/** Everything that opens on top of the page. It grows out of the button that was pressed, or with `at` out of that place. */
+export function Modal({ className = "dialog", label, text, at, onClose, onKeyDown, children }: { className?: string; label: string; text?: string; at?: Menu["at"]; onClose: () => void; onKeyDown?: (e: KeyboardEvent) => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
 
   useLayoutEffect(() => {
     const el = ref.current!
     el.showModal()
-    if (at) {
-      el.style.left = `${Math.max(GAP, Math.min(at.x, innerWidth - el.offsetWidth - GAP))}px`
-      el.style.top = `${Math.max(GAP, Math.min(at.y, innerHeight - el.offsetHeight - GAP))}px`
-      el.style.maxHeight = `${innerHeight - 2 * GAP}px`
-    }
+    if (at) placeAt(el, at)
+    const closes = at ? unfolds(el) : opens(el)
     const first = el.querySelector<HTMLElement>("[data-first]") ?? el.querySelector<HTMLElement>("input, select, .btn:not(.alt)")
-    first?.focus()
+    first?.focus({ preventScroll: true })
     if (first instanceof HTMLInputElement) first.select()
-    // Gives the focus back to where it was, which only works while the dialog is in the page.
-    return () => el.close()
+    return () => {
+      closes()
+      // Gives the focus back to where it was, which only works while the dialog is in the page.
+      el.close()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -47,7 +59,7 @@ export function Modal({ className = "dialog", label, text, at, onClose, onKeyDow
     <dialog
       ref={ref}
       tabIndex={-1}
-      className={className}
+      className={`layer ${className}`}
       aria-label={label}
       aria-describedby={text}
       onCancel={(e) => (e.preventDefault(), onClose())}
@@ -119,6 +131,10 @@ function Question({ dialog: d }: { dialog: Dialog }) {
 
 function MenuList({ menu }: { menu: Menu }) {
   const { t } = useI18n()
+  useLayoutEffect(() => {
+    menu.button?.setAttribute("aria-expanded", "true")
+    return () => menu.button?.removeAttribute("aria-expanded")
+  }, [menu])
   // Gone before the item runs: the focus goes back to the page first, and the item may move it on.
   const close = () => menus.drop(menu)
   const onKeyDown = (e: KeyboardEvent) => {
@@ -149,24 +165,28 @@ function MenuList({ menu }: { menu: Menu }) {
   )
 }
 
-/** The questions, menus and short words of `lib/dialog.ts`. */
+function Notice({ note }: { note: Note }) {
+  const { t } = useI18n()
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => shows(ref.current!), [])
+  return (
+    <div ref={ref} className="toast">
+      <span>{note.text}</span>
+      {note.undo && <button onClick={note.undo}>{t("undo")}</button>}
+    </div>
+  )
+}
+
+/** The questions, menus and notices of `lib/dialog.ts`. */
 export function Dialogs() {
   const dialog = dialogs.use()
   const menu = menus.use()
   const said = useSaid()
-  const { t } = useI18n()
   return (
     <>
       {menu && <MenuList key={menu.id} menu={menu} />}
       {dialog && <Question key={dialog.id} dialog={dialog} />}
-      <div role="status">
-        {said && (
-          <div className="toast">
-            {said.text}
-            {said.undo && <button onClick={said.undo}>{t("undo")}</button>}
-          </div>
-        )}
-      </div>
+      <div role="status">{said && <Notice key={said.id} note={said} />}</div>
     </>
   )
 }

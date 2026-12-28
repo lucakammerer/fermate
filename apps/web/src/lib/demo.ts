@@ -1,0 +1,17 @@
+import { useSyncExternalStore } from "react"
+
+/** On the website, where each visitor has a copy of the notes for an hour. */
+export const isDemo = globalThis.document?.documentElement.hasAttribute("data-demo") ?? false
+/** The window on the website shows the app too. */
+export const isFramed = globalThis.window !== globalThis.window?.top
+
+type End = "demo_over" | "demo_full"
+let end: End | undefined
+const subs = new Set<() => void>()
+
+/** The copy of the visitor is gone, or there is no room for one. */
+export function demoIsOver(why: End): void {
+  end = why
+  for (const s of subs) s()
+}
+export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)

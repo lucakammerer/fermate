@@ -1,19 +1,27 @@
-import type { SearchHit } from "@fermate/core"
+import { SEARCH_MAX, type SearchHit, apiUrl } from "@fermate/core"
 import { Plus } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "wouter"
+import { Bar } from "../components/Bar"
 import { Lines } from "../components/Lines"
 import { useActions } from "../lib/actions"
-import { api } from "../lib/api"
+import { api, known } from "../lib/api"
 import { useI18n } from "../lib/i18n"
 import { renderHit } from "../lib/render"
-import "./views.css"
+import "./lists.css"
 
 const PAUSE = 180
-const MAX = 100
 
 /** A note whose title fits is a hit with all of its lines. Only those with the words in them are shown, or the first. */
 const fitting = (hits: SearchHit[]) => hits.filter((h) => h.snippet.includes("[[[") || hits.find((x) => x.path === h.path) === h)
+
+interface Found {
+  q: string
+  hits: SearchHit[]
+  more?: boolean
+  failed?: boolean
+}
+const foundOf = (q: string, hits: SearchHit[]): Found => ({ q, hits: fitting(hits), more: hits.length === SEARCH_MAX })
 
 export function Search() {
   const { t } = useI18n()
@@ -21,7 +29,10 @@ export function Search() {
   const [params, setParams] = useSearchParams()
   const q = params.get("q") ?? ""
   const [input, setInput] = useState(q)
-  const [found, setFound] = useState<{ q: string; hits: SearchHit[]; more?: boolean; failed?: boolean } | null>(null)
+  const [found, setFound] = useState<Found | null>(() => {
+    const hits = known<SearchHit[]>(apiUrl("/api/search", { q, limit: SEARCH_MAX }))
+    return hits ? foundOf(q, hits) : null
+  })
   const typed = input.trim()
   const field = useRef<HTMLInputElement>(null)
 
@@ -33,7 +44,7 @@ export function Search() {
     let live = true
     const timer = setTimeout(() => {
       setParams({ q: typed }, { replace: true })
-      api.search(typed, MAX).then((hits) => live && setFound({ q: typed, hits: fitting(hits), more: hits.length === MAX }), () => live && setFound({ q: typed, hits: [], failed: true }))
+      api.search(typed, SEARCH_MAX).then((hits) => live && setFound(foundOf(typed, hits)), () => live && setFound({ q: typed, hits: [], failed: true }))
     }, PAUSE)
     return () => {
       live = false
@@ -43,7 +54,8 @@ export function Search() {
   }, [typed])
 
   return (
-    <div className="in narrow">
+    <div className="in">
+      <Bar title={t("search")} />
       <div className="head">
         <h1>{t("search")}</h1>
       </div>

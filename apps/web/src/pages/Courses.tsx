@@ -1,15 +1,17 @@
 import type { Course, CourseStats } from "@fermate/core"
 import { Plus } from "lucide-react"
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Link, useSearchParams } from "wouter"
+import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
+import { Wait } from "../components/Wait"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { tell } from "../lib/dialog"
 import { examLabel } from "../lib/exam"
 import { percent, useI18n } from "../lib/i18n"
 import { byPath, notePath, useVault } from "../lib/vault"
-import "./views.css"
+import "./lists.css"
 
 type Patch = Parameters<typeof api.updateCourse>[1]
 
@@ -95,7 +97,7 @@ function CourseCard({ course, stats, asked }: { course: Course; stats?: CourseSt
       {ahead && known !== undefined && (
         <div>
           <div className="bar" aria-hidden>
-            <i style={{ width: `${known}%` }} />
+            <i style={{ "--part": known / 100 } as CSSProperties} />
           </div>
           <p className="m fine">{t("knownThen", { pct: percent(known / 100, locale) })}</p>
         </div>
@@ -134,15 +136,24 @@ export function Courses() {
       {t("newCourse")}
     </button>
   )
-  if (!stats) return null
+  const bar = <Bar title={t("courses")} />
+  if (!stats)
+    return (
+      <>
+        {bar}
+        <Wait />
+      </>
+    )
   if (!courses.length)
     return (
       <Empty title={t("noCourses")} text={t("noCoursesYet")}>
+        {bar}
         {add}
       </Empty>
     )
   return (
-    <div className="in narrow courses">
+    <div className="in courses">
+      {bar}
       <div className="head">
         <h1>{t("courses")}</h1>
         {add}
