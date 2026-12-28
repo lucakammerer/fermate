@@ -1,4 +1,4 @@
-/* global addEventListener, sessionStorage, getComputedStyle, PerformanceObserver, scrollTo, innerWidth, innerHeight, setTimeout, Image */
+/* global addEventListener, sessionStorage, getComputedStyle, PerformanceObserver, scrollTo, innerWidth, innerHeight, Image, location */
 import { mkdirSync, writeFileSync } from "node:fs"
 import { chromium } from "playwright-core"
 
@@ -83,6 +83,9 @@ for (const path of ["/", "/en"]) {
           await page.waitForTimeout(3800)
           await box()
         }
+        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+        await page.waitForTimeout(400)
+        await page.screenshot({ path: `${out}/${name}-end.jpg`, ...jpeg })
         await montage(`scenes-${width}-${theme}`, shots, width > 820 ? 3 : 6)
       }
       const cls = await page.evaluate(() => [window.cls.toFixed(4), window.lcp, document.documentElement.scrollWidth - innerWidth])

@@ -11,7 +11,7 @@ import { api, known } from "../lib/api"
 import { type MenuItem, openHelp, openMenu, say } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
 import { percent, useI18n } from "../lib/i18n"
-import { interval } from "../lib/interval"
+import { intervals } from "../lib/interval"
 import { usePhone } from "../lib/media"
 import { answerComes, cardComes, cardGoes, goes, play, rises } from "../lib/motion"
 import { nav } from "../lib/nav"
@@ -72,8 +72,7 @@ function Controls({ session, card, course }: { session: ReviewSession; card: Due
   const { t, locale } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const grades = [1, 2, 3, 4] as const
-  // Two answers that both say "in 2 months" can be weeks apart.
-  const inDays = new Set(grades.map((r) => interval(t, locale, new Date(card.intervals[r])))).size < grades.length
+  const labels = intervals(t, locale, grades.map((r) => new Date(card.intervals[r])))
   useLayoutEffect(() => {
     const el = ref.current!
     rises(el.children, { from: "translateY(14px) scale(0.96)", ms: 420, ease: "sp", delay: 70, step: 28 })
@@ -84,7 +83,7 @@ function Controls({ session, card, course }: { session: ReviewSession; card: Due
       {grades.map((r) => (
         <button key={r} title={[r, isCapped(card.intervals[r], course) && t("beforeExam")].filter((x) => x).join(": ")} onClick={(e) => void (e.detail ? session.tap(r) : session.grade(r))}>
           {t(({ 1: "again", 2: "hard", 3: "good", 4: "easy" } as const)[r])}
-          <span>{interval(t, locale, new Date(card.intervals[r]), inDays)}</span>
+          <span>{labels[r - 1]}</span>
         </button>
       ))}
     </div>

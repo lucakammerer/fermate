@@ -1,7 +1,6 @@
-type Say = (key: "soon" | "minutes" | "hours" | "days" | "months" | "years", vars?: { n: string | number }) => string
+export type Say = (key: "soon" | "minutes" | "hours" | "days" | "months" | "years", vars?: { n: string | number }) => string
 
-/** When a card comes back, as it stands below a grade. The website shows it too. */
-export function interval(t: Say, locale: string, due: Date, inDays = false, now = Date.now()): string {
+function interval(t: Say, locale: string, due: Date, now: number, inDays: boolean): string {
   const minutes = Math.round((due.getTime() - now) / 60_000)
   const hours = Math.round(minutes / 60)
   const days = Math.round(hours / 24)
@@ -13,4 +12,12 @@ export function interval(t: Say, locale: string, due: Date, inDays = false, now 
   if (months < 12) return t("months", { n: months })
   const years = Math.round(days / 36.5) / 10
   return years === 1 ? t("years", { n: 1 }) : t("years", { n: years.toLocaleString(locale) })
+}
+
+/** When a card comes back after each grade. The website shows it too. */
+export function intervals(t: Say, locale: string, dues: Date[], now = Date.now()): string[] {
+  const labels = (inDays: boolean) => dues.map((due) => interval(t, locale, due, now, inDays))
+  const short = labels(false)
+  // Two answers that both say "in 2 months" can be weeks apart.
+  return new Set(short).size < dues.length ? labels(true) : short
 }

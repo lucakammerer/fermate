@@ -65,7 +65,7 @@
       <div class="land">
         <div class="hills">
           <picture>
-            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="780" height="1287" />
+            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="680" height="1113" />
             <img src="./hills.webp" width="2200" height="1287" alt="" fetchpriority="high" />
           </picture>
         </div>
@@ -147,6 +147,12 @@
               <div class="page">
                 <b>Why this works</b>
                 <p>Programs do not access memory at random. Whoever has just used an address needs it again soon. <mark>Whoever goes through an array needs the address next to it right away.</mark> That is why a cache always loads whole blocks.</p>
+                <b>Wait for each level, about</b>
+                <ul>
+                  <li>L1 <span>4 cycles</span></li>
+                  <li>L2 <span>14 cycles</span></li>
+                  <li>L3 <span>50 cycles</span></li>
+                </ul>
               </div>
               <div class="marking"><span>Keep as a note</span><span>Make card</span></div>
               <div class="sheet form">

@@ -24,11 +24,11 @@ it("shows lines, cards and files that are in the sample data", async () => {
   const files = each(/<li[^>]*>(\S.*?\.\w+)<\/li>/g).flat()
   expect(files).toEqual(readdirSync(join(root, "demo/Lineare Algebra")).sort((a, b) => a.localeCompare(b, "de")))
 
-  const [[before, marked, after]] = each(/<p>([^<]*)<mark>(.*?)<\/mark>(.*?)<\/p>/g)
+  const [[onPage]] = each(/<div class="page">([^]*?)<\/div>/g)
   const pdf = await getDocument({ data: new Uint8Array(readFileSync(join(root, "demo/Rechnerarchitektur/Speicherhierarchie.pdf"))) }).promise
   const { items } = await (await pdf.getPage(1)).getTextContent()
   const bare = (s: string) => s.replace(/\s/g, "")
-  expect(bare(items.map((x) => ("str" in x ? x.str : "")).join(""))).toContain(bare(before + marked + after))
+  expect(bare(items.map((x) => ("str" in x ? x.str : "")).join(""))).toContain(bare(onPage))
   expect(demo("Rechnerarchitektur/Caches.md")).toContain(`\n- ${each(/data-text>(.*?)</g)[0][0]} >> `)
 })
 

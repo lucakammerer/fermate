@@ -65,7 +65,7 @@
       <div class="land">
         <div class="hills">
           <picture>
-            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="780" height="1287" />
+            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="680" height="1113" />
             <img src="./hills.webp" width="2200" height="1287" alt="" fetchpriority="high" />
           </picture>
         </div>
@@ -120,7 +120,7 @@
             </div>
           </li>
           <li>
-            <h3>Deine Antwort bestimmt den nächsten Termin</h3>
+            <h3>Deine Antwort legt den Termin fest</h3>
             <div class="says"><p>Du siehst die Frage, dann die Antwort, und sagst, wie gut es ging. Unter jeder Taste steht, wann die Karte wiederkommt.</p></div>
             <div class="scene" id="learn">
               <div class="done"><div class="bar"><i></i></div><span></span></div>
@@ -147,6 +147,12 @@
               <div class="page">
                 <b>Warum das funktioniert</b>
                 <p>Programme greifen nicht zufällig auf den Speicher zu. Wer eine Adresse gerade gebraucht hat, braucht sie bald wieder. <mark>Wer ein Feld durchläuft, braucht gleich die Adresse daneben.</mark> Darum lädt ein Cache immer ganze Blöcke.</p>
+                <b>Wartezeit je Stufe, ungefähr</b>
+                <ul>
+                  <li>L1 <span>4 Takte</span></li>
+                  <li>L2 <span>14 Takte</span></li>
+                  <li>L3 <span>50 Takte</span></li>
+                </ul>
               </div>
               <div class="marking"><span>Als Notiz behalten</span><span>Karte erstellen</span></div>
               <div class="sheet form">

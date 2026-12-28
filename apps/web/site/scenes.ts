@@ -1,5 +1,5 @@
 import { type FsrsCard, newBlockId, nextCard, parseCards, preview, scheduleOpts } from "@fermate/core"
-import { interval } from "../src/lib/interval"
+import { type Say, intervals } from "../src/lib/interval"
 import { planUntil } from "./plan"
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -141,8 +141,7 @@ play(
 const words: Record<string, string> = isGerman
   ? { soon: "gleich", minutes: "in {n} Min.", hours: "in {n} Std.", days: "in {n} Tagen", days_one: "in 1 Tag", months: "in {n} Monaten", months_one: "in 1 Monat", years: "in {n} Jahren", years_one: "in 1 Jahr" }
   : { soon: "right away", minutes: "in {n} min", hours: "in {n} h", days: "in {n} days", days_one: "in 1 day", months: "in {n} months", months_one: "in 1 month", years: "in {n} years", years_one: "in 1 year" }
-const word = (key: string, vars?: { n: string | number }) => ((vars?.n === 1 && words[`${key}_one`]) || words[key]).replace("{n}", `${vars?.n}`)
-const grades = [1, 2, 3, 4] as const
+const word: Say = (key, vars) => ((vars?.n === 1 && words[`${key}_one`]) || words[key]).replace("{n}", `${vars?.n}`)
 const pile = all("#learn article")
 const reveal = $<HTMLButtonElement>("#learn .act > .btn")
 const rates = all<HTMLButtonElement>("#learn .rate button")
@@ -166,10 +165,9 @@ function showCard(card: number, isOpen: boolean) {
   $("#learn .bar i").style.transform = `scaleX(${at / pile.length})`
   $("#learn .done span").textContent = say(`${at} von ${pile.length}`, `${at} of ${pile.length}`)
   const now = learned[at]?.due ?? new Date()
-  const due = preview(learned[at], now, scheduleOpts())
-  rates.forEach((button, i) => {
-    button.querySelector("span")!.textContent = interval(word, say("de-DE", "en-GB"), due[grades[i]], false, now.getTime())
-  })
+  const dues = Object.values(preview(learned[at], now, scheduleOpts()))
+  const labels = intervals(word, say("de-DE", "en-GB"), dues, now.getTime())
+  rates.forEach((button, i) => (button.querySelector("span")!.textContent = labels[i]))
 }
 async function press(wait: Wait, button: HTMLElement) {
   button.classList.add("down")
