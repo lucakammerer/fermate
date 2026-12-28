@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs"
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, openSync, readSync, closeSync, fstatSync, truncateSync } from "node:fs"
 import { basename as fileName, dirname, join, posix, relative, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ChokidarOptions, FSWatcher } from "chokidar"
@@ -53,6 +53,11 @@ const FIND_DAMAGE = `SELECT 1 FROM pragma_table_list t, pragma_integrity_check(t
 /** Damage inside of a text breaks no rule of SQLite. */
 const FIND_UNREADABLE = `SELECT 1 FROM cards WHERE (data ->> 'key', data ->> 'path') IS NOT (key, path)
   UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND (json_valid(fm) AND json_valid(tags)) IS NOT 1`
+/** In a copy that a sync makes during a write, one table can be older than another. */
+const FIND_MIXED = `SELECT 1 FROM (SELECT DISTINCT path FROM cards UNION ALL SELECT DISTINCT path FROM links UNION ALL SELECT DISTINCT path FROM ids)
+    WHERE path NOT IN (SELECT path FROM files)
+  UNION ALL SELECT 1 FROM (SELECT DISTINCT id >> 32 AS id FROM fts_docsize) WHERE id NOT IN (SELECT id FROM files)
+  UNION ALL SELECT 1 FROM files WHERE kind = 'note' AND NOT EXISTS (SELECT 1 FROM fts_docsize WHERE id BETWEEN files.id << 32 AND (files.id + 1 << 32) - 1)`
 const SQLITE_CORRUPT = 11
 /** The others are SQLITE_ERROR, as for a missing table, SQLITE_CONSTRAINT and SQLITE_NOTADB. Only the lowest byte of a code is the kind of the error. */
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
@@ -191,7 +196,13 @@ export class Vault extends EventEmitter {
   }
 
   private openLock(name: string): DatabaseSync {
-    const db = new DatabaseSync(join(this.dir, name))
+    const path = join(this.dir, name)
+    // Any content is damage, unless a link leads to another file or the file has another name. Without the file, programs that have it open would no longer share the lock.
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    if (stat?.isFile() && stat.size && stat.nlink < 2) truncateSync(path)
+    const db = new DatabaseSync(path)
+    // SQLite would give the lock of a read-only file to several programs at once.
+    accessSync(path, constants.W_OK)
     db.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
     return db
   }
@@ -221,8 +232,40 @@ export class Vault extends EventEmitter {
     } catch (e) {
       if (isReplaced(e)) return this.openIndex(rebuild)
       if (!rebuild || !isDamage(e)) throw e
-      for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+      this.deleteIndex()
       this.openIndex(false)
+    }
+  }
+
+  private deleteIndex(): void {
+    const path = ownFile(this.dir, "index.db")
+    for (const end of ["-wal", "-shm", ""]) rmSync(path + end, { force: true })
+  }
+
+  /** Takes the place of one whose text search is damaged. That is not checked when a vault opens, so it only shows in use. */
+  private renewIndex(): void {
+    this.locked(() => {
+      const { seen } = this
+      let replaced = false
+      try {
+        this.transaction(() => {})
+      } catch (e) {
+        replaced = isReplaced(e)
+      }
+      // Another program may have made a new one already.
+      if (!replaced) this.deleteIndex()
+      this.openIndex()
+      this.seen = seen
+    })
+  }
+
+  private repaired<T>(run: () => T): T {
+    try {
+      return run()
+    } catch (e) {
+      if (!isDamage(e)) throw e
+      this.renewIndex()
+      return run()
     }
   }
 
@@ -242,6 +285,7 @@ export class Vault extends EventEmitter {
       this.transaction(() => {
         this.createTables()
         this.expectNone(FIND_UNREADABLE)
+        this.expectNone(FIND_MIXED)
         this.readChanges()
       })
     } catch (e) {
@@ -302,7 +346,7 @@ export class Vault extends EventEmitter {
   }
 
   sync(): void {
-    this.tx(() => this.readChanges())
+    this.repaired(() => this.tx(() => this.readChanges()))
     this.loadCourses()
   }
 
@@ -342,10 +386,15 @@ export class Vault extends EventEmitter {
   private tx<T>(fn: () => T): T {
     return this.locked(() => {
       for (;;) {
+        let started = false
         try {
-          return this.transaction(fn)
+          return this.transaction(() => {
+            started = true
+            return fn()
+          })
         } catch (e) {
-          if (!isReplaced(e)) throw e
+          // `openIndex` makes a new one if this one is too damaged to start.
+          if (!isReplaced(e) && (started || !isDamage(e))) throw e
           // What other programs changed is still to be reported.
           const { seen } = this
           this.openIndex()
@@ -381,17 +430,25 @@ export class Vault extends EventEmitter {
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
   }
 
-  private indexFile(rel: string, mtime: number, size: number, content?: string): void {
+  /** Returns the hash of a note. */
+  private indexFile(rel: string, mtime: number, size: number): string | undefined {
     const kind = noteKind(rel)
-    this.removeFile(rel)
     if (kind !== "note") {
+      this.removeFile(rel)
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!.normalize("NFC"), mtime, size)
       return
     }
-    const text = content ?? ifShared(() => readFileSync(join(this.root, rel), "utf8"))
-    if (text === undefined) return
+    const text = ifShared(() => readFileSync(join(this.root, rel), "utf8"))
+    if (text === undefined) {
+      this.removeFile(rel)
+      return
+    }
+    const hash = sha1(text)
+    // An index from another device often has other times for the same notes.
+    if (this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ? AND hash = ?").run(mtime, size, rel, hash).changes) return hash
+    this.removeFile(rel)
     const note = parseNote(rel, text)
-    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, sha1(text), JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (?1 << 32 | ?2, ?3, ?4, ?5, ?6)")
     const names = forSearch([...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n"))
@@ -410,18 +467,17 @@ export class Vault extends EventEmitter {
     for (const l of note.links) link.run(rel, l.target, l.line, l.embed ? 1 : 0, l.isMarkdown ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
     for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
+    return hash
   }
 
   private loadCourses(): void {
-    const rows = this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md' ORDER BY path").all() as {
-      path: string
-      title: string
-      fm: string
-    }[]
+    // The note is already written, so an error would be wrong.
+    const find = () => this.db.prepare("SELECT path, title, fm FROM files WHERE path = 'course.md' OR path LIKE '%/course.md' ORDER BY path").all()
+    const rows = this.repaired(find) as { path: string; title: string; fm: string }[]
     this.courses = rows.filter((r) => isCourseFile(r.path)).map((r) => courseFromNote(r.path, JSON.parse(r.fm), r.title))
     this.courses.sort((a, b) => a.title.localeCompare(b.title))
     this.cardCache = undefined
-    if (this.entries.length) this.states = replay(this.entries, (k) => this.optsFor(k))
+    if (this.entries.length) this.states = this.repaired(() => replay(this.entries, (k) => this.optsFor(k)))
   }
 
   private reindex(rel: string, write = () => {}): { hash?: string; changed: boolean; deleted: boolean } {
@@ -433,7 +489,18 @@ export class Vault extends EventEmitter {
 
   /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
   private reindexAll(write: () => string[]): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
-    const versions = this.tx(() => write().map((path) => ({ path, version: this.updateIndex(path) })))
+    let paths: string[] | undefined
+    const read = () => this.tx(() => (paths ??= write()).map((path) => ({ path, version: this.updateIndex(path) })))
+    let versions: ReturnType<typeof read>
+    try {
+      versions = read()
+    } catch (e) {
+      if (!isDamage(e)) throw e
+      this.renewIndex()
+      // `write` may have stopped halfway, so only the next try can succeed. Once it is done, an error would say that the files are not written.
+      if (!paths) throw e
+      versions = read()
+    }
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
       const changed = this.seen.get(path) !== version
@@ -462,18 +529,8 @@ export class Vault extends EventEmitter {
       this.removeFile(rel)
       return undefined
     }
-    const prev = this.db.prepare("SELECT hash, mtime, size FROM files WHERE path = ?").get(rel) as { hash: string; mtime: number; size: number } | undefined
-    if (noteKind(rel) === "note") {
-      const text = ifShared(() => readFileSync(full, "utf8"))
-      if (text === undefined) {
-        this.removeFile(rel)
-        return undefined
-      }
-      const hash = sha1(text)
-      if (prev?.hash === hash) this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ?").run(st.mtimeMs, st.size, rel)
-      else this.indexFile(rel, st.mtimeMs, st.size, text)
-      return hash
-    }
+    if (noteKind(rel) === "note") return this.indexFile(rel, st.mtimeMs, st.size)
+    const prev = this.db.prepare("SELECT mtime, size FROM files WHERE path = ?").get(rel) as { mtime: number; size: number } | undefined
     if (prev?.mtime !== st.mtimeMs || prev.size !== st.size) this.indexFile(rel, st.mtimeMs, st.size)
     return `${st.mtimeMs}:${st.size}`
   }
@@ -525,6 +582,8 @@ export class Vault extends EventEmitter {
   }
 
   loadReviews(): boolean {
+    // Later, an error would lose what was just read or say that nothing was written. Moved cards are scheduled again here, and if that saw the new entries, they would count twice.
+    this.repaired(() => this.cards())
     const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
     const copies = conflictCopies(files.map((e) => `.gyrus/${e.name}`)).flatMap((path) => {
       const stat = statSync(join(this.root, path), { throwIfNoEntry: false })
@@ -566,8 +625,6 @@ export class Vault extends EventEmitter {
     const known = new Set(this.entries.filter((e) => !isUndo(e)).map((e) => e.id))
     const added = parseLog(chunk.toString("utf8")).filter((e) => isUndo(e) || !known.has(e.id))
     if (!added.length && !replaced) return false
-    // Moved cards are scheduled again here. If that saw the new entries, they would count twice.
-    this.cards()
     for (const e of added) this.entries.push(e)
     const undone = undoneIds(this.entries)
     let inOrder = !replaced
@@ -1015,9 +1072,11 @@ export class Vault extends EventEmitter {
     const words = searchWords(q).map((word) => `"${word}"*`)
     if (!words.length) return []
     const own = `{title text} : (${words.join(" ")})`
-    const hits = this.linesWith(own, limit)
-    if (words.length === 1 || hits.length >= limit) return hits
-    return [...hits, ...this.linesWith(`({title text} : (${words.join(" OR ")}) AND ${words.join(" ")}) NOT ${own}`, limit - hits.length)]
+    return this.repaired(() => {
+      const hits = this.linesWith(own, limit)
+      if (words.length === 1 || hits.length >= limit) return hits
+      return [...hits, ...this.linesWith(`({title text} : (${words.join(" OR ")}) AND ${words.join(" ")}) NOT ${own}`, limit - hits.length)]
+    })
   }
 
   private linesWith(match: string, limit: number): SearchHit[] {
@@ -1034,8 +1093,8 @@ export class Vault extends EventEmitter {
   notesWith(words: string): { path: string; title: string }[] {
     const phrase = searchWords(words).join(" ")
     if (!phrase) return []
-    const notes = this.db.prepare("SELECT path, title FROM files WHERE id IN (SELECT rowid >> 32 FROM fts WHERE fts MATCH ?) ORDER BY path")
-    return notes.all(`text : "${phrase}"`) as { path: string; title: string }[]
+    const find = () => this.db.prepare("SELECT path, title FROM files WHERE id IN (SELECT rowid >> 32 FROM fts WHERE fts MATCH ?) ORDER BY path").all(`text : "${phrase}"`)
+    return this.repaired(find) as { path: string; title: string }[]
   }
 
   resolve(target: string, from?: string): string | undefined {

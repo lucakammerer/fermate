@@ -2190,6 +2190,266 @@ fn a_vault_opens_with_all_cards_and_takes_edits_whatever_part_of_the_index_is_da
 }
 
 #[test]
+fn damage_that_only_shows_in_use_stops_neither_the_search_nor_an_edit() {
+    let notes = [
+        ("Bio.md", "- Nucleus >> DNA of a heart\n"),
+        ("Cell.md", "- Cell >> small\n"),
+    ];
+    let (dir, mut vault) = vault_with(&notes);
+    let other = open(dir.path());
+    let damage = || {
+        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        let sql = "UPDATE fts_data SET block = x'ffffffffffffffff' WHERE id >= 10";
+        index.execute(sql, []).unwrap();
+    };
+    let found = |vault: &Vault| -> Vec<String> {
+        let hits = vault.search("nucleus", 10).unwrap().into_iter();
+        hits.map(|hit| hit.path).collect()
+    };
+    damage();
+    assert_eq!(found(&vault), ["Bio.md"]);
+    assert_eq!(found(&other), ["Bio.md"]);
+    damage();
+    let events = listen(&mut vault);
+    vault.append("Cell.md", "- Nucleus >> centre").unwrap();
+    assert_eq!(events.try_iter().count(), 1);
+    let cell = "- Cell >> small\n- Nucleus >> centre\n";
+    assert_eq!(content(&vault, "Cell.md"), cell);
+    assert_eq!(found(&vault).len(), 2);
+    // The new index has a change of another program already, which is still to be reported.
+    damage();
+    std::fs::write(dir.path().join("Cell.md"), "- Nucleus >> core\n").unwrap();
+    vault
+        .edit("Cell.md", |source| Ok(source.to_owned()))
+        .unwrap();
+    assert_eq!(events.try_iter().count(), 1);
+    damage();
+    std::fs::write(dir.path().join("Heart.md"), "- Nucleus >> none\n").unwrap();
+    vault.sync().unwrap();
+    assert_eq!(found(&vault).len(), 3);
+    assert_eq!(found(&other).len(), 3);
+    damage();
+    assert_eq!(unlinked(&other, "Heart.md").unwrap().len(), 1);
+    // The new index is kept, not made again for each search.
+    std::fs::remove_file(dir.path().join(".gyrus/index.db")).unwrap();
+    assert_eq!(found(&other).len(), 3);
+    assert!(!dir.path().join(".gyrus/index.db").exists());
+}
+
+/// A copy may write into the file that is there instead of replacing it.
+#[test]
+fn an_index_that_is_overwritten_stops_neither_an_edit_nor_what_follows_a_search() {
+    for damage in [
+        |index: &mut Vec<u8>| index.truncate(index.len() / 2),
+        |index: &mut Vec<u8>| index.fill(0xa5),
+    ] {
+        for is_searched in [false, true] {
+            let (dir, mut vault) = vault_with(&[("Bio.md", "- Nucleus >> DNA\n")]);
+            let mut other = open(dir.path());
+            let events = listen(&mut vault);
+            let path = dir.path().join(".gyrus/index.db");
+            let mut index = std::fs::read(&path).unwrap();
+            damage(&mut index);
+            std::fs::write(&path, index).unwrap();
+            if is_searched {
+                assert_eq!(vault.search("nucleus", 10).unwrap().len(), 1);
+                assert_eq!(vault.files().unwrap().len(), 1);
+            }
+            vault.append("Bio.md", "- Nucleus >> centre").unwrap();
+            other.append("Bio.md", "- Nucleus >> core").unwrap();
+            vault.append("Bio.md", "- Nucleus >> last").unwrap();
+            let lines = "- Nucleus >> DNA\n- Nucleus >> centre\n- Nucleus >> core\n";
+            let expected = format!("{lines}- Nucleus >> last\n");
+            assert_eq!(content(&vault, "Bio.md"), expected);
+            assert_eq!(events.try_iter().count(), 2);
+            for vault in [&vault, &other] {
+                assert_eq!(vault.search("nucleus", 10).unwrap().len(), 4);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edit_is_reported_as_saved_although_the_index_cannot_be_read_after_it() {
+    let notes = [
+        ("Bio/course.md", "---\ntitle: Bio\n---\n"),
+        ("Bio/a.md", CARD),
+    ];
+    let (dir, mut vault) = vault_with(&notes);
+    vault.grade(KEY, Rating::Good, 0, None, "").unwrap();
+    for (damage, title) in [
+        ("ALTER TABLE files RENAME fm TO damaged", "Cells"),
+        ("ALTER TABLE cards RENAME data TO damaged", "Biology"),
+    ] {
+        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        index.execute_batch(damage).unwrap();
+        let course = format!("---\ntitle: {title}\n---\n");
+        vault.write("Bio/course.md", &course, Base::Any).unwrap();
+        assert_eq!(vault.courses[0].title, title);
+        assert_eq!(vault.state(KEY).unwrap().card.reps, 1);
+    }
+}
+
+#[test]
+fn a_damaged_index_makes_no_review_count_twice_or_get_lost() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), ("Cell.md", "")]);
+    let index = dir.path().join(".gyrus/index.db");
+    let reps = |vault: &Vault| vault.state(KEY).map_or(0, |state| state.card.reps);
+    let damage = |vault: &mut Vault| {
+        // After an edit, the cards are read again.
+        vault.append("Cell.md", "- a >> b").unwrap();
+        std::fs::write(&index, "damaged".repeat(1000)).unwrap();
+    };
+    for at in 0..3 {
+        vault.grade(KEY, Rating::Good, at, None, "").unwrap();
+    }
+    damage(&mut vault);
+    // Now the index cannot be made again either.
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    assert!(vault.undo(3).is_err());
+    std::fs::remove_dir(&index).unwrap();
+    assert_eq!(vault.undo(3).unwrap().as_deref(), Some(KEY));
+    assert_eq!(reps(&vault), 2);
+
+    damage(&mut vault);
+    assert_eq!(vault.undo(3).unwrap().as_deref(), Some(KEY));
+    assert_eq!(reps(&vault), 1);
+
+    damage(&mut vault);
+    let mut other = open(dir.path());
+    other.grade(KEY, Rating::Good, 4, None, "").unwrap();
+    std::fs::write(&index, "damaged".repeat(1000)).unwrap();
+    assert!(vault.load_reviews().unwrap());
+    assert_eq!(reps(&vault), 2);
+    assert_eq!(reps(&open(dir.path())), 2);
+}
+
+#[test]
+fn a_rename_that_a_damaged_index_stopped_can_be_repeated() {
+    let notes = [("Bio.md", CARD), ("Cell.md", "See [[Bio]].\n")];
+    let (dir, mut vault) = vault_with(&notes);
+    let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+    index.execute_batch("DROP TABLE links").unwrap();
+    assert!(vault.rename("Bio.md", "Biology.md").is_err());
+    assert_eq!(content(&vault, "Cell.md"), "See [[Bio]].\n");
+    vault.rename("Bio.md", "Biology.md").unwrap();
+    assert_eq!(content(&vault, "Cell.md"), "See [[Biology]].\n");
+}
+
+#[test]
+fn a_vault_opens_when_a_file_of_the_write_lock_is_damaged() {
+    let (dir, _) = vault_with(&[("Bio.md", CARD)]);
+    for name in ["turn.db", "lock.db"] {
+        let path = dir.path().join(".gyrus").join(name);
+        std::fs::write(path, "damaged".repeat(1000)).unwrap();
+        let card = format!("- {name} >> kept");
+        open(dir.path()).append("Bio.md", &card).unwrap();
+    }
+    assert_eq!(card_paths(&open(dir.path())).len(), 3);
+}
+
+#[test]
+fn an_index_whose_tables_are_from_different_times_is_made_again() {
+    let notes = [
+        ("Bio.md", "- Nucleus >> DNA\n\nSee [[Cell]].\n"),
+        ("Cell.md", "- Cell >> small\n"),
+    ];
+    let (dir, _) = vault_with(&notes);
+    for sql in [
+        "DELETE FROM files WHERE path = 'Bio.md'",
+        "DELETE FROM fts WHERE rowid >> 32 = (SELECT id FROM files WHERE path = 'Bio.md')",
+    ] {
+        let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+        assert!(index.execute(sql, []).unwrap() > 0);
+        drop(index);
+        let vault = open(dir.path());
+        assert_eq!(card_paths(&vault), ["Bio.md", "Cell.md"]);
+        assert_eq!(vault.search("nucleus", 10).unwrap().len(), 1);
+        assert_eq!(vault.backlinks("Cell.md").unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn an_index_is_kept_whose_note_has_nothing_to_search_in() {
+    let (dir, _) = vault_with(&[("Empty.md", "- \u{a0}\n")]);
+    let index = Connection::open(dir.path().join(".gyrus/index.db")).unwrap();
+    index
+        .execute("UPDATE files SET title = 'kept'", [])
+        .unwrap();
+    drop(index);
+    assert_eq!(open(dir.path()).files().unwrap()[0].title, "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_damaged_index_is_made_again_and_the_one_of_another_user_stays() {
+    const NAME: &str = "a_damaged_index_is_made_again_and_the_one_of_another_user_stays";
+    if let Some(dir) = std::env::var_os("GYRUS_TEST_VAULT") {
+        let dir = Path::new(&dir);
+        let of_another = || std::fs::read(dir.join(".gyrus/index.db")).unwrap();
+        let before = of_another();
+        let mut vault = open(dir);
+        let index = dir.join(".gyrus/index-12345.db");
+        assert!(index.exists());
+        let damage = || std::fs::write(&index, "damaged".repeat(1000)).unwrap();
+        damage();
+        assert_eq!(vault.search("nucleus", 9).unwrap().len(), 1);
+        damage();
+        vault.append("Bio.md", "- Nucleus >> centre").unwrap();
+        damage();
+        assert_eq!(open(dir).search("nucleus", 9).unwrap().len(), 2);
+        assert!(of_another() == before);
+        return;
+    }
+    let (dir, _vault) = vault_with(&[("Bio.md", CARD)]);
+    let status = run_with_file_limit(NAME, dir.path(), &as_another_user(dir.path()));
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_the_write_lock_that_links_to_a_note_leaves_the_note_as_it_is() {
+    let link = |note: &Path, file: &Path, is_hard| match is_hard {
+        true => std::fs::hard_link(note, file),
+        false => std::os::unix::fs::symlink(note, file),
+    };
+    let names = ["turn.db", "lock.db"];
+    for (name, is_hard) in names.iter().flat_map(|name| [(name, false), (name, true)]) {
+        let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
+        drop(vault);
+        let note = dir.path().join("Bio.md");
+        let file = dir.path().join(".gyrus").join(name);
+        std::fs::remove_file(&file).unwrap();
+        link(&note, &file, is_hard).unwrap();
+        let opened = Vault::open(dir.path(), TimeZone::UTC);
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), CARD);
+        assert!(matches!(opened, Err(Error::Index(_))));
+    }
+}
+
+/// Otherwise programs would not wait for each other.
+#[cfg(unix)]
+#[test]
+fn a_vault_does_not_open_without_the_right_to_change_the_write_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _other) = vault_with(&[("Bio.md", CARD)]);
+    for name in ["turn.db", "lock.db"] {
+        let file = dir.path().join(".gyrus").join(name);
+        let set_mode = |mode| {
+            let permissions = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&file, permissions).unwrap();
+        };
+        set_mode(0o444);
+        assert!(matches!(
+            Vault::open(dir.path(), TimeZone::UTC),
+            Err(Error::File(path, _)) if path == file
+        ));
+        set_mode(0o600);
+    }
+}
+
+#[test]
 fn a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one() {
     const NAME: &str =
         "a_vault_opens_when_a_sync_replaces_the_index_of_a_running_program_with_a_damaged_one";
@@ -2708,6 +2968,32 @@ fn what_only_the_owner_may_read_stays_private_in_the_index_the_trash_and_new_fol
     assert_eq!(mode("Newest"), 0o710);
 }
 
+/// The setup for `run_with_file_limit` that gives this user another number.
+#[cfg(unix)]
+fn as_another_user(dir: &Path) -> String {
+    const SOURCE: &str = "
+        #ifdef __APPLE__
+        unsigned geteuid(void);
+        static unsigned another(void) { return 12345; }
+        __attribute__((used, section(\"__DATA,__interpose\")))
+        static const void *replaced[] = {(void *)another, (void *)geteuid};
+        #else
+        unsigned geteuid(void) { return 12345; }
+        #endif\n";
+    let (source, library) = (dir.join(".user.c"), dir.join(".user.so"));
+    std::fs::write(&source, SOURCE).unwrap();
+    let mut compiler = std::process::Command::new("cc");
+    let compiler = compiler.args(["-shared", "-fPIC", "-o"]);
+    let compiled = compiler.arg(&library).arg(source).status().unwrap();
+    assert!(compiled.success());
+    let variable = if cfg!(target_os = "macos") {
+        "DYLD_INSERT_LIBRARIES"
+    } else {
+        "LD_PRELOAD"
+    };
+    format!("export {variable}='{}';", library.display())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read() {
@@ -2763,14 +3049,7 @@ fn a_vault_opens_for_several_users_of_whom_each_has_notes_that_no_other_may_read
     }
     // Shows its names, but nothing about the files.
     set_mode(dir.path(), "Listed", 0o400);
-    let (source, library) = (dir.path().join(".user.c"), dir.path().join(".user.so"));
-    std::fs::write(&source, "unsigned geteuid(void) { return 12345; }").unwrap();
-    let mut compiler = std::process::Command::new("cc");
-    let compiler = compiler.args(["-shared", "-fPIC", "-o"]);
-    let compiled = compiler.arg(&library).arg(source).status().unwrap();
-    assert!(compiled.success());
-    let setup = format!("export LD_PRELOAD='{}';", library.display());
-    let status = run_with_file_limit(NAME, dir.path(), &setup);
+    let status = run_with_file_limit(NAME, dir.path(), &as_another_user(dir.path()));
     for path in SECRETS.into_iter().chain(["Listed", "Later"]) {
         set_mode(dir.path(), path, 0o700);
     }
@@ -3107,6 +3386,21 @@ fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
     }
     assert_eq!(content(&vault, "Index.md"), "[[Bio/a]]\n");
     assert_eq!(card_paths(&vault), ["Bio/a.md"]);
+}
+
+#[test]
+fn a_vault_answers_while_a_change_waits_for_another_program() {
+    let watched = Watched::new(vault_with(&[("Bio.md", CARD)]));
+    let other = Connection::open(watched.dir.path().join(".gyrus/lock.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    watched.write("Cell.md", "- Cell >> small\n");
+    // Until the change is noticed.
+    std::thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    assert_eq!(card_paths(&watched.vault()), ["Bio.md"]);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    drop(other);
+    watched.expect_events(&["+Cell.md"]);
 }
 
 #[cfg(target_os = "linux")]

@@ -21,6 +21,11 @@ mod unix {
         file.uid() == user()
     }
 
+    /// Then its content is also that of a file somewhere else.
+    pub(crate) fn has_other_names(file: &Metadata) -> bool {
+        file.nlink() > 1
+    }
+
     /// The innermost place that can be seen belongs to the user who keeps the path private.
     pub(crate) fn is_kept_by_other(path: &Path) -> bool {
         let seen = path.ancestors().find_map(|place| fs::metadata(place).ok());
@@ -153,6 +158,11 @@ mod other {
     use std::fs::{self, File, Metadata};
     use std::io;
     use std::path::{Path, PathBuf};
+
+    /// The standard library cannot tell yet.
+    pub(crate) fn has_other_names(_: &Metadata) -> bool {
+        false
+    }
 
     pub(crate) fn is_kept_by_other(_: &Path) -> bool {
         false
