@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -76,6 +77,15 @@ it("serves the files of the app and of the vault whole, and no others", async ()
   for (const path of ["", "gone.pdf", "../web/index.html", ".fermate/index.db", ".fermate"]) expect((await get(`/api/raw?path=${path}`))[0], path).toBeGreaterThanOrEqual(400)
   mkdirSync(join(root, "vault/Folder"))
   expect((await get("/api/raw?path=Folder"))[0]).toBe(404)
+})
+
+it("runs the scripts of the app and none of a note", async () => {
+  writeFileSync(join(root, "web/index.html"), "<script>theme()</script><script type=\"module\" src=\"/assets/app-1.js\"></script><body></body>")
+  writeFileSync(join(root, "vault/a.js"), "stolen()")
+  const policy = (await ask("/note/Secret.md", { headers: login })).headers.get("content-security-policy")
+  expect(policy).toBe("script-src 'self' 'wasm-unsafe-eval' 'sha256-HASH'; object-src 'none'; base-uri 'none'".replace("HASH", createHash("sha256").update("theme()").digest("base64")))
+  // A note could load this one, as it is at the same origin.
+  expect((await ask("/api/raw?path=a.js", { headers: login })).headers.get("content-type")).toBe("application/octet-stream")
 })
 
 it("refuses writes that another website sends, also behind a proxy", async () => {

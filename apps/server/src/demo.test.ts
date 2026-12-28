@@ -287,7 +287,7 @@ it("shows no way out of the copy and nothing of the server", async () => {
 it("runs nothing that was uploaded", async () => {
   const a = await visit()
   const script = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>parent.stolen()</script></svg>')
-  for (const [name, type, isShown] of [["a.svg", "image/svg+xml", false], ["a.html", "text/html; charset=utf-8", false], ["a.HTML", "text/html; charset=utf-8", false], ["a.xhtml", "application/octet-stream", false], ["a.js", "text/javascript", false], ["a.png", "image/png", true], ["a.pdf", "application/pdf", true]] as const) {
+  for (const [name, type, isShown] of [["a.svg", "image/svg+xml", false], ["a.html", "text/html; charset=utf-8", false], ["a.HTML", "text/html; charset=utf-8", false], ["a.xhtml", "application/octet-stream", false], ["a.js", "application/octet-stream", false], ["a.MJS", "application/octet-stream", false], ["a.png", "image/png", true], ["a.pdf", "application/pdf", true]] as const) {
     const { path } = await a.upload(name, script)
     for (const url of [`raw?path=${path}`, `embed?target=${path}`]) {
       const answer = await a.api("GET", url)

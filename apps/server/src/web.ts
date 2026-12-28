@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { type FileHandle, open } from "node:fs/promises"
 import type { Server } from "node:http"
@@ -84,6 +85,15 @@ export function contentOf(file: string): ReadableStream<Uint8Array> {
   )
 }
 
+/**
+ * Only the scripts of the app run in its page, and none that a note brings with it. pdf.js reads some pictures with WebAssembly.
+ * Vault files are at the same origin, so none of them may have the type of a script.
+ */
+function onlyOwnScripts(html: string): string {
+  const inline = [...html.matchAll(/<script>([^]*?)<\/script>/g)].map(([, code]) => ` 'sha256-${createHash("sha256").update(code).digest("base64")}'`)
+  return `script-src 'self' 'wasm-unsafe-eval'${inline.join("")}; object-src 'none'; base-uri 'none'`
+}
+
 type Answer = Response | Promise<Response>
 
 /** The files of the app below `base`. Every other address is a page of it, which `page` finishes. */
@@ -95,7 +105,9 @@ export function appFiles(app: Hono, webDir: string, base: string, page: (c: Cont
     const file = join(webDir, rel)
     if (file === index || !file.startsWith(webDir) || !existsSync(file) || !statSync(file).isFile()) {
       // The addresses in the page start at `/`, those in the other files at their own place.
-      return page(c, readFileSync(index, "utf8").replaceAll('="/', `="${base}/`))
+      const html = readFileSync(index, "utf8").replaceAll('="/', `="${base}/`)
+      c.header("Content-Security-Policy", onlyOwnScripts(html))
+      return page(c, html)
     }
     return c.body(contentOf(file), 200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",

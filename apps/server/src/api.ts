@@ -62,13 +62,14 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     const body = await c.req.json<{ path: string; content?: string }>()
     return c.json(await vault.create(body.path, body.content ?? ""))
   })
-  // Vault files are user content: sandboxed so an SVG or HTML file cannot run script against the API.
+  // Vault files are user content: sandboxed so an SVG or HTML file cannot run script against the API, and a script is only a file.
+  const typeOf = (p: string) => (/\.m?js$/i.test(p) ? undefined : MIME[extname(p).toLowerCase()]) ?? "application/octet-stream"
   const raw = (c: Context, p: string) => {
     const file = vault.abs(p)
     const stat = statSync(file, { throwIfNoEntry: false })
     if (!stat?.isFile()) throw new NotFoundError(`Not found: ${p}`)
     return c.body(contentOf(file), 200, {
-      "Content-Type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream",
+      "Content-Type": typeOf(p),
       "Content-Length": String(stat.size),
       "Content-Security-Policy": "sandbox",
       "Cache-Control": "no-cache",
