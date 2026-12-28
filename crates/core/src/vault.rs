@@ -172,6 +172,8 @@ pub struct FileInfo {
     pub size: u64,
     /// Only notes have one.
     pub hash: Option<String>,
+    /// How many cards are in it.
+    pub cards: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -879,7 +881,7 @@ impl Vault {
     }
 
     pub fn files(&self) -> Result<Vec<FileInfo>> {
-        const FILES: &str = "SELECT path, title, mtime, size, hash FROM files ORDER BY path";
+        const FILES: &str = "SELECT path, title, mtime, size, hash, (SELECT count(*) FROM cards WHERE cards.path = files.path) FROM files ORDER BY path";
         self.rows(FILES, [], |row| {
             let path: String = row.get(0)?;
             Ok(FileInfo {
@@ -889,6 +891,7 @@ impl Vault {
                 mtime: row.get(2)?,
                 size: row.get(3)?,
                 hash: row.get(4)?,
+                cards: row.get(5)?,
             })
         })
     }

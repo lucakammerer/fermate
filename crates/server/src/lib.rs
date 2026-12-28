@@ -567,6 +567,11 @@ async fn stats(State(api): Api, Query(of): Query<Among>) -> Response {
         stats["queue"] = json!(queue.len());
         let new = queue.iter().filter(|card| card.state == Learned::New);
         stats["newToday"] = json!(new.count());
+        for own in stats["courses"].as_array_mut().into_iter().flatten() {
+            let mine = queue.iter().filter(|card| card.row.course.as_deref() == own["id"].as_str());
+            let mine = mine.count();
+            own["queue"] = json!(mine);
+        }
         Ok(stats)
     };
     api.json(stats).await

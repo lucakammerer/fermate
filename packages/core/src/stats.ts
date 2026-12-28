@@ -21,6 +21,8 @@ export interface CourseStats {
   total: number
   new: number
   due: number
+  /** What a review of the course would show today: what is due and the new ones. */
+  queue?: number
   readiness: number | null
 }
 

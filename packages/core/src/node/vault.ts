@@ -653,7 +653,7 @@ export class Vault extends EventEmitter {
   }
 
   files(): FileInfo[] {
-    return this.db.prepare("SELECT path, kind, title, mtime, size, hash FROM files ORDER BY path").all() as unknown as FileInfo[]
+    return this.db.prepare("SELECT path, kind, title, mtime, size, hash, (SELECT count(*) FROM cards WHERE cards.path = files.path) AS cards FROM files ORDER BY path").all() as unknown as FileInfo[]
   }
 
   read(rel: string): { content: string; hash: string } {

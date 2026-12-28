@@ -8,6 +8,8 @@ export interface FileInfo {
   mtime: number
   size: number
   hash?: string
+  /** How many cards are in it. */
+  cards: number
 }
 
 export interface CardRow extends Card {
