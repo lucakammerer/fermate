@@ -33,7 +33,8 @@ const MOTIONS = {
   dialog: ["/courses", [], ".head .btn"],
   // Deletes a note and takes it back.
   notice: [note, [".topbar [aria-haspopup=menu]:last-of-type"], ".menu .bad", { until: ".toast", back: ".toast button" }],
-  beside: [note, [], (phone) => (phone ? null : ".topbar .tools .btn:has(.word)")],
+  cards: [note, [], ".topbar [aria-pressed]"],
+  beside: [note, [".topbar [aria-haspopup=menu]:last-of-type"], ".menu button"],
 }
 
 const press = (page, selector) => page.evaluate((s) => document.querySelector(s).click(), selector)
