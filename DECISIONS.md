@@ -509,3 +509,16 @@
 - **The date is saved when its year is whole.** The field sends every digit, and the year 2 was written into the file. The aim is a list from 75 to 97 %, so nothing can be typed that the app refuses.
 - **The search page finds while typing** and shows of a note only the lines with the words in them. A note whose title fits was listed with every line it has.
 - **Tailwind is gone.** Pictures of 32 views before and after are the same but for 2 pixels at a date field. `design.css` got the few resets that were missing. The lock file lost the packages that nothing needs any more, by a script, as `pnpm install` was not to be run.
+
+## New design: what a stranger did not find (28 December)
+
+- **One number for what is left.** While learning, a card is done when it does not come back in this session, so the total minus what is done is always the number in the sidebar. A new card gets its id with the first answer, and the page now takes it over: without it the same card counted twice.
+- **A card that comes back in ten minutes is shown at once when nothing else is left.** That stays: waiting in front of an empty page helps nobody, and the line says "1 once more".
+- **The exam date is a link wherever it stands** (Today, course page, search), and goes to the field where it is changed. The menu of a course names it too. The field itself stays in one place.
+- **Properties are a dialog with words** for other names, tags and new cards a day. It writes only the fields that were changed. Everything else in the frontmatter is reached with the cursor, up from the first line.
+- **Only courses, notes and tags scroll in the sidebar.** Search and settings stay in sight, except on a phone on its side.
+- **The text of a PDF is one stop for the keyboard.** Arrows mark whole lines, Shift takes more, left and right move the start by a word, Enter goes to the buttons. A caret of its own in the PDF would need the browser's caret browsing, which few people have on.
+- **What was kept from a PDF is coloured in it** with the CSS Custom Highlight API. Browsers without it show the list beside it, as before.
+- **A deleted note comes back with "Undo" in the message.** `.trash` stays hidden, as in Obsidian, and the question before deleting says where the file is. The note comes back as it was last typed, also what was not saved yet.
+- **Opening a page puts the focus into it**, so that Tab goes on there and not at the top of the window.
+- **"Write a card" fills in a form in the line:** Tab or Enter goes from the question to the answer.
