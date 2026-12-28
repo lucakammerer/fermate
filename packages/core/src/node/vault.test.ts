@@ -1228,6 +1228,18 @@ aliases: ['${"`"}', DNA]
     }
   }, 60_000)
 
+  it("repeats the rename of a folder that was killed after it changed the links", async () => {
+    const files = { "Cell.md": "x\n", "Bio/Cell.md": "y\n", "Bio/a.md": "[[Bio/Cell]]\n", "b.md": "[[Bio/Cell]] [[a]]\n" }
+    const [dir, again] = [vaultWith(files), vaultWith(files)]
+    await (await open(dir)).renameFolder("Bio", "Chem")
+    const read = (path: string) => readFileSync(join(dir, path), "utf8")
+    expect([read("Chem/a.md"), read("b.md")]).toEqual(["[[Chem/Cell]]\n", "[[Chem/Cell]] [[a]]\n"])
+    writeFileSync(join(again, "Bio/a.md"), read("Chem/a.md"))
+    writeFileSync(join(again, "b.md"), read("b.md"))
+    await (await open(again)).renameFolder("Bio", "Chem")
+    expect(snapshot(again)).toEqual(snapshot(dir))
+  })
+
   it("keeps every link when two programs rename a note at once and a third one adds links to it", async () => {
     const dir = vaultWith({ "Cell.md": CARD, ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${i}.md`, "[[Cell]]\n"])) })
     const run = async (work: string) => {

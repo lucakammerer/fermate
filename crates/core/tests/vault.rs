@@ -3198,6 +3198,32 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
     }
 }
 
+/// This is what is left when the program is killed after it changed the links.
+#[test]
+fn a_folder_rename_that_was_killed_can_be_repeated() {
+    let files = [
+        ("Cell.md", "x\n"),
+        ("Bio/Cell.md", "y\n"),
+        ("Bio/a.md", "[[Bio/Cell]]\n"),
+        ("b.md", "[[Bio/Cell]] [[a]]\n"),
+    ];
+    let texts = |vault: &Vault| {
+        let paths = vault.files().unwrap().into_iter().map(|file| file.path);
+        let texts = paths.map(|path| (content(vault, &path), path));
+        texts.collect::<Vec<_>>()
+    };
+    let (_dir, mut vault) = vault_with(&files);
+    vault.rename_folder("Bio", "Chem").unwrap();
+    let expected = texts(&vault);
+    let (a, b) = (content(&vault, "Chem/a.md"), content(&vault, "b.md"));
+    assert_eq!([&*a, &*b], ["[[Chem/Cell]]\n", "[[Chem/Cell]] [[a]]\n"]);
+    let [cell, other, ..] = files;
+    let killed = [cell, other, ("Bio/a.md", &*a), ("b.md", &*b)];
+    let (_dir, mut vault) = vault_with(&killed);
+    vault.rename_folder("Bio", "Chem").unwrap();
+    assert_eq!(texts(&vault), expected);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_deleted_gets_no_second_copy() {
