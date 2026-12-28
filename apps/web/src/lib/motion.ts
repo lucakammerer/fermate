@@ -43,6 +43,9 @@ export function copyOf(el: HTMLElement): HTMLElement {
   return copy
 }
 
+/** What came and went between two frames leaves without a picture. */
+export const wasSeen = (el: Element): boolean => !el.getAnimations().some((a) => a.pending)
+
 /** Lets a copy go to `to` and takes it out of the page. */
 export function leave(copy: HTMLElement, to: Keyframe, ms: number, ease: Ease = "ease-in"): void {
   void over(play(copy, now(copy), to, ms, ease, { fill: "forwards" })).then(() => copy.remove())
@@ -65,6 +68,9 @@ export interface Left {
 export function pageLeaves(view: HTMLElement): Left {
   const copy = copyOf(view)
   Object.assign(copy.style, now(view))
+  // What only fades can be in the middle of it.
+  const fading = copy.querySelectorAll<HTMLElement>("[data-fade]")
+  view.querySelectorAll("[data-fade]").forEach((x, i) => (fading[i].style.opacity = getComputedStyle(x).opacity))
   return { copy, top: view.scrollTop }
 }
 
@@ -148,7 +154,7 @@ function morph(small: HTMLElement, big: HTMLElement, study: HTMLElement, today?:
   const both = { fill: "both" as const }
   const move = play(shell, open ? A : Z, open ? Z : A, open ? 460 : 400, "sm", both)
   const all = open
-    ? [move, play(photo, { opacity: 1 }, { opacity: 0 }, 200, "ease-in-out", { ...both, delay: 50 }), play(page, { opacity: 0 }, { opacity: 1 }, 220, "ease-out", { ...both, delay: 170 })]
+    ? [move, play(photo, { opacity: 1 }, { opacity: 0 }, 190, "ease-in-out", { ...both, delay: 40 }), play(page, { opacity: 0 }, { opacity: 1 }, 220, "ease-out", { ...both, delay: 185 })]
     : [move, play(page, { opacity: 1 }, { opacity: 0 }, 110, "ease-out", both), play(photo, { opacity: 0 }, { opacity: 1 }, 200, "ease-out", { ...both, delay: 70 })]
   morphing = { shell, all, hidden }
   void Promise.all(all.map(over)).then(() => {
@@ -158,11 +164,11 @@ function morph(small: HTMLElement, big: HTMLElement, study: HTMLElement, today?:
   })
   if (open) {
     play(study, { opacity: 0 }, { opacity: 1 }, 220, "ease-out")
-    rest.forEach((x) => play(x, { opacity: 0 }, { opacity: 1 }, 260, "ease-out", { delay: 190 }))
+    rest.forEach((x) => play(x, { opacity: 0 }, { opacity: now(x).opacity }, 260, "ease-out", { delay: 190 }))
     void after(move)
   } else {
-    rest.forEach((x) => play(x, { opacity: 1 }, { opacity: 0 }, 90, "ease-out", both))
-    void after(play(study, { opacity: 1 }, { opacity: 0 }, 220, "ease-in-out", { ...both, delay: 90 }))
+    rest.forEach((x) => play(x, { opacity: now(x).opacity }, { opacity: 0 }, 90, "ease-out", both))
+    void after(play(study, { opacity: 1 }, { opacity: 0 }, 220, "ease-in-out", { ...both, delay: 50 }))
   }
 }
 
@@ -180,6 +186,7 @@ globalThis.document?.addEventListener(
 
 /** What was closed: its last picture goes back to where it came from, and the page below has the input again. */
 function closes(el: HTMLElement, scrim: boolean, to: Keyframe, ms: number): void {
+  if (!wasSeen(el)) return
   const host = [...document.querySelectorAll<HTMLElement>("dialog[open]")].filter((x) => x !== el).at(-1) ?? document.querySelector<HTMLElement>(".app")!
   const start = now(el)
   const origin = getComputedStyle(el).transformOrigin
@@ -218,6 +225,7 @@ export function unfolds(el: HTMLElement): () => void {
 export function shows(el: HTMLElement): () => void {
   play(el, { opacity: 0, transform: "translateY(24px) scale(0.95)" }, { opacity: 1, transform: "none" }, 420, "sp")
   return () => {
+    if (!wasSeen(el)) return
     const { left, top } = el.getBoundingClientRect()
     const copy = copyOf(el)
     Object.assign(copy.style, { left: `${left}px`, top: `${top}px`, bottom: "auto", translate: "none", ...now(el) })

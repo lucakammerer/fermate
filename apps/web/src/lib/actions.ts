@@ -97,10 +97,12 @@ export function useActions() {
       const name = titleOf(files, path)
       const wasOpen = nav.file === path
       const course = courses.find((c) => c.id && c.path !== path && path.startsWith(`${c.id}/`))
+      const back = () => wasOpen && nav.go(base + notePath(path))
+      if (wasOpen) nav.instead(base + (course ? notePath(course.path) : "/"))
       const old = await drafts.trash(path).catch(failed)
-      if (!old) return
-      follow((p) => (p === path ? null : p), course && base + notePath(course.path))
-      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), wasOpen && nav.go(base + notePath(path))), tell))
+      if (!old) return back()
+      follow((p) => (p === path ? null : p))
+      say(t("deleted", { name }), () => void api.create(path, old.content).then(() => (refresh(), back()), tell))
     },
     async renameFolder(dir: string, course?: Course) {
       const old = course?.title ?? nameOf(dir)

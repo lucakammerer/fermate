@@ -64,7 +64,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
   const missing = failed ?? (draft?.missing ? "missing" : null)
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   const [mentions, setMentions] = useState<Mention[]>([])
-  const [cards, setCards] = useState<DueCard[]>([])
+  const [cards, setCards] = useState<DueCard[]>()
   /** How many of them a review would show now. */
   const [waiting, setWaiting] = useState(0)
   const [outline, setOutline] = useState<Heading[]>([])
@@ -246,7 +246,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
     const v = view.current
     if (!v) return
     const byLine = new Map<number, DueCard[]>()
-    for (const c of cards) byLine.set(c.line, [...(byLine.get(c.line) ?? []), c])
+    for (const c of cards ?? []) byLine.set(c.line, [...(byLine.get(c.line) ?? []), c])
     const badges = [...byLine].map(([line, cs]) => {
       const soonest = cs.reduce((a, b) => (a.state === 0 ? b : b.state === 0 ? a : (a.due ?? "") < (b.due ?? "") ? a : b))
       return { line, text: stateOf(soonest) }
@@ -275,6 +275,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
     return () => window.removeEventListener("keydown", flush)
   }, [side])
 
+  const name = nameOf(path)
   if (missing) {
     const [title, text, action, run] = missing === "missing" ? ([t("noteMissing"), path, t(side ? "close" : "toToday"), () => (side ? setSide(null) : navigate("/"))] as const) : ([t("offlineTitle"), t("noAnswer"), t("retry"), () => setFailed(null)] as const)
     return (
@@ -289,7 +290,6 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
 
   const isSaving = draft && !draft.theirs && !draft.failed && statusOf(draft) !== "saved"
   const course = courses.find((c) => c.path === path || (c.id && path.startsWith(`${c.id}/`)))
-  const name = nameOf(path)
   const pdfs = files
     .filter((f) => f.kind === "pdf" && (folderOf(f.path) === folderOf(path) || draft?.text.includes(nameOf(f.path))))
     .sort((a, b) => Number(name.startsWith(nameOf(b.path).replace(/\.pdf$/i, ""))) - Number(name.startsWith(nameOf(a.path).replace(/\.pdf$/i, ""))) || byPath(a, b))
@@ -396,7 +396,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
   return (
     <div className="note" onMouseDown={toEnd}>
       {text}
-      <NoteCards path={path} cards={cards} waiting={waiting} outline={outline} stateOf={stateOf} onJump={(line) => jump(line)} onWrite={writeCard} />
+      {cards && <NoteCards path={path} cards={cards} waiting={waiting} outline={outline} stateOf={stateOf} onJump={(line) => jump(line)} onWrite={writeCard} />}
       <Refs backlinks={backlinks} mentions={mentions} onBeside={setSide} onLink={(m) => void api.linkMention(m.path, m.line, path).then(loadMeta).catch(tell)} />
       {describing && draft && <Properties text={draft.text} course={!!own} onSave={(now) => now !== draft.text && drafts.change(draft, now)} onClose={() => setDescribing(false)} />}
       {suggesting && <Generate path={path} onClose={() => setSuggesting(false)} />}

@@ -91,6 +91,9 @@ export class Nav {
 
   readonly go = (href: string, { replace = false }: { replace?: boolean } = {}) => this.show(href, replace || href === this.state.href, replace ? "same" : "link")
 
+  /** Another page takes the place of the one that is shown, as its file goes. */
+  readonly instead = (href: string) => this.show(href, true, "link")
+
   /** The browser went back or forward. */
   readonly moved = () => {
     const at = (this.page.history.state as { at?: number } | null)?.at ?? this.state.at
