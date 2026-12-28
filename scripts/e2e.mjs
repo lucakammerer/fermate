@@ -12,7 +12,8 @@ const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWit
 // With GYRUS_PASSWORD the browser logs in.
 const httpCredentials = process.env.GYRUS_PASSWORD ? { username: "gyrus", password: process.env.GYRUS_PASSWORD } : undefined
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
-const page = await browser.newPage({ httpCredentials })
+// High enough for a whole note, as the editor draws only the lines in view.
+const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1600 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
