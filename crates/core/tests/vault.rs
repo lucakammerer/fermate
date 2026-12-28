@@ -1312,6 +1312,16 @@ fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
     }
 }
 
+/// Nothing that is written to `/dev/null` can be flushed to a disk.
+#[cfg(unix)]
+#[test]
+fn a_review_that_does_not_reach_the_disk_is_not_reported_as_saved() {
+    let (dir, mut vault) = vault_with(&[("a.md", CARD)]);
+    std::os::unix::fs::symlink("/dev/null", dir.path().join(LOG)).unwrap();
+    let graded = vault.grade(KEY, Rating::Good, 0, None, "");
+    assert!(matches!(graded, Err(Error::File(..))), "{graded:?}");
+}
+
 #[test]
 fn every_line_counts_with_a_byte_order_mark_and_without_a_last_line_ending() {
     let line = |id, day| review_line(id, &format!("2026-10-0{day}T08:00:00Z"));

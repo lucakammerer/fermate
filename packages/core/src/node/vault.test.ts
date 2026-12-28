@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { EventEmitter, once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -442,6 +442,35 @@ describe("vault", () => {
       await v.grade(key, 3)
       expect(v.state(key)?.history).toHaveLength(reviews)
       expect(readFileSync(log).subarray(0, before.length)).toEqual(Buffer.from(before))
+    }
+  })
+
+  it("has reviews, notes and the names of new files and folders on the disk before it reports them", async () => {
+    const dir = vaultWith({ "Bio/a.md": "- a >> b\n" })
+    const log = ".fermate/reviews.jsonl"
+    const v = await open(dir)
+    let flushed: number[] = []
+    const inode = (path: string) => statSync(join(dir, path)).ino
+    const notFlushed = async (change: () => unknown, ...paths: string[]) => {
+      flushed = []
+      await change()
+      return paths.filter((path) => !flushed.includes(inode(path)))
+    }
+    const spy = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => void flushed.push(fstatSync(fd).ino))
+    syncBuiltinESMExports()
+    try {
+      expect(await notFlushed(() => v.grade(v.cards()[0].key, 3), "Bio/a.md", "Bio", log, ".fermate", "")).toEqual([])
+      expect(await notFlushed(() => v.grade(v.cards()[0].key, 3), log)).toEqual([])
+      expect(await notFlushed(() => v.undo(), log)).toEqual([])
+      expect(await notFlushed(() => v.create("New/Sub/c", ""), "New/Sub/c.md", "New/Sub", "New", "")).toEqual([])
+      expect(await notFlushed(() => v.renameFolder("Bio", "Chem/Bio"), "Chem", "")).toEqual([])
+      expect(await notFlushed(() => v.trash("New/Sub/c.md"), "New/Sub", ".trash/New/Sub", ".trash/New", ".trash", "")).toEqual([])
+      // Many files at once do not flush their folder again for each of them.
+      await notFlushed(() => applyPlan(v, { ...emptyPlan(), files: ["a", "b", "c"].map((name) => ({ path: `Import/${name}.md`, content: "" })) }))
+      expect(flushed.filter((ino) => ino === inode("Import"))).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
     }
   })
 
