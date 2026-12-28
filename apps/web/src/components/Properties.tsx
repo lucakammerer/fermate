@@ -27,16 +27,20 @@ export function Properties({ text, course, onSave, onClose }: { text: string; co
   const [names, setNames] = useState(old.names)
   const [tags, setTags] = useState(old.tags)
   const [fresh, setFresh] = useState(old.fresh)
+  const [stuck, setStuck] = useState(false)
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     // A value that nobody touched keeps the form that its author gave it.
-    onSave(
-      withProperties(text, {
-        ...(names !== old.names && { aliases: words(names), alias: undefined }),
-        ...(tags !== old.tags && { tags: words(tags) }),
-        ...(fresh !== old.fresh && { new_per_day: fresh ? Number(fresh) : undefined }),
-      }),
-    )
+    const values = {
+      ...(names !== old.names && { aliases: words(names), alias: undefined }),
+      ...(tags !== old.tags && { tags: words(tags) }),
+      ...(fresh !== old.fresh && { new_per_day: fresh ? Number(fresh) : undefined }),
+    }
+    if (Object.keys(values).length) {
+      const changed = withProperties(text, values)
+      if (changed === null) return setStuck(true)
+      onSave(changed)
+    }
     onClose()
   }
   return (
@@ -46,6 +50,11 @@ export function Properties({ text, course, onSave, onClose }: { text: string; co
         <Field label={t("otherNames")} hint={t("otherNamesText")} value={names} onChange={setNames} />
         <Field label={t("tags")} hint={t("tagsText")} value={tags} onChange={setTags} />
         {course && <Field label={t("newADay")} hint={t("newADayText", { n: DEFAULT_NEW_PER_DAY })} type="number" min={0} max={999} value={fresh} onChange={setFresh} />}
+        {stuck && (
+          <p className="warn" role="alert">
+            {t("propertiesStuck")}
+          </p>
+        )}
         <div className="acts">
           <button type="button" className="btn alt" onClick={onClose}>
             {t("cancel")}

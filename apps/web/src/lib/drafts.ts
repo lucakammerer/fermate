@@ -148,14 +148,15 @@ export class Drafts {
     if (text !== d.text) this.change(d, text)
   }
 
-  /** Returns what the file had in it, so that the note can be made again. */
+  /** Returns the last text of the note, also one that could not be saved, so that the note can be made again. */
   trash(path: string) {
     return this.whenSaved(async () => {
       const { content } = await this.disk.file(path)
       await this.disk.trash(path)
       const d = this.drafts.get(path)
+      const last = d && unsaved(d) ? keepLineBreaks(content, d.text) : content
       if (d) this.discard(d)
-      return { content }
+      return { content: last }
     })
   }
 

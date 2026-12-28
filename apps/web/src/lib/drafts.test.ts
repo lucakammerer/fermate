@@ -661,6 +661,28 @@ test("a note that is deleted in a conflict leaves nothing behind", async () => {
   expect(shelf.length).toBe(0)
 })
 
+test("a note that is deleted in a conflict or offline comes back as it was typed", async () => {
+  server.files.set("a.md", "start\r\n")
+  const page = start()
+  const a = await open(page, "a.md")
+  a.type("mine\n")
+  server.write("a.md", "theirs\r\n")
+  await pass(1000)
+  expect(statusOf(a.draft)).toBe("conflict")
+  const trashed = page.trash("a.md")
+  await pass(2000)
+  expect((await trashed).content).toBe("start\r\nmine\r\n")
+  // A note that cannot be saved, for another reason than a conflict.
+  server.files.set("b.md", "b")
+  const b = await open(page, "b.md")
+  server.save = () => Promise.reject(new Error("disk full"))
+  b.type(" typed")
+  await pass(1000)
+  const gone = page.trash("b.md")
+  await pass(2000)
+  expect((await gone).content).toBe("b typed")
+})
+
 test("a moved note and a new one with its old name are both kept", async () => {
   server.files.set("a.md", "start")
   let page = start()

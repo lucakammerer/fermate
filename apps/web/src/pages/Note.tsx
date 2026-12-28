@@ -314,7 +314,10 @@ export function Note({ path, pane = "main" }: { path: string; pane?: "main" | "s
     const v = view.current
     if (!v) return
     const { doc } = v.state
-    snippet(`${doc.line(doc.lines).text.trim() ? "\n" : ""}- #{${t("question")}} >> #{${t("answer")}}`)(v, null, doc.length, doc.length)
+    // The snippet takes over the indentation of the line it starts in.
+    if (doc.line(doc.lines).length) v.dispatch({ changes: { from: doc.length, insert: "\n" } })
+    const end = v.state.doc.length
+    snippet(`- #{${t("question")}} >> #{${t("answer")}}`)(v, null, end, end)
     v.focus()
   }
 
