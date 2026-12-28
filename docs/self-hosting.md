@@ -26,7 +26,7 @@ notes.example.com {
 }
 ```
 
-After ten wrong passwords an address has to wait for up to a minute.
+After ten wrong passwords an address has to wait for up to a minute. `X-Forwarded-For` only counts if the proxy reaches Fermate from a private address, as in the same computer or Docker network. A proxy with a public address is taken for one visitor.
 
 ## Settings
 
