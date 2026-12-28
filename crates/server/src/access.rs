@@ -85,7 +85,11 @@ impl Guard {
 /// Where a request comes from. A proxy writes what it sees at the end of the header; what comes
 /// before that can be made up.
 fn address(request: &Request) -> String {
-    let forwarded = request.headers().get_all("x-forwarded-for").iter().last();
+    let forwarded = request
+        .headers()
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back();
     let forwarded = forwarded.and_then(|list| list.to_str().ok()?.rsplit(',').next());
     let socket = request.extensions().get::<ConnectInfo<SocketAddr>>();
     match (forwarded, socket) {
