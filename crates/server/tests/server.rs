@@ -157,7 +157,7 @@ async fn an_address_that_guesses_waits_for_a_minute() {
 async fn only_a_proxy_that_is_near_says_who_asks() {
     for (peer, expected) in [
         ("203.0.113.9:1", 429),
-        ("172.18.0.2:1", 401),
+        ("10.18.0.2:1", 401),
         ("[::ffff:10.0.0.2]:1", 401),
         ("[2001:db8::1]:1", 429),
     ] {
