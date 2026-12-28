@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Vault, applyPlan, resolvePlan } from "@fermate/core/node"
+import { zipSync } from "fflate"
 import { afterEach, describe, expect, it } from "vitest"
 import { IMPORTERS, readSource } from "./index"
 
@@ -43,6 +44,16 @@ describe("importers", () => {
       '---\ntitle: "Cells"\ntags: ["bio", "exam"]\n---\n\n- Mitochondria >>> ^lq-444455556666\n  - powerhouse of the cell\n- [ ] read chapter 2\n- The {{nucleus}} holds DNA\n',
     )
     expect(out["Logseq/Journal/2024-03-01.md"]).toBe("- See [[Biology/Cells#^lq-444455556666]]\n")
+  })
+
+  it("leaves out links in a folder and names in a zip that lead out of it", () => {
+    const [source, other] = [fixture({ "a.md": "" }), fixture({ "private.md": "" })]
+    symlinkSync(join(other, "private.md"), join(source, "file.md"))
+    symlinkSync(other, join(source, "folder"))
+    expect([...readSource(source).keys()]).toEqual(["a.md"])
+    const zip = join(other, "export.zip")
+    writeFileSync(zip, zipSync({ "a.md": new Uint8Array(), "../up.md": new Uint8Array(), "x/../../up.md": new Uint8Array() }))
+    expect([...readSource(zip).keys()]).toEqual(["a.md"])
   })
 
   it("strips Notion ids and rewrites links, properties and databases", () => {
