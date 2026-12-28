@@ -375,6 +375,31 @@ await page.keyboard.type("new")
 check(await until(() => read("Ids.md") === "- cell >> powerhouse ^g-aaaaaa\n- new\n- b >> c ^g-bbbbbb\n"), "a card keeps its id when it is typed on")
 check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are not shown")
 
+{
+  // A paper with two columns whose lines are not level.
+  const paper = await page.context().newPage()
+  const column = (name, left, top) => `<div style="position:absolute;width:260px;left:${left}px;top:${top}px">${Array.from({ length: 9 }, (_, i) => `<div>${name}${i + 1} alpha beta gamma end${name}${i + 1}</div>`).join("")}</div>`
+  await paper.setContent(`<body style="font:16px/19.2px Times">${column("L", 40, 60)}${column("R", 340, 69.6)}`)
+  writeFileSync(join(vault, "Columns.pdf"), await paper.pdf({ width: "680px", height: "400px" }))
+  await paper.close()
+  await page.goto(`${base}/pdf/Columns.pdf`, { waitUntil: "networkidle" })
+  const wrong = []
+  for (const name of ["L3", "R3"]) {
+    const { x, y, width, height } = await page.locator("main .textLayer span", { hasText: `${name} alpha` }).boundingBox()
+    for (const at of [0.15, 0.5, 0.85])
+      for (const past of [-1, 20]) {
+        await page.mouse.move(x + 1, y + height * at)
+        await page.mouse.down()
+        await page.mouse.move(x + width + past, y + height * at, { steps: 8 })
+        await page.mouse.up()
+        const got = await page.evaluate(() => window.getSelection().toString())
+        if (got !== `${name} alpha beta gamma end${name}`) wrong.push([name, at, past, got])
+      }
+  }
+  await page.mouse.click(5 + (await page.locator("main .textLayer").first().boundingBox()).x, 5 + (await page.locator("main .textLayer").first().boundingBox()).y)
+  check(!wrong.length && !(await page.evaluate(() => window.getSelection().toString())), `the mouse marks a line of one column and a click beside it ends that ${JSON.stringify(wrong)}`)
+}
+
 writeFileSync(join(vault, "Rechnerarchitektur/Marks.md"), "# Marks\n")
 await page.waitForTimeout(300)
 await fresh("Rechnerarchitektur/Marks.md")

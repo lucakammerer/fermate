@@ -526,7 +526,7 @@
 ## New design: what the second stranger did not find (28 December)
 
 - **The study plan has every card that the queue has.** Cards without a course stood in no plan, so its numbers did not match those of Today, and a vault without a course had no plan at all. In both cores and in the MCP tool `get_study_plan` they are now the last item of a day, with an empty id and title. For the same reason a course whose exam is over is planned again, as its cards still come.
-- **The page marks text in a PDF by itself.** The words of a PDF are many small elements, and next to them the browser takes the end of the page or of another line. The page looks for the closest line and marks up to its end. The browser still scrolls and marks single words and lines by double and triple click.
+- **The page marks text in a PDF by itself.** The words of a PDF are many small elements, and next to them the browser takes the end of the page or of another line. The page looks for the closest line and marks up to its end. On a word the browser is asked, because it also knows text that runs sideways, and next to the words the column counts that is closer. The browser still scrolls and marks single words and lines by double and triple click.
 - **Learning waits until everything typed is saved.** The key of a card without an id changes with its line, so a queue from before the save led to "This card no longer exists".
 - **A hit shows formulas whole or as "…".** The server cuts a hit after 14 words, also inside of a formula. A formula in which the word was found is bold as a whole.
 - **The sidebar goes to the tab that already shows a page.** A second tab for the same page is made with Cmd or Ctrl, the middle button or "+". Links inside of a page open in their tab, as before.
