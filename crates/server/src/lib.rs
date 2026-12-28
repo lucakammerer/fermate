@@ -2,18 +2,18 @@
 
 mod access;
 pub mod ai;
-mod website;
 
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fermate_core::fsrs::{Rating, State as Learned};
@@ -23,10 +23,17 @@ use fermate_core::notes::{self, Highlight};
 use fermate_core::vault::{Base, Error, Event, FileInfo, FileKind, SaveId, Shown, Vault};
 use fermate_core::watch::lock;
 use futures_util::{Stream, stream};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
+use hyper_util::rt::TokioIo;
+use hyper_util::service::TowerToHyperService;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+use tokio::time::sleep;
 use tower_http::csrf::CsrfLayer;
 use tower_http::services::ServeDir;
 
@@ -35,23 +42,13 @@ use crate::ai::Ai;
 
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
-/// The built web app.
-pub struct Web<'a> {
-    pub dir: &'a Path,
-    /// Shows the website in the folder `site` of `dir` on `/`, and the app with its API on `/app/`.
-    pub site: bool,
-}
-
-/// Serves the vault and the app. Everything but `/api/health` and the website needs the password.
-/// Without one only requests to this computer by its own name are answered. Other websites can
-/// change nothing. Without `ai` there are no card suggestions. `now` is the clock, in milliseconds
-/// since 1970.
-///
-/// # Panics
-/// If the website cannot be read.
+/// Serves the vault, and the built web app in `web`. Everything but `/api/health` needs the
+/// password. Without one only requests to this computer by its own name are answered. Other
+/// websites can change nothing. Without `ai` there are no card suggestions. `now` is the clock, in
+/// milliseconds since 1970.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
-    web: Option<Web>,
+    web: Option<&Path>,
     password: Option<&str>,
     ai: Option<Ai>,
     now: fn() -> i64,
@@ -65,37 +62,57 @@ pub fn app(
         "/api/events",
         get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
     );
-    if let Some(web) = &web {
+    if let Some(web) = web {
         app = app.merge(files(web));
     }
     let guard = Guard::new(password, now);
-    let guard = from_fn(move |request, next| guard.clone().check(request, next));
-    app = app.layer(guard.clone());
-    if let Some(Web { dir, site: true }) = web {
-        let to_app = get(async || Redirect::temporary("/app/"));
-        app = website::pages(&dir.join("site"))
-            .expect("the website can be read")
-            .route("/app", to_app.layer(guard))
-            .nest_service("/app/", app);
-    }
-    app.route("/api/health", get(async || Json(json!({ "ok": true }))))
-        .layer(CsrfLayer::new().with_rejection_response(|_| {
+    app.layer(from_fn(move |request, next| {
+        guard.clone().check(request, next)
+    }))
+    .route("/api/health", get(async || Json(json!({ "ok": true }))))
+    .layer(
+        CsrfLayer::new().with_rejection_response(|_| {
             (StatusCode::FORBIDDEN, "Forbidden origin").into_response()
-        }))
-        .layer(from_fn(access::protect))
-        // A PDF may be larger than the 2 MB that axum allows.
-        .layer(DefaultBodyLimit::disable())
+        }),
+    )
+    .layer(from_fn(access::protect))
+    // A PDF may be larger than the 2 MB that axum allows.
+    .layer(DefaultBodyLimit::disable())
+}
+
+/// Unlike with `axum::serve`, a request is also done if its connection ends before the answer, as
+/// for the last save of a page that closes.
+pub async fn serve(listener: TcpListener, app: Router) {
+    loop {
+        let (connection, address) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            // For example with too many open files.
+            Err(error) => {
+                eprintln!("{error}");
+                sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        let app = TowerToHyperService::new(app.clone());
+        let answer = service_fn(move |mut request: hyper::Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(address));
+            app.call(request)
+        });
+        let done = http1::Builder::new()
+            .half_close(true)
+            .serve_connection(TokioIo::new(connection), answer);
+        tokio::spawn(done);
+    }
 }
 
 /// The files of the app. Every other address is a page of it.
-fn files(web: &Web) -> Router {
-    let index = web.dir.join("index.html");
-    let base = if web.site { "=\"/app/" } else { "=\"/" };
+fn files(web: &Path) -> Router {
+    let index = web.join("index.html");
     let page = get(async move || match fs::read_to_string(index) {
-        Ok(page) => Html(page.replace("=\"/", base)).into_response(),
+        Ok(page) => Html(page).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     });
-    let files = ServeDir::new(web.dir)
+    let files = ServeDir::new(web)
         .append_index_html_on_directories(false)
         .fallback(page.clone());
     Router::new()

@@ -1,12 +1,10 @@
-//! The server without the `fermate` command, for `FERMATE_VAULT`, `PORT`, `FERMATE_WEB_DIR` and
-//! `FERMATE_SITE`.
+//! The server without the `fermate` command, for `FERMATE_VAULT`, `PORT` and `FERMATE_WEB_DIR`.
 
 use std::env;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use fermate_core::{setting, watch};
-use fermate_server::{Web, ai::Ai};
+use fermate_server::ai::Ai;
 use jiff::{Timestamp, tz::TimeZone};
 use tokio::net::TcpListener;
 
@@ -19,16 +17,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map_or(Ok(4748), |port| port.parse())?;
     let web = var("WEB_DIR").map(PathBuf::from);
-    let site = var("SITE").is_some();
-    if site && web.is_none() {
-        return Err("Set FERMATE_WEB_DIR to the folder with the website".into());
-    }
-    let web = web.as_deref().map(|dir| Web { dir, site });
     let password = var("PASSWORD");
 
     let (vault, _watcher) = watch::open(&root, TimeZone::system(), |_| {})?;
     let now = || Timestamp::now().as_millisecond();
-    let app = fermate_server::app(vault, web, password.as_deref(), Ai::from_env()?, now);
+    let app = fermate_server::app(
+        vault,
+        web.as_deref(),
+        password.as_deref(),
+        Ai::from_env()?,
+        now,
+    );
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     println!(
         "{} on http://{} (vault {})",
@@ -36,7 +35,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?,
         root.display()
     );
-    let app = app.into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, app).await?;
+    fermate_server::serve(listener, app).await;
     Ok(())
 }

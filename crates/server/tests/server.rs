@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,12 +8,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use fermate_core::vault::Vault;
 use fermate_core::watch::{self, Watcher};
-use fermate_server::Web;
 use jiff::tz::TimeZone;
 use tempfile::TempDir;
-use tokio::net::TcpListener;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
 /// The first of October 2026. The reference has the same clock, as due dates are partly random and
@@ -40,16 +39,6 @@ fn copy_dir(from: &Path, to: &Path) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn answers_events_and_notes_match_the_reference() {
-    match_the_reference(None).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_app_below_a_website_matches_the_reference() {
-    match_the_reference(Some("pw")).await;
-}
-
-/// With a password the app is below the website.
-async fn match_the_reference(password: Option<&str>) {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = tempfile::tempdir().unwrap();
     let [ours, theirs, web] = ["rust", "reference", "web"].map(|name| root.path().join(name));
@@ -57,14 +46,9 @@ async fn match_the_reference(password: Option<&str>) {
         copy_dir(&repository.join("demo-vault"), dir);
         std::fs::write(dir.join("Latin.md"), b"- Gr\xf6\xdfe >> x\n").unwrap();
     }
-    for dir in ["assets", "site/assets"] {
-        std::fs::create_dir_all(web.join(dir)).unwrap();
-    }
+    std::fs::create_dir_all(web.join("assets")).unwrap();
     for (path, content) in [
         ("web/index.html", "<html data-base=\"/\"><i src=\"/i.svg\">"),
-        ("web/site/index.html", "website"),
-        ("web/site/robots.txt", "robots"),
-        ("web/site/assets/site-1.css", "p {}"),
         ("web/assets/app-1.js", "app()"),
         ("web/pdf.worker.mjs", "work()"),
         ("secret.txt", "secret"),
@@ -73,18 +57,15 @@ async fn match_the_reference(password: Option<&str>) {
     }
 
     let (vault, _watcher) = open(&ours);
-    let site = password.is_some();
-    let app = fermate_server::app(vault, Some(Web { dir: &web, site }), password, None, || NOW);
+    let app = fermate_server::app(vault, Some(&web), None, None, || NOW);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let app = app.into_make_service_with_connect_info::<SocketAddr>();
-    tokio::spawn(async { axum::serve(listener, app).await });
+    tokio::spawn(fermate_server::serve(listener, app));
 
     let node = Command::new("node")
         .args(["--import", "tsx", "crates/server/tests/reference.ts", &url])
         .args([&ours, &theirs, &web])
         .arg(NOW.to_string())
-        .args(site.then_some("site"))
         .current_dir(repository)
         .output();
     let output = node.await.expect("node is installed");
@@ -95,18 +76,14 @@ async fn match_the_reference(password: Option<&str>) {
 }
 
 fn guarded(password: Option<&str>) -> (TempDir, Router) {
-    guarded_at(password, false, || NOW)
+    guarded_at(password, || NOW)
 }
 
-fn guarded_at(password: Option<&str>, site: bool, now: fn() -> i64) -> (TempDir, Router) {
+fn guarded_at(password: Option<&str>, now: fn() -> i64) -> (TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("web/site")).unwrap();
-    std::fs::write(dir.path().join("web/site/index.html"), "website").unwrap();
-    let web = dir.path().join("web");
-    let web = site.then_some(Web { dir: &web, site });
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     let vault = Arc::new(Mutex::new(vault));
-    let app = fermate_server::app(vault, web, password, None, now);
+    let app = fermate_server::app(vault, None, password, None, now);
     (dir, app)
 }
 
@@ -145,35 +122,9 @@ async fn everything_but_health_needs_the_password() {
 }
 
 #[tokio::test]
-async fn below_the_website_everything_needs_the_password() {
-    let (dir, app) = guarded_at(Some("pw"), true, || NOW);
-    std::fs::write(dir.path().join("Secret.md"), "secret").unwrap();
-    let source = include_str!("../src/lib.rs").split('"');
-    let routes: Vec<_> = source.filter(|text| text.starts_with("/api/")).collect();
-    assert!(routes.len() > 30 && routes.contains(&"/api/raw"));
-    let routes = routes.into_iter().filter(|path| *path != "/api/health");
-    let routes = routes.flat_map(|path| [format!("/app{path}"), path.to_owned()]);
-    let others = ["/app", "/app/", "/app/note/a.md", "/app/api/health", "/mcp"].map(String::from);
-    for path in routes.chain(others) {
-        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
-            let request = Request::builder().method(method);
-            let request = request.uri(format!("{path}?path=Secret.md&target=Secret&name=a"));
-            let body = Body::from(r#"{"path":"Secret.md","content":"lost","markdown":"lost"}"#);
-            let request = request.header("content-type", "application/json");
-            let response = app.clone().oneshot(request.body(body).unwrap()).await;
-            let got = response.unwrap().status();
-            let expected = if path.starts_with("/app") { 401 } else { 404 };
-            assert_eq!(got, expected, "{method} {path}");
-        }
-    }
-    let secret = std::fs::read_to_string(dir.path().join("Secret.md")).unwrap();
-    assert_eq!(secret, "secret");
-}
-
-#[tokio::test]
 async fn an_address_that_guesses_waits_for_a_minute() {
     static CLOCK: AtomicI64 = AtomicI64::new(NOW);
-    let (_dir, app) = guarded_at(Some("pw"), false, || CLOCK.load(Ordering::Relaxed));
+    let (_dir, app) = guarded_at(Some("pw"), || CLOCK.load(Ordering::Relaxed));
     // `gyrus:pw`
     let login = async |from: &str, login: &str| {
         let headers = [("x-forwarded-for", from), ("authorization", login)];
@@ -216,9 +167,8 @@ async fn without_a_password_only_this_computer_is_a_host() {
 /// A page of another website that is open in the same browser. The browser sends the password along.
 #[tokio::test]
 async fn another_website_cannot_change_the_vault() {
-    for (password, site) in [(None, false), (Some("pw"), false), (Some("pw"), true)] {
-        let (dir, app) = guarded_at(password, site, || NOW);
-        let base = if site { "/app" } else { "" };
+    for password in [None, Some("pw")] {
+        let (dir, app) = guarded(password);
         let host = ("host", "localhost:4747");
         let login = ("authorization", "Basic Z3lydXM6cHc=");
         let writes = [
@@ -240,7 +190,7 @@ async fn another_website_cannot_change_the_vault() {
         ] {
             for (method, path) in writes {
                 let headers = [&from[..], &[host, login]].concat();
-                let got = send(&app, method, &format!("{base}{path}"), &headers).await;
+                let got = send(&app, method, path, &headers).await;
                 assert_eq!(got, 403, "{method} {path} {from:?} {password:?}");
             }
         }
@@ -254,25 +204,36 @@ async fn another_website_cannot_change_the_vault() {
             vec![origin("https://localhost:4747")],
         ] {
             let headers = [&from[..], &[host, login]].concat();
-            let got = send(&app, "POST", &format!("{base}/api/daily"), &headers).await;
-            assert_eq!(got, 200, "{base} {from:?} {password:?}");
+            let got = send(&app, "POST", "/api/daily", &headers).await;
+            assert_eq!(got, 200, "{from:?} {password:?}");
         }
     }
 }
 
-/// Otherwise the vault would be on `/`, where the website should be.
-#[tokio::test]
-async fn the_website_needs_its_folder_at_the_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = Command::new(env!("CARGO_BIN_EXE_fermate-server"))
-        .env("FERMATE_VAULT", dir.path())
-        .env("FERMATE_SITE", "1")
-        .env("PORT", "0")
-        .env_remove("FERMATE_WEB_DIR")
-        .kill_on_drop(true)
-        .output();
-    let output = timeout(Duration::from_secs(20), server).await;
-    let output = output.expect("it serves without the website").unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("FERMATE_WEB_DIR"));
+/// The last save of a page that closes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_is_done_although_its_connection_ends() {
+    let (dir, app) = guarded(None);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(fermate_server::serve(listener, app));
+    // It depends on the moment, so one request is not enough.
+    for i in 0..100 {
+        let body = format!(r#"{{"path":"{i}.md","content":"mine"}}"#);
+        let length = body.len();
+        let head = format!(
+            "PUT /api/file HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: {length}\r\n\r\n",
+        );
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(head.as_bytes()).await.unwrap();
+        sleep(Duration::from_millis(1)).await;
+        client.write_all(body.as_bytes()).await.unwrap();
+    }
+    let are_saved = async {
+        while !(0..100).all(|i| dir.path().join(format!("{i}.md")).exists()) {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let saved = timeout(Duration::from_secs(20), are_saved).await;
+    saved.expect("all notes are saved");
 }
