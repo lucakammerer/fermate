@@ -42,6 +42,8 @@ button { cursor: pointer; user-select: none; -webkit-user-select: none; }
 button:disabled { cursor: default; }
 a { color: inherit; text-decoration: none; }
 ol, ul { list-style: none; }
+/* In the window on the website a finger that reaches the end scrolls the website. */
+html:not([data-framed]) :is(.tree, .view, .dialog, .palette ul) { overscroll-behavior: contain; }
 img, svg { display: block; max-width: 100%; }
 h1 { font-size: 30px; font-weight: 700; line-height: 1.15; letter-spacing: -0.022em; }
 h2 { font-size: 17px; font-weight: 600; letter-spacing: -0.012em; }
@@ -73,7 +75,7 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .search { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; margin: 10px 0 12px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: var(--mute); font-size: 14px; flex: none; transition: background-color 0.15s; }
 .search:hover { background: var(--press); }
 .search kbd { margin-left: auto; font-size: 12px; }
-.tree { flex: 1; min-height: 0; margin: 0 -10px; padding: 0 10px 8px; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.tree { flex: 1; min-height: 0; margin: 0 -10px; padding: 0 10px 8px; overflow: auto; scrollbar-width: none; }
 .item { position: relative; margin-bottom: 2px; }
 .thumb { position: absolute; inset: 0; z-index: -1; border-radius: 9px; background: light-dark(var(--panel), rgb(52 55 56 / 0.56)); box-shadow: 0 1px 2.5px light-dark(rgb(0 0 0 / 0.1), transparent); pointer-events: none; }
 .nav { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; font-size: 14px; text-align: left; transition: background-color 0.15s, transform 0.4s var(--sp); }
@@ -119,7 +121,7 @@ kbd { font: 13px -apple-system, system-ui, sans-serif; color: var(--mute); }
 .tools { display: flex; align-items: center; gap: 6px; flex: none; }
 .stage { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; min-height: 0; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 0.5px var(--line), 0 1px 3px rgb(0 0 0 / 0.05); overflow: clip; }
 .stage.two { grid-template-columns: minmax(0, 1fr) minmax(0, 46%); }
-.view { position: relative; grid-area: 1 / 1; min-width: 0; min-height: 0; background: var(--panel); overflow: auto; overscroll-behavior: contain; outline: none; }
+.view { position: relative; grid-area: 1 / 1; min-width: 0; min-height: 0; background: var(--panel); overflow: auto; outline: none; }
 /* Covers the whole app, for learning. */
 .view.full { position: fixed; inset: 0; z-index: 5; background: var(--frame); }
 .pane { grid-area: 1 / 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
@@ -202,7 +204,7 @@ textarea.input { resize: vertical; }
 .layer { max-width: none; max-height: none; border: 0; color: var(--ink); outline: 0; }
 .layer::backdrop, .scrim { background: var(--scrim); }
 .scrim { position: fixed; inset: 0; }
-.dialog { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 22px; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-big); overflow: auto; overscroll-behavior: contain; }
+.dialog { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 22px; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-big); overflow: auto; }
 .dialog.big { width: min(620px, calc(100vw - 24px)); }
 .dialog h2 { margin-bottom: 8px; overflow-wrap: anywhere; }
 .dialog > form > p, .dialog > p { color: var(--mute); }
@@ -218,7 +220,7 @@ textarea.input { resize: vertical; }
 .palette label { display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .palette input { flex: 1; min-width: 0; font-size: 19px; outline: 0; }
 .palette input::placeholder { color: var(--mute); }
-.palette ul { position: relative; isolation: isolate; max-height: min(400px, 50vh); padding: 8px; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.palette ul { position: relative; isolation: isolate; max-height: min(400px, 50vh); padding: 8px; overflow: auto; scrollbar-width: none; }
 .palette .thumb { background: var(--press); box-shadow: none; }
 .palette .lab { padding: 13px 12px 5px; }
 .palette .none { padding: 14px 18px 4px; }

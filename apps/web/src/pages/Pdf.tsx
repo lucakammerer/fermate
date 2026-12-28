@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "wouter"
 import { Modal } from "../components/Dialog"
 import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
+import { Pdf as Later } from "../components/Later"
 import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
@@ -18,7 +19,6 @@ import { markByKey, markByMouse, marks, placesOf } from "../lib/pdftext"
 import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
 import { drafts } from "../lib/unsaved"
 import { byPath, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
-import "./note.css"
 import "./pdf.css"
 
 interface Marked {
@@ -72,7 +72,7 @@ function CardForm({ text, onClose, onSave }: { text: string; onClose: () => void
   )
 }
 
-export default function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
+function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t } = useI18n()
   const [params] = useSearchParams()
   const { files, courses, side: beside, setSide } = useVault()
@@ -301,3 +301,5 @@ export default function Pdf({ path, pane = "main" }: { path: string; pane?: "mai
     </div>
   )
 }
+
+Later.is(Pdf)

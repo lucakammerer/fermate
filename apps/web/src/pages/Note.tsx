@@ -7,6 +7,7 @@ import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react
 import { Link, useLocation, useSearchParams } from "wouter"
 import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
+import { Note as Later } from "../components/Later"
 import { Generate, useSuggestions } from "../components/Generate"
 import { type Heading, NoteCards } from "../components/NoteCards"
 import { Properties } from "../components/Properties"
@@ -29,7 +30,6 @@ import { nav } from "../lib/nav"
 import { goToPage, noteOpened } from "../lib/spot"
 import { drafts, useDrafts } from "../lib/unsaved"
 import { byPath, folderOf, nameOf, notePath, pdfPath, titleOf, useVault } from "../lib/vault"
-import "./note.css"
 
 const outlineOf = (doc: string): Heading[] => {
   const out: Heading[] = []
@@ -47,7 +47,7 @@ const outlineOf = (doc: string): Heading[] => {
 /** On a phone the focus would open the keyboard over half of the note. */
 const hasMouse = () => matchMedia("(pointer: fine)").matches
 
-export default function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
+function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) {
   const { t, locale } = useI18n()
   const { files, aliases, courses, pins, togglePin, side: beside, setSide } = useVault()
   const actions = useActions()
@@ -345,7 +345,7 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
   const gone = draft?.theirs?.hash === null
   const text = (
     <div className="in">
-      <Bar title={draft ? titleOf(files, path) : name} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
+      <Bar title={titleOf(files, path)} path={[own ? { href: "/courses", name: t("courses") } : course ? { href: notePath(course.path), name: course.title } : { href: "/notes", name: t("notes") }]}>
         {isSaving && <span className="m fine late">{t("saving")}</span>}
         {!side && (
           <>
@@ -403,3 +403,5 @@ export default function Note({ path, pane = "main" }: { path: string; pane?: "ma
     </div>
   )
 }
+
+Later.is(Note)

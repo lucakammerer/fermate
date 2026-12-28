@@ -9,17 +9,17 @@
     <meta name="theme-color" content="#181716" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
-    <!-- The first frame waits for the last thing that main.tsx adds. -->
-    <link rel="expect" href="#ready" blocking="render" />
+    <link rel="preload" href="/src/photo.jpg" as="image" />
     <script>
       try {
         const own = localStorage.getItem("fermate.theme") ?? localStorage.getItem("gyrus.theme")
         document.documentElement.dataset.theme = own === "dark" || own === "light" ? own : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
       } catch {}
     </script>
+    <!-- Nothing is painted until the app is there with all that it shows. See `whole` in vite.config.ts. -->
+    <script type="module" src="/src/main.tsx" blocking="render"></script>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

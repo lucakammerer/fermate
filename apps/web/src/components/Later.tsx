@@ -1,11 +1,20 @@
 import { type ComponentType, useEffect, useState } from "react"
+// Here, so that the code of a note has no file of styles to wait for.
+import "../pages/note.css"
 import { Wait } from "./Wait"
 
-/** A view whose code comes in a file of its own. Once `load` is through, it is there in the first frame, which `lazy` is not. */
-function later<P extends object>(get: () => Promise<{ default: ComponentType<P> }>) {
+/** A view whose code comes in a file of its own, which calls `is` with it. From then on it is there in the first frame, which `lazy` is not. */
+function later<P extends object>(get: () => Promise<unknown>) {
   let View: ComponentType<P> | undefined
-  const load = async () => {
-    View ??= (await get()).default
+  let first = () => {}
+  /** `then` runs before the browser can paint. */
+  const load = async (then = first) => {
+    first = then
+    if (!View) await get()
+  }
+  const is = (view: ComponentType<P>) => {
+    View = view
+    first()
   }
   function Later(props: P) {
     const [, setLoaded] = useState(false)
@@ -14,8 +23,8 @@ function later<P extends object>(get: () => Promise<{ default: ComponentType<P> 
     }, [])
     return View ? <View {...props} /> : <Wait />
   }
-  return Object.assign(Later, { load })
+  return Object.assign(Later, { load, is })
 }
 
-export const Note = later(() => import("../pages/Note"))
-export const Pdf = later(() => import("../pages/Pdf"))
+export const Note = later<{ path: string; pane?: "main" | "side" }>(() => import("../pages/Note"))
+export const Pdf = later<{ path: string; pane?: "main" | "side" }>(() => import("../pages/Pdf"))
