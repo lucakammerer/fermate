@@ -150,7 +150,7 @@ async fn cache(request: Request, next: Next) -> Response {
     let value = if is_asset && !is_page && response.status().is_success() {
         "public, max-age=31536000, immutable"
     } else {
-        "no-cache"
+        "private, no-cache"
     };
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
@@ -432,7 +432,7 @@ fn file(vault: &Vault, path: &str) -> Result<Response, Error> {
         (header::CONTENT_TYPE, &*content_type(Path::new(path))),
         // Or an SVG or HTML file could run scripts that use the API.
         (header::CONTENT_SECURITY_POLICY, "sandbox"),
-        (header::CACHE_CONTROL, "no-cache"),
+        (header::CACHE_CONTROL, "private, no-cache"),
     ];
     Ok((headers, content).into_response())
 }

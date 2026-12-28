@@ -6,7 +6,7 @@ import { CardError, type CardInput, addCards, cardMarkdown, literal } from "@fer
 import { type Context, Hono } from "hono"
 import { HTTPException } from "hono/http-exception"
 import { streamSSE } from "hono/streaming"
-import { MIME, contentOf } from "./web"
+import { FRESH, MIME, contentOf } from "./web"
 
 const MAX_WAITING = 200
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
@@ -72,7 +72,7 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
       "Content-Type": typeOf(p),
       "Content-Length": String(stat.size),
       "Content-Security-Policy": "sandbox",
-      "Cache-Control": "no-cache",
+      "Cache-Control": FRESH,
     })
   }
   app.get("/api/raw", (c) => raw(c, path(c)))

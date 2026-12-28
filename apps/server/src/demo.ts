@@ -11,7 +11,7 @@ import { HTTPException } from "hono/http-exception"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import { events, vaultApi } from "./api"
 import { address } from "./brake"
-import { MIME, appFiles, listen, plainServer, website, withStart } from "./web"
+import { FRESH, MIME, appFiles, listen, plainServer, website, withStart } from "./web"
 
 const [KB, MB, SECOND, MINUTE] = [1000, 1_000_000, 1000, 60_000]
 
@@ -426,7 +426,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
       const fill = (api: Hono) => worked(visitor, () => withStart(html.replace("<html", "<html data-demo"), c, BASE, (url) => api.request(url)))
       const page = copy ? await inCopy(copy, fill) : await fill((await currentSample()).api)
       held.add(Buffer.byteLength(page))
-      return c.html(page, 200, { "Cache-Control": "private, no-cache" })
+      return c.html(page, 200, { "Cache-Control": FRESH })
     }),
   )
 

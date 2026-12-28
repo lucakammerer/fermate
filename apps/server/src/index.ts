@@ -9,7 +9,7 @@ import { timingSafeEqual } from "hono/utils/buffer"
 import { aiAvailable, generateCards } from "./ai"
 import { vaultApi } from "./api"
 import { brake } from "./brake"
-import { appFiles, listen, plainServer, withStart } from "./web"
+import { FRESH, appFiles, listen, plainServer, withStart } from "./web"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
 export { startDemo } from "./demo"
@@ -43,7 +43,7 @@ export function createApp({ vault, webDir }: ServerOptions): Hono {
   api.all("/mcp", (c) => handleHttp(vault, c.req.raw))
   server.route("/", api)
 
-  if (webDir && existsSync(webDir)) appFiles(server, webDir, "", async (c, html) => c.html(await withStart(html, c, "", (url) => api.request(url)), 200, { "Cache-Control": "no-cache" }))
+  if (webDir && existsSync(webDir)) appFiles(server, webDir, "", async (c, html) => c.html(await withStart(html, c, "", (url) => api.request(url)), 200, { "Cache-Control": FRESH }))
   return server
 }
 

@@ -49,6 +49,8 @@ beforeEach(async () => {
     "web/site/index.html": "website",
     "web/site/datenschutz.html": "privacy",
     "web/site/head.js": "theme()",
+    "web/site/assets/main-1.js": "site()",
+    "web/sw.js": "sw()",
     "web/site/en.html": "website in English",
     "web/site/sitemap.xml": "<urlset/>",
     "notes/Bio/course.md": "# Bio\n",
@@ -87,6 +89,9 @@ it("has the website on / and the app on /demo/, which is not for search engines"
   expect(html).toContain('"/api/file?path=Inbox.md":{"content":"- a\\n"')
   expect((await demo.app.request("http://localhost/demo/")).headers.get("set-cookie")).not.toContain("Secure")
   expect(await (await ask("/demo/assets/app-1.js")).text()).toBe("app()")
+  // Cloudflare keeps scripts and pictures and tells browsers to do so too, unless they are private.
+  for (const path of ["/", "/en", "/head.js", "/demo/", "/demo/sw.js", "/demo/assets/gone.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("private, no-cache")
+  for (const path of ["/assets/main-1.js", "/demo/assets/app-1.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("public, max-age=31536000, immutable")
   for (const path of ["/index.html", "/api/files", "/assets/app-1.js", "/note/Inbox.md", "/site/index.html"]) expect((await ask(path)).status, path).toBe(404)
 })
 

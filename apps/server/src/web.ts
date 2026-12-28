@@ -31,7 +31,10 @@ export const MIME: Record<string, string> = {
   ".xml": "application/xml",
 }
 
+/** For files with a hash in their name. */
 const IMMUTABLE = "public, max-age=31536000, immutable"
+/** For everything else. Without `private`, Cloudflare lets browsers keep a file for hours, and after an update they mix old scripts with a new page. */
+export const FRESH = "private, no-cache"
 
 /** Browsers say which website a request comes from, other programs like curl do not. */
 function isFromOtherWebsite(c: Context): boolean {
@@ -64,7 +67,7 @@ export function website(app: Hono, dir: string) {
       c.body(content, 200, {
         "Content-Type": MIME[extname(name)] ?? "application/octet-stream",
         "Content-Security-Policy": "default-src 'self'",
-        "Cache-Control": url.startsWith("/assets/") ? IMMUTABLE : "no-cache",
+        "Cache-Control": url.startsWith("/assets/") ? IMMUTABLE : FRESH,
       }),
     )
   }
@@ -117,7 +120,7 @@ export function appFiles(app: Hono, webDir: string, base: string, page: (c: Cont
     return c.body(contentOf(file), 200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
       "Content-Length": String(statSync(file).size),
-      "Cache-Control": file.startsWith(join(webDir, "assets")) ? IMMUTABLE : "no-cache",
+      "Cache-Control": file.startsWith(join(webDir, "assets")) ? IMMUTABLE : FRESH,
     })
   })
 }
