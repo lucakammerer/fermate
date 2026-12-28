@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs"
 import { expect, test } from "vitest"
-
-const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+import css from "./app.css?raw"
 
 /** The two hex values of a colour, for light and dark. */
 const colour = (name: string): string[] => new RegExp(`--${name}: light-dark\\((#\\w{6}), (#\\w{6})\\)`).exec(css)!.slice(1)
