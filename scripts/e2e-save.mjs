@@ -213,7 +213,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
     const tab = await visit(path)
     await tab.route("**/api/file", async (route) => {
       await route.fetch()
-      check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
+      check(read(path) === "- a\n- mine", `a save arrives whose answer gets lost (${JSON.stringify(read(path))})`)
       writeFileSync(join(vault, path), "- a\n")
       await route.abort()
     }, { times: 1 })

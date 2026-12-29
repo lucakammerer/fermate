@@ -26,3 +26,8 @@ test("what was asked for ahead while a save was on its way is asked for again af
   await save
   expect(await api.due(undefined, "a.md")).toBe("new")
 })
+
+test("an answer that breaks off is a failure and not an empty one", async () => {
+  vi.stubGlobal("fetch", async () => new Response('[{"path":"a.md"'))
+  await expect(api.files()).rejects.toThrow()
+})
