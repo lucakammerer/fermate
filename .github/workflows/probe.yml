@@ -34,18 +34,32 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: dist }
       - run: tar -xzf dist.tgz
-      - run: node .github/probe/names.mjs
+      - run: |
+          sed -i 's/^        }),$/        }, () => Response.error()),/' apps/web/dist/sw.js
+          grep -n "Response.error" apps/web/dist/sw.js
+          node .github/probe/names.mjs
+          tar -xzf dist.tgz
         if: github.job == 'names'
+      - run: |
+          main=$(grep -oE 'assets/index-[^"]+\.js' apps/web/dist/index.html | head -1)
+          echo ';addEventListener("keydown",()=>{fetch("/api/health");fetch("/uncaught.svg")})' >> "apps/web/dist/$main"
+          echo "RUN with uncaught requests in $main"
+        if: github.job == 'uncaught'
       - run: |
           bad=0
           for i in $(seq $TIMES); do node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 && echo "RUN $i green, $(grep -c '^ok' out.txt) checks" || { bad=1; echo "RUN $i red"; grep -E "FAIL|^TypeScript:|Error" out.txt; }; done
           exit $bad
-        env: { TIMES: "${{ github.job == 'names' && 1 || 5 }}" }
+        env: { TIMES: "${{ github.job == 'save' && 5 || 1 }}" }
   save:
     needs: build
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix: { part: [1, 2, 3, 4, 5, 6] }
+    env: { BROWSER: webkit }
+    steps: *steps
+  uncaught:
+    needs: build
+    runs-on: ubuntu-latest
     env: { BROWSER: webkit }
     steps: *steps
