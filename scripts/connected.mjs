@@ -1,7 +1,7 @@
 /** Lets `connected` know what a tab does, from its next page on. */
 export const watch = (tab) =>
   tab.addInitScript(() => {
-    const { EventSource, fetch } = window
+    const { EventSource, fetch, setTimeout } = window
     let looking = 0
     let isOpen = false
     window.isConnected = () => isOpen && !looking
