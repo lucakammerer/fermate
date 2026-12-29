@@ -279,6 +279,24 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
         }
       }
     },
+    async "a title on a slow connection"() {
+      const { vault, net, noted, visit } = await start()
+      const ways = {
+        "a reload": async (tab) => (await sleep(700), tab.reload()),
+        "a link and closing the tab": async (tab) => (await tab.locator(linkTo("Other.md")).click(), await sleep(150), close(tab)),
+      }
+      for (const [way, leave] of Object.entries(ways)) {
+        const tab = await visit(await noted(`Old ${way}.md`, `# Old ${way}\n`))
+        net.lag = 400
+        await tab.locator("main .title [contenteditable]").fill(`New ${way}`)
+        await tab.keyboard.press("Enter")
+        await leave(tab)
+        net.lag = 100
+        const next = tab.isClosed() ? await visit("Other.md") : tab
+        check(await until(() => existsSync(join(vault, `New ${way}.md`))), `a file gets the name that was typed right before ${way}`)
+        await next.close()
+      }
+    },
     async "code that is loaded ahead"() {
       const { visit } = await start("block")
       let broken
