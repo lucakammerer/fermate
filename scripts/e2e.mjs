@@ -999,13 +999,15 @@ for (const stops of [false, true]) {
       await answer(tab, to)
     }
     await typeInto(tab, "- typed meanwhile")
-    const place = stops ? `${folder}/${name}.md` : kind === "note" ? `${to}.md` : `${to}/${name}.md`
+    // A title that was typed is given to the file by the next page.
+    const place = kind === "note" ? `${to}.md` : stops ? `${folder}/${name}.md` : `${to}/${name}.md`
     if (stops) {
       await tab.waitForTimeout(1500)
       await closeTab(tab)
       await start(port)
-      tab = await visit(place)
-    } else await tab.waitForURL(`**/${place.split("/").map(encodeURIComponent).join("/")}`)
+      tab = await visit(`${folder}/${name}.md`)
+    }
+    await tab.waitForURL(`**/${place.split("/").map(encodeURIComponent).join("/")}`)
     check(await until(() => existsSync(join(vault, place)) && read(place) === "- a\n- typed meanwhile"), `what is typed while a ${kind} is renamed is saved${when && ", at the latest when the note is opened again"}`)
     check((await conflicts(tab)) === 0, "and has no conflict")
     await tab.close()
