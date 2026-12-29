@@ -16,7 +16,7 @@ The notes are in `./notes`, or where `FERMATE_NOTES` points to.
 
 The server gives up root before it starts and takes the user that owns the mounted folder, so your files stay yours. If Docker had to make the folder, or it belongs to root, it is given to user 1000, the first user on most Linux systems. If your number is another one, make the folder yourself before the first start. With `--user` the server runs as that user and changes nothing.
 
-A folder that is mounted over SMB does not work, as the database cannot be locked there.
+A folder that is mounted over SMB does not work, as SQLite finds its database locked there.
 
 ## Behind a proxy
 

@@ -9,7 +9,7 @@ What still holds and is not obvious from the code.
 - **Ids come late.** A card has a temporary key made from its path and text. The id `^g-xxxxxx` is written when the card is first reviewed, synced or made by an agent. Opening a vault changes no note.
 - **`::` is always a card.** This collides with inline fields of Dataview. The syntax of RemNote wins. Delimiters in code, formulas and links do not count.
 - **A cloze beats a delimiter.** A line with `{{...}}` makes only cloze cards.
-- **What stands above a card is cut** after 200 characters, the title and each text on its own, because every card and every line of the search repeats it. Every cloze repeats the text around it, so a block makes cards only until they have a million characters. No key of a card depends on either.
+- **What stands above a card is cut** after 200 characters, or before a formula, code or bold text that goes on there, the title and each text on its own, because every card and every line of the search repeats it. Every cloze repeats the text around it, so a block makes cards only until they have a million characters. No key of a card depends on either.
 - **HTML in a note only shows something.** The app has a list of tags and attributes that it keeps, and shows every other tag as text.
 - **Links resolve like in Obsidian**: exact path, then the name closest to the folder of the note, then the shortest path. A Markdown link looks next to its note first.
 - **A rename that would break a link is refused.** Links change first and the file moves last, so a rename that was killed can be repeated.

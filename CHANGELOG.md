@@ -13,7 +13,7 @@
 - Notes with long rows of brackets, links or other signs open at once, where they took up to half a minute
 - Properties and cards are found in notes that start with a byte order mark, as some programs on Windows write them
 - HTML in a note keeps only tags that show something, such as `details`, `sub`, `kbd` or `img`. Forms, styles and the like are shown as text
-- Wrong passwords are also counted for everyone behind one proxy and in one IPv6 network. Whoever has already logged in is not locked out by others
+- Wrong passwords are also counted for a whole IPv6 network. Whoever has already logged in is not locked out by others
 - An upload can have up to 100 MB, every other request up to 20 MB
 - `compose.yaml` limits the memory to 1 GB and lets no process gain privileges
 
