@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { parseCards } from "./cards"
+import { assignIds } from "./edit"
+import { maskUnlinkable, parseNote } from "./markdown"
 
 const cards = (src: string) => parseCards("n.md", src).map((c) => [c.variant, c.kind, c.front, c.back])
 
@@ -18,10 +20,35 @@ describe("card syntax", () => {
     expect(performance.now() - start).toBeLessThan(1500)
   })
 
-  it("reads a long row of brackets quickly", () => {
-    const start = performance.now()
-    parseCards("n.md", `${"[".repeat(100_000)}\n`)
-    expect(performance.now() - start).toBeLessThan(1500)
+  const row = (piece: string) => piece.repeat(100_000 / piece.length)
+  it.each([
+    ["brackets", row("[")],
+    ["wikilinks that nothing closes", row("[[a ")],
+    ["links that nothing closes", row("[a](b")],
+    ["links with titles that nothing closes", row('[a](b "')],
+    ["clozes that nothing closes", row("{{a ")],
+    ["comments that nothing closes", row("<!-- ")],
+    ["addresses that nothing closes", row("<http:")],
+    ["backticks that nothing closes", `${"`".repeat(20_001)}b${row(" a")}`],
+    ["lines with links", row("[[a]] [b](c.md)\n")],
+    ["lines with cards", row("- a >> b\n")],
+    ["fences that nothing closes", row("```a\n")],
+  ])("reads a long row of %s quickly", (_, text) => {
+    // With `$$` in it, every line is also read as a part of a formula.
+    for (const source of [text, `$$ a\n${text}`]) {
+      const start = performance.now()
+      const ids = parseCards("n.md", source).map((c) => c.tempId)
+      assignIds("n.md", source, ids)
+      maskUnlinkable(source)
+      expect(performance.now() - start).toBeLessThan(1500)
+    }
+  })
+
+  it("cuts long text above a card between two characters, and keeps the key of the card", () => {
+    const key = parseCards("n.md", "# Cell\n- a ;; b")[0].key
+    const [card] = parseCards("n.md", `# a${"🧠".repeat(150)}\n- a ;; b`)
+    const above = `a${"🧠".repeat(99)}…`
+    expect([card.key, card.context, card.front]).toEqual([key, above, `${above} › a`])
   })
 
   it("collects children as multi-line and ordered list answers", () => {
@@ -183,5 +210,12 @@ describe("card syntax", () => {
     const context = (src: string) => parseCards("n.md", src)[0].context
     expect(context("Hotels $$\n- Ritz $$\n  - size ;; big")).toBe("n › Ritz $$")
     expect(context("- Hotels $$\n- Ritz\n  - cost $$\n    - size ;; big")).toBe("n › Ritz › cost $$")
+  })
+
+  it("finds properties and cards behind a byte order mark", () => {
+    const note = parseNote("n.md", "\uFEFF---\ntitle: Cell\n---\ntext")
+    expect(note.title).toBe("Cell")
+    expect(note.blocks.map((b) => [b.kind, b.start, b.line])).toEqual([["frontmatter", 0, 0], ["paragraph", 24, 3]])
+    expect(parseCards("n.md", "\uFEFF# Cell\n- a >> b")[0].context).toBe("Cell")
   })
 })

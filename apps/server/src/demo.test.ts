@@ -346,6 +346,7 @@ it.each<[string, number, (v: Visitor) => (i: number) => Promise<Response>]>([
   ["deleted files", 10, (v) => async (i) => (await v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))).ok ? v.api("DELETE", `file?path=Attachments/${i}.bin`) : v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))],
   ["brackets", 20, (v) => (i) => v.write("a.md", "[[a]] ".repeat(i * 100))],
   ["cards", 20, (v) => (i) => v.write(`${i}.md`, "- a >> b\n".repeat(200))],
+  ["cards with much text", 20, (v) => (i) => v.write(`${i}.md`, `${"{{本}}".repeat(160)}${"本".repeat(7500)}\n\n`.repeat(2))],
   ["files", 600, (v) => (i) => v.write(`${i}.md`, "a\n")],
   ["folders", 600, (v) => (i) => v.write(`${i}/${"a/".repeat(90)}b.md`, "a\n")],
   ["the ids of reviews", 20, (v) => async (i) => {

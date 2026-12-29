@@ -177,6 +177,58 @@ async fn only_a_proxy_that_is_near_says_who_asks() {
     }
 }
 
+/// Someone in the same network can make up addresses, and many others can guess through the same
+/// proxy.
+#[tokio::test]
+async fn many_addresses_guess_no_longer_than_one_and_lock_out_nobody() {
+    let (_dir, app) = guarded(Some("pw"));
+    let login = async |peer: &str, visitor: &str, login: &str| {
+        let mut request = Request::get("/api/files")
+            .header("x-forwarded-for", visitor)
+            .header("authorization", login)
+            .body(Body::empty())
+            .unwrap();
+        let peer: SocketAddr = peer.parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+    // `gyrus:pw`
+    let right = "Basic Z3lydXM6cHc=";
+    let proxy = "172.18.0.2:1";
+    assert_eq!(login(proxy, "203.0.113.7", right).await, 200);
+    for n in 0..100 {
+        login(proxy, &format!("198.51.100.{n}"), "Basic wrong").await;
+        login(&format!("[2001:db8:5:{n:x}::1]:1"), "", "Basic wrong").await;
+    }
+    assert_eq!(login(proxy, "198.51.100.200", right).await, 429);
+    assert_eq!(login("[2001:db8:5:ffff::1]:1", "", right).await, 429);
+    assert_eq!(login("[2001:db8:6::1]:1", "", right).await, 200);
+    assert_eq!(login(proxy, "203.0.113.7", right).await, 200);
+}
+
+#[tokio::test]
+async fn large_bodies_and_too_many_pages_with_events_are_refused() {
+    let (_dir, app) = guarded(None);
+    let host = ("host", "localhost");
+    let json = ("content-type", "application/json");
+    let large = vec![b' '; 30_000_000];
+    for (path, expected) in [("/api/file", 413), ("/api/upload?name=a.pdf", 200)] {
+        let request = Request::post(path).header(host.0, host.1);
+        let request = request.header(json.0, json.1).body(large.clone().into());
+        let got = app.clone().oneshot(request.unwrap()).await.unwrap();
+        assert_eq!(got.status(), expected, "{path}");
+    }
+    let mut pages = Vec::new();
+    for _ in 0..200 {
+        let request = Request::get("/api/events").header(host.0, host.1);
+        let page = app.clone().oneshot(request.body(Body::empty()).unwrap());
+        pages.push(page.await.unwrap());
+    }
+    assert_eq!(status(&app, "/api/events", &[host]).await, 503);
+    pages.pop();
+    assert_eq!(status(&app, "/api/events", &[host]).await, 200);
+}
+
 /// Otherwise a website could reach the server through a name that leads to 127.0.0.1.
 #[tokio::test]
 async fn without_a_password_only_this_computer_is_a_host() {
