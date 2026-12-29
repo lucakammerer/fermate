@@ -11,25 +11,31 @@ const text = (html: string) => html.replace(/<[^>]+>/g, "").replaceAll("&gt;", "
 /** The text of an element as the browser shows it. */
 const shown = (start: RegExp, html = page) => text(/^([\s\S]*?)<\/pre>/.exec(html.slice(start.exec(html)!.index).replace(/^<[^>]+>/, ""))![1])
 const each = (pattern: RegExp, html = page) => [...html.matchAll(pattern)].map(([, ...parts]) => parts.map(text))
-const demo = (name: string) => readFileSync(join(root, "demo", name), "utf8")
 
-it("shows lines, cards and files that are in the sample data", async () => {
-  expect(demo("Lineare Algebra/Eigenwerte.md")).toContain(shown(/<pre id="excerpt">/))
-  const lines = each(/<div class="line.*?>(.*?)<\/div>/g)
+it.each([
+  { lang: "de", html: page, algebra: "Lineare Algebra", lines: "Vektorräume", excerpt: "Eigenwerte", caches: "Rechnerarchitektur/Caches.md", pdf: "Rechnerarchitektur/Speicherhierarchie.pdf" },
+  { lang: "en", html: english, algebra: "Linear Algebra", lines: "Vector Spaces", excerpt: "Eigenvalues", caches: "Computer Architecture/Caches.md", pdf: "Computer Architecture/Memory Hierarchy.pdf" },
+])("shows lines, cards and files that are in the sample data, in $lang", async ({ lang, html, algebra, ...names }) => {
+  const folder = join(root, "demo", lang)
+  const demo = (name: string) => readFileSync(join(folder, name), "utf8")
+  expect(demo(`${algebra}/${names.excerpt}.md`)).toContain(shown(/<pre id="excerpt">/, html))
+  const lines = each(/<div class="line.*?>(.*?)<\/div>/g, html)
   expect(lines).toHaveLength(2)
-  for (const [line] of lines) expect(demo("Lineare Algebra/Vektorräume.md")).toContain(`\n- ${line}\n`)
-  const cards = each(/<small>(.*?)<\/small><h4>(.*?)<\/h4><p>(.*?)<\/p>/g)
+  for (const [line] of lines) expect(demo(`${algebra}/${names.lines}.md`)).toContain(`\n- ${line}\n`)
+  const cards = each(/<small>(.*?)<\/small><h4>(.*?)<\/h4><p>(.*?)<\/p>/g, html)
   expect(cards).toHaveLength(3)
   for (const [where, front, back] of cards) expect(demo(`${where.replace(", ", "/")}.md`)).toContain(`\n- ${front} >> ${back}\n`)
-  const files = each(/<li[^>]*>(\S.*?\.\w+)<\/li>/g).flat()
-  expect(files).toEqual(readdirSync(join(root, "demo/Lineare Algebra")).sort((a, b) => a.localeCompare(b, "de")))
+  const inOrder = (names: string[]) => names.sort((a, b) => a.localeCompare(b, lang))
+  expect(each(/<li[^>]*>(\S.*?\.\w+)<\/li>/g, html).flat()).toEqual(inOrder(readdirSync(join(folder, algebra))))
+  const isFolder = (name: string) => !name.includes(".")
+  expect(each(/<li class="dir">(.*?)<\/li>/g, html).flat()).toEqual(inOrder(readdirSync(folder).filter(isFolder)))
 
-  const [[onPage]] = each(/<div class="page">([^]*?)<\/div>/g)
-  const pdf = await getDocument({ data: new Uint8Array(readFileSync(join(root, "demo/Rechnerarchitektur/Speicherhierarchie.pdf"))) }).promise
+  const [[onPage]] = each(/<div class="page">([^]*?)<\/div>/g, html)
+  const pdf = await getDocument({ data: new Uint8Array(readFileSync(join(folder, names.pdf))) }).promise
   const { items } = await (await pdf.getPage(1)).getTextContent()
   const bare = (s: string) => s.replace(/\s/g, "")
   expect(bare(items.map((x) => ("str" in x ? x.str : "")).join(""))).toContain(bare(onPage))
-  expect(demo("Rechnerarchitektur/Caches.md")).toContain(`\n- ${each(/data-text>(.*?)</g)[0][0]} >> `)
+  expect(demo(names.caches)).toContain(`\n- ${each(/data-text>(.*?)</g, html)[0][0]} >> `)
 })
 
 it("uses the words of the app", () => {

@@ -23,7 +23,7 @@ pnpm secrets                                                                    
 - `apps/web`: the app. `apps/web/site`: the website, which is only shown with `FERMATE_DEMO=1`.
 - `apps/server`, `packages/*`, `plugins/obsidian`: see the architecture.
 - `crates/*`: the port to Rust, one crate for each package. The TypeScript code is the reference; the tests `reference.rs` run both on the same input and need `pnpm install`.
-- `demo`: the sample notes of the public demo. `demo-vault`: the notes of the tests, with odd line endings on purpose. Never serve either of them directly, `pnpm demo` makes a copy.
+- `demo`: the sample notes of the public demo, the same in German and English. `demo-vault`: the notes of the tests, with odd line endings on purpose. Never serve either of them directly, `pnpm demo` makes a copy.
 
 ## Rules
 

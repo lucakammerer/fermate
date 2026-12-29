@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { Answers } from "./answers"
 import { api } from "./api"
+import { base } from "./base"
 import { isDemo } from "./demo"
 import { Drafts } from "./drafts"
 import { onVaultEvent } from "./events"
@@ -35,7 +36,7 @@ interface LeftTitle {
   from: string
   now: string
 }
-const TITLE = "fermate.title"
+const TITLE = `fermate.title${base}`
 export function leaveTitle(left: LeftTitle): void {
   try {
     storage.setItem(TITLE, JSON.stringify(left))

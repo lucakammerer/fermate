@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { changeDemo, demoLang, isDemo } from "./demo"
 import { keep } from "./keep"
 
 const en = {
@@ -574,7 +575,7 @@ interface I18n {
 const Ctx = createContext<I18n | null>(null)
 
 function initial(): Lang {
-  const saved = localStorage.getItem("fermate.lang")
+  const saved = demoLang ?? localStorage.getItem("fermate.lang")
   if (saved === "en" || saved === "de") return saved
   return navigator.language.toLowerCase().startsWith("de") ? "de" : "en"
 }
@@ -592,7 +593,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     return s
   }
   return (
-    <Ctx.Provider value={{ lang, t, setLang, locale: lang === "de" ? "de-DE" : "en-GB" }}>
+    <Ctx.Provider value={{ lang, t, setLang: isDemo ? changeDemo : setLang, locale: lang === "de" ? "de-DE" : "en-GB" }}>
       {children}
     </Ctx.Provider>
   )
