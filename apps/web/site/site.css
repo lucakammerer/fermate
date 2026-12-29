@@ -159,7 +159,7 @@ h2 {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(transparent 28%, var(--fog) 72%);
+  background: linear-gradient(transparent 24%, var(--fog) 64%);
 }
 .hills picture {
   display: block;
@@ -538,6 +538,7 @@ input::-moz-range-thumb {
 }
 #plan p {
   font-size: 13px;
+  text-wrap: pretty;
 }
 
 #learn {
@@ -1194,6 +1195,7 @@ footer a:hover {
     display: none;
   }
   .top {
+    background: Canvas;
     backdrop-filter: none;
   }
   .window,
