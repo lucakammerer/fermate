@@ -45,11 +45,14 @@ const keepErrors = (tab, name) =>
   })
 
 const listen = (server, port) => new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server.address().port)))
+let nextPort = 20_000
+/** None that the system gives to somebody else until the server listens, or while it is stopped. */
 const freePort = async () => {
+  const port = nextPort++
   const server = createServer()
-  const port = await listen(server, 0)
+  const isFree = await new Promise((resolve) => server.once("error", () => resolve(false)).listen(port, "127.0.0.1", () => resolve(true)))
   await new Promise((resolve) => server.close(resolve))
-  return port
+  return isFree ? port : freePort()
 }
 const until = async (ok, ms = 15_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await ok()) return true
@@ -98,7 +101,7 @@ async function setUp(name, command, serviceWorkers = "allow") {
       from.on("error", () => {}).on("close", () => (connections.delete(from), to.destroy()))
     }
   })
-  const port = await listen(proxy, 0)
+  const port = await listen(proxy, await freePort())
   const connectAgain = () => listen(proxy, port)
   const disconnect = () => {
     proxy.close()
