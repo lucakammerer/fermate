@@ -109,3 +109,22 @@ it.each([true, false])("a folder that is not mounted keeps its cards, also those
   note(`folder away, place ${isPlaceThere}`, { days, left: mock.notes.size })
   expect(days.map(([, n]) => n)).toEqual([0, 0, 0, 0, 0, 0, 1])
 })
+
+const alone = [0, 100, 300, 1000, -300].flatMap((ahead) => [2, 3, 5, 8].map((parts) => [ahead, parts] as const))
+it.each(alone)("one sync deletes nothing during a save of this computer, disk %i ms ahead, %i parts", async (ahead, parts) => {
+  const cards = Array.from({ length: parts }, (_, i) => `- q${i} >> a${i} ^g-aaaaa${i}\n`)
+  const deleted: number[] = []
+  for (const before of [0, 60, 120, 300]) {
+    const { dir, open, sync } = await synced({ "a.md": cards.join(""), "b.md": "- x >> y ^g-xxxxxx\n" })
+    const vault = await open()
+    const now = Date.now
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
+    const saved = saveInParts(join(dir, "a.md"), cards, 130)
+    await sleep(before)
+    deleted.push((await sync(vault)).deleted)
+    await saved
+    clock.mockRestore()
+  }
+  note(`save of this computer, disk ${ahead} ms ahead, ${parts} parts`, deleted)
+  expect(deleted).toEqual([0, 0, 0, 0])
+}, 60_000)

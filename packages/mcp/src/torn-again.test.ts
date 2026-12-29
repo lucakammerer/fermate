@@ -388,3 +388,78 @@ it("a server answers while a rename goes on behind a sync that writes the linkin
   copy.kill("SIGKILL")
   expect(silent).toBeLessThan(3000)
 }, 120_000)
+
+it("the time of a note while another program of this computer writes it in parts", async () => {
+  const dir = vaultWith({ "a.md": "old\n" })
+  const file = fs.openSync(join(dir, "a.md"), "w")
+  const start = Date.now()
+  const seen: number[][] = []
+  for (let i = 0; i < 8; i++) {
+    fs.writeSync(file, `part ${i}\n`)
+    await sleep(100)
+    const st = statSync(join(dir, "a.md"))
+    seen.push([Date.now() - start, st.size, Math.round(st.mtimeMs - start)])
+  }
+  fs.closeSync(file)
+  const st = statSync(join(dir, "a.md"))
+  note("time, size and time of the file, and at the end", [...seen, [Date.now() - start, st.size, Math.round(st.mtimeMs - start)]])
+})
+
+it.each([[1, 120], [4, 120], [8, 60]])("no save of another program is lost that comes in %i more parts with a pause of up to %i ms", async (parts, pause) => {
+  const dir = vaultWith({ "a.md": "# a\n" })
+  const v = await open(dir)
+  const editor = spawn(process.execPath, ["-e", `const fs = require("fs"); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => { for (let i = 0; i < 40; i++) {
+      const text = fs.readFileSync("a.md", "utf8")
+      const file = fs.openSync("a.md", "w")
+      fs.writeSync(file, text)
+      for (let part = 0; part < ${parts}; part++) { await sleep(${pause} * (0.5 + Math.random() / 2)); fs.writeSync(file, "E" + i + "p" + part + "\\n") }
+      fs.closeSync(file)
+      await sleep(450)
+    } })()`], { cwd: dir, stdio: "inherit" })
+  let done = false
+  void once(editor, "close").then(() => (done = true))
+  const results: string[] = []
+  let n = 0
+  while (!done) {
+    results.push(await outcome(v.append("a.md", `F${n++}`)))
+    await sleep(Math.random() * 150)
+  }
+  const lines = new Set(readFileSync(join(dir, "a.md"), "utf8").split("\n"))
+  const lost = Array.from({ length: 40 * parts }, (_, i) => `E${Math.floor(i / parts)}p${i % parts}`).filter((l) => !lines.has(l))
+  note(`saves in ${parts} more parts`, { appends: tally(results), saves: 40, lostSaves: new Set(lost.map((l) => l.split("p")[0])).size, lostParts: lost.length })
+  expect(lost).toEqual([])
+}, 90_000)
+
+it("silence of a server when a sync begins right after a rename has changed the first link", async () => {
+  const names = Array.from({ length: 1000 }, (_, i) => `n${String(i).padStart(4, "0")}.md`)
+  const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((n) => [n, "[[Cell]]\n"])) })
+  const v = await open(dir, true)
+  let [last, silent] = [performance.now(), 0]
+  const beat = setInterval(() => {
+    silent = Math.max(silent, performance.now() - last)
+    last = performance.now()
+  }, 10)
+  cleanup.push(() => clearInterval(beat))
+  const copy = spawn(process.execPath, ["-e", `const fs = require("fs"); const names = ${JSON.stringify(names.slice(1, 700))}
+    console.log("ready")
+    while (!fs.existsSync(".go")) {}
+    const write = () => fs.writeFileSync(names.shift(), "[[Cell]] newer\\n")
+    for (let i = 0; i < 300; i++) write()
+    const next = () => { if (!names.length) return; write(); setTimeout(next, 40) }
+    next()`], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] })
+  await once(copy.stdout, "data")
+  const { renameSync: rename } = fs
+  vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (!fs.existsSync(join(dir, ".go"))) {
+      writeFileSync(join(dir, ".go"), "")
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40)
+    }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  const renamed = await timed(() => outcome(v.rename("Cell.md", "Zelle.md")))
+  await sleep(100)
+  note("silence of a server", { renamed, silent: Math.round(silent) })
+  expect(silent).toBeLessThan(3000)
+}, 120_000)
