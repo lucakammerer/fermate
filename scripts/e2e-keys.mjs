@@ -59,6 +59,21 @@ const texts = [
   ["the key Home stays behind the bullet", "- one\n- two|", async (p) => (await p.keyboard.press("Home"), await p.keyboard.type("X")), "- one\n- Xtwo"],
   ["the key Delete at the end of an item takes the bullet of the next one along", "- one|\n- [ ] two", (p) => p.keyboard.press("Delete"), "- onetwo"],
   ["Enter in an empty bullet ends the list", "- one|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- one\nX"],
+  [
+    "Enter in an empty bullet ends the list, also on a computer that is too slow to read the note in time",
+    "- one|",
+    async (p) => {
+      await p.locator("main .cm-content").evaluate((el) => {
+        const now = Date.now
+        let late = 0
+        Date.now = () => now() + (late += 25)
+        const { KeyboardEvent } = el.ownerDocument.defaultView
+        for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }))
+      })
+      await p.keyboard.type("X")
+    },
+    "- one\nX",
+  ],
   ["Enter in an empty task ends the list", "- [ ] one|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- [ ] one\nX"],
   ["Enter in an empty bullet of a list in a list goes one level up", "- one\n  - two|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- one\n  - two\n- X"],
   ["a list pasted into an empty bullet has one bullet per line", "- one\n  - |", (p) => paste(p, { text: "- a\n  - b\n- c" }), "- one\n  - a\n    - b\n  - c"],
