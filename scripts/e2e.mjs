@@ -1133,5 +1133,24 @@ if (await page.locator("#start").count()) {
   await start.close()
 }
 
+// A note can come from somebody else.
+{
+  const other = await browser.newPage({ httpCredentials })
+  writeFileSync(join(vault, "Target.md"), "mine\n")
+  writeFileSync(join(vault, "Foreign table.md"), "| a |\n| --- |\n| <meta http-equiv=\"refresh\" content=\"0;url=/plan\"> |\n")
+  writeFileSync(join(vault, "Foreign card.md"), `- <form method="post" action="/api/append" enctype="text/plain"><button name='{"path":"Target.md","markdown":"' value='theirs"}'>Open</button></form> >> answer\n`)
+  await page.waitForTimeout(600)
+  await other.goto(`${base}/note/Foreign%20table.md`, { waitUntil: "networkidle" })
+  await other.waitForTimeout(1500)
+  const stays = other.url().endsWith("/note/Foreign%20table.md")
+  await other.goto(`${base}/review?path=${encodeURIComponent("Foreign card.md")}`, { waitUntil: "networkidle" })
+  const button = other.locator(`${CARD} form button`)
+  if (await button.count()) await button.click()
+  await other.waitForTimeout(1500)
+  const isKept = read("Target.md") === "mine\n"
+  await other.close()
+  check(stays && isKept, `HTML in a note neither leaves the page nor changes other notes ${JSON.stringify({ stays, isKept })}`)
+}
+
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
 await browser.close()
