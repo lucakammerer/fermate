@@ -2063,7 +2063,7 @@ fn no_mention_is_offered_where_a_link_would_break_something() {
         r#"[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)"#,
         "[![wall](a.png) of a cell](b.pdf)",
         "> [!cell] Osmosis",
-        "info@cell.com, www.cell.com",
+        "cell@example.com, www.cell.com",
         "[[wall of a cell",
         r"[cell and !cell and $x$ \cell",
     ]

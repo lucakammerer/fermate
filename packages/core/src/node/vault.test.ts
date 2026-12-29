@@ -2372,7 +2372,7 @@ aliases: ['${"`"}', DNA]
       '[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)',
       "[![wall](a.png) of a cell](b.pdf)",
       "> [!cell] Osmosis",
-      "info@cell.com, www.cell.com",
+      "cell@example.com, www.cell.com",
       "[[wall of a cell",
       "[cell and !cell and $x$ \\cell",
     ].join("\n\n")
