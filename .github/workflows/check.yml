@@ -1,0 +1,83 @@
+name: check
+
+on:
+  push:
+    branches: [work/steady-check]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Both versions of the app
+        run: |
+          mkdir web
+          for ref in plugin steady; do
+            commit=origin/work/plugin
+            if [ $ref = steady ]; then commit=e3a5c80; fi
+            git checkout -q $commit -- apps packages
+            pnpm build
+            cp -r apps/web/dist web/$ref
+          done
+          if diff -rq web/plugin web/steady > /dev/null; then exit 1; fi
+          tar czf build.tgz web packages/cli/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: build.tgz
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: tar czf rust.tgz target/debug/fermate-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust
+          path: rust.tgz
+
+  check:
+    needs: [build, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [come, start, keys, pdf]
+        browser: [chromium, webkit]
+        server: [typescript]
+        include:
+          - { part: start, browser: chromium, server: rust }
+          - { part: start, browser: webkit, server: rust }
+          - { part: come, browser: chromium, server: rust }
+    env:
+      BROWSER: ${{ matrix.browser }}
+      SERVER: ${{ matrix.server }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: tar xzf build.tgz && tar xzf rust.tgz
+      - run: node .github/check/${{ matrix.part }}.mjs
