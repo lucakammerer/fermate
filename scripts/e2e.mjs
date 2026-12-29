@@ -475,6 +475,9 @@ check(await until(() => read("Written.md") === "# Written\n\n- one\n- What is it
 await page.route("**/api/file", async (r) => (await page.waitForTimeout(r.request().method() === "PUT" ? 900 : 0), await r.continue()))
 await page.locator("main a", { hasText: "Study this card" }).waitFor()
 await page.locator("main .cm-content").press("Tab")
+// With the pointer on the link the app asks for the cards ahead.
+await page.locator("main a", { hasText: "Study this card" }).hover()
+await page.waitForTimeout(300)
 await page.locator("main a", { hasText: "Study this card" }).click()
 await page.waitForSelector("main .sheet .card-body")
 await page.keyboard.press("Space")
