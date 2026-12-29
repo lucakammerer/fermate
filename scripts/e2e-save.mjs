@@ -36,6 +36,13 @@ const executablePath = engine === "chromium" ? process.env.CHROME_PATH : undefin
 const browser = await playwright[engine].launch({ executablePath })
 /** Every part is done before they are told. */
 const failures = []
+// What a service worker could not load is a line in the console of WebKit, which Playwright reports like an error of the page. One that nobody caught is an "Unhandled Promise Rejection" there.
+const notLoaded = /^(FetchEvent\.respondWith received an error: TypeError: Load failed|Cannot load http: \S+\/assets\/\S+)$/
+const keepErrors = (tab, name) =>
+  tab.on("pageerror", (e) => {
+    const text = `${e.name}: ${e.message}`
+    if (engine !== "webkit" || !notLoaded.test(text)) failures.push(`${name}: a page says ${text}`)
+  })
 
 const listen = (server, port) => new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server.address().port)))
 const freePort = async () => {
@@ -81,10 +88,10 @@ async function setUp(name, command, serviceWorkers = "allow") {
 
   // Like many proxies this one is a little slow and gives up a request when the browser does. Without it, the server is gone.
   const connections = new Set()
-  const net = { lag: 100 }
+  const net = { lag: 100, refuses: () => false }
   const proxy = createServer((client) => {
     const upstream = connect(target, "127.0.0.1")
-    client.on("data", (data) => setTimeout(() => upstream.write(data), net.lag))
+    client.on("data", (data) => (net.refuses(data) ? client.destroy() : setTimeout(() => upstream.write(data), net.lag)))
     upstream.pipe(client)
     for (const [from, to] of [[client, upstream], [upstream, client]]) {
       connections.add(from)
@@ -104,7 +111,7 @@ async function setUp(name, command, serviceWorkers = "allow") {
   const visit = async (path, prepare) => {
     const tab = await visitor.newPage()
     await prepare?.(tab)
-    tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
+    keepErrors(tab, name)
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(urlOf(path), { waitUntil: "networkidle" })
     await tab.waitForSelector(editor)
@@ -144,7 +151,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       const startBrowser = async () => {
         const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
         const tab = await context.newPage()
-        tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
+        keepErrors(tab, name)
         return tab
       }
       let tab = await startBrowser()
@@ -307,6 +314,16 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       await broken
       await sleep(500)
       check(!failures.some((text) => /preload|import/.test(text)), "a page that loses its connection while it loads the code of other pages has no error")
+      await tab.close()
+    },
+    async "a service worker that does not arrive"() {
+      const { net, visit } = await start()
+      let refused = false
+      net.refuses = (request) => request.includes("GET /sw.js") && (refused = true)
+      const tab = await visit("Other.md")
+      await until(() => refused)
+      await sleep(500)
+      check(refused && !failures.some((text) => /service ?worker|sw\.js/i.test(text)), "a page that loses its connection while it loads its service worker has no error")
       await tab.close()
     },
   }

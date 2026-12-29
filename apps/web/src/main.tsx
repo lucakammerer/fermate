@@ -32,5 +32,6 @@ idle(() => void Note.load().then(() => Pdf.load()).catch(() => {}))
 
 // It would keep pages of the demo for longer than the demo is there.
 if ("serviceWorker" in navigator && import.meta.env.PROD && !isDemo) {
-  window.addEventListener("load", () => void navigator.serviceWorker.register(`${base}/sw.js`))
+  // Without a connection the next page does it.
+  window.addEventListener("load", () => void navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {}))
 }
