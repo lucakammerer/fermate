@@ -143,7 +143,7 @@ pub fn card_markdown(card: &NewCard, id: &str) -> Result<String> {
                 format!("- {question} {delimiter} {back} ^{id}")
             }
         };
-        let made = cards_from_note("", &parse_note("", &line), &line);
+        let made = cards_from_note("", &parse_note("", &line));
         let is_asked = made.first().is_some_and(|made| match kind {
             NewCardKind::Cloze => made.kind == CardKind::Cloze,
             _ => !front.is_empty() && has_back && made.front.ends_with(&question),
@@ -187,7 +187,7 @@ pub fn add_cards(
     };
     let is_new = |card: &Card| card.block_id.as_ref().is_some_and(|id| ids.contains(id));
     let after = format!("{before}\n{markdown}");
-    let made = cards_from_note(&path, &parse_note(&path, &after), &after);
+    let made = cards_from_note(&path, &parse_note(&path, &after));
     let counts = |id: &String| made.iter().any(|card| card.block_id.as_ref() == Some(id));
     if !ids.iter().all(counts) {
         return Err(Error::NoCard(format!(

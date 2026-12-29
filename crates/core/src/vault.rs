@@ -49,7 +49,7 @@ use crate::stats::{
 use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 31;
+const SCHEMA: i64 = 33;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -335,7 +335,7 @@ pub struct Vault {
     listener: Box<dyn Fn(Event) + Send>,
     collator: CollatorBorrowed<'static>,
     /// The ids that temporary ones were replaced with.
-    assigned: HashMap<String, String>,
+    assigned: RefCell<HashMap<String, String>>,
     pub courses: Vec<Course>,
     /// Read again when they are asked for after a change.
     cards: OnceCell<Vec<CardRow>>,
@@ -369,7 +369,7 @@ impl Vault {
             root,
             tz,
             collator: collator.expect("the crate contains its data"),
-            assigned: HashMap::new(),
+            assigned: RefCell::default(),
             courses: Vec::new(),
             cards: OnceCell::new(),
             log: ReviewLog::new(dir),
@@ -720,7 +720,8 @@ impl Vault {
         };
         // The text may have changed since this vault gave the id, and another program may have
         // given it.
-        let id = self.assigned.get(temp_id);
+        let assigned = self.assigned.borrow();
+        let id = assigned.get(temp_id);
         let new_key = id.map(|id| format!("{id}:{variant}"));
         let given = new_key.and_then(|key| cards.iter().find(|row| row.card.key == key));
         Ok(given.or_else(|| {
@@ -922,6 +923,14 @@ impl Vault {
             let paths = self.collator.compare(&a.card.path, &b.card.path);
             paths.then(a.card.line.cmp(&b.card.line))
         });
+        // A temporary id that another card has now no longer stands for the one that had it.
+        let mut assigned = self.assigned.borrow_mut();
+        for card in cards.iter().map(|row| &row.card) {
+            let is_other = |id| Some(id) != card.block_id.as_ref();
+            if assigned.get(&card.temp_id).is_some_and(is_other) {
+                assigned.remove(&card.temp_id);
+            }
+        }
         // A copied note has the same ids, the first one counts.
         let mut seen = HashSet::new();
         cards.retain(|row| seen.insert(row.card.key.clone()));
@@ -1169,9 +1178,10 @@ impl Vault {
                 }
             }
         })?;
-        self.assigned.extend(ids.clone());
+        let assigned = self.assigned.get_mut();
+        assigned.extend(ids.clone());
         for temp_id in temp_ids {
-            if let Some(id) = self.assigned.get(temp_id) {
+            if let Some(id) = assigned.get(temp_id) {
                 ids.insert(temp_id.clone(), id.clone());
             }
         }
@@ -2319,7 +2329,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         ])?;
     }
     let mut insert_card = index.prepare_cached("INSERT INTO cards VALUES (?1, ?2, ?3)")?;
-    for card in cards_from_note(path, &note, &source) {
+    for card in cards_from_note(path, &note) {
         insert_card.execute(params![card.key, path, json!(card).to_string()])?;
     }
     Ok(())

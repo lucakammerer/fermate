@@ -828,7 +828,7 @@ fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
 }
 
 fn cards(path: &str, note: &str) -> Vec<Card> {
-    cards_from_note(path, &parse_note(path, note), note)
+    cards_from_note(path, &parse_note(path, note))
 }
 
 #[test]
@@ -921,7 +921,7 @@ fn long_notes_match_and_take_a_time_that_grows_with_their_length() {
     let calls = long_notes().into_iter().flat_map(|note| {
         let start = Instant::now();
         let parsed = parse_note("a.md", &note);
-        let cards = cards_from_note("a.md", &parsed, &note);
+        let cards = cards_from_note("a.md", &parsed);
         let temp_ids: Vec<String> = cards.iter().map(|card| card.temp_id.clone()).collect();
         assign_ids("a.md", &note, &temp_ids);
         let took = start.elapsed();

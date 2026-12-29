@@ -7,6 +7,7 @@ What still holds and is not obvious from the code.
 - **Markdown is the database.** The files and the review log are the only state that matters. The index is a cache and can be deleted at any time.
 - **Writes are splices.** The parser splits a file into blocks that cover every byte, and an edit replaces one of them. A file is never written again from a tree, so line endings, tabs and a missing newline at the end survive.
 - **Ids come late.** A card has a temporary key made from its path and text. The id `^g-xxxxxx` is written when the card is first reviewed, synced or made by an agent. Opening a vault changes no note.
+- **A review never counts for another card with the same text.** Equal cards are told apart by the headings, parents and answers that not all of them have, and numbered if those are the same too. How many there are is part of the key. When one is added or deleted, a queue from before is refused for them and has to be loaded again, because nobody can say which one a number meant.
 - **`::` is always a card.** This collides with inline fields of Dataview. The syntax of RemNote wins. Delimiters in code, formulas and links do not count.
 - **A cloze beats a delimiter.** A line with `{{...}}` makes only cloze cards.
 - **What stands above a card is cut** after 200 characters, the title and each text on its own, because every card and every line of the search repeats it. Every cloze repeats the text around it, so a block makes cards only until they have a million characters. No key of a card depends on either.

@@ -175,7 +175,7 @@ describe("vault", () => {
   it("keeps the reviews of cards with the same text from an older version", async () => {
     const log = [1, 2].map((day) => reviewLine(`r-${day}`, `2026-10-0${day}`)).join("")
     const dir = vaultWith({ "Bio.md": `${equal}${CARD}${equal}`, ".fermate/reviews.jsonl": log })
-    await (await open(dir)).close()
+    await (await Vault.open(dir)).close()
     const index = new DatabaseSync(join(dir, ".fermate/index.db"))
     index.exec(`UPDATE cards SET key = 'h-' || rowid || ':f', data = json_set(data, '$.key', 'h-' || rowid || ':f', '$.tempId', 'h-' || rowid) WHERE key <> '${KEY}'; PRAGMA user_version = 31`)
     index.close()
