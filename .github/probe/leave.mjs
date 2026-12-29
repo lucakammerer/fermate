@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 let s = readFileSync("scripts/e2e.mjs", "utf8")
 const swap = (a, b) => {
   if (!s.includes(a)) throw new Error(a)
-  s = s.replaceAll(a, b)
+  s = s.replaceAll(a, () => b)
 }
 swap("await connected(tab)", "")
 swap("  await watch(tab)\n", `  await watch(tab)
