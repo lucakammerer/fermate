@@ -1764,6 +1764,7 @@ aliases: ['${"`"}', DNA]
       rmSync(index)
       writeFileSync(index, damaged)
       appendFileSync(join(dir, "log.md"), "- changed\n")
+      utimesSync(join(dir, "log.md"), 1_700_000_000, 1_700_000_000)
       const v = await Vault.open(dir)
       expect(v.cards().map((c) => c.path).sort(), `damage ${i}`).toEqual(notes.map(([path]) => path).sort())
       if (![...mixed, ...stale].includes(damaged)) expect(v.search("question", 100)).toHaveLength(40)

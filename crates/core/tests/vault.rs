@@ -4407,7 +4407,8 @@ fn a_vault_answers_while_a_change_waits_for_the_program_that_writes_its_note() {
     let watched = Watched::new(vault_with(&[("a.md", CARD)]));
     let editor = save_in_parts(watched.dir.path().join("a.md"), format!("{CARD}typed\n"));
     let vault = Arc::clone(&watched.vault);
-    let change = std::thread::spawn(move || watch::change(&vault, |vault| vault.append("a.md", "mine")));
+    let change =
+        std::thread::spawn(move || watch::change(&vault, |vault| vault.append("a.md", "mine")));
     let mut longest = Duration::ZERO;
     while !change.is_finished() {
         let start = Instant::now();
@@ -4418,7 +4419,10 @@ fn a_vault_answers_while_a_change_waits_for_the_program_that_writes_its_note() {
     change.join().unwrap().unwrap();
     editor.join().unwrap();
     assert!(longest < Duration::from_millis(80), "{longest:?}");
-    assert_eq!(content(&watched.vault(), "a.md"), format!("{CARD}typed\nmine\n"));
+    assert_eq!(
+        content(&watched.vault(), "a.md"),
+        format!("{CARD}typed\nmine\n")
+    );
 }
 
 #[cfg(target_os = "linux")]

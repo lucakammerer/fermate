@@ -1,4 +1,3 @@
-/* eslint-disable no-undef */
 import { Vault } from "../../packages/core/src/node/index.ts"
 import { sleep, start, step, until } from "./lib.mjs"
 

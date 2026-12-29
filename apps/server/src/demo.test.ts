@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { type AddressInfo, connect } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -61,6 +61,8 @@ beforeEach(async () => {
   })) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), text)
+    // Nobody can still be writing it.
+    utimesSync(join(root, path), 1_700_000_000, 1_700_000_000)
   }
   vi.useFakeTimers({ now: new Date("2026-12-28T12:00:00Z"), toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
   options = { webDir: join(root, "web"), source: join(root, "notes"), dir }

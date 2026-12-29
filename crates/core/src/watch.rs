@@ -107,10 +107,7 @@ pub fn open(
 
 /// Runs this once no other program writes. Until then the vault answers others. It runs again if it
 /// meets a note that a program without the lock is writing.
-pub fn change<T>(
-    vault: &Mutex<Vault>,
-    mut run: impl FnMut(&mut Vault) -> Result<T>,
-) -> Result<T> {
+pub fn change<T>(vault: &Mutex<Vault>, mut run: impl FnMut(&mut Vault) -> Result<T>) -> Result<T> {
     let write_lock = lock(vault).write_lock()?;
     let _locked = write_lock.take()?;
     insist(|| lock(vault).locked(&mut run))

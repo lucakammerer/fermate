@@ -153,7 +153,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   const makeSample = async (): Promise<Sample> => {
     const folder = join(dir, `sample-${day}`)
     rmSync(folder, { recursive: true, force: true })
-    cpSync(source, folder, { recursive: true })
+    cpSync(source, folder, { recursive: true, preserveTimestamps: true })
     const vault = await Vault.open(folder)
     await addDemoHistory(vault)
     return { dir: folder, vault, api: vaultApi(vault, report) }

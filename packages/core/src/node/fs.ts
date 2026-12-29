@@ -89,7 +89,7 @@ const nameBeside = (abs: string) => join(dirname(abs), `.${randomBytes(8).toStri
 function writeBeside(abs: string, content: string | Uint8Array, like: Access | undefined, place: (tmp: string, ahead: number) => boolean): boolean {
   makeFolder(dirname(abs))
   const tmp = nameBeside(abs)
-  let ahead = 0
+  let ahead: number
   try {
     const fd = openSync(tmp, "w", like ? 0o600 : 0o666)
     try {
