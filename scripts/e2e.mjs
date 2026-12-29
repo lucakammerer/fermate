@@ -1140,7 +1140,12 @@ if (await page.locator("#start").count()) {
   await start.addInitScript((waits) => {
     window.moved = 0
     new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
-    const look = () => (window.first = document.body.innerText) || (waits && window.requestAnimationFrame(look))
+    const look = () => {
+      // Firefox leaves out the path the first time, although it is there.
+      void document.body.innerText
+      window.first = document.body.innerText
+      if (waits && !window.first) window.requestAnimationFrame(look)
+    }
     window.requestAnimationFrame(look)
     // Firefox does not know `blocking="render"` and shows the empty ground before the app is there.
   }, engine === "firefox")
