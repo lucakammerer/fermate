@@ -37,8 +37,8 @@ use crate::edit::{
 use crate::frontmatter::to_js_string;
 use crate::fsrs::{Rating, State};
 use crate::markdown::{
-    BlockKind, basename, is_letter_or_number, is_mark, is_unspaced, nfc, parse_blocks, parse_note,
-    relink, shortened, strip_extension, trim, trim_end,
+    BlockKind, ParsedNote, basename, is_letter_or_number, is_mark, is_unspaced, nfc, parse_blocks,
+    parse_note, relink, shortened, strip_extension, trim, trim_end,
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
@@ -1607,11 +1607,7 @@ impl Vault {
                 return Ok(());
             }
             let full = self.root.join(note);
-            atomic_write(
-                &full,
-                restored.as_bytes(),
-                self.expect_text(note, &source),
-            )
+            atomic_write(&full, restored.as_bytes(), self.expect_text(note, &source))
         })
     }
 
