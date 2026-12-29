@@ -1,14 +1,10 @@
 import { existsSync } from "node:fs"
-import { APP_NAME } from "@fermate/core"
 import { type Vault, setting } from "@fermate/core/node"
 import { handleHttp } from "@fermate/mcp"
 import type { Hono } from "hono"
-import { basicAuth } from "hono/basic-auth"
-import { bearerAuth } from "hono/bearer-auth"
-import { timingSafeEqual } from "hono/utils/buffer"
 import { aiAvailable, generateCards } from "./ai"
 import { vaultApi } from "./api"
-import { brake } from "./brake"
+import { guard } from "./brake"
 import { FRESH, appFiles, listen, plainServer, withStart } from "./web"
 
 export { AI_MODEL, aiAvailable, generateCards } from "./ai"
@@ -23,15 +19,12 @@ export function createApp({ vault, webDir }: ServerOptions): Hono {
   const server = plainServer()
   const password = setting("PASSWORD")
   const token = setting("TOKEN")
-  if (password || token) server.use("*", brake())
-  if (token) server.use("/mcp", bearerAuth({ token }))
-  if (password) {
-    const auth = basicAuth({ realm: APP_NAME, verifyUser: (_name, given) => timingSafeEqual(given, password) })
-    server.use("*", (c, next) => (c.req.path === "/mcp" && token ? next() : auth(c, next)))
-  } else {
+  server.use("*", guard(password, token))
+  if (!password) {
     // Without a password the server only listens on loopback; checking Host blocks DNS rebinding from websites.
     server.use("*", (c, next) => (["localhost", "127.0.0.1", "[::1]"].includes(new URL(c.req.url).hostname) ? next() : Promise.resolve(c.text("Forbidden host", 403))))
   }
+
 
   const api = vaultApi(vault)
   api.get("/api/ai", (c) => c.json({ available: aiAvailable() }))
