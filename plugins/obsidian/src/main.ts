@@ -125,8 +125,9 @@ export default class FermatePlugin extends Plugin {
   }
 
   /** Obsidian saves what is typed two seconds later. An id that is written before that can end up in the middle of it. */
-  async saveNotes(): Promise<void> {
-    await Promise.all(this.app.workspace.getLeavesOfType("markdown").map(({ view }) => view instanceof MarkdownView && view.save()))
+  saveNotes(path?: string): Promise<void>[] {
+    const views = this.app.workspace.getLeavesOfType("markdown").map(({ view }) => view)
+    return views.filter((view) => view instanceof MarkdownView && (path === undefined || view.file?.path === path)).map((view) => (view as MarkdownView).save())
   }
 
   reps(key: string): number {
@@ -173,7 +174,7 @@ export default class FermatePlugin extends Plugin {
 
   /** The id of the card in its note, which another program can have written since the card was shown. */
   private async ensureId(card: CardRow): Promise<string> {
-    await this.saveNotes()
+    await Promise.all(this.saveNotes(card.path))
     const file = this.app.vault.getAbstractFileByPath(card.path)
     if (!(file instanceof TFile)) throw new Error(`Missing file ${card.path}`)
     decodeNote(card.path, await this.app.vault.readBinary(file))
@@ -264,8 +265,9 @@ class ReviewModal extends Modal {
     for (const k of ["1", "2", "3", "4"]) this.scope.register([], k, (e) => (e.repeat || this.grade(Number(k) as Grade4), false))
     this.scope.register([], "u", (e) => (e.repeat || this.undo(), false))
     this.run(async () => {
+      // Obsidian says itself what it cannot save.
+      await Promise.allSettled(this.plugin.saveNotes())
       try {
-        await this.plugin.saveNotes()
         await this.plugin.refresh()
       } finally {
         await this.next()
