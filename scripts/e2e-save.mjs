@@ -81,10 +81,10 @@ async function setUp(name, command, serviceWorkers = "allow") {
 
   // Like many proxies this one is a little slow and gives up a request when the browser does. Without it, the server is gone.
   const connections = new Set()
-  const net = { lag: 100 }
+  const net = { lag: 100, refuses: () => false }
   const proxy = createServer((client) => {
     const upstream = connect(target, "127.0.0.1")
-    client.on("data", (data) => setTimeout(() => upstream.write(data), net.lag))
+    client.on("data", (data) => (net.refuses(data) ? client.destroy() : setTimeout(() => upstream.write(data), net.lag)))
     upstream.pipe(client)
     for (const [from, to] of [[client, upstream], [upstream, client]]) {
       connections.add(from)
@@ -307,6 +307,16 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       await broken
       await sleep(500)
       check(!failures.some((text) => /preload|import/.test(text)), "a page that loses its connection while it loads the code of other pages has no error")
+      await tab.close()
+    },
+    async "a service worker that does not arrive"() {
+      const { net, visit } = await start()
+      let refused = false
+      net.refuses = (request) => request.includes("GET /sw.js") && (refused = true)
+      const tab = await visit("Other.md")
+      await until(() => refused)
+      await sleep(500)
+      check(refused && !failures.some((text) => /service ?worker|sw\.js/i.test(text)), "a page that loses its connection while it loads its service worker has no error")
       await tab.close()
     },
   }
