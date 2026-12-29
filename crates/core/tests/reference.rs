@@ -847,7 +847,10 @@ fn cards_match() {
     let long = (0..20_000).map(|seed| {
         let [first, second, third] = [0, 1, 2].map(|n| generated_text(3 * seed + n));
         let words = "ä ".repeat(85);
-        ("b.md", format!("- {first}{words}{second}{third}\n  - a ;; b"))
+        (
+            "b.md",
+            format!("- {first}{words}{second}{third}\n  - a ;; b"),
+        )
     });
     let calls = card_notes().chain(long).map(|(path, note)| {
         let rust = json!(cards(path, &note));
