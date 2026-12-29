@@ -4504,7 +4504,8 @@ fn a_note_is_renamed_while_others_that_link_to_it_arrive_one_after_the_other() {
     let names: Vec<String> = (0..40).map(|i| format!("{i}.md")).collect();
     let mut notes = vec![("Cell.md", "")];
     notes.extend(names.iter().map(|name| (name.as_str(), "[[Cell]]\n")));
-    let (dir, mut vault) = vault_with(&notes);
+    let (dir, vault) = vault_with(&notes);
+    let vault = Mutex::new(vault);
     std::thread::scope(|scope| {
         let (sender, begun) = mpsc::channel();
         let (dir, names) = (&dir, &names);
@@ -4516,8 +4517,9 @@ fn a_note_is_renamed_while_others_that_link_to_it_arrive_one_after_the_other() {
             }
         });
         begun.recv().unwrap();
-        vault.rename("Cell.md", "Zelle.md").unwrap();
+        watch::change(&vault, |vault| vault.rename("Cell.md", "Zelle.md")).unwrap();
     });
+    let vault = vault.into_inner().unwrap();
     for name in &names {
         assert_eq!(content(&vault, name), "[[Zelle]] newer\n");
     }
