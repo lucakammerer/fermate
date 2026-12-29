@@ -23,7 +23,7 @@ export interface Page {
 }
 
 const PLACES = "fermate.places"
-const RECENT = "fermate.recent"
+const RECENT = `fermate.recent${base}`
 const MAX_RECENT = 12
 
 const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/")
