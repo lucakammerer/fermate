@@ -32,6 +32,7 @@ jobs:
           mkdir -p ~/.config/fontconfig
           echo '<fontconfig><match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="prepend" binding="strong"><string>Inter</string><string>Inter Variable</string></edit></match></fontconfig>' > ~/.config/fontconfig/fonts.conf
           fc-cache -f; fc-list | grep -i inter | head -4; fc-match system-ui; fc-match Inter
+      - run: sed -i 's/-apple-system, BlinkMacSystemFont, "SF Pro Text"/Inter/' apps/web/site/site.css apps/web/src/app.css && grep -c 'Inter,' apps/web/site/site.css
       - run: pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
       - run: ls -l apps/web/dist/site apps/web/dist/site/assets && gzip -k apps/web/dist/site/assets/*.{js,css} && ls -l apps/web/dist/site/assets/*.gz
       - run: |
