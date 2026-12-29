@@ -8,27 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  parser-and-http:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: mkdir packages/core/old && git archive 0976530 packages/core/src | tar x --strip-components=3 -C packages/core/old && mkdir packages/mcp/old && git archive 0976530 packages/mcp/src | tar x --strip-components=3 -C packages/mcp/old
-      - run: for s in 1 2 3; do pnpm exec tsx recheck/fuzz.ts $s; done
-      - if: always()
-        run: pnpm exec tsx recheck/html.ts
-      - if: always()
-        run: pnpm exec tsx recheck/http.ts
-
   cifs-before:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -42,50 +21,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: cp recheck/disk.ts /tmp/ && git checkout -q 0976530 && mkdir -p recheck && cp /tmp/disk.ts recheck/ && pnpm install --frozen-lockfile
-      - run: sudo apt-get update -q && sudo apt-get install -yq samba cifs-utils "linux-modules-extra-$(uname -r)" > /dev/null
+      - run: sudo apt-get update -q && sudo apt-get install -yq samba cifs-utils > /dev/null
       - run: |
           mkdir -p ~/disks/src ~/disks/cifs; sudo chmod 755 "$HOME"
           printf '[global]\nmap to guest = Bad User\n[t]\npath = %s\nguest ok = yes\nread only = no\nforce user = %s\n' "$HOME/disks/src" "$USER" | sudo tee /etc/samba/smb.conf; sudo systemctl restart smbd
           sudo mount -t cifs //127.0.0.1/t ~/disks/cifs -o guest,uid=$(id -u),gid=$(id -g)
           pnpm exec tsx recheck/disk.ts ~/disks/cifs
-
-  docker-on-mac:
-    runs-on: macos-15-intel
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @fermate/cli exec esbuild "$PWD/recheck/disk.ts" --bundle --platform=node --format=esm --outfile="$PWD/out/disk.mjs" --banner:js="import { createRequire } from 'node:module'; const require = createRequire(import.meta.url)"
-      - run: brew install -q colima docker qemu > /dev/null
-      - run: |
-          for kind in "vz virtiofs" "qemu 9p" "qemu sshfs"; do
-            set -- $kind; mkdir -p "$PWD/shared-$2"
-            colima delete -f > /dev/null 2>&1
-            colima start --vm-type "$1" --mount-type "$2" --mount "$PWD:w" > colima.log 2>&1 || { tail -5 colima.log; echo "no $kind"; continue; }
-            echo "== $kind"; docker run --rm -v "$PWD/out:/out" -v "$PWD/shared-$2:/vault" node:24-alpine sh -c 'grep " /vault " /proc/mounts; node /out/disk.mjs /vault' || true
-          done
-
-  wsl:
-    runs-on: windows-2025
-    timeout-minutes: 25
-    steps:
-      - shell: pwsh
-        run: |
-          wsl --version
-          wsl --install Ubuntu-24.04 --no-launch
-          mkdir D:\shared
-          wsl -l -v
-          wsl -d Ubuntu-24.04 -u root -- sh -c 'uname -a; grep /mnt/ /proc/mounts; python3 -c "
-          import os
-          for p in (\"/mnt/d/shared\", \"/mnt/c/Users\", \"/tmp\"):
-              fd = os.open(p, os.O_RDONLY)
-              try:
-                  os.fsync(fd); print(p, \"ok\")
-              except OSError as e: print(p, e)
-          "'
-
