@@ -36,6 +36,7 @@
 - A picture lands where you pasted it, also if you type or open another note while it is uploaded
 - A command of the `/` menu no longer removes the same letters from a word in front of it
 - The sidebar scrolls to the note that is open
+- A note or a PDF that you open before a folder sync has brought its file is shown once it is there
 - The study plan says when there is no connection, and does not wait for ever
 - On a phone held sideways the card no longer covers the buttons for the answer and the grades
 
