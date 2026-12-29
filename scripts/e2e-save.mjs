@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { setTimeout } from "node:timers"
 import { setTimeout as sleep } from "node:timers/promises"
 import playwright from "playwright-core"
+import { connected, watch } from "./connected.mjs"
 
 // Whether text gets lost on its way to the disk, with both servers: `pnpm build`, `cargo build -p fermate-server`, then
 // BROWSER=<chromium, firefox or webkit> node scripts/e2e-save.mjs [TypeScript|Rust]. CHROME_PATH names another Chromium.
@@ -115,15 +116,16 @@ async function setUp(name, command, serviceWorkers = "allow") {
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
   const open = async (url, prepare) => {
     const tab = await visitor.newPage()
+    await watch(tab)
     await prepare?.(tab)
     keepErrors(tab, name)
-    // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(url, { waitUntil: "networkidle" })
     return tab
   }
   const visit = async (path, prepare) => {
     const tab = await open(urlOf(path), prepare)
     await tab.waitForSelector(editor)
+    await connected(tab)
     return tab
   }
   const noted = async (path, text = "- a\n") => (await write(path, text), path)
@@ -320,7 +322,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
               come()
             }
             const what = `a ${kind === "md" ? "note" : "PDF"}${pane === "main" ? "" : " beside another one"}`
-            check(await until(() => tab.locator(`${pane} ${view}`).count(), 5000), `${what} is shown when its file comes ${meanwhile ? "while the page asks for it" : "after the page"}`)
+            check(await until(() => tab.locator(`${pane} ${view}`).count()), `${what} is shown when its file comes ${meanwhile ? "while the page asks for it" : "after the page"}`)
             if (kind === "md") {
               const text = async () => (await tab.locator(`${pane} .cm-line`).allInnerTexts()).join("\n").trim()
               await tab.locator(`${pane} .cm-content`).click()
@@ -330,7 +332,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
               rmSync(join(vault, path))
               await gone.waitFor()
               writeFileSync(join(vault, path), "- b\n")
-              check(await until(async () => (await text()) === "b", 5000), `${what} is shown again when its file comes back`)
+              check(await until(async () => (await text()) === "b"), `${what} is shown again when its file comes back`)
             }
             await tab.close()
           }
