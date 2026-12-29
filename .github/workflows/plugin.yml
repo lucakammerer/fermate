@@ -1,0 +1,35 @@
+name: plugin
+
+on:
+  push:
+    branches: [work/plugin-quick]
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: types, lint, tests and build at once
+        run: |
+          pnpm --filter @fermate/core --filter @fermate/obsidian typecheck > types.log 2>&1 & types=$!
+          pnpm exec eslint plugins packages/core .github > lint.log 2>&1 & lint=$!
+          pnpm --filter @fermate/obsidian build > build.log 2>&1 & build=$!
+          pnpm vitest run plugins/obsidian packages/core/src/node/vault.test.ts > tests.log 2>&1 & tests=$!
+          failed=0
+          wait $types || failed=1
+          wait $lint || failed=1
+          wait $build || failed=1
+          wait $tests || failed=1
+          cat types.log lint.log build.log tests.log
+          grep -o 'require("[^"]*")' plugins/obsidian/main.js | sort | uniq -c
+          exit $failed

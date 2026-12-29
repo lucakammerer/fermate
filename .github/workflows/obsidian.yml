@@ -1,0 +1,45 @@
+name: obsidian
+
+on:
+  push:
+    branches: [work/plugin-obsidian]
+
+permissions:
+  contents: read
+
+jobs:
+  real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Obsidian, ffmpeg and the plugin at once
+        run: |
+          mkdir "$RUNNER_TEMP/obsidian"
+          (cd "$RUNNER_TEMP/obsidian" && curl -sSfLo app https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.AppImage && chmod +x app && ./app --appimage-extract > /dev/null) & app=$!
+          (sudo apt-get update -qq && sudo apt-get install -qqy ffmpeg xvfb) > /dev/null & apt=$!
+          pnpm install --frozen-lockfile && pnpm --filter @fermate/obsidian build
+          wait $app
+          wait $apt
+      - name: Go through a review
+        run: |
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1280x800x24 & sleep 1
+          mkdir shots
+          ffmpeg -loglevel error -f x11grab -framerate 10 -video_size 1280x800 -i :99 -pix_fmt yuv420p shots/review.mp4 & film=$!
+          failed=0
+          node .github/obsidian.mjs "$RUNNER_TEMP/obsidian/squashfs-root" shots || failed=1
+          kill -INT $film
+          wait $film || true
+          exit $failed
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shots
+          path: shots
+          retention-days: 7
