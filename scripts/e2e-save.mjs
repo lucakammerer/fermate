@@ -36,6 +36,8 @@ const executablePath = engine === "chromium" ? process.env.CHROME_PATH : undefin
 const browser = await playwright[engine].launch({ executablePath })
 /** Every part is done before they are told. */
 const failures = []
+// Each part has a server that ends with this program.
+process.setMaxListeners(0)
 // What a service worker could not load is a line in the console of WebKit, which Playwright reports like an error of the page. One that nobody caught is an "Unhandled Promise Rejection" there.
 const notLoaded = /^(FetchEvent\.respondWith received an error: TypeError: Load failed|Cannot load http: \S+\/assets\/\S+)$/
 const keepErrors = (tab, name) =>
@@ -306,11 +308,10 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
             const tab = await open(url, (tab) =>
               meanwhile &&
               tab.route(({ pathname, searchParams }) => /^\/api\/(file|raw)$/.test(pathname) && searchParams.get("path") === path, async (route) => {
-                const response = await route.fetch()
                 come()
                 // By then the page has its event.
                 await tab.locator(linkTo(path)).waitFor()
-                await route.fulfill({ response })
+                await route.fulfill({ status: 404, json: { error: "Not found" } })
               }, { times: 1 }),
             )
             const gone = tab.locator(pane, { hasText: words })
