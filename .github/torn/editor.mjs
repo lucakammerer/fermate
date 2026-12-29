@@ -1,4 +1,3 @@
-/* eslint-disable no-undef */
 // Saves like Obsidian: reads the note, empties it and writes the text a little later, a long one in parts.
 import { closeSync, openSync, readFileSync, writeSync } from "node:fs"
 

@@ -32,8 +32,8 @@ fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
         std::fs::write(&path, content).unwrap();
         // As if nobody had written it just now.
         let file = std::fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
-            .unwrap();
+        let before = std::time::SystemTime::now() - Duration::from_secs(60);
+        file.set_modified(before).unwrap();
     }
     let vault = open(dir.path());
     (dir, vault)

@@ -30,7 +30,8 @@ function vaultWith(files: Record<string, string>): string {
     mkdirSync(join(dir, path, ".."), { recursive: true })
     writeFileSync(join(dir, path), content)
     // As if nobody had written it just now.
-    utimesSync(join(dir, path), 1.7e9, 1.7e9)
+    const before = Date.now() / 1000 - 60
+    utimesSync(join(dir, path), before, before)
   }
   return dir
 }
