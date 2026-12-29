@@ -5,10 +5,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout } from "node:timers"
 import { setTimeout as sleep } from "node:timers/promises"
-import { chromium } from "playwright-core"
+import playwright from "playwright-core"
 
 // Whether text gets lost on its way to the disk, with both servers: `pnpm build`, `cargo build -p fermate-server`, then
-// CHROME_PATH=<chromium> node scripts/e2e-save.mjs [TypeScript|Rust]
+// BROWSER=<chromium, firefox or webkit> node scripts/e2e-save.mjs [TypeScript|Rust]. CHROME_PATH names another Chromium.
 
 const editor = "main .cm-content"
 const lines = "main .cm-line"
@@ -29,7 +29,8 @@ const servers = {
   Rust: () => [join(process.env.CARGO_TARGET_DIR ?? "target", "debug/fermate-server")],
 }
 const only = process.argv[2]
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+const engine = process.env.BROWSER || "chromium"
+const browser = await playwright[engine].launch({ executablePath: engine === "chromium" ? process.env.CHROME_PATH : undefined })
 const errors = []
 
 const listen = (server, port) => new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server.address().port)))

@@ -1,21 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { createServer as createWebsite } from "node:http"
 import { connect, createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { setTimeout } from "node:timers"
 import { URL } from "node:url"
-import { chromium } from "playwright-core"
+import playwright from "playwright-core"
 
 const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
 const vault = process.argv[2]
 if (!vault) throw new Error("usage: node scripts/e2e.mjs <vault dir>")
-const { homedir } = await import("node:os")
-const { readdirSync } = await import("node:fs")
-const cache = join(homedir(), ".cache/ms-playwright")
-const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
+const engine = process.env.BROWSER || "chromium"
+const launch = (name) => playwright[name].launch({ executablePath: name === "chromium" ? process.env.CHROME_PATH : undefined })
 // With FERMATE_PASSWORD the browser logs in.
 const httpCredentials = process.env.FERMATE_PASSWORD ? { username: "fermate", password: process.env.FERMATE_PASSWORD } : undefined
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
+const browser = await launch(engine)
+// Playwright cannot make Firefox a phone, but give it the size and the finger of one.
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: engine !== "firefox" }
 // High enough for the editor to draw a whole note.
 const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
 const errors = []
@@ -209,7 +209,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await page.waitForSelector("main .sheet")
   check(true, "a link on a card opens its note, and back leads to the review")
 
-  const touch = await browser.newPage({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const touch = await browser.newPage({ httpCredentials, ...PHONE })
   const tap = await deck("tap", touch)
   const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
   await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
@@ -365,11 +365,12 @@ check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are
 
 {
   // A paper with two columns whose lines are not level.
-  const paper = await browser.newPage()
+  const printer = engine === "chromium" ? browser : await launch("chromium")
+  const paper = await printer.newPage()
   const column = (name, left, top) => `<div style="position:absolute;width:260px;left:${left}px;top:${top}px">${Array.from({ length: 9 }, (_, i) => `<div>${name}${i + 1} alpha beta gamma end${name}${i + 1}</div>`).join("")}</div>`
   await paper.setContent(`<body style="font:16px/19.2px Times">${column("L", 40, 60)}${column("R", 340, 69.6)}`)
   writeFileSync(join(vault, "Columns.pdf"), await paper.pdf({ width: "680px", height: "400px" }))
-  await paper.close()
+  await (printer === browser ? paper : printer).close()
   await page.goto(`${base}/pdf/Columns.pdf`, { waitUntil: "networkidle" })
   const wrong = []
   for (const name of ["L3", "R3"]) {
@@ -1019,7 +1020,7 @@ stop()
 
 // Somebody with a phone and a finger, from the first note to the study plan.
 {
-  const phone = await browser.newContext({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const phone = await browser.newContext({ httpCredentials, ...PHONE })
   const tab = await phone.newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))

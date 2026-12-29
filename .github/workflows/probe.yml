@@ -1,0 +1,62 @@
+name: probe
+
+on:
+  push:
+    branches: [work/browsers]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
+      - run: pnpm build
+      - run: node scripts/e2e-save.mjs TypeScript
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      BROWSER: ${{ matrix.browser }}
+      FERMATE_VAULT: .run/demo-vault
+      FERMATE_WEB_DIR: apps/web/dist
+      PORT: 4747
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium ${{ matrix.browser }}
+      - run: pnpm build
+      - run: pnpm demo --reset --from demo-vault
+      - run: |
+          node packages/cli/dist/fermate.js serve &
+          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
+          pnpm e2e .run/demo-vault
