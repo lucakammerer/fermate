@@ -9,10 +9,13 @@ dir=$(mktemp -d)
 url=http://127.0.0.1:4747
 
 demo() { docker compose -p fermate-demo-check -f compose.demo.yaml "$@"; }
+own() { FERMATE_NOTES="$dir/composed" docker compose -p fermate-own-check -f compose.yaml "$@"; }
 clean() {
   docker logs fermate-check 2>&1 | tail -20 || true
+  own logs --no-log-prefix | tail -20 || true
   demo logs --no-log-prefix | tail -20 || true
   docker rm -f fermate-check > /dev/null 2>&1 || true
+  own down > /dev/null 2>&1 || true
   demo down -v > /dev/null 2>&1 || true
   sudo rm -rf "$dir"
 }
@@ -64,6 +67,17 @@ want=1500 serve "$dir/open" --user 1500
 check "no start without a password" "$(docker run --rm "$name:check" > /dev/null 2>&1 || echo stopped)" stopped
 docker rm -f fermate-check > /dev/null
 
+echo "== compose.yaml"
+own up -d
+id=$(own ps -q fermate)
+healthy "$id"
+check "runs as" "$(docker exec "$id" stat -c %u /proc/1)" 1000
+check "a missing folder gets a first note" "$(owner "$dir/composed/Welcome.md")" 1000
+truncate -s 95M "$dir/large.pdf"
+status "/api/upload?name=large.pdf" 200 "${login[@]}" --data-binary "@$dir/large.pdf"
+check "stopped for its memory" "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$id")" "false 0"
+own down > /dev/null
+
 echo "== website and demo"
 demo up -d
 id=$(demo ps -q fermate)
@@ -82,6 +96,8 @@ visit one -o "$dir/page" "$url/demo/"
 check "the page knows its place" "$(grep -o 'data-base="[^"]*"' "$dir/page")" 'data-base="/demo/"'
 check "the cookie is for the server only" "$(grep -c '^#HttpOnly_' "$dir/one")" 1
 check "sample notes" "$(visit one "$url/demo/api/files" | grep -c Eigenwerte)" 1
+visit english -o /dev/null "$url/en/demo/"
+check "sample notes in English" "$(visit english "$url/en/demo/api/files" | grep -c Eigenvalues)" 1
 visit one -o /dev/null -H 'Content-Type: application/json' -d '{"path":"Mine.md","content":"mine\n"}' "$url/demo/api/file"
 visit two -o /dev/null "$url/demo/"
 check "a visitor sees the own note" "$(visit one "$url/demo/api/files" | grep -c 'Mine.md')" 1

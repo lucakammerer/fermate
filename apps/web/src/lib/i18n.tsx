@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
+import { changeDemo, demoLang, isDemo } from "./demo"
 import { keep } from "./keep"
 
 const en = {
@@ -260,7 +261,7 @@ const en = {
   noCourse: "Without a course",
   soon: "right away",
   dueToday_one: "due today, about 1 minute",
-  answerLeft: "No connection. Your last answer is not saved, the card stays due.",
+  answerLeft: "No connection. Your last answer is not saved yet.",
   none: "None yet",
   dueNow: "Due today",
   aboutMin: "about {n} min",
@@ -542,7 +543,7 @@ const de: Dict = {
   noCourse: "Ohne Kurs",
   soon: "gleich",
   dueToday_one: "heute fällig, etwa 1 Minute",
-  answerLeft: "Keine Verbindung. Deine letzte Antwort ist nicht gespeichert, die Karte bleibt fällig.",
+  answerLeft: "Keine Verbindung. Deine letzte Antwort ist noch nicht gespeichert.",
   none: "Kein Termin",
   dueNow: "Heute fällig",
   aboutMin: "etwa {n} Min.",
@@ -574,7 +575,7 @@ interface I18n {
 const Ctx = createContext<I18n | null>(null)
 
 function initial(): Lang {
-  const saved = localStorage.getItem("fermate.lang")
+  const saved = demoLang ?? localStorage.getItem("fermate.lang")
   if (saved === "en" || saved === "de") return saved
   return navigator.language.toLowerCase().startsWith("de") ? "de" : "en"
 }
@@ -592,7 +593,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     return s
   }
   return (
-    <Ctx.Provider value={{ lang, t, setLang, locale: lang === "de" ? "de-DE" : "en-GB" }}>
+    <Ctx.Provider value={{ lang, t, setLang: isDemo ? changeDemo : setLang, locale: lang === "de" ? "de-DE" : "en-GB" }}>
       {children}
     </Ctx.Provider>
   )

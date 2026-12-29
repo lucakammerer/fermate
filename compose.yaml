@@ -11,4 +11,6 @@ services:
       - FERMATE_TOKEN
       - ANTHROPIC_API_KEY
       - TZ
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
     restart: unless-stopped

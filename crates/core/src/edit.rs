@@ -1,11 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::cards::block_temp_ids;
+use crate::cards::cards_from_note;
 use crate::frontmatter::to_js_string;
 use crate::markdown::{
-    Block, BlockKind, INDENT, blank, frontmatter_lines, parse_blocks, strip_eol, trim,
+    BYTE_ORDER_MARK, Block, BlockKind, INDENT, blank, frontmatter_lines, parse_blocks, parse_note,
+    strip_eol, trim,
 };
 
 pub fn find_block_by_id(source: &str, id: &str) -> Option<Block> {
@@ -67,25 +68,34 @@ pub fn replace_block_text(source: &str, block: &Block, text: &str) -> String {
     place(above, below)
 }
 
-/// Gives the blocks with these temporary ids a permanent one. Returns the note and the new ids by
+/// Gives the cards with these temporary ids a permanent one. Returns the note and the new ids by
 /// temporary id.
 pub fn assign_ids(
     path: &str,
     source: &str,
     temp_ids: &[String],
 ) -> (String, HashMap<String, String>) {
-    let blocks = parse_blocks(source);
-    let block_temp_ids = block_temp_ids(path, source, &blocks);
-    let mut assigned = source.to_owned();
+    let wanted: HashSet<&String> = temp_ids.iter().collect();
+    let note = parse_note(path, source);
+    let cards = cards_from_note(path, &note).into_iter();
+    let mut new: HashMap<usize, String> = cards
+        .filter(|card| card.block_id.is_none() && wanted.contains(&card.temp_id))
+        .map(|card| (card.line, card.temp_id))
+        .collect();
+    let mut assigned = String::new();
+    let mut at = 0;
     let mut ids = HashMap::new();
-    for (block, temp_id) in blocks.iter().zip(block_temp_ids).rev() {
-        if block.id.is_none() && temp_ids.contains(&temp_id) {
+    let is_blank = |block: &&Block| block.kind == BlockKind::Blank;
+    for block in note.blocks.iter().filter(|block| !is_blank(block)) {
+        if let Some(temp_id) = new.remove(&block.line) {
             let id = new_block_id();
-            assigned = insert_block_id(&assigned, block, &id);
+            let place = id_place(source, block);
+            assigned += &format!("{} ^{id}", &source[at..place]);
+            at = place;
             ids.insert(temp_id, id);
         }
     }
-    (assigned, ids)
+    (assigned + &source[at..], ids)
 }
 
 pub(crate) fn insert_block_id(source: &str, block: &Block, id: &str) -> String {
@@ -121,6 +131,9 @@ pub(crate) fn line_ending(source: &str) -> &'static str {
 
 /// Changes only the lines of the given keys. Null removes a property.
 pub fn set_frontmatter(source: &str, patch: &[(&str, Value)]) -> String {
+    if let Some(text) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return format!("{BYTE_ORDER_MARK}{}", set_frontmatter(text, patch));
+    }
     let eol = line_ending(source);
     let mut lines: Vec<&str> = source.split_inclusive('\n').collect();
     let written = patch.iter().map(|(key, value)| {

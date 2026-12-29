@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 280" font-family="system-ui, sans-serif" font-size="17">
+  <title>A only stretches v, but also changes the direction of w.</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10z" fill="#b87424" /></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10z" fill="#55606b" /></marker>
+  </defs>
+  <rect width="640" height="280" rx="14" fill="#f6f5f3" />
+  <path d="M40 240h250M50 250V40M350 240h250M360 250V40" stroke="#1d1d1f" stroke-opacity=".25" />
+  <g fill="none" stroke-width="3">
+    <path d="M50 240 110 180" stroke="#b87424" marker-end="url(#a)" />
+    <path d="M50 240h60" stroke="#55606b" marker-end="url(#b)" />
+    <path d="M360 240 540 60" stroke="#b87424" marker-end="url(#a)" />
+    <path d="M360 240 480 180" stroke="#55606b" marker-end="url(#b)" />
+  </g>
+  <g fill="#8a5210"><text x="116" y="176">v</text><text x="548" y="62">A v = 3 v</text></g>
+  <g fill="#55606b"><text x="118" y="230">w</text><text x="488" y="184">A w</text></g>
+  <path d="M255 140h50" stroke="#1d1d1f" stroke-width="2" marker-end="url(#b)" />
+  <text x="271" y="128" fill="#1d1d1f">A</text>
+</svg>

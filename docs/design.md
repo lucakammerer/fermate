@@ -5,7 +5,7 @@ One sidebar, one bar with the path, one content. Whoever has used a file manager
 ## Rules
 
 1. You always see where you are: the row in the sidebar and the path in the bar. There are no tabs.
-2. The font of the system. No serifs, no gradients, no labels in capitals, no badges.
+2. The font of the system. No serifs, no gradients, no labels in capitals, no badges. Only the photo on the website fades into the page like fog.
 3. Words say what something is or does. No advertising, no exclamation marks, no dashes as a pause.
 4. One main button in each view. Everything else is quiet.
 5. Deleting does not ask, the message about it takes it back. Only deleting for good asks.
@@ -29,6 +29,21 @@ The main button has the colour of the text. The accent marks things: a card in a
 
 The sign is a fermata, `#191713` on `#f4b92f`, flat and in these two colours only. The original is `apps/web/public/icon.svg`. `icon-maskable-512.png` is only for systems that cut the shape themselves.
 
+## Website
+
+The first screen is the photo from Today, by day in the morning and with the dark theme at dusk. The window with the demo stands in it, and below the window the photo ends in fog. There is no second picture and no second accent: the photo is the head and the foot of the page and stands nowhere else.
+
+- The window is 1080 wide, and three quarters of the page where that is more. The app in it is laid out as in the full window, so on every big screen it has three quarters of its size. The words stay in their column.
+- Words stand on the sky, where the photo is light and calm. The title is at most 58, weight 600.
+- The bar has no ground of its own until the title goes below it.
+- One block shows what the app does: a list, and next to it one stage in `--frame`, the frame of the app, without a gradient. All scenes fill the same frame on it. On a phone each scene is below its point.
+- A scene shows something the app does, with its look. Its words come from the notes in `demo/` in the language of the page, its numbers from the core, and `site.test.ts` checks both.
+- Every scene makes sense as a still picture. It plays once when it comes into view, or fills the window, and then stays as it is; its point in the list plays it again. It ends for good as soon as a visitor does something in it. Scrolling over it does not count.
+- Without a script the page shows no demo and nothing that would be dead. Printed, all scenes are finished and the photo is gone.
+- The end of the page also says what does not work yet, with the list from the README.
+
+`hills.webp` and `hills-tall.webp` for phones are cut from `apps/web/src/photo.jpg`, lighter and less brown, with warm shadows, a smooth sky and without birds and masts.
+
 ## Motion
 
 Motion shows where something comes from. If it shows nothing, there is none.
@@ -37,6 +52,7 @@ Motion shows where something comes from. If it shows nothing, there is none.
 - Deeper comes from the right, back comes from the left. The mark in the sidebar slides to its new row.
 - When you start to study, the card on Today moves to the place of the first question, and closing goes the same way back.
 - From the website the window grows into the app. Both pages give it the same `view-transition-name`.
+- On the website the window rises once when the page loads, in 680 ms. It is visible from the first picture and does not rise on the way back from the app.
 - One spring for all, between 200 and 500 ms: `--sp` goes a little too far and comes back, `--sm` does not.
 - Every motion can be interrupted. Input never waits for one.
 - With `prefers-reduced-motion` a short fade is all that is left.
@@ -54,6 +70,6 @@ Short, plain, informal in German. A button says what it does.
 | Kurs, Prüfung | Course, exam | Deck, deadline |
 | Notiz, Karte | Note, card | Document, flashcard, item |
 | fällig, neu | due, new | overdue |
-| Nochmal, Schwer, Gut, Einfach | Again, Hard, Good, Easy | |
+| Nochmal, Schwer, Gut, Leicht | Again, Hard, Good, Easy | |
 | Suchen, Einstellungen | Search, Settings | Command palette, Preferences |
 | Speichern, Abbrechen, Rückgängig | Save, Cancel, Undo | OK |

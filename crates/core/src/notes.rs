@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::edit::new_block_id;
 use crate::markdown::{
     Block, BlockKind, basename, find_all, is_letter_or_number, is_mark, is_space, is_unspaced,
-    mask, mask_inline, masked_tags, nfc, parse_blocks, strip_eol, strip_extension, subtree_end,
-    trim, unlinkable, without_id,
+    mask_inline, mask_unlinkable, masked_tags, nfc, parse_blocks, strip_eol, strip_extension,
+    subtree_end, trim, without_id,
 };
 use crate::new_cards::{NewCard, NewCardKind, card_markdown, literal};
 use crate::schedule::timestamp;
@@ -30,7 +30,7 @@ pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Previe
     let lead = vault.lead(target, false, from)?;
     let lead = lead.filter(|(path, _)| strip_extension(path, "md").is_some());
     let (path, anchor) = lead.ok_or_else(not_found)?;
-    let anchor = anchor.split('#').nth(1).unwrap_or_default();
+    let anchor = anchor.strip_prefix('#').unwrap_or_default();
     let source = vault.read(&path)?.content;
     let title = title_of(vault, &path)?.unwrap_or_else(|| basename(&path).to_owned());
 
@@ -46,11 +46,12 @@ pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Previe
         let line = source[shown.clone()].split('\n').next();
         indent = line.map_or(0, |line| line.chars().take_while(|c| is_space(*c)).count());
     } else if !anchor.is_empty() {
-        let wanted = trim(anchor).to_lowercase();
-        let mut headings = blocks.iter().filter(|b| b.kind == BlockKind::Heading);
-        if let Some(heading) = headings.find(|b| trim(&b.text).to_lowercase() == wanted) {
-            let next = headings.find(|b| b.level <= heading.level);
-            shown = heading.end..next.map_or(source.len(), |next| next.start);
+        let headings = blocks.iter().filter(|b| b.kind == BlockKind::Heading);
+        let headings: Vec<&Block> = headings.collect();
+        if let Some(at) = heading_at(&headings, anchor) {
+            let mut below = headings[at + 1..].iter();
+            let next = below.find(|b| b.level <= headings[at].level);
+            shown = headings[at].end..next.map_or(source.len(), |next| next.start);
         }
     } else {
         let mut text = blocks
@@ -82,6 +83,35 @@ pub fn preview(vault: &Vault, target: &str, from: Option<&str>) -> Result<Previe
         title,
         markdown: format!("{}{more}", trim(&start)),
     })
+}
+
+/// The heading that a link means. Obsidian leaves out punctuation and can name the headings above
+/// it first, as in `Cell#Parts#Wall`.
+fn heading_at(headings: &[&Block], anchor: &str) -> Option<usize> {
+    let without_punctuation = |text: &str| {
+        let is_word = |c: char| matches!(c, '-' | '_' | '\'') || !c.is_ascii_punctuation();
+        let words = text.split(|c| is_space(c) || !is_word(c));
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        words.join(" ").to_lowercase()
+    };
+    let nested = |names: Vec<&str>| {
+        let mut found = None;
+        for name in names.into_iter().map(without_punctuation) {
+            if name.is_empty() {
+                continue;
+            }
+            let from = found.map_or(0, |at| at + 1);
+            let mut rest = headings[from..].iter();
+            found = Some(from + rest.position(|b| without_punctuation(&b.text) == name)?);
+        }
+        found
+    };
+    let wanted = trim(anchor).to_lowercase();
+    let exact = |b: &&Block| trim(&b.text).to_lowercase() == wanted;
+    let found = headings.iter().position(exact);
+    found
+        .or_else(|| nested(vec![anchor]))
+        .or_else(|| nested(anchor.split('#').collect()))
 }
 
 fn title_of(vault: &Vault, path: &str) -> Result<Option<String>> {
@@ -125,11 +155,11 @@ impl ProseLine<'_> {
     }
 }
 
-fn prose_lines(source: &str) -> Vec<ProseLine<'_>> {
+fn prose_lines(source: &str, mask: fn(&str) -> String) -> Vec<ProseLine<'_>> {
     let mut lines = Vec::new();
     for block in parse_blocks(source).iter().filter(|block| block.is_prose()) {
         let text = &source[block.start..block.end];
-        let masked = mask_inline(text);
+        let masked = mask(text);
         let shown = without_id(source, block);
         let mut shown = shown.split_inclusive('\n');
         let mut at = 0;
@@ -157,8 +187,11 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
         if !vault.tags_of(&file.path)?.iter().any(|tag| is_meant(tag)) {
             continue;
         }
-        let source = vault.read(&file.path)?.content;
-        let mut found = prose_lines(&source);
+        // Another program may have deleted the note a moment ago.
+        let Some(source) = vault.text(&file.path)? else {
+            continue;
+        };
+        let mut found = prose_lines(&source, mask_inline);
         found.retain(|line| masked_tags(&line.masked).any(|tag| is_meant(&tag)));
         lines.extend(
             found
@@ -173,11 +206,18 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
     Ok(Tagged { notes, lines })
 }
 
-/// The names under which other notes may mention this one, but not very short ones.
+/// The names under which other notes may mention this one, but not very short ones and none that
+/// `[[...]]` cannot hold.
 fn names(title: &str, path: &str) -> Vec<String> {
+    if path.contains([']', '|']) {
+        return Vec::new();
+    }
     let mut names = vec![nfc(title), nfc(basename(path))];
     names.dedup();
     names.retain(|name| {
+        if name.contains(']') {
+            return false;
+        }
         let chars: Vec<char> = name.chars().collect();
         let mut pairs = chars.windows(2);
         name.encode_utf16().count() >= 3 || pairs.any(|pair| pair.iter().all(|c| is_unspaced(*c)))
@@ -185,14 +225,10 @@ fn names(title: &str, path: &str) -> Vec<String> {
     names
 }
 
-/// In a table the `|` of a link would start a new cell.
+/// In a table the `|` of a link would start a new cell, and other links name a heading by its text.
 fn linkable(source: &str) -> impl Iterator<Item = ProseLine<'_>> {
-    let lines = prose_lines(source).into_iter();
-    let lines = lines.filter(|line| line.kind != BlockKind::Table);
-    lines.map(|mut line| {
-        line.masked = mask(&line.masked, unlinkable);
-        line
-    })
+    let lines = prose_lines(source, mask_unlinkable).into_iter();
+    lines.filter(|line| !matches!(line.kind, BlockKind::Table | BlockKind::Heading))
 }
 
 /// The first place of the name as whole words, in any case. One in Chinese or Japanese can stand
@@ -238,7 +274,7 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
             if mentions.len() >= 50 || !done.insert(note.clone()) {
                 continue;
             }
-            let source = vault.read(&note)?.content;
+            let source = vault.text(&note)?.unwrap_or_default();
             let has_name = |line: &ProseLine| {
                 let text = nfc(&line.masked);
                 names.iter().any(|name| find_name(&text, name).is_some())
@@ -253,13 +289,13 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
 
 /// Makes a link of the first mention of `target` on this line. Does nothing if it is gone.
 pub fn link_mention(vault: &mut Vault, path: &str, line: usize, target: &str) -> Result<()> {
-    let title = title_of(vault, target)?;
-    let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
-    let mut link = nfc(basename(target));
-    if vault.resolve(&link, Some(path))?.as_deref() != Some(target) {
-        link = strip_extension(target, "md").unwrap_or(target).to_owned();
-    }
-    vault.edit(path, |source| {
+    vault.edit_with(path, |vault, source| {
+        let title = title_of(vault, target)?;
+        let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
+        let mut link = nfc(basename(target));
+        if vault.resolve(&link, Some(path))?.as_deref() != Some(target) {
+            link = strip_extension(target, "md").unwrap_or(target).to_owned();
+        }
         let mut linked = source.to_owned();
         if let Some(place) = linkable(source).find(|place| place.line == line) {
             let composed = nfc(&place.masked);
@@ -298,8 +334,11 @@ pub fn daily_note(vault: &mut Vault, now: i64) -> Result<String> {
         }
         None => format!("# {day}\n\n- "),
     };
-    vault.write(&path, &body, Base::New)?;
-    Ok(path)
+    match vault.write(&path, &body, Base::New) {
+        // With a conflict, another program was faster.
+        Ok(_) | Err(Error::Conflict { .. }) => Ok(path),
+        Err(error) => Err(error),
+    }
 }
 
 fn fill_template(template: &str, day: &str, time: &str) -> String {
@@ -333,12 +372,15 @@ pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<
     }
     let (stem, extension) = split_extension(&name);
     let mut path = format!("Attachments/{name}");
-    let mut n = 2;
-    while vault.root().join(&path).exists() {
-        path = format!("Attachments/{stem} {n}{extension}");
-        n += 1;
-    }
-    vault.write_binary(&path, content)?;
+    let find = |vault: &Vault| {
+        let mut n = 2;
+        while vault.root().join(&path).exists() {
+            path = format!("Attachments/{stem} {n}{extension}");
+            n += 1;
+        }
+        path.clone()
+    };
+    vault.write_binary(find, content)?;
     Ok(path)
 }
 
@@ -379,7 +421,7 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
     let name = pdf.rsplit('/').next().unwrap_or(pdf);
     let link = format!("[[{name}#page={}]]", highlight.page);
     let id = new_block_id();
-    let mut markdown = match &highlight.card {
+    let markdown = match &highlight.card {
         Some(HighlightCard { front, back }) => {
             let card = NewCard {
                 kind: Some(NewCardKind::Basic),
@@ -393,10 +435,8 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
             format!("- {text} {link} ^{id}")
         }
     };
-    if !vault.root().join(&note).exists() {
-        let title = basename(stem);
-        markdown = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n{markdown}");
-    }
-    let path = vault.append(&note, &markdown)?.path;
+    let title = basename(stem);
+    let start = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n");
+    let path = vault.append_after(&note, &start, &markdown)?.path;
     Ok(Highlighted { path, block_id: id })
 }

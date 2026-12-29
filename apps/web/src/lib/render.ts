@@ -1,6 +1,6 @@
 import { findDelimiter, parseBlocks } from "@fermate/core"
 import katex from "katex"
-import { Marked } from "marked"
+import { Marked, type MarkedExtension } from "marked"
 import { base } from "./base"
 
 const math = (tex: string, display: boolean) => {
@@ -15,11 +15,40 @@ export const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
 /** The server finds a picture by its name, like the target of a link. */
 const picture = (target: string, alt: string) => `<img src="${base}/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
 
-const marked = new Marked({
+const TAGS = new Set(
+  "a abbr audio b big blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure font h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q rp rt ruby s samp section small source span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var video wbr".split(" "),
+)
+const ATTRIBUTES = new Set("align alt cite class color colspan controls datetime dir height href lang loop muted open poster reversed rowspan scope span src start title type valign value width".split(" "))
+/** Browsers read an address without the blanks in it and with its entities. */
+const isSafe = (url: string) => !/^(?:(?:javascript|vbscript):|data:(?!image\/)|[^/?#:]*&(?!amp;)(?:#|\w+;))/i.test(url.replace(/[\0- ]+/g, ""))
+
+function attribute(name: string, written = ""): string {
+  const value = written.replace(/^(["'])([^]*)\1$/, "$2")
+  if (!ATTRIBUTES.has(name) || (name === "class" && value !== "cloze" && value !== "hl") || (/^(?:cite|href|poster|src)$/.test(name) && !isSafe(value))) return ""
+  return ` ${name}${written && `="${value.replace(/["<]/g, (c) => (c === "<" ? "&lt;" : "&quot;"))}"`}`
+}
+
+/** HTML in a note keeps the tags and attributes that only show something, and every other tag is shown as text. */
+const clean = (html: string): string =>
+  html.replace(/<!--[^]*?(?:-->|$)|<(\/?)([a-z][a-z\d]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>|</gi, (all, slash: string, name: string | undefined, rest: string) => {
+    if (!name) return all === "<" ? "&lt;" : ""
+    if (!TAGS.has(name.toLowerCase())) return `&lt;${clean(all.slice(1))}`
+    if (slash) return `</${name}>`
+    const attributes = [...rest.matchAll(/([a-z][a-z\d:-]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+))?/gi)]
+    return `<${name}${attributes.map(([, key, value]) => attribute(key.toLowerCase(), value)).join("")}>`
+  })
+
+const options: MarkedExtension = {
   gfm: true,
   breaks: true,
   renderer: {
     image: ({ href, text }) => (/^([a-z]+:|\/)/i.test(href) ? false : picture(decode(href), text)),
+    html: ({ text }) => clean(text),
+    // Of what is in <kbd> or <pre>, marked escapes nothing.
+    text: (token) => ("escaped" in token && token.escaped ? clean(token.text) : false),
+    link({ href, tokens }) {
+      return isSafe(href) ? false : this.parser.parseInline(tokens)
+    },
   },
   extensions: [
     {
@@ -91,7 +120,11 @@ const marked = new Marked({
       renderer: (t) => t.image ? picture(t.target, t.target) : `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
     },
   ],
-})
+}
+
+const marked = new Marked(options)
+/** In one line of a note, HTML is text. */
+const snippets = new Marked(options, { renderer: { html: ({ text }) => escapeHtml(text) } })
 
 const decode = (s: string) => {
   try {
@@ -106,14 +139,12 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 /** What a link without words of its own says. */
 export const linkLabel = (target: string) => target.replace(/(?:\.pdf)?#(?:page=|\^)?/i, " › ")
 
-const sanitize = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
-
 export function renderMarkdown(md: string): string {
-  return sanitize(marked.parse(md, { async: false }))
+  return marked.parse(md, { async: false })
 }
 
 export function renderInline(md: string): string {
-  return sanitize(marked.parseInline(md, { async: false }))
+  return marked.parseInline(md, { async: false })
 }
 
 /** The part of a hit that can be seen in one line: it starts close to the word that was found. */
@@ -143,21 +174,20 @@ export function renderNote(md: string): string {
   return renderMarkdown(lines.join("\n"))
 }
 
+/** For Markdown, the marks around a hit are letters, so they change nothing around them. */
 function renderSnippet(s: string): string {
-  return renderInline(
-    s
-      .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
-      .replace(/\[\[\[/g, "\u0002")
-      .replace(/\]\]\]/g, "\u0003")
-      .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
-      .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
-      .replace(/\[\[|\]\]/g, "")
-      .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
-      .split("\u0002")
-      .join("<b>")
-      .split("\u0003")
-      .join("</b>"),
-  )
+  const md = s
+    .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
+    .replace(/\[\[\[(?!\[)/g, "\uE002")
+    .replace(/\]\]\]/g, "\uE003")
+    .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
+    .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[\[|\]\]/g, "")
+  return snippets
+    .parseInline(md, { async: false })
+    .replace(/<[^>]*>/g, (tag) => tag.replace(/[\uE002\uE003]|%EE%80%8[23]/g, ""))
+    .replaceAll("\uE002", "<b>")
+    .replaceAll("\uE003", "</b>")
 }
 
 const FORMULA = /(?<!\\)(\$\$?)(?=\S)((?:\\.|[^$\\])+)(?<!\s)\1/g

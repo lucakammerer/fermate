@@ -1,6 +1,6 @@
 //! Who may use the server, and what other websites may do with its answers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
@@ -14,14 +14,15 @@ use subtle::ConstantTimeEq;
 
 /// After so many wrong logins an address has to wait for the rest of the minute.
 const MAX_WRONG: u32 = 10;
+/// Of a whole IPv6 network.
+const MAX_WRONG_TOGETHER: u32 = 100;
 const WAIT_MS: i64 = 60_000;
 
 #[derive(Clone)]
 pub enum Guard {
     Password {
         password: String,
-        /// How many wrong logins came from an address, and until when they count.
-        wrong: Arc<Mutex<HashMap<String, (u32, i64)>>>,
+        logins: Arc<Mutex<Logins>>,
         now: fn() -> i64,
     },
     /// Without a password the server only listens on this computer. A website could still reach it
@@ -29,12 +30,22 @@ pub enum Guard {
     Localhost,
 }
 
+/// An IPv6 network has many addresses, so it has a limit too. It does not count for who has already
+/// logged in from the same address, as others could lock them out. All behind a proxy have none
+/// together, as anyone could then lock out everyone.
+#[derive(Default)]
+pub struct Logins {
+    /// How many wrong ones came from an address, and until when they count.
+    wrong: HashMap<String, (u32, i64)>,
+    known: HashSet<String>,
+}
+
 impl Guard {
     pub fn new(password: Option<&str>, now: fn() -> i64) -> Self {
         match password {
             Some(password) => Self::Password {
                 password: password.to_owned(),
-                wrong: Arc::default(),
+                logins: Arc::default(),
                 now,
             },
             None => Self::Localhost,
@@ -46,13 +57,23 @@ impl Guard {
         match self {
             Self::Password {
                 password,
-                wrong,
+                logins,
                 now,
             } => {
-                let (now, address) = (now(), address(&request));
-                let mut wrong = lock(&wrong);
-                wrong.retain(|_, (_, until)| *until > now);
-                if let Some((MAX_WRONG.., until)) = wrong.get(&address) {
+                let (now, (proxy, visitor)) = (now(), origin(&request));
+                let mut logins = lock(&logins);
+                logins.wrong.retain(|_, (_, until)| *until > now);
+                let own = format!("{proxy} {}", network(&visitor, 4));
+                let mut limits = vec![(own.clone(), MAX_WRONG)];
+                if !logins.known.contains(&own) {
+                    let network = format!("{proxy} {}/48", network(&visitor, 3));
+                    limits.push((network, MAX_WRONG_TOGETHER));
+                }
+                let stops = limits.iter().filter_map(|(from, most)| {
+                    let (count, until) = logins.wrong.get(from)?;
+                    (count >= most).then_some(*until)
+                });
+                if let Some(until) = stops.max() {
                     let wait = [(
                         header::RETRY_AFTER,
                         ((until - now + 999) / 1000).to_string(),
@@ -63,12 +84,15 @@ impl Guard {
                 let given = headers.get(header::AUTHORIZATION);
                 if !given.is_some_and(|given| has_password(given, &password)) {
                     if given.is_some() {
-                        wrong.entry(address).or_insert((0, now + WAIT_MS)).0 += 1;
+                        for (from, _) in limits {
+                            logins.wrong.entry(from).or_insert((0, now + WAIT_MS)).0 += 1;
+                        }
                     }
                     let realm = format!("Basic realm=\"{}\"", fermate_core::app_name());
                     let realm = [(header::WWW_AUTHENTICATE, realm)];
                     return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
                 }
+                logins.known.insert(own);
             }
             Self::Localhost => {
                 let host = headers.get(header::HOST);
@@ -92,10 +116,10 @@ fn has_password(login: &HeaderValue, password: &str) -> bool {
     given.is_some_and(|given| given.ct_eq(password.as_bytes()).into())
 }
 
-/// Where a request comes from. A proxy writes what it sees at the end of the header; what comes
-/// before that can be made up. What comes straight from the internet has no proxy, so there the
-/// whole header is made up.
-fn address(request: &Request) -> String {
+/// The proxy, or nothing without one, and where a request comes from. A proxy writes what it sees
+/// at the end of the header; what comes before that can be made up. What comes straight from the
+/// internet has no proxy, so there the whole header is made up.
+fn origin(request: &Request) -> (String, String) {
     let forwarded = request
         .headers()
         .get_all("x-forwarded-for")
@@ -103,12 +127,23 @@ fn address(request: &Request) -> String {
         .next_back();
     let forwarded = forwarded.and_then(|list| list.to_str().ok()?.rsplit(',').next());
     let socket = request.extensions().get::<ConnectInfo<SocketAddr>>();
-    match (forwarded, socket) {
-        (Some(address), socket) if socket.is_none_or(|ConnectInfo(from)| is_near(from.ip())) => {
-            address.trim().to_owned()
+    let socket = socket.map(|ConnectInfo(from)| from.ip());
+    let proxy = socket.map_or_else(String::new, |ip| ip.to_string());
+    match forwarded {
+        Some(address) if socket.is_none_or(is_near) => (proxy, address.trim().to_owned()),
+        _ => (String::new(), proxy),
+    }
+}
+
+/// So many groups of an IPv6 address, as who has one has the 2^64 others next to it too.
+fn network(address: &str, groups: usize) -> String {
+    match address.parse().map(|ip: IpAddr| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => {
+            let groups = ip.segments().into_iter().take(groups);
+            groups.map(|group| format!("{group:x}:")).collect()
         }
-        (_, Some(ConnectInfo(socket))) => socket.ip().to_string(),
-        (_, None) => String::new(),
+        Ok(ip) => ip.to_string(),
+        Err(_) => address.to_owned(),
     }
 }
 

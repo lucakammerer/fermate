@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Vault, applyPlan, resolvePlan } from "@fermate/core/node"
+import { zipSync } from "fflate"
 import { afterEach, describe, expect, it } from "vitest"
 import { IMPORTERS, readSource } from "./index"
 
@@ -45,6 +46,16 @@ describe("importers", () => {
     expect(out["Logseq/Journal/2024-03-01.md"]).toBe("- See [[Biology/Cells#^lq-444455556666]]\n")
   })
 
+  it("leaves out links in a folder and names in a zip that lead out of it", () => {
+    const [source, other] = [fixture({ "a.md": "" }), fixture({ "private.md": "" })]
+    symlinkSync(join(other, "private.md"), join(source, "file.md"))
+    symlinkSync(other, join(source, "folder"))
+    expect([...readSource(source).keys()]).toEqual(["a.md"])
+    const zip = join(other, "export.zip")
+    writeFileSync(zip, zipSync({ "a.md": new Uint8Array(), "../up.md": new Uint8Array(), "x/../../up.md": new Uint8Array() }))
+    expect([...readSource(zip).keys()]).toEqual(["a.md"])
+  })
+
   it("strips Notion ids and rewrites links, properties and databases", () => {
     const id = "0123456789abcdef0123456789abcdef"
     const out = plan("notion", {
@@ -73,10 +84,10 @@ describe("importers", () => {
         ["Imported/img/p.png", "write"],
       ])
       expect(readFileSync(join(vaultDir, "Imported/a.md"), "utf8")).toBe("mine\n")
-      applyPlan(vault, p)
+      await applyPlan(vault, p)
       expect(readFileSync(join(vaultDir, "Imported/a.md"), "utf8")).toBe("mine\n")
       expect(readFileSync(join(vaultDir, "Imported/a (imported).md"))).toEqual(readFileSync(join(src, "a.md")))
-      expect(applyPlan(vault, IMPORTERS.markdown(readSource(src))).written).toEqual([])
+      expect((await applyPlan(vault, IMPORTERS.markdown(readSource(src)))).written).toEqual([])
     } finally {
       await vault.close()
     }

@@ -1,12 +1,14 @@
 import { type VaultEvent, parseFrontmatter, parseNote } from "@fermate/core"
 import { keepLineBreaks } from "../editor/lines"
 import { ApiError, type SaveId, type api } from "./api"
+import { base } from "./base"
 import type { Pages } from "./pages"
 
 const TYPING_MS = 700
 const RETRY_MS = 5000
 const MOVE_MS = 500
-const PREFIX = "fermate.draft."
+/** The demos in two languages share a storage. */
+const PREFIX = `fermate.draft.${base}`
 
 type Disk = Pick<typeof api, "file" | "save" | "rename" | "renameFolder" | "trash">
 type Show = (text: string, undoable: boolean) => void
@@ -190,6 +192,10 @@ export class Drafts {
     this.take(d, d.theirs, true)
     this.storage.removeItem(d.key)
     this.changed()
+  }
+
+  get isSaved(): boolean {
+    return ![...this.drafts.values()].some(unsaved)
   }
 
   /** Notes whose text could not be saved and that no editor shows. */

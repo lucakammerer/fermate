@@ -151,7 +151,7 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
   const run: Record<string, (path: string, ...args: never[]) => unknown> = {
     write: (path, content, base) => vault.write(path, content, { any: undefined, new: null, current: base === "current" ? hashOf(path) : "", other: "other" }[base as string]),
     updateFrontmatter: (path, patch) => vault.updateFrontmatter(path, Object.fromEntries(patch)),
-    writeBinary: (path, text) => vault.writeBinary(path, Buffer.from(text)),
+    writeBinary: (path, text) => vault.writeBinary(() => path, Buffer.from(text)),
     async ensureIds(path) {
       const tempIds = vault.cards().filter((card) => card.path === path && !card.blockId).map((card) => card.tempId)
       const ids = await vault.ensureIds(path, tempIds)
@@ -162,9 +162,9 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
       const card = await vault.grade(key, rating, { ms: ms ?? undefined, src: "test" })
       return [...card.key.split(":"), ...dueCard(card)]
     },
-    undo(_, time) {
+    async undo(_, time) {
       now = time
-      return vault.undo()?.key.split(":")
+      return (await vault.undo())?.key.split(":")
     },
     importReviews: (_, reviews) => vault.importReviews(reviews),
     linkMention: (path, line, target) => linkMention(vault, path, line, target),
@@ -173,9 +173,9 @@ async function writes(dir: string, steps: [name: string, path: string, ...args: 
       now = time
       return dailyNote(vault)
     },
-    applyPlan(_, files: [path: string, content: string][]) {
+    async applyPlan(_, files: [path: string, content: string][]) {
       const plan = { files: files.map(([path, content]) => ({ path, content })), reviews: [], warnings: [] }
-      return [resolvePlan(vault, plan), applyPlan(vault, plan)]
+      return [resolvePlan(vault, plan), await applyPlan(vault, plan)]
     },
     changeLog(name, text, flag) {
       if (flag) writeFileSync(join(dir, ".fermate", name), text, { flag })

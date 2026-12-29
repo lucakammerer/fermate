@@ -1,30 +1,99 @@
 import { createHash, randomBytes } from "node:crypto"
-import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { dataDir } from "../schedule"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
-/** Who may read and write the file stays the same as for the one it replaces. */
-export function atomicWrite(abs: string, content: string | Uint8Array, replaced = abs): void {
-  mkdirSync(dirname(abs), { recursive: true })
+/**
+ * Who may read and write the file stays the same as for the one it replaces. Changes nothing and returns false if
+ * `isCurrent` does so once the content is on the disk.
+ */
+export function atomicWrite(abs: string, content: string | Uint8Array, isCurrent = () => true): boolean {
+  // A link stays one, and the file it leads to gets the text.
+  const isLink = ifPresent(() => lstatSync(abs))?.isSymbolicLink()
+  if (isLink) abs = realpathSync(abs)
+  const old = ifPresent(() => statSync(abs))
+  const isWritten = writeBeside(abs, content, old, (tmp) => {
+    if (!isCurrent()) return false
+    renameSync(tmp, abs)
+    return true
+  })
+  // Callers only know the folder of the link.
+  if (isLink && isWritten) flushFolder(dirname(abs))
+  return isWritten
+}
+
+/** Changes nothing and returns false if there is a file already, also one that another program adds at the last moment. */
+export function writeNew(abs: string, content: string | Uint8Array, like?: Access): boolean {
+  return writeBeside(abs, content, like, (tmp) => {
+    try {
+      linkSync(tmp, abs)
+    } catch {
+      // Some file systems have no hard links.
+      if (ifPresent(() => lstatSync(abs))) return false
+      renameSync(tmp, abs)
+    }
+    return true
+  })
+}
+
+/** `place` gets a file with the content that is on the disk. The same users may read and write it as `like`. */
+function writeBeside(abs: string, content: string | Uint8Array, like: Access | undefined, place: (tmp: string) => boolean): boolean {
+  makeFolder(dirname(abs))
   const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
   try {
-    const old = ifPresent(() => statSync(replaced))
-    const fd = openSync(tmp, "w", old ? 0o600 : 0o666)
+    const fd = openSync(tmp, "w", like ? 0o600 : 0o666)
     try {
-      if (old) keepAccess(fd, old)
+      if (like) keepAccess(fd, like)
       // `writeSync` stops without an error where the disk is full.
       writeFileSync(fd, content)
       fsyncSync(fd)
     } finally {
       closeSync(fd)
     }
-    renameSync(tmp, abs)
-  } catch (e) {
+    return place(tmp)
+  } finally {
     rmSync(tmp, { force: true })
-    throw e
   }
+}
+
+/** What a program that was killed while it wrote left behind. One that still writes takes no hour. */
+export function removeLeftover(abs: string): void {
+  if (!/^\.[0-9a-f]{16}\.tmp$/.test(basename(abs))) return
+  try {
+    if (Date.now() - statSync(abs).mtimeMs > 3_600_000) unlinkSync(abs)
+  } catch {
+    // It takes up space, but does no harm.
+  }
+}
+
+/** What Windows and some file systems answer, which cannot flush folders. */
+const CANNOT_FLUSH = ["EACCES", "EINVAL", "EISDIR", "ENOTSUP", "EPERM"]
+
+/** Until a folder is on the disk, a power cut can take what is new in it, or bring back the file that was replaced. */
+export function flushFolder(folder: string): void {
+  try {
+    // One that is gone does not need it.
+    ifPresent(() => {
+      const fd = openSync(folder, "r")
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    })
+  } catch (e) {
+    if (!CANNOT_FLUSH.includes((e as NodeJS.ErrnoException).code!)) throw e
+  }
+}
+
+/** Also makes the folders above, all with their names on the disk. */
+export function makeFolder(folder: string): void {
+  const parents: string[] = []
+  for (let missing = folder; !existsSync(missing) && dirname(missing) !== missing; missing = dirname(missing)) parents.push(dirname(missing))
+  mkdirSync(folder, { recursive: true })
+  for (const parent of parents) flushFolder(parent)
 }
 
 type Access = Pick<Stats, "uid" | "gid" | "mode">
@@ -59,6 +128,7 @@ export function makeFolderLike(folder: string, { uid, gid, mode }: Access): void
   } finally {
     closeSync(fd)
   }
+  flushFolder(dirname(folder))
 }
 
 /** Lets nobody list or use a folder who may not do that with all of these. */
@@ -102,16 +172,47 @@ export function ownFile(dir: string, name: string): string {
   return file
 }
 
-/** At no time is the file in neither place. */
-export function moveFile(from: string, to: string): void {
-  atomicWrite(to, readFileSync(from), from)
+/** At no time is the file in neither place. The paths are in the folder `root`. */
+export function moveFile(root: string, source: string, target: string): void {
+  const [from, to] = [join(root, source), join(root, target)]
+  if (statSync(from).isDirectory()) throw Object.assign(new Error(`EISDIR: ${from} is a folder`), { code: "EISDIR" })
+  // From its new place, a link could lead elsewhere.
+  if (lstatSync(from).isSymbolicLink()) return moveCopy(root, source, target)
   try {
-    unlinkSync(from)
+    // Unlike a copy, this also moves what another program saves at the same time.
+    renameSync(from, to)
   } catch (e) {
-    // If the file is gone all the same, the copy is the only one.
-    if (existsSync(from)) rmSync(to, { force: true })
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
+    return moveCopy(root, source, target)
+  }
+  try {
+    for (const path of [to, from]) flushFolder(dirname(path))
+  } catch (e) {
+    if (!existsSync(from)) renameSync(to, from)
     throw e
   }
+}
+
+function moveCopy(root: string, source: string, target: string): void {
+  const [from, to] = [join(root, source), join(root, target)]
+  const again = patience(source)
+  let isMoved = false
+  do {
+    const content = readFileSync(from)
+    if (!writeNew(to, content, statSync(from))) throw new Error(`Invalid path: ${target} already exists`)
+    try {
+      // The original must not be gone before the copy is on the disk.
+      flushFolder(dirname(to))
+      // What another program has saved meanwhile is not in the copy.
+      if (content.equals(readFileSync(from))) {
+        unlinkSync(from)
+        isMoved = true
+      }
+    } finally {
+      // If the file is gone all the same, the copy is the only one.
+      if (!isMoved && existsSync(from)) rmSync(to, { force: true })
+    }
+  } while (!isMoved && again())
 }
 
 /** Undefined if the file is gone, as other programs can delete it at any time. */
@@ -145,6 +246,19 @@ export class ConflictError extends Error {
     readonly arrived = false,
   ) {
     super(`Conflict: ${path} changed on disk`)
+  }
+}
+
+/**
+ * For another try after another program has changed the file. The first tries are free, but a program that never stops
+ * would keep all others waiting, so after a second this throws.
+ */
+export function patience(path: string): (current?: string) => true {
+  const end = performance.now() + 1000
+  let tries = 0
+  return (current) => {
+    if (++tries > 2 && performance.now() > end) throw new ConflictError(path, current ?? "", current === undefined ? "" : sha1(current))
+    return true
   }
 }
 

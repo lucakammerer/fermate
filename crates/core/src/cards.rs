@@ -1,10 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
 use crate::markdown::{
-    Block, BlockKind, ParsedNote, children, delimited, find_all, mask, mask_inline, trim,
+    Block, BlockKind, MAX_ABOVE, ParsedNote, children, delimited, find_all, mask, mask_inline,
+    shortened, trim,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -52,41 +54,53 @@ const DELIMITERS: [&str; 11] = [
     ">>1.", "<><", ">>>", "<<<", ":::", ";;;", "<>", ">>", "<<", "::", ";;",
 ];
 const CLOZE_BLANK: &str = "<mark class=\"cloze\">[…]</mark>";
+/// Every cloze has the text around it. This is enough for a page of text with a hundred of them.
+const MAX_CLOZE_TEXT: usize = 1_000_000;
 
-pub fn cards_from_note(path: &str, note: &ParsedNote, source: &str) -> Vec<Card> {
+pub fn cards_from_note(path: &str, note: &ParsedNote) -> Vec<Card> {
     use BlockKind::{Heading, Item, Paragraph};
     let mut cards = Vec::new();
     if is_template(path) {
         return cards;
     }
-    let temp_ids = block_temp_ids(path, source, &note.blocks);
-    for (i, (block, temp_id)) in note.blocks.iter().zip(temp_ids).enumerate() {
+    // Of the blocks that have others below them.
+    let mut fronts = vec![None; note.blocks.len()];
+    for parent in note.blocks.iter().filter_map(|block| block.parent) {
+        fronts[parent].get_or_insert_with(|| front_of(&note.blocks[parent]));
+    }
+    let front_above = |block: &Block| fronts[block.parent?].as_deref();
+    for (i, block) in note.blocks.iter().enumerate() {
         if !matches!(block.kind, Heading | Item | Paragraph) || block.is_code_item() {
             continue;
         }
         let mut sides = cloze_sides(&block.text);
         if sides.is_empty() {
-            sides = delimiter_sides(note, i);
+            sides = delimiter_sides(note, i, front_above(block));
         }
         for side in sides {
             let (front, back) = (trim(&side.front), trim(&side.back));
             if front.is_empty() || back.is_empty() {
                 continue;
             }
-            let id = block.id.as_ref().unwrap_or(&temp_id);
             cards.push(Card {
-                key: format!("{id}:{}", side.variant),
+                key: String::new(),
                 block_id: block.id.clone(),
-                temp_id: temp_id.clone(),
+                temp_id: String::new(),
                 variant: side.variant,
                 path: path.to_owned(),
                 line: block.line,
                 kind: side.kind,
                 front: front.to_owned(),
                 back: back.to_owned(),
-                context: context(note, block),
+                context: context(note, block, front_above),
             });
         }
+    }
+    let temp_ids = temp_ids(path, note, &cards, front_above);
+    for card in &mut cards {
+        card.temp_id.clone_from(&temp_ids[&card.line]);
+        let id = card.block_id.as_ref().unwrap_or(&card.temp_id);
+        card.key = format!("{id}:{}", card.variant);
     }
     cards
 }
@@ -96,24 +110,61 @@ fn is_template(path: &str) -> bool {
         .is_some_and(|(folder, _)| folder.eq_ignore_ascii_case("templates"))
 }
 
-/// Equal blocks are numbered. The ids stay the same when a block gets a permanent one, so a queue
-/// from before still finds every card.
-pub(crate) fn block_temp_ids(path: &str, source: &str, blocks: &[Block]) -> Vec<String> {
-    let mut seen = HashMap::new();
-    let temp_id = |block: &Block| {
-        let mut text = source[block.start..block.end].to_owned();
-        if let Some(id) = &block.id {
-            text = text.replacen(&format!(" ^{id}"), "", 1);
+/// Ids by line for blocks without one. They stay the same when a block gets a permanent one, so a
+/// queue from before still finds every card. Blocks with the same text are told apart by what not
+/// all of them show, and numbered if that is the same too. How many there are is part of the id:
+/// with one more or less, nobody can say which one a number meant.
+fn temp_ids<'a>(
+    path: &str,
+    note: &'a ParsedNote,
+    cards: &'a [Card],
+    front_above: impl Fn(&Block) -> Option<&'a str>,
+) -> HashMap<usize, String> {
+    let blocks: HashMap<usize, &Block> = note.blocks.iter().map(|b| (b.line, b)).collect();
+    let mut groups: HashMap<&str, Vec<&Card>> = HashMap::new();
+    for cards in cards.chunk_by(|a, b| a.line == b.line) {
+        let text = trim(&blocks[&cards[0].line].text);
+        groups.entry(text).or_default().push(&cards[0]);
+    }
+    let mut ids = HashMap::new();
+    for (text, group) in &groups {
+        let parts = group.iter().map(|card| {
+            if group.len() == 1 {
+                return Vec::new();
+            }
+            let mut shown = above(note, blocks[&card.line], &front_above);
+            shown.extend([card.front.as_str(), card.back.as_str()]);
+            let mut seen = HashSet::new();
+            shown.retain(|part| seen.insert(*part));
+            shown
+        });
+        let parts: Vec<Vec<&str>> = parts.collect();
+        let showing = count(parts.iter().flatten().copied());
+        let looks = parts.iter().map(|shown| {
+            let mut look = vec![*text];
+            look.extend(shown.iter().filter(|part| showing[**part] != group.len()));
+            look.join("\0")
+        });
+        let looks: Vec<String> = looks.collect();
+        let alike = count(looks.iter());
+        let mut seen = HashMap::new();
+        for (card, look) in group.iter().zip(&looks) {
+            let n = seen.entry(look).or_insert(0);
+            let (alike, equal) = (alike[look], group.len());
+            let id = hash(&format!("{path}\0{look}\0{n}\0{alike}\0{equal}"));
+            ids.insert(card.line, format!("h-{id}"));
+            *n += 1;
         }
-        let count = seen.entry(text.clone()).or_insert(0);
-        let number = match *count {
-            0 => String::new(),
-            n => format!("\n{n}"),
-        };
-        *count += 1;
-        format!("h-{}", hash(&format!("{path}\n{text}{number}")))
-    };
-    blocks.iter().map(temp_id).collect()
+    }
+    ids
+}
+
+fn count<T: Eq + Hash>(items: impl Iterator<Item = T>) -> HashMap<T, usize> {
+    let mut counts = HashMap::new();
+    for item in items {
+        *counts.entry(item).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn hash(s: &str) -> String {
@@ -139,8 +190,8 @@ fn base36(mut n: u64) -> String {
     digits.iter().rev().collect()
 }
 
-fn cloze(s: &str) -> Option<usize> {
-    delimited(s, "{{", "}}")
+fn cloze() -> impl FnMut(&str) -> Option<usize> {
+    delimited("{{", "}}")
 }
 
 pub(crate) fn clozes(text: &str) -> Vec<Cloze<'_>> {
@@ -156,16 +207,19 @@ pub(crate) fn clozes(text: &str) -> Vec<Cloze<'_>> {
             answer: numbered.map_or(inside, |(_, answer)| answer),
         }
     };
-    let found = find_all(&mask_inline(text), cloze);
+    let found = find_all(&mask_inline(text), cloze());
     found.into_iter().map(parse).collect()
 }
 
 fn replace_clozes(text: &str, clozes: &[Cloze], with: impl Fn(usize, &Cloze) -> String) -> String {
-    let mut replaced = text.to_owned();
-    for (i, cloze) in clozes.iter().enumerate().rev() {
-        replaced.replace_range(cloze.range.clone(), &with(i, cloze));
+    let mut replaced = String::new();
+    let mut at = 0;
+    for (i, cloze) in clozes.iter().enumerate() {
+        replaced += &text[at..cloze.range.start];
+        replaced += &with(i, cloze);
+        at = cloze.range.end;
     }
-    replaced
+    replaced + &text[at..]
 }
 
 /// One card per group. Clozes without a number count up from 1.
@@ -197,12 +251,13 @@ fn cloze_sides(text: &str) -> Vec<Sides> {
             back: render(&|answer| format!("<mark class=\"cloze\">{answer}</mark>")),
         }
     };
-    let is_first = |(i, group): &(usize, &String)| !groups[..*i].contains(group);
-    let firsts = groups.iter().enumerate().filter(is_first);
-    firsts.map(|(_, group)| side(group)).collect()
+    let mut seen = HashSet::new();
+    let firsts = groups.iter().filter(|group| seen.insert(*group));
+    let most = MAX_CLOZE_TEXT / text.encode_utf16().count().max(1);
+    firsts.take(most.max(1)).map(side).collect()
 }
 
-fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
+fn delimiter_sides(note: &ParsedNote, i: usize, front_above: Option<&str>) -> Vec<Sides> {
     use CardKind::{Basic, Concept, Descriptor, List};
     let block = &note.blocks[i];
     let Some((at, delimiter)) = find_delimiter(&block.text) else {
@@ -229,10 +284,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
         "<>" => vec![forward(Basic), backward(Basic)],
         "::" => vec![forward(Concept), backward(Concept)],
         _ => {
-            let parent = match block.parent {
-                Some(parent) => front_of(&note.blocks[parent]),
-                None => note.title.clone(),
-            };
+            let parent = front_above.unwrap_or(&note.title);
             let front = format!("{parent} › {front}");
             vec![side("f", Descriptor, &front, &back)]
         }
@@ -241,7 +293,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
 
 /// The first delimiter outside of clozes, code, math and links, and its offset.
 pub fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
-    let masked = mask(&mask_inline(text), cloze);
+    let masked = mask(&mask_inline(text), cloze());
     masked.char_indices().find_map(|(at, _)| {
         let starts = |delimiter: &&str| masked[at..].starts_with(delimiter);
         DELIMITERS.into_iter().find(starts).map(|found| (at, found))
@@ -262,18 +314,30 @@ fn child_answer(note: &ParsedNote, i: usize, is_list: bool) -> String {
     lines.join("\n")
 }
 
-/// The title and the blocks above, outermost first.
-fn context(note: &ParsedNote, block: &Block) -> String {
+/// The fronts of the blocks above, outermost first.
+fn above<'a>(
+    note: &'a ParsedNote,
+    mut block: &'a Block,
+    front_above: impl Fn(&Block) -> Option<&'a str>,
+) -> Vec<&'a str> {
     let mut parts = Vec::new();
-    let mut parent = block.parent;
-    while let Some(i) = parent {
-        parts.extend(Some(front_of(&note.blocks[i])).filter(|part| !part.is_empty()));
-        parent = note.blocks[i].parent;
-    }
-    if parts.last() != Some(&note.title) {
-        parts.push(note.title.clone());
+    while let Some(parent) = block.parent {
+        parts.extend(front_above(block).filter(|part| !part.is_empty()));
+        block = &note.blocks[parent];
     }
     parts.reverse();
+    parts
+}
+
+fn context<'a>(
+    note: &'a ParsedNote,
+    block: &'a Block,
+    front_above: impl Fn(&Block) -> Option<&'a str>,
+) -> String {
+    let mut parts = above(note, block, front_above);
+    if parts.first() != Some(&note.title.as_str()) {
+        parts.insert(0, &note.title);
+    }
     parts.join(" › ")
 }
 
@@ -285,5 +349,5 @@ fn front_of(block: &Block) -> String {
     let text = &block.text;
     let front = find_delimiter(text).map_or(text.as_str(), |(at, _)| trim(&text[..at]));
     let front = replace_clozes(front, &clozes(front), |_, cloze| cloze.answer.to_owned());
-    trim(&front).to_owned()
+    shortened(trim(&front), MAX_ABOVE)
 }

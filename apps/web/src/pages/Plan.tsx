@@ -48,12 +48,13 @@ export function Plan() {
   const actions = useActions()
   const [plan, setPlan] = useState(() => known<{ courses: PlanCourse[]; days: PlanDay[] }>("/api/plan"))
   const [all, setAll] = useState(false)
-  const load = () => void api.plan().then(setPlan, () => {})
+  const [failed, setFailed] = useState(false)
+  const load = () => void api.plan().then((p) => (setPlan(p), setFailed(false)), () => setFailed(true))
   useEffect(load, [])
   useVaultEvents(load)
   const bar = <Bar title={t("planner")} path={[{ href: "/", name: t("today") }]} />
   if (!plan || !stats)
-    return offline ? (
+    return offline || failed ? (
       <Empty title={t("offlineTitle")} text={t("noAnswer")}>
         {bar}
         <button className="btn" onClick={() => (refresh(), load())}>

@@ -9,6 +9,10 @@ import { streamSSE } from "hono/streaming"
 import { FRESH, MIME, contentOf } from "./web"
 
 const MAX_WAITING = 200
+/** Pages that are open at once. Each one gets every event, and one that is refused asks again later. */
+const MAX_PAGES = 200
+/** Nobody keeps an answer for so long. Then a clock was set in between. */
+const TOO_LATE = 365 * 86_400_000
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
 
 /** Events for as long as the page is open. `follow` gets a function that sends one and returns another one that ends that. */
@@ -126,14 +130,16 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     return c.json({ path: await saveAttachment(vault, name, new Uint8Array(await c.req.arrayBuffer())) })
   })
   app.post("/api/grade", async (c) => {
-    const { key, rating, ms, id, reps } = await c.req.json<{ key: string; rating: number; ms?: number; id?: string; reps?: number }>()
+    const { key, rating, ms, id, reps, ago } = await c.req.json<{ key: string; rating: number; ms?: number; id?: string; reps?: number; ago?: number }>()
     if (!isGrade(rating)) return c.json({ error: "rating must be 1-4" }, 400)
     if (id !== undefined && typeof id !== "string") return c.json({ error: "id must be a string" }, 400)
-    return c.json(await vault.grade(key, rating, { ms, src: "web", id, reps }))
+    if (typeof (ago ?? 0) !== "number") return c.json({ error: "ago must be a number" }, 400)
+    const late = ago && ago > 0 && ago < TOO_LATE ? Math.trunc(ago) : 0
+    return c.json(await vault.grade(key, rating, { ms, src: "web", id, reps, now: new Date(vault.now().getTime() - late) }))
   })
   app.post("/api/undo", async (c) => {
     const { id } = await c.req.json<{ id?: string }>().catch(() => ({ id: undefined }))
-    const r = vault.undo(id)
+    const r = await vault.undo(id)
     const card = r && vault.cardByKey(r.key)
     return c.json({ card: card ? vault.toDue(card) : null })
   })
@@ -158,17 +164,17 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     const blockId = newBlockId()
     const link = `[[${name}#page=${page}]]`
     const block = card ? `${cardMarkdown({ type: "basic", front: one(card.front), back: one(card.back) }, blockId)}\n  - ${link}` : `- ${literal(one(text))} ${link} ^${blockId}`
-    const exists = vault.files().some((f) => f.path === target)
-    const head = exists ? "" : `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
-    await vault.append(target, head + block)
+    const head = `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
+    await vault.append(target, block, head)
     return c.json({ path: target, blockId })
   })
-  app.get("/api/events", (c) =>
-    events(c, (send) => {
+  app.get("/api/events", (c) => {
+    if (vault.listenerCount("event") >= MAX_PAGES) return c.json({ error: "Too many open pages" }, 503)
+    return events(c, (send) => {
       vault.on("event", send as (e: VaultEvent) => void)
       return () => vault.off("event", send)
-    }),
-  )
+    })
+  })
   app.post("/api/cards", async (c) => {
     const { path: p, cards } = await c.req.json<{ path: string; cards: CardInput[] }>()
     await addCards(vault, p, cards)

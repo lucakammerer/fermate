@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { inspect } from "node:util"
 import type { Course, DueCard, FileInfo } from "@fermate/core"
+import { Vault } from "@fermate/core/node"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { LIMITS, createDemo, startDemo } from "./demo"
 
@@ -21,14 +22,14 @@ const cookieOf = (page: Response) => /^fermate_demo=([^;]+)/.exec(page.headers.g
 
 type Visitor = Awaited<ReturnType<typeof visit>>
 /** Someone who opens the app. */
-async function visit(from?: string) {
-  const id = cookieOf(await ask("/demo/", {}, from))!
+async function visit(from?: string, base = "/demo") {
+  const id = cookieOf(await ask(`${base}/`, {}, from))!
   const headers = { cookie: `fermate_demo=${id}` }
   const api = (method: string, path: string, body?: unknown) =>
-    ask(`/demo/api/${path}`, { method, headers, body: body === undefined || body instanceof Uint8Array ? (body as RequestInit["body"]) : JSON.stringify(body) }, from)
+    ask(`${base}/api/${path}`, { method, headers, body: body === undefined || body instanceof Uint8Array ? (body as RequestInit["body"]) : JSON.stringify(body) }, from)
   return {
     id,
-    page: (path = "") => ask(`/demo/${path}`, { headers }, from),
+    page: (path = "") => ask(`${base}/${path}`, { headers }, from),
     api,
     status: async (method: string, path: string, body?: unknown) => (await api(method, path, body)).status,
     read: async (path: string) => (await (await api("GET", `file?path=${encodeURIComponent(path)}`)).json()) as { content: string; error?: string },
@@ -53,9 +54,11 @@ beforeEach(async () => {
     "web/sw.js": "sw()",
     "web/site/en.html": "website in English",
     "web/site/sitemap.xml": "<urlset/>",
-    "notes/Bio/course.md": "# Bio\n",
-    "notes/Bio/Cell.md": "- Nucleus >> DNA\n- Ribosome >> [[Inbox]]\n",
-    "notes/Inbox.md": "- a\n",
+    "notes/de/Bio/course.md": "# Bio\n",
+    "notes/de/Bio/Cell.md": "- Nucleus >> DNA\n- Ribosome >> [[Inbox]]\n",
+    "notes/de/Inbox.md": "- a\n",
+    "notes/en/Chemistry/course.md": "# Chemistry\n",
+    "notes/en/Tasks.md": "- b >> c\n",
     "run/copy-left/Private.md": "from the run before",
   })) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -85,7 +88,7 @@ it("has the website on / and the app on /demo/, which is not for search engines"
   expect(page.headers.get("cache-control")).toBe("private, no-cache")
   expect(page.headers.get("set-cookie")).toMatch(/^fermate_demo=[\w.-]{60,}; Max-Age=43200; Path=\/demo; HttpOnly; Secure; SameSite=Lax$/)
   const html = await page.text()
-  expect(html).toMatch(/^<html data-demo data-base="\/demo\/"><script src="\/demo\/assets\/app-1.js">/)
+  expect(html).toMatch(/^<html data-demo="de" data-base="\/demo\/"><script src="\/demo\/assets\/app-1.js">/)
   expect(html).toContain('"/api/file?path=Inbox.md":{"content":"- a\\n"')
   expect((await demo.app.request("http://localhost/demo/")).headers.get("set-cookie")).not.toContain("Secure")
   expect(await (await ask("/demo/assets/app-1.js")).text()).toBe("app()")
@@ -93,6 +96,19 @@ it("has the website on / and the app on /demo/, which is not for search engines"
   for (const path of ["/", "/en", "/head.js", "/demo/", "/demo/sw.js", "/demo/assets/gone.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("private, no-cache")
   for (const path of ["/assets/main-1.js", "/demo/assets/app-1.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("public, max-age=31536000, immutable")
   for (const path of ["/index.html", "/api/files", "/assets/app-1.js", "/note/Inbox.md", "/site/index.html"]) expect((await ask(path)).status, path).toBe(404)
+})
+
+it("has the notes of each language at an address of its own", async () => {
+  // Nobody has asked for the others yet, so they take no memory.
+  expect(readdirSync(dir)).toEqual(["sample-2026-12-28-de"])
+  const page = await ask("/en/demo/note/Tasks.md")
+  expect([page.headers.get("set-cookie"), page.headers.get("x-robots-tag")]).toEqual([expect.stringMatching(/; Path=\/en\/demo; /), "noindex"])
+  expect(await page.text()).toMatch(/^<html data-demo="en" data-base="\/en\/demo\/"><script src="\/en\/demo\/assets\/app-1.js">[^]*"\/api\/file\?path=Tasks.md":\{"content":"- b >> c /)
+  const [german, english] = [await visit(), await visit(undefined, "/en/demo")]
+  expect([await german.files(), await english.files()]).toEqual([["Bio/Cell.md", "Bio/course.md", "Inbox.md"], ["Chemistry/course.md", "Tasks.md"]])
+  await english.write("Mine.md", "a\n")
+  expect([await german.files(), await english.files()]).toEqual([["Bio/Cell.md", "Bio/course.md", "Inbox.md"], ["Chemistry/course.md", "Mine.md", "Tasks.md"]])
+  expect(await english.status("POST", "upload?name=a.pdf", new Uint8Array(2_000_000))).toBe(200)
 })
 
 it("makes a copy with the first change and not for looking", async () => {
@@ -246,7 +262,7 @@ it("has the exams and reviews relative to today in Germany", async () => {
   await passed(MINUTE)
   expect(await exam(await visit())).toBe("2027-01-19")
   await passed(2 * MINUTE)
-  await vi.waitFor(() => expect(readdirSync(dir)).toEqual(["sample-2026-12-29"]))
+  await vi.waitFor(() => expect(readdirSync(dir)).toEqual(["sample-2026-12-29-de"]))
 })
 
 it("answers for what is off with 404", async () => {
@@ -297,7 +313,7 @@ it("shows no way out of the copy and nothing of the server", async () => {
   const { path } = await a.upload("../../../x\0y/evil.md", Buffer.from("x"))
   expect(path ?? "Attachments/").toMatch(/^Attachments\/[^/]*$/)
   expect(await a.files()).toEqual(expect.arrayContaining(["Bio/Cell.md", "Bio/course.md", "Inbox.md", "Mine.md"]))
-  expect([readdirSync(root).sort(), readFileSync(join(root, "notes/Inbox.md"), "utf8")]).toEqual([["notes", "run", "web"], "- a\n"])
+  expect([readdirSync(root).sort(), readFileSync(join(root, "notes/de/Inbox.md"), "utf8")]).toEqual([["notes", "run", "web"], "- a\n"])
 })
 
 it("runs nothing that was uploaded", async () => {
@@ -319,8 +335,11 @@ it("runs nothing that was uploaded", async () => {
 it("does not write what a visitor typed into its log", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
   const a = await visit()
-  expect(await a.status("POST", "file", { path: "My diary\0.md", content: "" })).toBe(500)
-  expect(String(log.mock.calls[0])).toMatch(/ERR_INVALID_ARG_VALUE\n {4}at /)
+  vi.spyOn(Vault.prototype, "create").mockImplementation(async (path) => {
+    throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: "ENOSPC" })
+  })
+  expect(await a.status("POST", "file", { path: "My diary.md", content: "" })).toBe(500)
+  expect(String(log.mock.calls[0])).toMatch(/ENOSPC\n {4}at /)
   expect(log.mock.calls.flat().map((entry) => inspect(entry)).join()).not.toMatch(/diary/)
 })
 
@@ -342,6 +361,7 @@ it.each<[string, number, (v: Visitor) => (i: number) => Promise<Response>]>([
   ["deleted files", 10, (v) => async (i) => (await v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))).ok ? v.api("DELETE", `file?path=Attachments/${i}.bin`) : v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))],
   ["brackets", 20, (v) => (i) => v.write("a.md", "[[a]] ".repeat(i * 100))],
   ["cards", 20, (v) => (i) => v.write(`${i}.md`, "- a >> b\n".repeat(200))],
+  ["cards with much text", 20, (v) => (i) => v.write(`${i}.md`, `${"{{本}}".repeat(160)}${"本".repeat(7500)}\n\n`.repeat(2))],
   ["files", 600, (v) => (i) => v.write(`${i}.md`, "a\n")],
   ["folders", 600, (v) => (i) => v.write(`${i}/${"a/".repeat(90)}b.md`, "a\n")],
   ["the ids of reviews", 20, (v) => async (i) => {
@@ -399,6 +419,7 @@ it("says that it is full when there are too many copies, and still shows the app
   const late = await visit("10.0.1.1")
   const refused = await late.api("POST", "daily")
   expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([503, "60", { error: "demo_full" }])
+  expect(await (await visit("10.0.1.2", "/en/demo")).status("POST", "daily")).toBe(503)
   expect(await late.files()).toContain("Inbox.md")
   expect((await late.page()).status).toBe(200)
   // Its database was closed for the others and is opened again.
@@ -433,6 +454,21 @@ it("stops the requests of one address that wait for each other once they took to
   vi.spyOn(performance, "now").mockImplementation(() => (now += 5000))
   const answers = await Promise.all(Array.from({ length: 10 }, () => a.status("GET", "files")))
   expect(answers).toEqual([200, 200, 200, ...Array(7).fill(429)])
+})
+
+it("answers others between the requests of one visitor", async () => {
+  const visitor = await visit()
+  await visitor.write("Mine.md", "- a\n")
+  let turns = 0
+  let timer: NodeJS.Immediate
+  const turn = () => {
+    turns++
+    timer = setImmediate(turn)
+  }
+  turn()
+  await Promise.all(Array.from({ length: 40 }, () => visitor.read("Mine.md")))
+  clearImmediate(timer!)
+  expect(turns).toBeGreaterThan(40)
 })
 
 it("limits the open connections of one address and takes back what they held", async () => {

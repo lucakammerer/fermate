@@ -20,7 +20,6 @@ import { markByKey, markByMouse, marks, placesOf } from "../lib/pdftext"
 import { goToBlock, pdfClosed, pdfOpened } from "../lib/spot"
 import { drafts } from "../lib/unsaved"
 import { byPath, coursePath, folderOf, nameOf, notePath, titleOf, useVault } from "../lib/vault"
-import "./pdf.css"
 
 interface Marked {
   text: string
