@@ -78,7 +78,7 @@ for (const path of ["/", "/en"]) {
           if (width > 820) await page.locator(".features h3 button").nth(i).click()
           await page.locator(`#${id}`).evaluate((e) => scrollTo(0, e.getBoundingClientRect().top + window.scrollY - (innerHeight - e.offsetHeight) / 2))
           const box = async () => shots.push(width > 820 ? await page.locator(".features").screenshot(jpeg) : await page.screenshot(jpeg))
-          await page.waitForTimeout(1500)
+          await page.waitForTimeout(i === 3 ? 2150 : 1500)
           await box()
           await page.waitForTimeout(1700)
           await box()
@@ -118,8 +118,9 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
           await e.viewTransition.ready
           const held = document.getAnimations()
           held.forEach((a) => a.pause())
-          const end = Math.max(...held.map((a) => a.effect.getComputedTiming().endTime))
-          held.forEach((a) => (a.currentTime = end * part))
+          const ends = held.map((a) => Number(a.effect.getComputedTiming().endTime)).filter((t) => t < 1e6)
+          const end = Math.max(...ends)
+          held.forEach((a) => { try { a.currentTime = end * part } catch {} })
           window.held = true
         })
       })

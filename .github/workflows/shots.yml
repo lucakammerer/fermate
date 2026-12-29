@@ -30,8 +30,8 @@ jobs:
       - run: |
           sudo apt-get install -y fonts-inter poppler-utils
           mkdir -p ~/.config/fontconfig
-          echo '<fontconfig><match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="prepend" binding="strong"><string>Inter</string></edit></match></fontconfig>' > ~/.config/fontconfig/fonts.conf
-          fc-cache -f; fc-match system-ui
+          echo '<fontconfig><match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="prepend" binding="strong"><string>Inter</string><string>Inter Variable</string></edit></match></fontconfig>' > ~/.config/fontconfig/fonts.conf
+          fc-cache -f; fc-list | grep -i inter | head -4; fc-match system-ui; fc-match Inter
       - run: pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
       - run: ls -l apps/web/dist/site apps/web/dist/site/assets && gzip -k apps/web/dist/site/assets/*.{js,css} && ls -l apps/web/dist/site/assets/*.gz
       - run: |
