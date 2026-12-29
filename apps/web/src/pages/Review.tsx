@@ -7,7 +7,7 @@ import { Empty } from "../components/Empty"
 import { Wait } from "../components/Wait"
 import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
-import { api, known } from "../lib/api"
+import { api, known as asked } from "../lib/api"
 import { type MenuItem, openHelp, openMenu, say } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
 import { type T, percent, useI18n } from "../lib/i18n"
@@ -35,6 +35,9 @@ function interval(t: T, locale: string, iso: string, inDays = false): string {
 }
 
 const isCapped = (iso: string, course?: Course) => !!course?.examMode && !!course.exam && Math.abs(new Date(iso).getTime() - dayBeforeExam(course.exam).getTime()) < 60_000
+
+/** What was just typed can change the cards, and an answer must not reach the note before it. */
+const known = <T,>(url: string) => (drafts.isSaved ? asked<T>(url) : undefined)
 
 /** Not if a window lies on top. */
 const isOnTop = (page: HTMLElement) => {

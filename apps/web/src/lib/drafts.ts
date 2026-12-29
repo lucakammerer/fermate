@@ -192,6 +192,10 @@ export class Drafts {
     this.changed()
   }
 
+  get isSaved(): boolean {
+    return ![...this.drafts.values()].some(unsaved)
+  }
+
   /** Notes whose text could not be saved and that no editor shows. */
   waiting(): Draft[] {
     return [...this.drafts.values()].filter((d) => !d.editors.size && (d.theirs || d.failed))
