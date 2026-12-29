@@ -2799,6 +2799,83 @@ aliases: ['${"`"}', DNA]
     expect(other.cards()).toHaveLength(2)
   })
 
+  it.each([
+    ["where no time can be set", 0],
+    ["on a disk whose clock is ahead", 100],
+  ])("knows its own writes at once %s", async (_, ahead) => {
+    const dir = vaultWith({ "a.md": "- a >> b\n", "b.md": "# b\n", "Cell.md": "" })
+    const v = await open(dir)
+    const now = Date.now
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
+    const times = vi.spyOn(fs, "futimesSync")
+    if (!ahead)
+      times.mockImplementation(() => {
+        throw diskError("EPERM")
+      })
+    syncBuiltinESMExports()
+    try {
+      expect((await v.grade(v.cards()[0].key, 3)).reps).toBe(1)
+      await v.append("b.md", "- c >> d [[Cell]]")
+      expect(v.cards()).toHaveLength(2)
+      await v.rename("Cell.md", "Zelle.md")
+      expect(v.read("b.md").content).toBe("# b\n- c >> d [[Zelle]]\n")
+      const start = performance.now()
+      for (let i = 0; i < 10; i++) await v.append("b.md", "more")
+      expect(performance.now() - start).toBeLessThan(1500)
+    } finally {
+      clock.mockRestore()
+      times.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it.each([
+    ["just now", 0],
+    ["by a device whose clock is ahead", 60],
+  ])("writes no version that is older than the one from %s", async (_, ahead) => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const note = join(dir, "a.md")
+    writeFileSync(note, "typed\n")
+    const time = Date.now() / 1000 + ahead
+    if (ahead) utimesSync(note, time, time)
+    const before = fs.statSync(note).mtimeMs
+    await v.append("a.md", "mine")
+    expect(fs.statSync(note).mtimeMs).toBeGreaterThan(before)
+  })
+
+  it("shows what another program adds to a note all the time", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir, true)
+    const start = performance.now()
+    const cards: number[] = []
+    for (let i = 0; performance.now() - start < 3000; i++) {
+      appendFileSync(join(dir, "a.md"), `- c${i} >> d\n`)
+      await new Promise((r) => setTimeout(r, i % 2 ? 30 : 120))
+      cards.push(v.cards().length)
+    }
+    const third = cards.length / 3
+    expect(cards[Math.ceil(2 * third)]).toBeGreaterThan(third / 2)
+    expect(cards).toEqual(cards.toSorted((a, b) => a - b))
+  })
+
+  it("renames a note while others that link to it arrive one after the other", async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `${i}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      for (let i = 0; i < 40; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        await new Promise((r) => setTimeout(r, 50))
+      }`,
+      dir,
+    )
+    await v.rename("Cell.md", "Zelle.md")
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map(() => "[[Zelle]] newer\n"))
+  })
+
   it("gives up on a note that another program never stops changing, and leaves it to that one", async () => {
     const dir = vaultWith({ "Cell.md": "", "a.md": "[[Cell]]\n", "b.md": "[[Cell]]\n" })
     const v = await open(dir)

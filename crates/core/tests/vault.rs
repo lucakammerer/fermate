@@ -1503,6 +1503,7 @@ mod disk {
         /// For notes and folders, not for the temporary files that take the place of a note.
         pub static RENAME_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static LINK_ERROR: Cell<c_int> = const { Cell::new(0) };
+        pub static TIME_ERROR: Cell<c_int> = const { Cell::new(0) };
         static ON_FLUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
         static ON_RENAME: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
     }
@@ -1562,6 +1563,20 @@ mod disk {
             let call =
                 unsafe { libc::syscall(libc::SYS_linkat, from_dir, from, to_dir, to, flags) };
             return call as c_int;
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn futimens(file: c_int, times: *const libc::timespec) -> c_int {
+        let error = TIME_ERROR.get();
+        if error == 0 {
+            let none = std::ptr::null::<c_char>();
+            // SAFETY: Callers of the one in libc promise the same.
+            return unsafe { libc::syscall(libc::SYS_utimensat, file, none, times, 0) as c_int };
         }
         // SAFETY: The place belongs to this thread.
         unsafe { *libc::__errno_location() = error };
@@ -4423,6 +4438,89 @@ fn a_vault_answers_while_a_change_waits_for_the_program_that_writes_its_note() {
         content(&watched.vault(), "a.md"),
         format!("{CARD}typed\nmine\n")
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn own_writes_are_known_at_once_where_no_time_can_be_set() {
+    let notes = [("a.md", "- a >> b\n"), ("b.md", "# b\n"), ("Cell.md", "")];
+    let (_dir, mut vault) = vault_with(&notes);
+    disk::TIME_ERROR.set(libc::EPERM);
+    let key = vault.cards().unwrap()[0].card.key.clone();
+    vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    vault.append("b.md", "- c >> d [[Cell]]").unwrap();
+    assert_eq!(vault.cards().unwrap().len(), 2);
+    vault.rename("Cell.md", "Zelle.md").unwrap();
+    assert_eq!(content(&vault, "b.md"), "# b\n- c >> d [[Zelle]]\n");
+    let start = Instant::now();
+    for _ in 0..10 {
+        vault.append("b.md", "more").unwrap();
+    }
+    disk::TIME_ERROR.set(0);
+    let time = start.elapsed();
+    assert!(time < Duration::from_millis(1500), "{time:?}");
+}
+
+#[test]
+fn no_version_is_older_than_the_one_that_it_replaces() {
+    // The other device has written it just now, or with a clock that is ahead.
+    for ahead in [0, 60] {
+        let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
+        let note = dir.path().join("a.md");
+        std::fs::write(&note, "typed\n").unwrap();
+        let time = || std::fs::metadata(&note).unwrap().modified().unwrap();
+        if ahead > 0 {
+            let file = std::fs::File::options().write(true).open(&note).unwrap();
+            file.set_modified(time() + Duration::from_secs(ahead))
+                .unwrap();
+        }
+        let before = time();
+        vault.append("a.md", "mine").unwrap();
+        assert!(time() > before, "{before:?} {:?}", time());
+    }
+}
+
+#[test]
+fn what_another_program_adds_to_a_note_all_the_time_is_shown() {
+    use std::io::Write;
+    let watched = Watched::new(vault_with(&[("a.md", CARD)]));
+    let note = watched.dir.path().join("a.md");
+    let start = Instant::now();
+    let mut cards = Vec::new();
+    while start.elapsed() < Duration::from_secs(3) {
+        let i = cards.len();
+        let mut file = std::fs::File::options().append(true).open(&note).unwrap();
+        writeln!(file, "- c{i} >> d").unwrap();
+        std::thread::sleep(Duration::from_millis(if i % 2 == 1 { 30 } else { 120 }));
+        cards.push(watched.vault().cards().unwrap().len());
+    }
+    let third = cards.len() / 3;
+    assert!(cards[2 * third + 1] > third / 2, "{cards:?}");
+    assert!(cards.is_sorted(), "{cards:?}");
+}
+
+#[test]
+fn a_note_is_renamed_while_others_that_link_to_it_arrive_one_after_the_other() {
+    let names: Vec<String> = (0..40).map(|i| format!("{i}.md")).collect();
+    let mut notes = vec![("Cell.md", "")];
+    notes.extend(names.iter().map(|name| (name.as_str(), "[[Cell]]\n")));
+    let (dir, mut vault) = vault_with(&notes);
+    std::thread::scope(|scope| {
+        let (sender, begun) = mpsc::channel();
+        let (dir, names) = (&dir, &names);
+        scope.spawn(move || {
+            for name in names {
+                std::fs::write(dir.path().join(name), "[[Cell]] newer\n").unwrap();
+                let _ = sender.send(());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        begun.recv().unwrap();
+        vault.rename("Cell.md", "Zelle.md").unwrap();
+    });
+    for name in &names {
+        assert_eq!(content(&vault, name), "[[Zelle]] newer\n");
+    }
 }
 
 #[cfg(target_os = "linux")]
