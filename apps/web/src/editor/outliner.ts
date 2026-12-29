@@ -330,15 +330,22 @@ const joinNext: Command = ({ state, dispatch }) => {
   return true
 }
 
-/** A list that is pasted behind an empty bullet starts with that one. */
-const pasteList = EditorView.clipboardInputFilter.of((text, state) => {
-  const { from } = state.selection.main
-  const line = state.doc.lineAt(from)
-  const bullet = /^(\s*)(?:[-*+]|\d+[.)])\s+(\[.\]\s+)?$/.exec(line.text.slice(0, from - line.from))
-  const first = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(\[.\][ \t]+)?/.exec(text)
-  if (!bullet || !first) return text
-  const box = bullet[2] ? "" : (first[2] ?? "")
-  return box + text.slice(first[0].length).replaceAll(`\n${first[1]}`, `\n${bullet[1]}`)
+/** A list that is pasted into an empty item takes its place, word by word. One line can also be a date or a number below zero, so it is only text. */
+const pasteList = EditorView.domEventHandlers({
+  paste(e, view) {
+    const { state } = view
+    const { main, ranges } = state.selection
+    const line = state.doc.lineAt(main.head)
+    const text = e.clipboardData?.getData("text/plain") ?? ""
+    const isEmptyItem = main.empty && ranges.length === 1 && main.head === line.to && main.head > line.from && wordsStart(state, line) === line.to
+    if (!isEmptyItem || !isItem(text.split("\n")[0]) || text.split("\n").filter(isItem).length < 2) return false
+    const [indent, own] = [line.text, text].map((t) => /^[ \t]*/.exec(t)![0])
+    const list = text.slice(own.length).replace(new RegExp(`\\n${own}(?=[^\\r\\n])`, "g"), `\n${indent}`)
+    const insert = state.toText(list)
+    const from = line.from + indent.length
+    view.dispatch({ changes: { from, to: line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.paste" })
+    return true
+  },
 })
 
 export function outliner(): Extension {
