@@ -453,6 +453,8 @@ check(/^It exploits temporal[^]*used next\.$/.test(await chosen()), "arrow keys 
 await page.keyboard.press("Shift+ArrowUp")
 await page.keyboard.press("ArrowRight")
 await page.keyboard.press("Enter")
+// The event for the last line can come this late.
+await page.locator("[data-pane=side] .view").evaluate((el) => void el.dispatchEvent(new (el.ownerDocument.defaultView.Event)("scroll")))
 await page.keyboard.press("Tab")
 await page.keyboard.press("Enter")
 await page.waitForSelector("dialog[open] textarea")
