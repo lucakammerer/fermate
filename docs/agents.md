@@ -85,7 +85,7 @@ Claude Desktop does not inherit your shell's PATH. If `fermate` is not found, us
 | `create_cards` | Append cards to a note. Types: `basic`, `reverse`, `concept`, `descriptor`, `cloze`, `multiline`. Every card gets a `^g-xxxxxx` id right away. Text such as `std::move` in a question, an answer or the heading is written as code, so it makes no card of its own. If one of the cards has nothing to ask, none is written. |
 | `get_due_cards` | Today's queue with answers. |
 | `quiz` | The next due card without its answer, for asking you. |
-| `grade_card` | Record `again`, `hard`, `good` or `easy` for a card key. |
+| `grade_card` | Record `again`, `hard`, `good` or `easy` for a card key. With the `reps` of the card from `quiz`, a call that is sent again does not count twice. |
 | `get_study_plan` | Exam dates, remaining new cards and a day by day plan. Cards without a course have an empty course in it. |
 | `stats` | Due, new, retention, streak, exam readiness, forecast and recent activity. |
 

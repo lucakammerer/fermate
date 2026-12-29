@@ -1,8 +1,8 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { Vault } from "@fermate/core/node"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import { AnkiConnect, syncAnki } from "./connect"
 import { MockAnki } from "./mock"
 
@@ -121,6 +121,49 @@ it("loses and doubles nothing when anki.json is gone", async () => {
   expect(mock.notes.has(own)).toBe(true)
 })
 
+it.skipIf(process.getuid?.() === 0 || process.platform === "win32")("deletes nothing in Anki while the cards may be in a note that was not read", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
+  for (const [folder, text] of [["Bio", "- a >> b\n- c >> d\n"], ["Chem", "- e >> f\n"]]) {
+    mkdirSync(join(dir, folder))
+    writeFileSync(join(dir, folder, "a.md"), text)
+  }
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  // The vault belongs to another user, who has synced too and can take the right to read the notes.
+  await (await Vault.open(dir)).close()
+  writeFileSync(join(dir, ".fermate/anki.json"), "")
+  mkdirSync(join(dir, "lost+found"), 0)
+  const user = vi.spyOn(process, "geteuid").mockReturnValue(process.geteuid!() + 1)
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => mock.close(), () => user.mockRestore())
+  cleanup.push(() => chmodSync(join(dir, "lost+found"), 0o700))
+  const sync = async (opened?: Vault) => {
+    const vault = opened ?? (await Vault.open(dir))
+    return syncAnki(vault, { client: new AnkiConnect(url) }).finally(() => vault.close())
+  }
+  expect(await sync()).toMatchObject({ added: 3 })
+  const openedBefore = await Vault.open(dir)
+  chmodSync(join(dir, "Bio"), 0)
+  try {
+    expect(await sync()).toMatchObject({ added: 0, deleted: 0, skipped: [expect.stringContaining("Bio")] })
+  } finally {
+    chmodSync(join(dir, "Bio"), 0o700)
+  }
+  // All programs of a user share the index, which does not have the folder yet.
+  await openedBefore.write("b.md", "")
+  expect(await sync(openedBefore)).toMatchObject({ added: 0, deleted: 0, skipped: [] })
+  expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0, skipped: [] })
+  // What was closed all along has none of the cards.
+  writeFileSync(join(dir, "Bio/a.md"), "")
+  expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
+  expect(mock.notes.size).toBe(1)
+  // If a folder stays closed for good, its notes can be deleted by hand.
+  chmodSync(join(dir, "Chem"), 0)
+  cleanup.push(() => chmodSync(join(dir, "Chem"), 0o700))
+  expect(await sync()).toMatchObject({ deleted: 0, skipped: [expect.stringContaining("Chem")] })
+  mock.notes.clear()
+  expect(await sync()).toMatchObject({ added: 0, skipped: [] })
+})
+
 it("goes on with the notes from when Fermate was called Gyrus", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
   writeFileSync(join(dir, "a.md"), "- Q >> A ^g-aaaaaa\n")
@@ -134,4 +177,89 @@ it("goes on with the notes from when Fermate was called Gyrus", async () => {
   expect(report).toMatchObject({ added: 0, pulledNotes: 0, conflicts: [] })
   expect([...mock.notes.keys()]).toEqual([old])
   expect([...mock.decks]).not.toContain("Fermate")
+})
+
+const CARD = "- a >> b ^g-aaaaaa\n"
+
+/** A vault whose cards are in Anki already. */
+async function synced(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-anki-"))
+  const mock = new MockAnki()
+  const url = await mock.listen()
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }), () => mock.close())
+  const write = () => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    }
+  }
+  const open = async () => {
+    const vault = await Vault.open(dir)
+    cleanup.push(() => vault.close())
+    return vault
+  }
+  const sync = async (vault?: Vault) => syncAnki(vault ?? (await open()), { client: new AnkiConnect(url) })
+  write()
+  await sync()
+  const noteOf = (key: string) => [...mock.notes].find(([, n]) => n.fields.Key === key)!
+  return { dir, mock, url, write, open, sync, noteOf }
+}
+
+it.each<[string, string, (bio: string, away: string) => void]>([
+  ["its folder is not mounted", "Bio/a.md", (bio, away) => (renameSync(bio, away), mkdirSync(bio))],
+  ["its folder is not mounted and gets a new note", "Bio/a.md", (bio, away) => (renameSync(bio, away), mkdirSync(bio), writeFileSync(join(bio, "new.md"), "- g >> h\n"))],
+  ["its folder has become a link", "Bio", (bio, away) => (renameSync(bio, away), symlinkSync(away, bio))],
+  ["it has become a link", "Bio/a.md", (bio, away) => (renameSync(join(bio, "a.md"), away), symlinkSync(away, join(bio, "a.md")))],
+  ["iCloud keeps it off this device", "Bio/.a.md.icloud", (bio) => renameSync(join(bio, "a.md"), join(bio, ".a.md.icloud"))],
+])("keeps the cards of a note in Anki while %s", async (_, place, hide) => {
+  const { dir, mock, write, sync } = await synced({ "Bio/a.md": CARD, "Bio/b.md": "- c >> d ^g-bbbbbb\n", "c.md": "- e >> f ^g-cccccc\n" })
+  const before = [...mock.notes.keys()]
+  const away = `${dir} away`
+  cleanup.push(() => rmSync(away, { recursive: true, force: true }))
+  hide(join(dir, "Bio"), away)
+  for (let i = 0; i < 2; i++) expect(await sync()).toMatchObject({ deleted: 0, skipped: [expect.stringContaining(place)] })
+  rmSync(join(dir, "Bio"), { recursive: true })
+  write()
+  expect(await sync()).toMatchObject({ added: 0 })
+  expect([...mock.notes.keys()]).toEqual(expect.arrayContaining(before))
+})
+
+it("deletes the notes in Anki whose cards are gone for certain, once it has their reviews", async () => {
+  const { dir, mock, open, sync, noteOf } = await synced({ "a.md": CARD, "b.md": "- c >> d ^g-bbbbbb\n- e >> f ^g-cccccc\n", "Bio/a.md": "- g >> h ^g-dddddd\n" })
+  mock.revlog.push([Date.now() - 60_000, noteOf("g-aaaaaa:f")[1].cards[0], -1, 3, 4, 1, 2500, 5200, 1])
+  rmSync(join(dir, "a.md"))
+  writeFileSync(join(dir, "b.md"), "- c >> d ^g-bbbbbb\n")
+  const vault = await open()
+  await vault.trash("Bio/a.md")
+  expect(await sync(vault)).toMatchObject({ deleted: 3, pulledReviews: 1, skipped: [] })
+  expect([...mock.notes.values()].map((n) => n.fields.Key)).toEqual(["g-bbbbbb:f"])
+  expect(vault.reviewEntries()).toHaveLength(1)
+})
+
+it("keeps the note in Anki of a card that another program moves after the vault was opened", async () => {
+  const { dir, mock, open, sync, noteOf } = await synced({ "a.md": CARD, "b.md": "" })
+  const [id] = noteOf("g-aaaaaa:f")
+  writeFileSync(join(dir, "a.md"), `${CARD}- c >> d\n`)
+  const vault = await open()
+  writeFileSync(join(dir, "b.md"), CARD)
+  writeFileSync(join(dir, "a.md"), "- c >> d\n")
+  await sync(vault)
+  expect(mock.notes.has(id)).toBe(true)
+})
+
+it("loses neither an edit from Anki nor what another program writes to the card during the sync", async () => {
+  const { dir, url, open, sync, noteOf } = await synced({ "a.md": CARD })
+  const [, note] = noteOf("g-aaaaaa:f")
+  note.fields.Back = "written in Anki"
+  class Interrupted extends AnkiConnect {
+    override async call<T>(action: string, params?: Record<string, unknown>): Promise<T> {
+      const result = await super.call<T>(action, params)
+      if (action === "notesInfo") writeFileSync(join(dir, "a.md"), "- a >> written in Obsidian ^g-aaaaaa\n")
+      return result
+    }
+  }
+  expect(await syncAnki(await open(), { client: new Interrupted(url) })).toMatchObject({ pulledEdits: 0, updated: 0 })
+  expect(readFileSync(join(dir, "a.md"), "utf8")).toContain("written in Obsidian")
+  expect(note.fields.Back).toBe("written in Anki")
+  expect((await sync()).conflicts).toMatchObject([{ back: "written in Anki" }])
 })

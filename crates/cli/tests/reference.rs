@@ -5,7 +5,10 @@ use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{OpenOptionsExt, symlink},
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -303,6 +306,19 @@ fn init_on_a_file_names_it() {
         let files = files(dir.path());
         assert_eq!(files.keys().collect::<Vec<_>>(), ["file"]);
     }
+}
+
+#[test]
+fn init_writes_no_file_that_a_link_leads_to() {
+    let written = programs().map(|mut program| {
+        let dir = TempDir::new().unwrap();
+        let outside = dir.path().join("outside.md");
+        symlink(&outside, dir.path().join("Welcome.md")).unwrap();
+        let output = program.arg("init").current_dir(dir.path()).output();
+        assert!(output.unwrap().status.success());
+        outside.exists()
+    });
+    assert_eq!(written, [false, false]);
 }
 
 #[test]

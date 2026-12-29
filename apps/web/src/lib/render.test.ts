@@ -17,6 +17,44 @@ it("shows formulas and code whole and hides ids in a line of their own", () => {
   expect(renderMarkdown("- It costs $$\n\n  $$\n  x\n  $$")).toMatch(/<p>It costs \$\$<\/p>[^$]*$/)
 })
 
+it("shows the usual HTML of a note", () => {
+  for (const html of [
+    '<details open><summary>More</summary>H<sub>2</sub>O, x<sup>2</sup></details>',
+    "<kbd>Ctrl</kbd>",
+    "<br>",
+    '<img src="https://example.org/a.png?a=1&amp;b=2" alt="A &quot;cell&quot;" width="200">',
+    '<img src="data:image/png;base64,AA==">',
+    '<td colspan="2" align="center">1</td>',
+    '<mark class="cloze">[…]</mark>',
+    '<a href="https://example.org/">there</a>',
+    '<a href="Q&A.md">there</a>',
+  ]) {
+    expect(renderMarkdown(html)).toContain(html)
+    expect(renderMarkdown(`- a ${html}`)).toContain(html)
+  }
+  expect(renderMarkdown("a <!-- hidden --> b")).toBe("<p>a  b</p>\n")
+  expect(renderMarkdown("a Vec<String> and <kbd>1 < 2 &amp; 3</kbd>")).toBe("<p>a Vec&lt;String> and <kbd>1 &lt; 2 &amp; 3</kbd></p>\n")
+})
+
+it("shows HTML as text that could do more than show something", () => {
+  for (const html of [
+    '<form action="/api/append" method="post"><button name="a">Open</button></form>',
+    '| a |\n| --- |\n| <meta http-equiv="refresh" content="0;url=/plan"> |',
+    "<style>\n* { display: none }\n</style>",
+    "<script>\nalert(1)\n</script>",
+    '<p style="position: fixed" class="dialog" id="start" onclick=alert(1)>a</p>',
+    "a <kbd><img src=x onerror=alert(1) </kbd>",
+    "a <kbd><form action=/plan </kbd>",
+    '<img src="x" title="><form>" onerror="alert(1)">',
+    "<svg><a href=/plan>",
+    '<a href="javascript:alert(1)">a</a> <a href="java&#9;script:alert(1)">a</a> <a href=" javascript:alert(1)">a</a>',
+    "[a](javascript:alert(1)) [a](&#106;avascript:alert(1)) <javascript:alert(1)>",
+  ]) {
+    const tags = renderMarkdown(html).match(/<(?:"[^"]*"|[^">])*>/g)?.join("") ?? ""
+    expect(tags, html).not.toMatch(/<(form|button|meta|style|script|svg)|\s(style|class|id|on\w+)=|script:/)
+  }
+})
+
 it("names a link after the file and the place in it", () => {
   expect(["Caches", "Caches#Misses", "Caches#^id-1", "Slides.pdf#page=3", "Slides.pdf"].map(linkLabel)).toEqual(["Caches", "Caches › Misses", "Caches › id-1", "Slides › 3", "Slides.pdf"])
 })

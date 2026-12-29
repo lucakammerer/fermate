@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use serde::Serialize;
 
 use crate::schedule::Review;
-use crate::vault::{Error, Result, Vault, atomic_write, canonical, split_extension};
+use crate::vault::{Error, Result, Vault, atomic_write, split_extension};
 
 /// Other programs wait while files are written, and give up after a minute.
 const FILES_PER_LOCK: usize = 100;
@@ -64,7 +64,7 @@ pub fn resolve_plan(vault: &Vault, plan: &ImportPlan) -> Result<Vec<Step>> {
 pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
     // An invalid path stops the plan before anything is written.
     for file in &plan.files {
-        canonical(&file.path)?;
+        vault.expect_folders(&vault.canonical(&file.path)?)?;
     }
     let mut steps = Vec::new();
     for files in plan.files.chunks(FILES_PER_LOCK) {
@@ -92,7 +92,8 @@ fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<
 /// The first place for a file that is free or has the same content. `planned` are the files that a
 /// dry run would have written before.
 fn place(vault: &Vault, file: &PlannedFile, planned: &HashMap<String, &[u8]>) -> Result<Step> {
-    let path = canonical(&file.path)?;
+    let path = vault.canonical(&file.path)?;
+    vault.expect_folders(&path)?;
     let (stem, extension) = split_extension(&path);
     let mut n = 0;
     loop {

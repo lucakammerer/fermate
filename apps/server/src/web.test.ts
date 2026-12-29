@@ -83,7 +83,7 @@ it("runs the scripts of the app and none of a note", async () => {
   writeFileSync(join(root, "web/index.html"), "<script>theme()</script><script type=\"module\" src=\"/assets/app-1.js\"></script><body></body>")
   writeFileSync(join(root, "vault/a.js"), "stolen()")
   const policy = (await ask("/note/Secret.md", { headers: login })).headers.get("content-security-policy")
-  expect(policy).toBe("script-src 'self' 'wasm-unsafe-eval' 'sha256-HASH'; object-src 'none'; base-uri 'none'".replace("HASH", createHash("sha256").update("theme()").digest("base64")))
+  expect(policy).toBe("script-src 'self' 'wasm-unsafe-eval' 'sha256-HASH'; object-src 'none'; base-uri 'none'; form-action 'none'".replace("HASH", createHash("sha256").update("theme()").digest("base64")))
   // A note could load this one, as it is at the same origin.
   expect((await ask("/api/raw?path=a.js", { headers: login })).headers.get("content-type")).toBe("application/octet-stream")
 })
@@ -133,6 +133,47 @@ it("stops many guesses that come at once", async () => {
   const answers = await Promise.all([...Array.from({ length: 30 }, (_, i) => guess(`guess ${i}`)), guess("pw")])
   expect(answers.map((a) => a.status)).toEqual([...Array(10).fill(401), ...Array(21).fill(429)])
   expect(await answers.at(-1)!.text()).toBe("Too many wrong logins")
+})
+
+it.each<[string, (i: number) => string, (i: number) => string]>([
+  ["a computer in the same network that makes up addresses", () => "192.168.1.23", (i) => `203.0.113.${i}`],
+  ["a network with many IPv6 addresses", (i) => `2001:db8:5:${i.toString(16)}::1`, () => ""],
+])("stops %s", async (_, peer, visitor) => {
+  let last = 0
+  for (let i = 0; i < 100; i++) {
+    const headers = { authorization: `Basic ${btoa(`fermate:${i}`)}`, "x-forwarded-for": visitor(i) }
+    const incoming = { socket: { remoteAddress: peer(i) } }
+    for (let n = 0; n < 10; n++) last = (await app.request("http://fermate.example/api/files", { headers }, { incoming })).status
+  }
+  expect(last).toBe(429)
+})
+
+it("lets nobody lock out an address that has logged in by guessing from others behind the same proxy", async () => {
+  const status = async (visitor: string, password: string) => {
+    const headers = { authorization: `Basic ${btoa(`fermate:${password}`)}`, "x-forwarded-for": visitor }
+    return (await app.request("http://fermate.example/api/files", { headers }, { incoming: { socket: { remoteAddress: "172.18.0.2" } } })).status
+  }
+  expect(await status("203.0.113.7", "pw")).toBe(200)
+  for (let i = 0; i < 100; i++) await status(`198.51.100.${i}`, "wrong")
+  expect(await status("198.51.100.200", "pw")).toBe(429)
+  expect(await status("203.0.113.7", "pw")).toBe(200)
+})
+
+it("refuses bodies that are too large, and more pages with events than anyone has open", async () => {
+  const post = (path: string, size: number) => ask(path, { method: "POST", headers: { ...login, "content-length": String(size) }, body: "{}" })
+  expect((await post("/api/file", 30_000_000)).status).toBe(413)
+  expect((await post("/mcp", 30_000_000)).status).toBe(413)
+  expect((await post("/api/upload?name=a.pdf", 30_000_000)).status).toBe(200)
+  expect((await post("/api/upload?name=b.pdf", 200_000_000)).status).toBe(413)
+  const pages = []
+  for (let i = 0; i < 201; i++) pages.push(await ask("/api/events", { headers: login }))
+  expect([pages[199].status, pages[200].status]).toEqual([200, 503])
+  await Promise.all(pages.map((page) => page.body?.cancel()))
+  await vi.waitFor(async () => {
+    const page = await ask("/api/events", { headers: login })
+    await page.body?.cancel()
+    expect(page.status).toBe(200)
+  })
 })
 
 it("takes the address of a visitor only from a proxy that is near", async () => {

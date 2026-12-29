@@ -15,11 +15,40 @@ export const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
 /** The server finds a picture by its name, like the target of a link. */
 const picture = (target: string, alt: string) => `<img src="${base}/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
 
+const TAGS = new Set(
+  "a abbr audio b blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure font h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q rp rt ruby s samp small source span strong sub summary sup table tbody td tfoot th thead tr u ul var video wbr".split(" "),
+)
+const ATTRIBUTES = new Set("align alt cite class color colspan controls datetime dir height href lang loop muted open poster reversed rowspan scope span src start title type valign value width".split(" "))
+/** Browsers read an address without the blanks in it and with its entities. */
+const isSafe = (url: string) => !/^(?:(?:javascript|vbscript):|data:(?!image\/)|[^/?#:]*&(?!amp;)(?:#|\w+;))/i.test(url.replace(/[\0- ]+/g, ""))
+
+function attribute(name: string, written = ""): string {
+  const value = written.replace(/^(["'])([^]*)\1$/, "$2")
+  if (!ATTRIBUTES.has(name) || (name === "class" && value !== "cloze" && value !== "hl") || (/^(?:cite|href|poster|src)$/.test(name) && !isSafe(value))) return ""
+  return ` ${name}${written && `="${value.replace(/["<]/g, (c) => (c === "<" ? "&lt;" : "&quot;"))}"`}`
+}
+
+/** HTML in a note keeps the tags and attributes that only show something, and every other tag is shown as text. */
+const clean = (html: string): string =>
+  html.replace(/<!--[^]*?(?:-->|$)|<(\/?)([a-z][a-z\d]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>|</gi, (all, slash: string, name: string | undefined, rest: string) => {
+    if (!name) return all === "<" ? "&lt;" : ""
+    if (!TAGS.has(name.toLowerCase())) return `&lt;${clean(all.slice(1))}`
+    if (slash) return `</${name}>`
+    const attributes = [...rest.matchAll(/([a-z][a-z\d:-]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+))?/gi)]
+    return `<${name}${attributes.map(([, key, value]) => attribute(key.toLowerCase(), value)).join("")}>`
+  })
+
 const marked = new Marked({
   gfm: true,
   breaks: true,
   renderer: {
     image: ({ href, text }) => (/^([a-z]+:|\/)/i.test(href) ? false : picture(decode(href), text)),
+    html: ({ text }) => clean(text),
+    // Of what is in <kbd> or <pre>, marked escapes nothing.
+    text: (token) => ("escaped" in token && token.escaped ? clean(token.text) : false),
+    link({ href, tokens }) {
+      return isSafe(href) ? false : this.parser.parseInline(tokens)
+    },
   },
   extensions: [
     {
@@ -106,14 +135,12 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
 /** What a link without words of its own says. */
 export const linkLabel = (target: string) => target.replace(/(?:\.pdf)?#(?:page=|\^)?/i, " › ")
 
-const sanitize = (html: string) => html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/ on\w+="[^"]*"/gi, "")
-
 export function renderMarkdown(md: string): string {
-  return sanitize(marked.parse(md, { async: false }))
+  return marked.parse(md, { async: false })
 }
 
 export function renderInline(md: string): string {
-  return sanitize(marked.parseInline(md, { async: false }))
+  return marked.parseInline(md, { async: false })
 }
 
 /** The part of a hit that can be seen in one line: it starts close to the word that was found. */

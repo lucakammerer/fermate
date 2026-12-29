@@ -190,7 +190,7 @@ fn linkable(source: &str) -> impl Iterator<Item = ProseLine<'_>> {
     let lines = prose_lines(source).into_iter();
     let lines = lines.filter(|line| line.kind != BlockKind::Table);
     lines.map(|mut line| {
-        line.masked = mask(&line.masked, unlinkable);
+        line.masked = mask(&line.masked, unlinkable());
         line
     })
 }

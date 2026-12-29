@@ -9,14 +9,19 @@ What still holds and is not obvious from the code.
 - **Ids come late.** A card has a temporary key made from its path and text. The id `^g-xxxxxx` is written when the card is first reviewed, synced or made by an agent. Opening a vault changes no note.
 - **`::` is always a card.** This collides with inline fields of Dataview. The syntax of RemNote wins. Delimiters in code, formulas and links do not count.
 - **A cloze beats a delimiter.** A line with `{{...}}` makes only cloze cards.
+- **What stands above a card is cut** after 200 characters, the title and each text on its own, because every card and every line of the search repeats it. Every cloze repeats the text around it, so a block makes cards only until they have a million characters. No key of a card depends on either.
+- **HTML in a note only shows something.** The app has a list of tags and attributes that it keeps, and shows every other tag as text.
 - **Links resolve like in Obsidian**: exact path, then the name closest to the folder of the note, then the shortest path. A Markdown link looks next to its note first.
 - **A rename that would break a link is refused.** Links change first and the file moves last, so a rename that was killed can be repeated.
+- **What is reported as saved is on the disk.** This holds for the text of a note, a line in the review log, and the names of new files and folders. So the log is flushed once for each review, undo or import, and the folder of a changed note once for each call, for an import once for every 100 files. What other programs changed is only read and never flushed. Folders cannot be flushed on Windows and some file systems, and the Obsidian plugin can only append. Every other error is reported. Linux forgets what it could not write, so lines of the log that met an error are written again with the next review. They can then be in the log twice and count once.
 - **Marks in a PDF are Markdown**, in `<name> highlights.md` next to it. There is no other store for them.
+- **A `\` separates folders only if no file has it in its name.** Paths from Windows come this way, but on macOS and Linux `Bio\Cell.md` can also be one name, for example from a bad zip file. A new file in a folder with such a name goes there. This is decided once, when a path comes in.
+- **Symbolic links are only read.** What is behind one is not in the index and opens only by its path. A write, a rename, a deletion or an import through a folder that is a link is refused, as it would change files outside of the vault. Where a note itself is a link, a write changes the note that it leads to, and is refused if that is not in the vault. Such a note cannot be renamed, as the new name would get a copy.
 - **Notes that are not valid UTF-8** can be read and reviewed, but not changed.
 
 ## Several programs on one folder
 
-- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides.
+- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
 - **The index does not use WAL**, because a folder sync that replaces the file would then lose writes. A damaged index is deleted and made again.
 - **Conflict copies of the review log are read, not merged.** Every `reviews*.jsonl` counts, each review once.
 - **The index belongs to one user.** It has the text of private notes, so others get their own with what they may read.
@@ -32,6 +37,9 @@ What still holds and is not obvious from the code.
 - **SQLite of Node** instead of a native module. The whole server is one file without `node_modules`.
 - **MCP over HTTP has no state.** Every request gets a new server.
 - **Fermate decides in the Anki sync** which cards exist and when they are due. Edits of simple cards and reviews go both ways. A second sync changes nothing.
+- **The Anki sync deletes only what is gone for certain**, as a deleted note loses its schedule there. `anki.json` has the note of every card. A card is gone if its note is in the trash of the vault, or if its folder still has a note with cards from the last sync, which can be the note itself. An empty or missing folder may only not be mounted, and a new note in it proves nothing. Then the cards stay in Anki, the sync names their notes, and only the user can delete them there. This also holds for cards that were synced last before `anki.json` had their notes.
+- **A new place that cannot be read stops every deletion in Anki**, as a card can have moved there: a closed note or folder, a link, or a note that iCloud keeps off this device. The sync names it. What was there already when the vault last had every card is remembered in `anki.json` and stops nothing.
+- **Reviews come from Anki before anything is deleted there.** An edit from Anki waits for the next sync if another program has changed the note meanwhile.
 - **Imports are plans.** They are shown first, never overwrite, and can be applied again.
 - **Basic auth is the login.** The browser sends it with every request, also with server-sent events, so the app needs no login page. The name does not matter. Without a password the server only listens on this computer.
 - **The demo has no way to a real vault.** With `FERMATE_DEMO=1` the server ignores every configured folder. What visitors upload is sent in a sandbox and never runs as a page of the website.

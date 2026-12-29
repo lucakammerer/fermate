@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import type { Review } from "../schedule"
 import { atomicWrite } from "./fs"
 import type { Vault } from "./vault"
@@ -45,10 +46,11 @@ function onDisk(full: string): Uint8Array | null | undefined {
 /** The first place for a file that is free or has the same content. `planned` are the files that a dry run would have written before. */
 function place(vault: Vault, file: PlannedFile, planned?: Map<string, Uint8Array>): Step {
   const path = vault.canonical(file.path)
+  vault.expectFolders(path)
   const content = Buffer.from(file.content as string)
   for (let i = 0; ; i++) {
     const target = i ? path.replace(/(\.[^./]+)?$/, ` (imported${i > 1 ? ` ${i}` : ""})$1`) : path
-    const there = planned?.get(target) ?? onDisk(vault.abs(target))
+    const there = planned?.get(target) ?? onDisk(join(vault.root, target))
     if (there && content.equals(there)) return { path, target, action: "skip" }
     if (there !== undefined) continue
     planned?.set(target, content)
@@ -63,7 +65,7 @@ export function resolvePlan(vault: Vault, plan: ImportPlan): Step[] {
 
 export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
   // An invalid path stops the plan before anything is written.
-  for (const f of plan.files) vault.canonical(f.path)
+  for (const f of plan.files) vault.expectFolders(vault.canonical(f.path))
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
   const write = (files: PlannedFile[], targets: string[]) => {
     for (const f of files) {
@@ -73,7 +75,7 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
         result.skipped.push(path)
         continue
       }
-      atomicWrite(vault.abs(target), f.content)
+      atomicWrite(join(vault.root, target), f.content)
       if (action === "rename") result.renamed.push({ from: path, to: target })
       else result.written.push(path)
       targets.push(target)

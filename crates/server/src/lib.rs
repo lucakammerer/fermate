@@ -42,6 +42,13 @@ use tower_http::services::ServeDir;
 use crate::access::Guard;
 use crate::ai::Ai;
 
+/// A note of a whole book has 5 MB.
+const MAX_REQUEST: usize = 20_000_000;
+const MAX_UPLOAD: usize = 100_000_000;
+/// Pages that are open at once. Each one gets every event, and one that is refused asks again
+/// later.
+const MAX_PAGES: usize = 200;
+
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the built web app in `web`. Everything but `/api/health` needs the
@@ -60,10 +67,15 @@ pub fn app(
     lock(&vault).on_event(move |event| {
         lock(&listeners).retain(|client| client.send(event.clone()).is_ok());
     });
-    let mut app = api().with_state(Shared { vault, ai, now }).route(
-        "/api/events",
-        get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
-    );
+    let events = get(async move || match events(&clients) {
+        Some(events) => {
+            let events = Sse::new(events).keep_alive(KeepAlive::default());
+            events.into_response()
+        }
+        None => failed(StatusCode::SERVICE_UNAVAILABLE, "Too many open pages"),
+    });
+    let shared = Shared { vault, ai, now };
+    let mut app = api().with_state(shared).route("/api/events", events);
     if let Some(web) = web {
         app = app.merge(files(web));
     }
@@ -78,8 +90,7 @@ pub fn app(
         }),
     )
     .layer(from_fn(access::protect))
-    // A PDF may be larger than the 2 MB that axum allows.
-    .layer(DefaultBodyLimit::disable())
+    .layer(DefaultBodyLimit::max(MAX_REQUEST))
 }
 
 /// Unlike with `axum::serve`, a request is also done if its connection ends before the answer, as
@@ -135,7 +146,9 @@ fn own_scripts(page: &str) -> String {
     let hashes: String = inline
         .map(|code| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(code))))
         .collect();
-    format!("script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'")
+    format!(
+        "script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'; form-action 'none'"
+    )
 }
 
 /// The names of the files in `assets` change with their content.
@@ -157,13 +170,21 @@ async fn cache(request: Request, next: Next) -> Response {
     response
 }
 
-fn events(clients: &Clients) -> impl Stream<Item = Result<sse::Event, axum::Error>> + use<> {
+/// None if too many pages are open.
+fn events(
+    clients: &Clients,
+) -> Option<impl Stream<Item = Result<sse::Event, axum::Error>> + use<>> {
     let (client, events) = mpsc::unbounded_channel();
-    lock(clients).push(client);
-    stream::unfold(events, async |mut events| {
+    let mut clients = lock(clients);
+    clients.retain(|client| !client.is_closed());
+    if clients.len() >= MAX_PAGES {
+        return None;
+    }
+    clients.push(client);
+    Some(stream::unfold(events, async |mut events| {
         let event = events.recv().await?;
         Some((sse::Event::default().json_data(event), events))
-    })
+    }))
 }
 
 #[derive(Clone)]
@@ -377,7 +398,10 @@ fn api() -> Router<Shared> {
         .route("/api/link-mention", post(link_mention))
         .route("/api/daily", post(daily))
         .route("/api/templates", get(templates))
-        .route("/api/upload", post(upload))
+        .route(
+            "/api/upload",
+            post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD)),
+        )
         .route("/api/grade", post(grade))
         .route("/api/undo", post(undo))
         .route("/api/stats", get(stats))

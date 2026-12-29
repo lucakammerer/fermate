@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { inspect } from "node:util"
 import type { Course, DueCard, FileInfo } from "@fermate/core"
+import { Vault } from "@fermate/core/node"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { LIMITS, createDemo, startDemo } from "./demo"
 
@@ -319,8 +320,11 @@ it("runs nothing that was uploaded", async () => {
 it("does not write what a visitor typed into its log", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
   const a = await visit()
-  expect(await a.status("POST", "file", { path: "My diary\0.md", content: "" })).toBe(500)
-  expect(String(log.mock.calls[0])).toMatch(/ERR_INVALID_ARG_VALUE\n {4}at /)
+  vi.spyOn(Vault.prototype, "create").mockImplementation(async (path) => {
+    throw Object.assign(new Error(`ENOSPC: no space left on device, open '${path}'`), { code: "ENOSPC" })
+  })
+  expect(await a.status("POST", "file", { path: "My diary.md", content: "" })).toBe(500)
+  expect(String(log.mock.calls[0])).toMatch(/ENOSPC\n {4}at /)
   expect(log.mock.calls.flat().map((entry) => inspect(entry)).join()).not.toMatch(/diary/)
 })
 
@@ -342,6 +346,7 @@ it.each<[string, number, (v: Visitor) => (i: number) => Promise<Response>]>([
   ["deleted files", 10, (v) => async (i) => (await v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))).ok ? v.api("DELETE", `file?path=Attachments/${i}.bin`) : v.api("POST", `upload?name=${i}.bin`, new Uint8Array(4_000_000))],
   ["brackets", 20, (v) => (i) => v.write("a.md", "[[a]] ".repeat(i * 100))],
   ["cards", 20, (v) => (i) => v.write(`${i}.md`, "- a >> b\n".repeat(200))],
+  ["cards with much text", 20, (v) => (i) => v.write(`${i}.md`, `${"{{本}}".repeat(160)}${"本".repeat(7500)}\n\n`.repeat(2))],
   ["files", 600, (v) => (i) => v.write(`${i}.md`, "a\n")],
   ["folders", 600, (v) => (i) => v.write(`${i}/${"a/".repeat(90)}b.md`, "a\n")],
   ["the ids of reviews", 20, (v) => async (i) => {

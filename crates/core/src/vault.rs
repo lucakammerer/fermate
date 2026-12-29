@@ -35,7 +35,7 @@ use crate::frontmatter::to_js_string;
 use crate::fsrs::{Rating, State};
 use crate::markdown::{
     BlockKind, basename, is_letter_or_number, is_mark, is_unspaced, nfc, parse_blocks, parse_note,
-    relink, strip_extension, trim, trim_end,
+    relink, shortened, strip_extension, trim, trim_end,
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
@@ -49,7 +49,7 @@ use crate::stats::{
 use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 30;
+const SCHEMA: i64 = 31;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -431,9 +431,25 @@ impl Vault {
         self.change_files(|vault| Ok((write(vault)?, vec![path.to_owned()])))
     }
 
-    /// Reads the files again whose paths `write` returns. The lock keeps other programs
-    /// from changing them between its reads and writes.
+    /// Reads the files again whose paths `write` returns, once their folders are on the disk. After
+    /// an error, what was written is found like a change of another program.
     pub(crate) fn change_files<T>(
+        &mut self,
+        write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
+    ) -> Result<T> {
+        self.read_again(|vault| {
+            let (result, paths) = write(vault)?;
+            let files = paths.iter().map(|path| vault.root.join(path));
+            let folders = files.filter_map(|file| Some(file.parent()?.to_owned()));
+            for folder in folders.collect::<BTreeSet<_>>() {
+                flush_folder(&folder).map_err(file_error(&folder))?;
+            }
+            Ok((result, paths))
+        })
+    }
+
+    /// The lock keeps other programs from changing files between the reads and writes of `write`.
+    fn read_again<T>(
         &mut self,
         write: impl FnOnce(&Self) -> Result<(T, Vec<String>)>,
     ) -> Result<T> {
@@ -491,6 +507,19 @@ impl Vault {
     fn is_linked(&self, path: &str) -> bool {
         let mut places = folders_above(path).chain([path]);
         places.any(|place| self.root.join(place).is_symlink())
+    }
+
+    /// A link would lead a write out of the vault, and a file cannot hold another one.
+    pub(crate) fn expect_folders(&self, path: &str) -> Result<()> {
+        for folder in folders_above(path) {
+            let full = self.root.join(folder);
+            let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+            if metadata.is_some_and(|metadata| !metadata.is_dir()) {
+                let reason = format!("{path}, because {folder} is a link or a file");
+                return Err(Error::InvalidPath(reason));
+            }
+        }
+        Ok(())
     }
 
     /// Returns what the index has of them now.
@@ -551,10 +580,10 @@ impl Vault {
             }
         }
         let files: Vec<String> = files.into_iter().collect();
-        if self.change_files(|_| Ok(((), files.clone()))).is_err() {
+        if self.read_again(|_| Ok(((), files.clone()))).is_err() {
             // A file that cannot be read does not hide the changes of the others.
             for path in &files {
-                if let Err(error) = self.change_file(path, |_| Ok(())) {
+                if let Err(error) = self.read_again(|_| Ok(((), vec![path.clone()]))) {
                     eprintln!("{error}");
                 }
             }
@@ -654,6 +683,21 @@ impl Vault {
         self.log.append(lines)?;
         self.load_reviews()?;
         Ok(())
+    }
+
+    /// No other program adds a review between the look at the log and what `run` adds to it.
+    fn with_reviews<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        // This can need the lock for itself.
+        self.repaired(|vault| vault.cards().map(|_| ()))?;
+        // The one of the vault would stay borrowed.
+        let lock = WriteLock::open(&vault_dir(&self.root))?;
+        let _locked = lock.take()?;
+        self.load_reviews()?;
+        let unsaved = self.log.unsaved();
+        if !unsaved.is_empty() {
+            self.log(&unsaved)?;
+        }
+        run(self)
     }
 
     pub fn review_entries(&self) -> &[LogEntry] {
@@ -761,64 +805,70 @@ impl Vault {
             };
             row = with_id.ok_or_else(conflict)?.clone();
         }
-        self.load_reviews()?;
-        if shown.id.is_some_and(|id| self.review(id).is_some()) {
-            return Ok(self.to_due(&row, now));
-        }
-        let card = self.state(&row.card.key).map(|state| &state.card);
-        if shown
-            .reps
-            .is_some_and(|shown| shown != card.map_or(0, |card| card.reps))
-        {
-            return Err(Error::Graded(row.card.key));
-        }
-        let at = review_time(card, now);
-        self.log(&review_line(&Review {
-            id: shown.id.map_or_else(|| new_id('r', now), str::to_owned),
-            key: row.card.key.clone(),
-            rating,
-            at,
-            ms,
-            src: Some(src.to_owned()),
-        }))?;
+        let key = &row.card.key;
+        // Without an id, the same answer after an error is taken for the one that failed.
+        let id = shown.id.map(str::to_owned);
+        let id = id.or_else(|| self.log.unsaved_review(key, rating));
+        self.with_reviews(|vault| {
+            if id.as_ref().is_some_and(|id| vault.review(id).is_some()) {
+                return Ok(());
+            }
+            let card = vault.state(key).map(|state| &state.card);
+            let reps = card.map_or(0, |card| card.reps);
+            if shown.reps.is_some_and(|shown| shown != reps) {
+                return Err(Error::Graded(key.clone()));
+            }
+            let at = review_time(card, now);
+            vault.log(&review_line(&Review {
+                id: id.unwrap_or_else(|| new_id('r', now)),
+                key: key.clone(),
+                rating,
+                at,
+                ms,
+                src: Some(src.to_owned()),
+            }))
+        })?;
         Ok(self.to_due(&row, now))
     }
 
     /// Adds the reviews with new ids to the log. Returns how many there were.
     pub fn import_reviews(&mut self, reviews: &[Review]) -> Result<usize> {
-        self.load_reviews()?;
-        let known = review_log::reviews(&self.log.entries).map(|review| review.id.as_str());
-        let known: HashSet<&str> = known.collect();
-        let new = reviews.iter();
-        let mut new: Vec<&Review> = new.filter(|r| !known.contains(r.id.as_str())).collect();
-        new.sort_by_key(|review| review.at);
-        if !new.is_empty() {
-            let lines: String = new.iter().map(|review| review_line(review)).collect();
-            self.log(&lines)?;
-        }
-        Ok(new.len())
+        self.with_reviews(|vault| {
+            let known = review_log::reviews(&vault.log.entries).map(|review| review.id.as_str());
+            let known: HashSet<&str> = known.collect();
+            let new = reviews.iter();
+            let mut new: Vec<&Review> = new.filter(|r| !known.contains(r.id.as_str())).collect();
+            new.sort_by_key(|review| review.at);
+            if !new.is_empty() {
+                let lines: String = new.iter().map(|review| review_line(review)).collect();
+                vault.log(&lines)?;
+            }
+            Ok(new.len())
+        })
     }
 
     /// Takes back the last review and returns the key of its card.
     pub fn undo(&mut self, now: i64) -> Result<Option<String>> {
-        self.load_reviews()?;
-        let Some(last) = last_review(&self.log.entries).cloned() else {
-            return Ok(None);
-        };
-        self.log(&undo_line(&new_id('u', now), &last.id, now))?;
-        Ok(Some(last.key))
+        self.with_reviews(|vault| {
+            let Some(last) = last_review(&vault.log.entries).cloned() else {
+                return Ok(None);
+            };
+            vault.log(&undo_line(&new_id('u', now), &last.id, now))?;
+            Ok(Some(last.key))
+        })
     }
 
     /// Takes back the review with this id, if it still counts, and returns the key of its card.
     pub fn undo_review(&mut self, id: &str, now: i64) -> Result<Option<String>> {
-        self.load_reviews()?;
-        let Some(key) = self.review(id).map(|review| review.key.clone()) else {
-            return Ok(None);
-        };
-        if counting_reviews(&self.log.entries).any(|review| review.id == id) {
-            self.log(&undo_line(&new_id('u', now), id, now))?;
-        }
-        Ok(Some(key))
+        self.with_reviews(|vault| {
+            let Some(key) = vault.review(id).map(|review| review.key.clone()) else {
+                return Ok(None);
+            };
+            if counting_reviews(&vault.log.entries).any(|review| review.id == id) {
+                vault.log(&undo_line(&new_id('u', now), id, now))?;
+            }
+            Ok(Some(key))
+        })
     }
 
     fn review(&self, id: &str) -> Option<&Review> {
@@ -907,6 +957,32 @@ impl Vault {
         })
     }
 
+    /// The path as in the index. Ignored files and those outside of the vault have none.
+    pub(crate) fn canonical(&self, path: &str) -> Result<String> {
+        // Bad zip files leave names with a backslash outside of Windows. There it separates folders
+        // only if no file or folder of the path has it in its name.
+        let file = path.trim_start_matches('/');
+        let mut places = folders_above(file).chain([file]);
+        let is_name = cfg!(not(windows))
+            && places.any(|place| place.contains('\\') && self.root.join(place).exists());
+        let slashes = if is_name {
+            path.to_owned()
+        } else {
+            path.replace('\\', "/")
+        };
+        let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
+        let names: Vec<&str> = names.collect();
+        let is_visible = |name: &&str| {
+            // On Windows a drive like `C:` would replace the path in front of it.
+            let first = Path::new(name).components().next();
+            !is_ignored(name) && !name.contains('\0') && matches!(first, Some(Component::Normal(_)))
+        };
+        if names.is_empty() || !names.iter().all(is_visible) {
+            return Err(Error::InvalidPath(path.to_owned()));
+        }
+        Ok(names.join("/"))
+    }
+
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
         let bytes = self.read_raw(path).map_err(|error| match error {
@@ -919,7 +995,7 @@ impl Vault {
     }
 
     pub fn read_raw(&self, path: &str) -> Result<Vec<u8>> {
-        self.bytes(&canonical(path)?)
+        self.bytes(&self.canonical(path)?)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -952,7 +1028,7 @@ impl Vault {
         base: Base,
         save: Option<&SaveId>,
     ) -> Result<Written> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         self.change_file(&path, |vault| {
             let current = vault.source(&path)?;
             let current_hash = current.as_deref().map(hash);
@@ -976,7 +1052,7 @@ impl Vault {
                     arrived,
                 });
             }
-            atomic_write(&vault.root.join(&path), content.as_bytes())?;
+            vault.put(&path, content.as_bytes())?;
             if let Some(SaveId { page, n }) = save {
                 let sql = "REPLACE INTO saves VALUES (?, ?)";
                 vault.db.execute(sql, params![page, n])?;
@@ -988,11 +1064,25 @@ impl Vault {
     }
 
     pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         self.change_file(&path, |vault| {
             vault.expect_free(&path)?;
-            atomic_write(&vault.root.join(&path), content)
+            vault.put(&path, content)
         })
+    }
+
+    fn put(&self, path: &str, content: &[u8]) -> Result<()> {
+        self.expect_folders(path)?;
+        let full = self.root.join(path);
+        if full.is_symlink() {
+            let real = |path: &Path| fs::canonicalize(path).map_err(file_error(path));
+            let (root, target) = (real(&self.root)?, real(&full)?);
+            let target = target.strip_prefix(root).ok().and_then(Path::to_str);
+            let outside =
+                || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
+            self.canonical(target.ok_or_else(outside)?)?;
+        }
+        atomic_write(&full, content)
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1020,12 +1110,12 @@ impl Vault {
         path: &str,
         change: impl FnOnce(&Self, &str) -> Result<String>,
     ) -> Result<Written> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let hash = self.change_file(&path, |vault| {
             let source = vault.source(&path)?.unwrap_or_default();
             let content = change(vault, &source)?;
             if content != source {
-                atomic_write(&vault.root.join(&path), content.as_bytes())?;
+                vault.put(&path, content.as_bytes())?;
             }
             Ok(hash(&content))
         })?;
@@ -1064,7 +1154,7 @@ impl Vault {
         path: &str,
         temp_ids: &[String],
     ) -> Result<HashMap<String, String>> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let mut ids = HashMap::new();
         self.edit_with(&path, |vault, source| {
             loop {
@@ -1113,10 +1203,10 @@ impl Vault {
 
     /// Moves a file and changes the links that would then lead to another file or nowhere.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
-        let from = canonical(from)?;
+        let from = self.canonical(from)?;
         let to = match FileKind::of(&from) {
-            FileKind::Note => canonical(&as_note(to))?,
-            _ => canonical(to)?,
+            FileKind::Note => self.canonical(&as_note(to))?,
+            _ => self.canonical(to)?,
         };
         let (_, updated) = self.move_and_relink(&from, &to, false)?;
         Ok(Renamed { path: to, updated })
@@ -1124,7 +1214,7 @@ impl Vault {
 
     /// Like `rename` for all files in a folder at once. Returns their new paths.
     pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
-        let (from, to) = (canonical(from)?, canonical(to)?);
+        let (from, to) = (self.canonical(from)?, self.canonical(to)?);
         if to.starts_with(&format!("{from}/")) {
             return Err(Error::InvalidPath(format!("{to} is inside of {from}")));
         }
@@ -1163,6 +1253,10 @@ impl Vault {
             };
             if files.is_empty() || !full.exists() {
                 return Err(Error::NotFound(from.to_owned()));
+            }
+            if vault.is_linked(from) {
+                let reason = format!("{from} is a link or behind one");
+                return Err(Error::InvalidPath(reason));
             }
             expect_free()?;
             // The index reads them again after the move, which is too late for an error.
@@ -1204,7 +1298,7 @@ impl Vault {
                 let (before, after) = relinked(note)?;
                 // The index does not know yet what another program has changed or deleted.
                 if after != before {
-                    atomic_write(&vault.root.join(note), after.as_bytes())?;
+                    vault.put(note, after.as_bytes())?;
                     written.push((note, before, after));
                 }
                 Ok(())
@@ -1216,7 +1310,12 @@ impl Vault {
                 if !is_folder {
                     return vault.move_file(from, to);
                 }
-                fs::rename(&full, &new).map_err(file_error(&full))
+                fs::rename(&full, &new).map_err(file_error(&full))?;
+                for path in [&new, &full] {
+                    let folder = path.parent().unwrap_or(path);
+                    flush_folder(folder).map_err(file_error(folder))?;
+                }
+                Ok(())
             });
             if let Err(error) = result {
                 if full.exists() {
@@ -1253,7 +1352,7 @@ impl Vault {
             }
             let created = match common {
                 Some(like) => create_folder_like(&folder, like),
-                None => fs::create_dir(&folder),
+                None => create_folder(&folder),
             };
             created.map_err(file_error(&folder))?;
         }
@@ -1264,7 +1363,10 @@ impl Vault {
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
         write_in_place_of(&full, &copy, &self.bytes(from)?)?;
-        fs::remove_file(&full).map_err(|error| {
+        // The original must not be gone before the copy is on the disk.
+        let flushed = flush_folder(copy.parent().unwrap_or(&copy));
+        let removed = flushed.and_then(|()| fs::remove_file(&full));
+        removed.map_err(|error| {
             // If the file is gone all the same, the copy is the only one.
             if full.exists() {
                 let _ = fs::remove_file(copy);
@@ -1275,15 +1377,16 @@ impl Vault {
 
     /// Returns the path in the trash.
     pub fn trash(&mut self, path: &str) -> Result<String> {
-        let path = canonical(path)?;
+        let path = self.canonical(path)?;
         let (stem, extension) = split_extension(basename_of(&path));
         self.change_file(&path, |vault| {
             if !vault.root.join(&path).exists() {
                 return Err(Error::NotFound(path.clone()));
             }
+            vault.expect_folders(&path)?;
             let mut trash = ".trash".to_owned();
             let full = vault.root.join(&trash);
-            fs::create_dir_all(&full).map_err(file_error(&full))?;
+            create_folder(&full).map_err(file_error(&full))?;
             for folder in folders_above(&path) {
                 trash = vault.trash_folder(&trash, folder)?;
             }
@@ -1307,7 +1410,7 @@ impl Vault {
         let mut n = 2;
         loop {
             let full = self.root.join(&folder);
-            match if_present(fs::metadata(&full).map_err(file_error(&full)))? {
+            match if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))? {
                 None => create_folder_like(&full, original).map_err(file_error(&full))?,
                 Some(found) if found.is_dir() && Access::of(&found).is_like(&original) => {}
                 Some(_) => {
@@ -1996,22 +2099,6 @@ pub(crate) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
-/// The path as in the index. Ignored files and those outside of the vault have none.
-pub(crate) fn canonical(path: &str) -> Result<String> {
-    let slashes = path.replace('\\', "/");
-    let names = slashes.split('/').filter(|name| !matches!(*name, "" | "."));
-    let names: Vec<&str> = names.collect();
-    let is_visible = |name: &&str| {
-        // On Windows a drive like `C:` would replace the path in front of it.
-        let first = Path::new(name).components().next();
-        !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
-    };
-    if names.is_empty() || !names.iter().all(is_visible) {
-        return Err(Error::InvalidPath(path.to_owned()));
-    }
-    Ok(names.join("/"))
-}
-
 /// The extension has its dot, or is empty.
 pub(crate) fn split_extension(path: &str) -> (&str, &str) {
     match path.rsplit_once('.') {
@@ -2039,10 +2126,18 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
 /// Who may read and write the file stays the same as for the replaced one.
 fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()> {
     let old = if_present(fs::metadata(replaced).map_err(file_error(replaced)))?;
+    // A link stays one, and the file it leads to gets the text.
+    let is_link = path.is_symlink();
+    let file = if is_link {
+        fs::canonicalize(path).map_err(file_error(path))?
+    } else {
+        path.to_owned()
+    };
+    let path = file.as_path();
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
-        fs::create_dir_all(dir)?;
+        create_folder(dir)?;
         let mut file = create_like(&temporary, old.as_ref())?;
         file.write_all(content)?;
         file.sync_all()?;
@@ -2051,7 +2146,37 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
     write().map_err(|error| {
         let _ = fs::remove_file(&temporary);
         Error::File(path.to_owned(), error)
-    })
+    })?;
+    if is_link {
+        // Callers only know the folder of the link.
+        flush_folder(dir).map_err(file_error(dir))?;
+    }
+    Ok(())
+}
+
+/// Until a folder is on the disk, a power cut can take what is new in it, or bring back the file
+/// that was replaced.
+pub(crate) fn flush_folder(folder: &Path) -> io::Result<()> {
+    use ErrorKind::{InvalidInput, IsADirectory, PermissionDenied, Unsupported};
+    use ErrorKind::{NotADirectory, NotFound};
+    match File::open(folder).and_then(|folder| folder.sync_all()) {
+        Err(error) => match error.kind() {
+            // Windows and some file systems cannot do this.
+            InvalidInput | IsADirectory | PermissionDenied | Unsupported => Ok(()),
+            // One that is gone does not need it.
+            NotADirectory | NotFound => Ok(()),
+            _ => Err(error),
+        },
+        flushed => flushed,
+    }
+}
+
+/// Also makes the folders above, all with their names on the disk.
+fn create_folder(folder: &Path) -> io::Result<()> {
+    let missing = folder.ancestors().take_while(|folder| !folder.exists());
+    let parents: Vec<&Path> = missing.filter_map(Path::parent).collect();
+    fs::create_dir_all(folder)?;
+    parents.into_iter().try_for_each(flush_folder)
 }
 
 /// The path, modification time and size of every file. Names that are not valid UTF-8 are left out,
@@ -2160,7 +2285,9 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
     names.extend(note_aliases(&note.frontmatter));
     let mut seen = HashSet::new();
     names.retain(|name| seen.insert(name.clone()));
-    let names = for_search(&names.join("\n"));
+    let names = names.join("\n");
+    let above = for_search(&shortened(&names, 500));
+    let names = for_search(&names);
     let mut texts: Vec<(usize, &str, Option<&str>)> = Vec::new();
     for block in &note.blocks {
         if let Some(id) = &block.id {
@@ -2178,7 +2305,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         texts.push((0, "", None));
     }
     for (i, (line, text, id)) in texts.into_iter().enumerate() {
-        let (title, context) = if i == 0 { (&*names, "") } else { ("", &*names) };
+        let (title, context) = if i == 0 { (&*names, "") } else { ("", &*above) };
         insert_text.execute(params![file, line, title, context, for_search(text), id])?;
     }
     let mut insert_link = index.prepare_cached("INSERT INTO links VALUES (?1, ?2, ?3, ?4, ?5)")?;

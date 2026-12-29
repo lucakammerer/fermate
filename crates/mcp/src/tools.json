@@ -114,7 +114,7 @@
   },
   {
     "name": "grade_card",
-    "description": "Record a review for a card key: again (forgot), hard, good or easy (or 1-4). Returns the next due date.",
+    "description": "Record a review for a card key: again (forgot), hard, good or easy (or 1-4). Returns the next due date. With the reps that the card had when it was shown, a call that is sent again does not count twice.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -125,7 +125,8 @@
             { "type": "string", "enum": ["again", "hard", "good", "easy"] },
             { "type": "integer", "minimum": 1, "maximum": 4 }
           ]
-        }
+        },
+        "reps": { "type": "integer", "minimum": 0, "maximum": 100000 }
       },
       "required": ["key", "rating"]
     },

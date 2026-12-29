@@ -26,7 +26,7 @@ notes.example.com {
 }
 ```
 
-After ten wrong passwords an address has to wait for up to a minute. `X-Forwarded-For` only counts if the proxy reaches Fermate from a private address, as in the same computer or Docker network. A proxy with a public address is taken for one visitor.
+After ten wrong passwords an address has to wait for up to a minute, and after a hundred everyone behind the same proxy or in the same IPv6 network (/48). Whoever has already logged in from an address can go on there. `X-Forwarded-For` only counts if the proxy reaches Fermate from a private address, as in the same computer or Docker network. A proxy with a public address is taken for one visitor.
 
 ## Settings
 
@@ -37,6 +37,10 @@ After ten wrong passwords an address has to wait for up to a minute. `X-Forwarde
 | `ANTHROPIC_API_KEY` | Turns on card suggestions. They send the text of a note to Anthropic when you ask for them. |
 | `TZ` | When a day begins, such as `Europe/Berlin`. Without it the days of UTC count. |
 | `FERMATE_DEMO` | `1` shows the website and the public demo instead, and never a folder with notes. |
+
+Without Docker the server also starts without a password and then only listens on this computer, where every other account can read and change your notes.
+
+An upload can have up to 100 MB, every other request up to 20 MB.
 
 ## Update and backup
 

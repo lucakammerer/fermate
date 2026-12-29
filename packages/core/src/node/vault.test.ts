@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { EventEmitter, once } from "node:events"
-import fs, { chmodSync, chownSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
+import fs, { chmodSync, chownSync, cpSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -50,6 +50,20 @@ function snapshot(dir: string): Map<string, Buffer> {
   walk(dir)
   return out
 }
+
+/** Runs `flush` in the place of every flush to the disk. */
+async function withFlush(flush: (fd: number) => void, run: () => unknown) {
+  const spy = vi.spyOn(fs, "fsyncSync").mockImplementation(flush)
+  syncBuiltinESMExports()
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+    syncBuiltinESMExports()
+  }
+}
+
+const diskError = (code: string) => Object.assign(new Error(code), { code })
 
 async function open(dir: string, watch = false) {
   const v = await Vault.open(dir, { watch })
@@ -343,6 +357,22 @@ describe("vault", () => {
     await waitFor(() => paths().includes("Bio/Sub/later.md"))
   })
 
+  it("writes to the file that a link leads to, and the link stays", async () => {
+    const dir = vaultWith({ "Bio/Inbox.md": "a\n" })
+    const [file, link] = [join(dir, "Bio/Inbox.md"), join(dir, "Inbox.md")]
+    symlinkSync(file, link)
+    const v = await open(dir)
+    await v.append("Inbox.md", "b")
+    await v.write("Inbox.md", `${v.read("Inbox.md").content}c\n`)
+    expect(readFileSync(file, "utf8")).toBe("a\nb\nc\n")
+    // The new name would get a copy.
+    await expect(v.rename("Inbox.md", "Start.md")).rejects.toThrow("Invalid path")
+    expect(readlinkSync(link)).toBe(file)
+    rmSync(file)
+    await expect(v.append("Inbox.md", "d")).rejects.toThrow("ENOENT")
+    expect(readlinkSync(link)).toBe(file)
+  })
+
   it("notices changes in a vault that is opened through a link", async () => {
     const dir = vaultWith({ "Bio/Cell.md": "" })
     const link = join(vaultWith({}), "link")
@@ -444,6 +474,88 @@ describe("vault", () => {
       expect(readFileSync(log).subarray(0, before.length)).toEqual(Buffer.from(before))
     }
   })
+
+  it("has reviews, notes and the names of new files and folders on the disk before it reports them", async () => {
+    const dir = vaultWith({ "Bio/a.md": "- a >> b\n" })
+    const log = ".fermate/reviews.jsonl"
+    const v = await open(dir)
+    let flushed: number[] = []
+    const inode = (path: string) => statSync(join(dir, path)).ino
+    const notFlushed = async (change: () => unknown, ...paths: string[]) => {
+      flushed = []
+      await change()
+      return paths.filter((path) => !flushed.includes(inode(path)))
+    }
+    const spy = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => void flushed.push(fstatSync(fd).ino))
+    syncBuiltinESMExports()
+    try {
+      expect(await notFlushed(() => v.grade(v.cards()[0].key, 3), "Bio/a.md", "Bio", log, ".fermate", "")).toEqual([])
+      expect(await notFlushed(() => v.grade(v.cards()[0].key, 3), log)).toEqual([])
+      expect(await notFlushed(() => v.undo(), log)).toEqual([])
+      expect(await notFlushed(() => v.create("New/Sub/c", ""), "New/Sub/c.md", "New/Sub", "New", "")).toEqual([])
+      expect(await notFlushed(() => v.renameFolder("Bio", "Chem/Bio"), "Chem", "")).toEqual([])
+      expect(await notFlushed(() => v.trash("New/Sub/c.md"), "New/Sub", ".trash/New/Sub", ".trash/New", ".trash", "")).toEqual([])
+      // Many files at once do not flush their folder again for each of them.
+      await notFlushed(() => applyPlan(v, { ...emptyPlan(), files: ["a", "b", "c"].map((name) => ({ path: `Import/${name}.md`, content: "" })) }))
+      expect(flushed.filter((ino) => ino === inode("Import"))).toHaveLength(1)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it.each<[string, (v: Vault) => unknown, string, number]>([
+    ["a review", (v) => v.grade(KEY, 3, { id: "r1", reps: 1 }), '"id":"r1"', 2],
+    ["a review without an id", (v) => v.grade(KEY, 3, { src: "mcp" }), '"src":"mcp"', 2],
+    ["an undo", (v) => v.undo("first"), '"undo":"first"', 0],
+    ["an import", (v) => v.importReviews([{ id: "anki-1", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }]), '"id":"anki-1"', 2],
+  ])("writes %s again that did not reach the disk, and counts it once", async (_, send, line, reviews) => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    await v.grade(KEY, 3, { id: "first" })
+    const fail = () => {
+      throw diskError("EIO")
+    }
+    await withFlush(fail, () => expect((async () => send(v))()).rejects.toThrow("EIO"))
+    // The system forgets what it could not write, so only what is written after the error gets there.
+    const { size } = statSync(join(dir, ".fermate/reviews.jsonl"))
+    let onDisk = ""
+    await withFlush(() => void (onDisk = readFileSync(join(dir, ".fermate/reviews.jsonl")).toString("utf8", size)), () => send(v))
+    expect(onDisk).toContain(line)
+    expect(v.state(KEY)?.history ?? []).toHaveLength(reviews)
+    expect((await open(dir)).state(KEY)).toEqual(v.state(KEY))
+  })
+
+  it("keeps a note in its place until the name of its copy is on the disk, unless folders cannot be flushed", async () => {
+    const dir = vaultWith({ "a.md": CARD, ".trash/old.md": "" })
+    const v = await open(dir)
+    const failForFolders = (code: string) => (fd: number) => {
+      if (fstatSync(fd).isDirectory()) throw diskError(code)
+    }
+    for (const code of ["EIO", "ENOSPC"]) {
+      await withFlush(failForFolders(code), () => expect(v.trash("a.md")).rejects.toThrow(code))
+      await withFlush(failForFolders(code), () => expect(v.rename("a.md", "b.md")).rejects.toThrow(code))
+      expect([readdirSync(dir), readdirSync(join(dir, ".trash"))]).toEqual([[".fermate", ".trash", "a.md"], ["old.md"]])
+    }
+    await withFlush(failForFolders("EINVAL"), () => v.rename("a.md", "b.md"))
+    expect(v.cards().map((c) => c.path)).toEqual(["b.md"])
+  })
+
+  it("counts one of the grades that two programs give a card at once", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+      const v = await Vault.open(process.argv[1])
+      for (let reps = 0; reps < 500; reps++) {
+        await v.grade("${KEY}", 3, { id: reps + " " + process.pid, reps }).catch((e) => {
+          if (!e.message.startsWith("Already graded")) throw e
+        })
+      }
+      await v.close()`
+    const run = () => once(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: "inherit" }), "exit")
+    expect(await Promise.all([run(), run()])).toEqual([[0, null], [0, null]])
+    const graded = (await open(dir)).reviewEntries().map((e) => Number.parseInt(e.id))
+    expect(graded).toEqual(Array.from({ length: 500 }, (_, reps) => reps))
+  }, 120_000)
 
   it("counts every line with a byte order mark and without a last line ending", async () => {
     const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
@@ -1098,6 +1210,92 @@ aliases: ['${"`"}', DNA]
     expect(v.cards()).toHaveLength(1)
   })
 
+  it.skipIf(process.platform === "win32")("does not take a note with a backslash in its name for another", async () => {
+    const dir = vaultWith({ "Bio/Cell.md": CARD, "Bio\\Cell.md": "- a >> b\n" })
+    const v = await open(dir)
+    const { key } = v.cards().find((c) => c.path !== "Bio/Cell.md")!
+    expect((await v.grade(key, 3)).reps).toBe(1)
+    await v.append("Bio\\Cell.md", "- c >> d")
+    expect(v.read("Bio\\Cell.md").content).toMatch(/^- a >> b \^g-\w{6}\n- c >> d\n$/)
+    expect(await v.trash("Bio\\Cell.md")).toEqual({ path: ".trash/Bio\\Cell.md" })
+    // A path from Windows still means the folder.
+    expect(v.read("Bio\\Cell.md").content).toBe(CARD)
+    expect(await v.create("Bio\\Core", "")).toMatchObject({ path: "Bio/Core.md" })
+    expect([...snapshot(dir).keys()].sort()).toEqual(["Bio/Cell.md", "Bio/Core.md"])
+  })
+
+  it.skipIf(process.platform === "win32")("keeps a backslash in the name of a file that is imported or moves with its folder", async () => {
+    const dir = vaultWith({ "Bio\\Cell.md": "a", "Bio/x\\y.md": "[[Bio/z]]\n", "Bio/z.md": "" })
+    const v = await open(dir)
+    const plan = { ...emptyPlan(), files: [{ path: "Bio\\Cell.md", content: "new" }] }
+    const target = "Bio\\Cell (imported).md"
+    expect(resolvePlan(v, plan)).toMatchObject([{ action: "rename", target }])
+    expect(applyPlan(v, plan).renamed).toEqual([{ from: "Bio\\Cell.md", to: target }])
+    expect(applyPlan(v, plan).skipped).toEqual(["Bio\\Cell.md"])
+    expect(await v.renameFolder("Bio", "Chem")).toEqual({ moved: ["Chem/x\\y.md", "Chem/z.md"] })
+    const paths = [target, "Bio\\Cell.md", "Chem/x\\y.md", "Chem/z.md"]
+    expect([...snapshot(dir).keys()].sort()).toEqual(paths)
+    expect(v.files().map((f) => f.path)).toEqual(paths)
+    expect(v.read("Chem/x\\y.md").content).toBe("[[z]]\n")
+  })
+
+  it.skipIf(process.platform === "win32")("keeps notes in a folder with a backslash in its name", async () => {
+    const dir = vaultWith({ "Bio\\Sub/a.md": CARD })
+    const v = await open(dir)
+    await v.rename("Bio\\Sub/a.md", "Bio\\Sub/b.md")
+    await v.create("Bio\\Sub/New/c", "")
+    expect([...snapshot(dir).keys()].sort()).toEqual(["Bio\\Sub/New/c.md", "Bio\\Sub/b.md"])
+  })
+
+  it("writes to no file behind a link, but still reads it", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    for (const folder of ["Linked", "Daily", "Attachments"]) symlinkSync(outside, join(dir, folder))
+    symlinkSync(join(outside, "b.md"), join(dir, "file.md"))
+    symlinkSync(join(outside, "new.md"), join(dir, "gone.md"))
+    const before = snapshot(outside)
+    const v = await open(dir)
+    const writes = {
+      write: () => v.write("Linked/b.md", ""),
+      create: () => v.create("Linked/new/c", ""),
+      append: () => v.append("Linked/b.md", "- more"),
+      dailyNote: () => dailyNote(v),
+      saveAttachment: () => saveAttachment(v, "a.png", new Uint8Array()),
+    }
+    for (const [name, write] of Object.entries(writes)) await expect(write(), name).rejects.toThrow("Invalid path")
+    await expect(v.append("file.md", "- more")).rejects.toThrow("Invalid path")
+    await expect(v.append("gone.md", "- more")).rejects.toThrow("ENOENT")
+    expect(snapshot(outside)).toEqual(before)
+    expect(readlinkSync(join(dir, "file.md"))).toBe(join(outside, "b.md"))
+    expect(v.read("Linked/b.md").content).toBe(CARD)
+  })
+
+  it("takes no file away from behind a link", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    await expect(v.rename("Linked/b.md", "b.md")).rejects.toThrow("Invalid path")
+    await expect(v.trash("Linked/b.md")).rejects.toThrow("Invalid path")
+    expect(readdirSync(outside)).toEqual(["b.md"])
+  })
+
+  it("does not use a link in the trash as a folder", async () => {
+    const [dir, outside] = [vaultWith({ "Bio/a.md": CARD, ".trash/old.md": "" }), join(vaultWith({}), "Bio")]
+    mkdirSync(outside)
+    // Obsidian moves a link that is deleted there as it is.
+    symlinkSync(outside, join(dir, ".trash/Bio"))
+    expect(await (await open(dir)).trash("Bio/a.md")).toEqual({ path: ".trash/Bio 2/a.md" })
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  it("refuses a name with a zero byte before anything is written", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    await expect(v.write("New/b\0.md", "")).rejects.toThrow("Invalid path")
+    const files = ["c.md", "b\0.md"].map((path) => ({ path, content: "" }))
+    expect(() => applyPlan(v, { ...emptyPlan(), files })).toThrow("Invalid path")
+    expect(readdirSync(dir)).toEqual([".fermate", "a.md"])
+  })
+
   it("never gives a card the id of another note", async () => {
     const v = await open(vaultWith({ "a.md": CARD, "b.md": "- Ribosome >> RNA\n- Membrane\n" }))
     const random = vi.spyOn(crypto, "getRandomValues")
@@ -1154,6 +1352,18 @@ aliases: ['${"`"}', DNA]
       ])
     }
   }, 60_000)
+
+  it("repeats the rename of a folder that was killed after it changed the links", async () => {
+    const files = { "Cell.md": "x\n", "Bio/Cell.md": "y\n", "Bio/a.md": "[[Bio/Cell]]\n", "b.md": "[[Bio/Cell]] [[a]]\n" }
+    const [dir, again] = [vaultWith(files), vaultWith(files)]
+    await (await open(dir)).renameFolder("Bio", "Chem")
+    const read = (path: string) => readFileSync(join(dir, path), "utf8")
+    expect([read("Chem/a.md"), read("b.md")]).toEqual(["[[Chem/Cell]]\n", "[[Chem/Cell]] [[a]]\n"])
+    writeFileSync(join(again, "Bio/a.md"), read("Chem/a.md"))
+    writeFileSync(join(again, "b.md"), read("b.md"))
+    await (await open(again)).renameFolder("Bio", "Chem")
+    expect(snapshot(again)).toEqual(snapshot(dir))
+  })
 
   it("keeps every link when two programs rename a note at once and a third one adds links to it", async () => {
     const dir = vaultWith({ "Cell.md": CARD, ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${i}.md`, "[[Cell]]\n"])) })
@@ -2022,6 +2232,16 @@ aliases: ['${"`"}', DNA]
     expect(v.search("DNA helix", 2)).toHaveLength(2)
   })
 
+  it("keeps the index small under a long heading", async () => {
+    const dir = vaultWith({
+      "Heading.md": `# ${"Cell ".repeat(8000)}\n${"- a ;; b\n".repeat(1000)}`,
+      "Clozes.md": "{{word}} ".repeat(5000),
+    })
+    const cards = (await open(dir)).cards()
+    expect(cards.filter((c) => c.path === "Heading.md")).toHaveLength(1000)
+    expect(statSync(join(dir, ".fermate/index.db")).size).toBeLessThan(6_000_000)
+  })
+
   it("does not find block ids", async () => {
     const v = await open(vaultWith({ "a.md": "- cell ^block-a\n\n| b |\n\n^block-b\n\n```\n^block-c\n```\n" }))
     expect(v.search("block").map((h) => h.line)).toEqual([6])
@@ -2141,6 +2361,18 @@ aliases: ['${"`"}', DNA]
     expect(v.files().map((f) => f.path)).toEqual([...after.keys()].sort())
     expect(applyPlan(v, plan)).toMatchObject({ written: [], renamed: [] })
     expect(snapshot(dir)).toEqual(after)
+  })
+
+  it("writes nothing of a plan that leads out of the vault through a link, or into a file", async () => {
+    const [dir, outside] = [vaultWith({ LICENSE: "mine" }), vaultWith({})]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    for (const path of ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"]) {
+      const plan = { ...emptyPlan(), files: ["a.md", path].map((path) => ({ path, content: "x" })) }
+      expect(() => resolvePlan(v, plan), path).toThrow("is a link or a file")
+      expect(() => applyPlan(v, plan), path).toThrow("is a link or a file")
+    }
+    expect([readdirSync(outside), v.files().map((f) => f.path), existsSync(join(dir, "a.md"))]).toEqual([[], ["LICENSE"], false])
   })
 
   it("keeps the files of both when two programs apply a plan at once", async () => {

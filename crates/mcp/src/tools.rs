@@ -3,7 +3,7 @@ use std::error::Error;
 use fermate_core::fsrs::{Rating, State};
 use fermate_core::markdown::{parse_blocks, subtree_end, trim, trim_end};
 use fermate_core::new_cards::{NewCard, add_cards};
-use fermate_core::vault::{DueCard, Error as VaultError, Vault};
+use fermate_core::vault::{DueCard, Error as VaultError, Shown, Vault};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::ser::PrettyFormatter;
@@ -55,7 +55,10 @@ pub fn call(vault: &mut Vault, name: &str, args: &Value, now: i64) -> Result<Str
             to_text(&cards.iter().map(CardView::of).collect::<Vec<_>>())
         }
         "quiz" => quiz(vault, course, args["reveal"] == true, now),
-        "grade_card" => grade(vault, text("key"), &args["rating"], now),
+        "grade_card" => {
+            let reps = args["reps"].as_f64().map(|reps| reps as u32);
+            grade(vault, text("key"), &args["rating"], reps, now)
+        }
         "get_study_plan" => to_text(&vault.plan(now)?),
         "stats" => {
             let mut stats = vault.stats(course, now)?;
@@ -201,7 +204,13 @@ fn quiz(vault: &Vault, course: Option<&str>, reveal: bool, now: i64) -> Result<S
     })
 }
 
-fn grade(vault: &mut Vault, key: &str, rating: &Value, now: i64) -> Result<String> {
+fn grade(
+    vault: &mut Vault,
+    key: &str,
+    rating: &Value,
+    reps: Option<u32>,
+    now: i64,
+) -> Result<String> {
     #[derive(Serialize)]
     struct Graded {
         key: String,
@@ -215,7 +224,8 @@ fn grade(vault: &mut Vault, key: &str, rating: &Value, now: i64) -> Result<Strin
         Some(number) => number as usize - 1,
         None => RATINGS.iter().position(|name| rating == name).unwrap_or(0),
     };
-    let card = vault.grade(key, Rating::ALL[rating], now, None, "mcp")?;
+    let shown = Shown { id: None, reps };
+    let card = vault.grade_shown(key, Rating::ALL[rating], now, None, "mcp", shown)?;
     let CardView {
         key, due, state, ..
     } = CardView::of(&card);
@@ -234,6 +244,7 @@ struct CardView {
     course: Option<String>,
     state: &'static str,
     due: Option<String>,
+    reps: u32,
 }
 
 impl CardView {
@@ -257,6 +268,7 @@ impl CardView {
                 let due = Timestamp::from_millisecond(due).unwrap_or(Timestamp::MAX);
                 format!("{due:.3}")
             }),
+            reps: due.reps,
         }
     }
 }
