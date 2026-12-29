@@ -20,6 +20,7 @@ test("what was asked for ahead while a save was on its way is asked for again af
   })
   const save = api.save("a.md", "new", null, { page: "p", n: 1 })
   askAhead("/review?path=a.md")
+  await new Promise((done) => setTimeout(done))
   content = "new"
   arrive()
   await save
