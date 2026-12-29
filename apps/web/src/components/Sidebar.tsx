@@ -229,6 +229,21 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const shared = { set, fold, shown }
   const rest = files.filter((f) => !courses.some((c) => f.path === c.path || (c.id && f.path.startsWith(`${c.id}/`))))
 
+  // What is open can be seen in a long list too, once the folders have opened.
+  const side = useRef<HTMLDivElement>(null)
+  const isEmpty = !files.length
+  useEffect(() => {
+    const list = side.current!.querySelector(".tree")!
+    let isOver = false
+    void Promise.allSettled(list.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => {
+      const row = !isOver && list.querySelector("[aria-current=page]")?.getBoundingClientRect()
+      if (!row) return
+      const { top, bottom } = list.getBoundingClientRect()
+      list.scrollTop += Math.min(0, row.top - top) || Math.max(0, row.bottom - bottom)
+    })
+    return () => void (isOver = true)
+  }, [shown, isEmpty])
+
   const page = (href: string, Icon: LucideIcon | null, title: string, count = 0, on = location === href) => {
     return (
       <Row key={href} id={href} on={on}>
@@ -245,7 +260,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <aside className="side" aria-label={t("menu")}>
-      <div className="side-in">
+      <div ref={side} className="side-in">
         <Link href="/" className="brand">
           <Mark />
           {APP_NAME}
