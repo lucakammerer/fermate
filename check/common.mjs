@@ -62,7 +62,7 @@ export async function serve(kind, tree, dir) {
   const exe = process.platform === "win32" ? ".exe" : ""
   const p =
     kind === "rust"
-      ? spawn(join(root, `target/debug/fermate-server${exe}`), [], { env: { ...process.env, FERMATE_VAULT: dir, PORT: String(own) }, stdio: ["ignore", "pipe", "pipe"] })
+      ? spawn(join(root, `target/${process.env.PROFILE ?? "debug"}/fermate-server${exe}`), [], { env: { ...process.env, FERMATE_VAULT: dir, PORT: String(own) }, stdio: ["ignore", "pipe", "pipe"] })
       : spawn(process.execPath, ["--import", "tsx", "packages/cli/src/main.ts", "serve", "--vault", dir, "--port", String(own)], { cwd: root, stdio: ["ignore", "pipe", "pipe"] })
   const s = { kind, p, log: "", url: `http://127.0.0.1:${own}`, exit: undefined }
   p.stdout.on("data", (d) => (s.log += d))

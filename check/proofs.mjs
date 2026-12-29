@@ -132,7 +132,7 @@ const proofs = {
       ["rename a note that one with 2000 links has", { ...many, "log.md": Array.from({ length: 2000 }, (_, i) => `- [[note ${i}]]\n`).join("") }, "POST", "/api/rename", { from: "N/note 7.md", to: "N/other.md" }],
     ]
     for (const [what, files, method, path, body] of cases) {
-      for (const pause of [0, 500, 100, 50, 20]) {
+      for (const pause of (process.env.PAUSES ?? "0 500 100 50 20").split(" ").map(Number)) {
         const dir = vaultWith(files)
         const log = `${dir}.log`
         writeFileSync(log, "")
