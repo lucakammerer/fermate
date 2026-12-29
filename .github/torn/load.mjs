@@ -11,6 +11,7 @@ const now = () => performance.timeOrigin + performance.now()
 const total = { attempts: 0, overlapping: 0, "text gone": 0, "line of the editor gone": 0, "line, id or link of Fermate gone": 0, "review whose card has no id": 0, refused: 0 }
 const examples = []
 const times = []
+const busy = []
 
 async function lane(n) {
   const dir = mkdtempSync(join(tmpdir(), "load-"))
@@ -22,7 +23,7 @@ async function lane(n) {
   for (const name of ["Cell", "Other"]) writeFileSync(join(dir, `${name}.md`), "x\n")
   const port = 4800 + n
   const env = { ...process.env, FERMATE_VAULT: dir, PORT: String(port) }
-  const server = core === "rust" ? spawn("target/debug/fermate-server", { env, stdio: ["ignore", "ignore", "inherit"] }) : spawn("node", ["packages/cli/dist/fermate.js", "serve"], { env, stdio: ["ignore", "ignore", "inherit"] })
+  const server = core === "rust" ? spawn("target/debug/fermate-server", { env, stdio: ["ignore", "ignore", "inherit"] }) : spawn("node", ["packages/cli/dist/fermate.js", "serve", "-p", String(port)], { env, stdio: ["ignore", "ignore", "inherit"] })
   const call = async (method, path, body) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) })
     if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 80)}`)
@@ -71,6 +72,7 @@ async function lane(n) {
     let error
     await act(i).then((f) => (isThere = f), (e) => (error = e.message))
     const done = now()
+    busy.push(done - start)
     const save = await saved
     await sleep(5)
     const text = read()
@@ -92,7 +94,9 @@ if (core === "rust" && !existsSync("target/debug/fermate-server")) throw new Err
 await Promise.all(Array.from({ length: Number(lanes) }, (_, n) => lane(n)))
 delete total["review whose card has no id"]
 console.log(`== ${core} ${op} ${JSON.stringify(total)}`)
-const sorted = times.toSorted((a, b) => a - b)
-console.log(`   without the editor: median ${sorted[sorted.length >> 1].toFixed(1)} ms, slowest ${sorted.at(-1).toFixed(1)} ms`)
+for (const [name, list] of Object.entries({ without: times, with: busy })) {
+  const sorted = list.toSorted((a, b) => a - b)
+  console.log(`   ${name} the editor: median ${sorted[sorted.length >> 1].toFixed(1)} ms, slowest ${sorted.at(-1).toFixed(1)} ms`)
+}
 for (const e of examples) console.log(`   ${JSON.stringify(e)}`)
 process.exit(0)

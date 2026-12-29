@@ -43,6 +43,23 @@ jobs:
       - run: cargo test --locked -p fermate-core --test vault --lib
         if: always()
 
+  # Both states on one machine.
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup toolchain install && pnpm install --frozen-lockfile
+      - run: git checkout -q eaa6b62 -- packages apps crates && pnpm exec tsx .github/torn/own.ts && pnpm gates "$RUNNER_TEMP/gates-before" --release
+      - run: git checkout -q "$GITHUB_SHA" -- packages apps crates && pnpm exec tsx .github/torn/own.ts && pnpm gates "$RUNNER_TEMP/gates-after" --release
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -96,7 +113,7 @@ jobs:
         with:
           name: ${{ matrix.state }}
       - run: tar xf built.tar
-      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 10 60
+      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 10 120
 
   obsidian:
     runs-on: ubuntu-latest
