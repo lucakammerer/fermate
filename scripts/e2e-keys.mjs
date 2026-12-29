@@ -161,25 +161,30 @@ await Promise.all(
   const moved = [inFolder, await moves(rows.first())]
   say(!moved.some(Boolean), `the sidebar stays where it is when a row in it is clicked ${JSON.stringify(moved)}`)
 
-  // The app at the address of a demo, on the same computer.
-  await page.route("**/en/demo/**", async (r) => {
+  await page.goto(base, { waitUntil: "networkidle" })
+  await page.context().setOffline(true)
+  await page.locator("main a", { hasText: "Study plan" }).click()
+  say(await until(() => page.locator("main button", { hasText: "Try again" }).isVisible(), 3000), "the study plan says that there is no connection")
+  await page.close()
+
+  // The app at the address of a demo, on the same computer. A service worker would answer in place of this.
+  const visitor = await (await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 700 } })).newPage()
+  await visitor.route("**/en/demo/**", async (r) => {
     const url = r.request().url().replace("/en/demo", "")
     if (url.endsWith("/api/events")) return r.abort()
     const response = await r.fetch({ url })
     const isPage = response.headers()["content-type"]?.includes("text/html")
     await r.fulfill(isPage ? { response, body: (await response.text()).replace('data-base="/"', 'data-base="/en/demo/"') } : { response })
   })
-  await page.goto(`${base}/en/demo/`, { waitUntil: "networkidle" })
-  await page.locator(".tree").waitFor()
-  const own = await page.evaluate(() => [document.querySelectorAll(".tree .lab").length, ...["pins", "recent", "tree"].map((key) => localStorage.getItem(`fermate.${key}/en/demo`))])
-  say(JSON.stringify(own) === '[1,"[]","[]","{}"]', `each demo has its own pins, last notes and folders ${JSON.stringify(own)}`)
-
-  await page.goto(base, { waitUntil: "networkidle" })
-  say((await rows.count()) > 0, "and the app keeps those it had")
-  await page.context().setOffline(true)
-  await page.locator("main a", { hasText: "Study plan" }).click()
-  say(await until(() => page.locator("main button", { hasText: "Try again" }).isVisible(), 3000), "the study plan says that there is no connection")
-  await page.close()
+  await visitor.goto(href(pinned), { waitUntil: "networkidle" })
+  await visitor.evaluate((path) => localStorage.setItem("fermate.pins", JSON.stringify([path])), pinned)
+  await visitor.goto(`${base}/en/demo/`, { waitUntil: "networkidle" })
+  await visitor.locator(".tree").waitFor()
+  const own = await visitor.evaluate(() => [document.documentElement.dataset.base, document.querySelectorAll(".tree .lab").length, ...["pins", "recent", "tree"].map((key) => localStorage.getItem(`fermate.${key}/en/demo`))])
+  say(JSON.stringify(own) === '["/en/demo/",1,"[]","[]","{}"]', `each demo has its own pins, last notes and folders ${JSON.stringify(own)}`)
+  await visitor.goto(base, { waitUntil: "networkidle" })
+  say((await visitor.locator(".tree .lab").count()) === 2, "and the app keeps those it had")
+  await visitor.close()
 
   const phone = await (await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true })).newPage()
   phone.setDefaultTimeout(4000)
