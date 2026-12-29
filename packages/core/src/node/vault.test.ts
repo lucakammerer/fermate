@@ -1450,6 +1450,70 @@ aliases: ['${"`"}', DNA]
     expect(await exit).toEqual([0, null])
   }, 30_000)
 
+  it("goes on while another program writes, and then writes in order", async () => {
+    const dir = vaultWith({ "Bio.md": "old\n", "Gone.md": "gone\n" })
+    const v = await open(dir)
+    for (const name of ["turn.db", "lock.db"]) {
+      const other = new DatabaseSync(join(dir, ".fermate", name))
+      other.exec("BEGIN IMMEDIATE")
+      const writes = [v.append("Bio.md", name), v.append("Bio.md", "more"), v.trash("Gone.md")]
+      const results = Promise.allSettled(writes)
+      await new Promise((r) => setTimeout(r, 100))
+      expect(v.read("Bio.md").content).not.toContain(name)
+      rmSync(join(dir, "Gone.md"), { force: true })
+      other.exec("ROLLBACK")
+      other.close()
+      const [, , trashed] = await results
+      expect(v.read("Bio.md").content.endsWith(`${name}\nmore\n`)).toBe(true)
+      expect(trashed).toMatchObject({ status: "rejected", reason: { message: "Not found: Gone.md" } })
+      writeFileSync(join(dir, "Gone.md"), "gone\n")
+    }
+  })
+
+  it("finishes what it was told to do before it closes", async () => {
+    // More files than are written in one go.
+    const files = Array.from({ length: 150 }, (_, i) => ({ path: `${i}.md`, content: "" }))
+    const reviews = [{ id: "a", key: KEY, rating: 3 as const, ts: "2026-10-01T08:00:00Z" }]
+    for (const [work, notes] of [
+      [(v: Vault) => v.grade(v.cards()[0].key, 3), 1],
+      [(v: Vault) => applyPlan(v, { files, reviews, warnings: [] }), 151],
+    ] as const) {
+      const dir = vaultWith({ "Bio.md": "- Nucleus >> DNA\n" })
+      const v = await Vault.open(dir)
+      const lock = new DatabaseSync(join(dir, ".fermate/lock.db"))
+      lock.exec("BEGIN IMMEDIATE")
+      const done = Promise.allSettled([work(v), v.close()])
+      lock.close()
+      expect((await done).filter((r) => r.status === "rejected")).toEqual([])
+      expect(snapshot(dir).size).toBe(notes)
+      expect(readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(1)
+    }
+  })
+
+  it("looks for its place once it can write, as other programs may take or move it until then", async () => {
+    const dir = vaultWith({ "Cell.md": CARD, "a.md": "The cell\n" })
+    const v = await open(dir)
+    const [lock, index] = ["lock.db", "index.db"].map((name) => new DatabaseSync(join(dir, ".fermate", name)))
+    lock.exec("BEGIN IMMEDIATE")
+    const day = new Date(2026, 9, 20)
+    const save = (name: string) => saveAttachment(v, name, Buffer.from(name))
+    const written = Promise.all([v.updateBlock("g-aaaaaa", "Changed"), save("a.png"), save("a.png"), dailyNote(v, day), dailyNote(v, day)])
+    const linked = expect(linkMention(v, "a.md", 0, "Cell.md")).rejects.toThrow("Not found: Cell.md")
+    renameSync(join(dir, "Cell.md"), join(dir, "Zelle.md"))
+    for (const table of ["ids", "cards", "files"]) index.exec(`UPDATE ${table} SET path = 'Zelle.md' WHERE path = 'Cell.md'`)
+    index.close()
+    for (const path of ["Attachments/a.png", "Daily/2026-10-20.md"]) {
+      mkdirSync(join(dir, path, ".."))
+      writeFileSync(join(dir, path), "theirs")
+    }
+    lock.close()
+    const [block, first, second] = await written
+    await linked
+    expect([block.path, first, second]).toEqual(["Zelle.md", "Attachments/a 2.png", "Attachments/a 3.png"])
+    expect(v.read("Zelle.md").content).toBe("- Changed ^g-aaaaaa\n")
+    for (const path of ["Attachments/a.png", "Daily/2026-10-20.md"]) expect(v.read(path).content).toBe("theirs")
+  })
+
   it("opens with every other card and review while another program deletes files", async () => {
     const cards = Array.from({ length: 50 }, (_, i) => [`${i}.md`, `- question ${i} >> answer\n`])
     const dir = vaultWith({ ...Object.fromEntries(cards), "z/Cell.md": CARD, ".fermate/reviews.jsonl": reviewLine("a", "2026-10-01") })

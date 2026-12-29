@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use fermate_core::fsrs::Rating;
 use fermate_core::markdown::extract_links;
-use fermate_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
+use fermate_core::notes::{
+    Highlight, add_highlight, daily_note, link_mention, preview, save_attachment, tagged, unlinked,
+};
 use fermate_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use fermate_core::schedule::Review;
 use fermate_core::vault::{Base, Error, Event, NoteLine, SaveId, Shown, Vault};
@@ -2394,6 +2396,56 @@ fn a_program_that_uses_the_index_at_the_same_time_is_waited_for() {
     vault.sync().unwrap();
     other.join().unwrap();
     assert_eq!(card_paths(&vault), ["Bio.md", "Cell.md"]);
+}
+
+#[test]
+fn a_write_looks_for_its_place_once_others_can_no_longer_take_or_move_it() {
+    let day = "Daily/1970-01-01.md";
+    let run = |write: fn(&mut Vault) -> String| {
+        let (dir, mut vault) = vault_with(&[("Cell.md", CARD), ("a.md", "The cell\n")]);
+        let lock = Connection::open(dir.path().join(".fermate/lock.db")).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let root = dir.path().to_owned();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::rename(root.join("Cell.md"), root.join("Zelle.md")).unwrap();
+            let index = Connection::open(root.join(".fermate/index.db")).unwrap();
+            for table in ["ids", "cards", "files"] {
+                let sql = format!("UPDATE {table} SET path = 'Zelle.md' WHERE path = 'Cell.md'");
+                index.execute_batch(&sql).unwrap();
+            }
+            for path in ["Attachments/a.png", day, "Bio/highlights.md"] {
+                std::fs::create_dir(root.join(path).parent().unwrap()).unwrap();
+                std::fs::write(root.join(path), "theirs").unwrap();
+            }
+            drop(lock);
+        });
+        let path = write(&mut vault);
+        other.join().unwrap();
+        (content(&vault, &path), path)
+    };
+    let changed = run(|vault| vault.update_block("g-aaaaaa", "Changed").unwrap().path);
+    assert_eq!(changed.0, "- Changed ^g-aaaaaa\n");
+    let saved = run(|vault| save_attachment(vault, "a.png", b"mine").unwrap());
+    assert_eq!(saved, ("mine".into(), "Attachments/a 2.png".into()));
+    let daily = run(|vault| daily_note(vault, 0).unwrap());
+    assert_eq!(daily, ("theirs".into(), day.into()));
+    let marked = run(|vault| {
+        let highlight = Highlight {
+            pdf: "Bio.pdf".into(),
+            page: 1,
+            text: "Nucleus".into(),
+            note: Some("Bio/highlights.md".into()),
+            card: None,
+        };
+        add_highlight(vault, &highlight).unwrap().path
+    });
+    assert!(marked.0.starts_with("theirs\n- Nucleus "), "{}", marked.0);
+    let linked = run(|vault| {
+        link_mention(vault, "a.md", 0, "Cell.md").unwrap_err();
+        "a.md".into()
+    });
+    assert_eq!(linked.0, "The cell\n");
 }
 
 #[test]

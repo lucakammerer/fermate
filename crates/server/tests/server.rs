@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use axum::Router;
@@ -293,6 +293,34 @@ async fn another_website_cannot_change_the_vault() {
             assert_eq!(got, 200, "{from:?} {password:?}");
         }
     }
+}
+
+#[tokio::test]
+async fn reads_are_answered_while_a_write_waits_for_another_program() {
+    let (dir, app) = guarded(None);
+    let (started, is_writing) = mpsc::channel();
+    let (end, is_over) = mpsc::channel::<()>();
+    let mut other = Vault::open(dir.path(), TimeZone::UTC).unwrap();
+    let other = std::thread::spawn(move || {
+        let write = |_: &str| {
+            started.send(()).unwrap();
+            let _ = is_over.recv();
+            Ok("theirs\n".to_owned())
+        };
+        other.edit("a.md", write).unwrap();
+    });
+    is_writing.recv().unwrap();
+    let host = [("host", "localhost")];
+    let write = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, "POST", "/api/daily", &host).await }
+    });
+    sleep(Duration::from_millis(300)).await;
+    let read = timeout(Duration::from_secs(5), status(&app, "/api/files", &host)).await;
+    end.send(()).unwrap();
+    other.join().unwrap();
+    assert_eq!(read, Ok(StatusCode::OK));
+    assert_eq!(write.await.unwrap(), StatusCode::OK);
 }
 
 /// The last save of a page that closes.

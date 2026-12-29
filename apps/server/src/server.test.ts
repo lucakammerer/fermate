@@ -133,6 +133,21 @@ it("keeps the text of a PDF highlight and of its card as text", async () => {
   }
 })
 
+it("begins the note of a PDF only once when two highlights arrive together", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-pdf-"))
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const highlight = (text: string) => app.request("http://127.0.0.1/api/highlight", { method: "POST", body: JSON.stringify({ pdf: "Bio.pdf", page: 1, text }) })
+    await Promise.all(["Nucleus", "Membrane"].map(highlight))
+    const note = vault.read("Bio highlights.md").content.replace(/ \^g-\w{6}/g, "")
+    expect(note).toBe(`---\nsource: "[[Bio.pdf]]"\n---\n# Bio\n\n- Nucleus [[Bio.pdf#page=1]]\n- Membrane [[Bio.pdf#page=1]]\n`)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it("counts all due cards after a long break", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-due-"))
   writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
