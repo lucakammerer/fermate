@@ -16,6 +16,7 @@
 - Wrong passwords are also counted for a whole IPv6 network. Whoever has already logged in is not locked out by others
 - An upload can have up to 100 MB, every other request up to 20 MB
 - `compose.yaml` limits the memory to 1 GB and lets no process gain privileges
+- The English website and its demo have English notes. Another language in the settings of the demo opens the demo in that language, with a copy of its own
 
 ## 0.1.0
 
