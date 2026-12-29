@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
 use crate::markdown::{
-    Block, BlockKind, ParsedNote, children, delimited, find_all, mask, mask_inline, trim,
+    Block, BlockKind, MAX_ABOVE, ParsedNote, children, delimited, find_all, mask, mask_inline,
+    shortened, trim,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -52,6 +53,8 @@ const DELIMITERS: [&str; 11] = [
     ">>1.", "<><", ">>>", "<<<", ":::", ";;;", "<>", ">>", "<<", "::", ";;",
 ];
 const CLOZE_BLANK: &str = "<mark class=\"cloze\">[…]</mark>";
+/// Every cloze has the text around it. This is enough for a page of text with a hundred of them.
+const MAX_CLOZE_TEXT: usize = 1_000_000;
 
 pub fn cards_from_note(path: &str, note: &ParsedNote, source: &str) -> Vec<Card> {
     use BlockKind::{Heading, Item, Paragraph};
@@ -60,13 +63,19 @@ pub fn cards_from_note(path: &str, note: &ParsedNote, source: &str) -> Vec<Card>
         return cards;
     }
     let temp_ids = block_temp_ids(path, source, &note.blocks);
+    // Of the blocks that have others below them.
+    let mut fronts = vec![None; note.blocks.len()];
+    for parent in note.blocks.iter().filter_map(|block| block.parent) {
+        fronts[parent].get_or_insert_with(|| front_of(&note.blocks[parent]));
+    }
+    let front_above = |block: &Block| fronts[block.parent?].as_deref();
     for (i, (block, temp_id)) in note.blocks.iter().zip(temp_ids).enumerate() {
         if !matches!(block.kind, Heading | Item | Paragraph) || block.is_code_item() {
             continue;
         }
         let mut sides = cloze_sides(&block.text);
         if sides.is_empty() {
-            sides = delimiter_sides(note, i);
+            sides = delimiter_sides(note, i, front_above(block));
         }
         for side in sides {
             let (front, back) = (trim(&side.front), trim(&side.back));
@@ -84,7 +93,7 @@ pub fn cards_from_note(path: &str, note: &ParsedNote, source: &str) -> Vec<Card>
                 kind: side.kind,
                 front: front.to_owned(),
                 back: back.to_owned(),
-                context: context(note, block),
+                context: context(note, block, front_above),
             });
         }
     }
@@ -139,8 +148,8 @@ fn base36(mut n: u64) -> String {
     digits.iter().rev().collect()
 }
 
-fn cloze(s: &str) -> Option<usize> {
-    delimited(s, "{{", "}}")
+fn cloze() -> impl FnMut(&str) -> Option<usize> {
+    delimited("{{", "}}")
 }
 
 pub(crate) fn clozes(text: &str) -> Vec<Cloze<'_>> {
@@ -156,16 +165,19 @@ pub(crate) fn clozes(text: &str) -> Vec<Cloze<'_>> {
             answer: numbered.map_or(inside, |(_, answer)| answer),
         }
     };
-    let found = find_all(&mask_inline(text), cloze);
+    let found = find_all(&mask_inline(text), cloze());
     found.into_iter().map(parse).collect()
 }
 
 fn replace_clozes(text: &str, clozes: &[Cloze], with: impl Fn(usize, &Cloze) -> String) -> String {
-    let mut replaced = text.to_owned();
-    for (i, cloze) in clozes.iter().enumerate().rev() {
-        replaced.replace_range(cloze.range.clone(), &with(i, cloze));
+    let mut replaced = String::new();
+    let mut at = 0;
+    for (i, cloze) in clozes.iter().enumerate() {
+        replaced += &text[at..cloze.range.start];
+        replaced += &with(i, cloze);
+        at = cloze.range.end;
     }
-    replaced
+    replaced + &text[at..]
 }
 
 /// One card per group. Clozes without a number count up from 1.
@@ -197,12 +209,13 @@ fn cloze_sides(text: &str) -> Vec<Sides> {
             back: render(&|answer| format!("<mark class=\"cloze\">{answer}</mark>")),
         }
     };
-    let is_first = |(i, group): &(usize, &String)| !groups[..*i].contains(group);
-    let firsts = groups.iter().enumerate().filter(is_first);
-    firsts.map(|(_, group)| side(group)).collect()
+    let mut seen = HashSet::new();
+    let firsts = groups.iter().filter(|group| seen.insert(*group));
+    let most = MAX_CLOZE_TEXT / text.encode_utf16().count().max(1);
+    firsts.take(most.max(1)).map(side).collect()
 }
 
-fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
+fn delimiter_sides(note: &ParsedNote, i: usize, front_above: Option<&str>) -> Vec<Sides> {
     use CardKind::{Basic, Concept, Descriptor, List};
     let block = &note.blocks[i];
     let Some((at, delimiter)) = find_delimiter(&block.text) else {
@@ -229,10 +242,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
         "<>" => vec![forward(Basic), backward(Basic)],
         "::" => vec![forward(Concept), backward(Concept)],
         _ => {
-            let parent = match block.parent {
-                Some(parent) => front_of(&note.blocks[parent]),
-                None => note.title.clone(),
-            };
+            let parent = front_above.unwrap_or(&note.title);
             let front = format!("{parent} › {front}");
             vec![side("f", Descriptor, &front, &back)]
         }
@@ -241,7 +251,7 @@ fn delimiter_sides(note: &ParsedNote, i: usize) -> Vec<Sides> {
 
 /// The first delimiter outside of clozes, code, math and links, and its offset.
 pub fn find_delimiter(text: &str) -> Option<(usize, &'static str)> {
-    let masked = mask(&mask_inline(text), cloze);
+    let masked = mask(&mask_inline(text), cloze());
     masked.char_indices().find_map(|(at, _)| {
         let starts = |delimiter: &&str| masked[at..].starts_with(delimiter);
         DELIMITERS.into_iter().find(starts).map(|found| (at, found))
@@ -263,15 +273,18 @@ fn child_answer(note: &ParsedNote, i: usize, is_list: bool) -> String {
 }
 
 /// The title and the blocks above, outermost first.
-fn context(note: &ParsedNote, block: &Block) -> String {
+fn context<'a>(
+    note: &'a ParsedNote,
+    mut block: &'a Block,
+    front_above: impl Fn(&Block) -> Option<&'a str>,
+) -> String {
     let mut parts = Vec::new();
-    let mut parent = block.parent;
-    while let Some(i) = parent {
-        parts.extend(Some(front_of(&note.blocks[i])).filter(|part| !part.is_empty()));
-        parent = note.blocks[i].parent;
+    while let Some(parent) = block.parent {
+        parts.extend(front_above(block).filter(|part| !part.is_empty()));
+        block = &note.blocks[parent];
     }
-    if parts.last() != Some(&note.title) {
-        parts.push(note.title.clone());
+    if parts.last() != Some(&note.title.as_str()) {
+        parts.push(&note.title);
     }
     parts.reverse();
     parts.join(" › ")
@@ -285,5 +298,5 @@ fn front_of(block: &Block) -> String {
     let text = &block.text;
     let front = find_delimiter(text).map_or(text.as_str(), |(at, _)| trim(&text[..at]));
     let front = replace_clozes(front, &clozes(front), |_, cloze| cloze.answer.to_owned());
-    trim(&front).to_owned()
+    shortened(trim(&front), MAX_ABOVE)
 }

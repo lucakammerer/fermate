@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::cards::{Card, CardKind, cards_from_note, clozes, find_delimiter};
 use crate::edit::new_block_id;
 use crate::markdown::{
-    delimited, find_all, is_space, mask_inline, parse_note, strip_extension, trim, trim_start,
+    find_all, is_space, mask_inline, parse_note, strip_extension, trim, trim_start,
 };
 use crate::vault::{Error, Result, Vault};
 
@@ -37,11 +37,14 @@ fn as_code(text: &str) -> String {
 
 /// Text in which `std::vector`, `a >> b` or `{{ name }}` makes no card, because it is code.
 pub fn literal(text: &str) -> String {
-    let mut literal = text.to_owned();
-    for place in find_all(&mask_inline(text), card_syntax).into_iter().rev() {
-        let code = as_code(&text[place.clone()]);
-        literal.replace_range(place, &code);
+    let mut literal = String::new();
+    let mut at = 0;
+    for place in find_all(&mask_inline(text), card_syntax()) {
+        literal += &text[at..place.start];
+        literal += &as_code(&text[place.clone()]);
+        at = place.end;
     }
+    literal += &text[at..];
     if find_delimiter(&literal).is_some() || !clozes(&literal).is_empty() {
         return as_code(text);
     }
@@ -50,25 +53,41 @@ pub fn literal(text: &str) -> String {
 
 /// The length of the word with a delimiter or a cloze that `s` starts with, without the punctuation
 /// at its end.
-fn card_syntax(s: &str) -> Option<usize> {
+fn card_syntax() -> impl FnMut(&str) -> Option<usize> {
     const SYNTAX: [&str; 6] = [">>", "<<", "<>", "::", ";;", "{{"];
-    let is_end = |c: char| c == '*' || c.is_control() || is_space(c);
-    let word = &s[..s.find(is_end).unwrap_or(s.len())];
-    let is_syntax = |at: &usize| SYNTAX.iter().any(|syntax| word[*at..].starts_with(syntax));
-    let mut starts = word.char_indices().rev().map(|(at, _)| at);
-    let start = starts.find(is_syntax)?;
-    let cloze = delimited(&s[start..], "{{", "}}");
-    let cloze = cloze.filter(|len| !s[start..start + len].contains(char::is_control));
-    let start = start + cloze.unwrap_or(2);
-    let rest = &s[start..];
-    let is_last = |at: &usize| {
-        let after = &rest[*at..];
-        let after = after.strip_prefix(['.', ',', '?', '!', ':']);
-        let after = after.unwrap_or(&rest[*at..]);
-        after.is_empty() || after.starts_with(is_end)
-    };
-    let mut ends = rest.char_indices().map(|(at, _)| at).chain([rest.len()]);
-    ends.find(is_last).map(|len| start + len)
+    /// No cloze is that long, and each one that nothing closes would search all of the text.
+    const MAX_CLOZE: usize = 1000;
+    // How much is left of the text after the last word without a delimiter.
+    let mut left = usize::MAX;
+    move |s| {
+        if s.len() > left {
+            return None;
+        }
+        let is_end = |c: char| c == '*' || c.is_control() || is_space(c);
+        let word = &s[..s.find(is_end).unwrap_or(s.len())];
+        let is_syntax = |at: &usize| SYNTAX.iter().any(|syntax| word[*at..].starts_with(syntax));
+        let mut starts = word.char_indices().rev().map(|(at, _)| at);
+        let Some(start) = starts.find(is_syntax) else {
+            left = s.len() - word.len();
+            return None;
+        };
+        let inside = &s[start + 2..];
+        let mut places = inside
+            .char_indices()
+            .take(MAX_CLOZE + 1)
+            .take_while(|(_, c)| s[start..].starts_with("{{") && !c.is_control());
+        let close = places.find(|(at, _)| inside[*at..].starts_with("}}"));
+        let start = start + 2 + close.map_or(0, |(at, _)| at + 2);
+        let rest = &s[start..];
+        let is_last = |at: &usize| {
+            let after = &rest[*at..];
+            let after = after.strip_prefix(['.', ',', '?', '!', ':']);
+            let after = after.unwrap_or(&rest[*at..]);
+            after.is_empty() || after.starts_with(is_end)
+        };
+        let mut ends = rest.char_indices().map(|(at, _)| at).chain([rest.len()]);
+        ends.find(is_last).map(|len| start + len)
+    }
 }
 
 /// At the end of a block the exponent in `x ^2` would be its id.
