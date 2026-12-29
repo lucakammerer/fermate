@@ -8,6 +8,8 @@ import { tell } from "../lib/dialog"
 export interface EditorEnv {
   path: string
   t: (k: string) => string
+  /** Puts words into the note after its editor was closed, at a place in the last text of that one. */
+  insertLater: (last: EditorState, at: number, text: string) => void
 }
 
 const today = () => {
@@ -20,12 +22,12 @@ const MARKER = /^(\s*)(?:[-*+]\s+(?:\[.\]\s+)?|\d+[.)]\s+|#{1,6}\s+|>\s?)?/
 function setPrefix(view: EditorView, from: number, to: number, prefix: string) {
   const line = view.state.doc.lineAt(from)
   const m = MARKER.exec(line.text)!
-  const rest = line.text.slice(m[0].length).replace(line.text.slice(from - line.from, to - line.from), "")
+  const rest = line.text.slice(m[0].length, from - line.from) + line.text.slice(to - line.from)
   const text = `${m[1]}${prefix}${rest}`
   view.dispatch({ changes: { from: line.from, to: line.to, insert: text }, selection: EditorSelection.cursor(line.from + text.length), userEvent: "input" })
 }
 
-function insert(view: EditorView, from: number, to: number, text: string, cursor = text.length) {
+export function insert(view: EditorView, from: number, to: number, text: string, cursor = text.length) {
   view.dispatch({ changes: { from, to, insert: text }, selection: EditorSelection.cursor(from + cursor), userEvent: "input" })
 }
 
@@ -45,23 +47,36 @@ function childAnswer(view: EditorView, from: number, to: number, delim: string) 
   insert(view, start, to, ` ${delim}\n${indent}  - `)
 }
 
-function pickImage(view: EditorView, from: number, to: number) {
+function pickImage(env: EditorEnv, view: EditorView, from: number, to: number) {
   view.dispatch({ changes: { from, to, insert: "" } })
   const input = document.createElement("input")
   input.type = "file"
   input.accept = "image/*,application/pdf"
-  input.onchange = () => void uploadFiles(view, [...(input.files ?? [])], view.state.selection.main.head)
+  input.onchange = () => void uploadFiles(env, view, [...(input.files ?? [])], view.state.selection.main.head)
   input.click()
 }
 
-async function uploadFiles(view: EditorView, files: File[], at: number) {
+/** Where files go that are still on their way, while the text around changes. */
+const places = new Set<{ view: EditorView; at: number }>()
+const followPlaces = EditorView.updateListener.of((u) => {
+  for (const p of places) if (p.view === u.view) p.at = u.changes.mapPos(p.at)
+})
+
+async function uploadFiles(env: EditorEnv, view: EditorView, files: File[], at: number) {
+  const place = { view, at }
+  places.add(place)
   const links: string[] = []
   try {
     for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
   } catch (e) {
     tell(e as Error)
   }
-  if (links.length) insert(view, at, at, links.join("\n"))
+  places.delete(place)
+  if (!links.length) return
+  const text = links.join("\n")
+  if (!view.dom.isConnected) return env.insertLater(view.state, place.at, text)
+  const isThere = view.state.selection.main.head === place.at
+  view.dispatch({ changes: { from: place.at, insert: text }, selection: isThere ? EditorSelection.cursor(place.at + text.length) : undefined, userEvent: "input" })
 }
 
 let templateCache: { at: number; list: Promise<{ path: string; title: string }[]> } | undefined
@@ -109,7 +124,7 @@ export function slashCompletion(env: EditorEnv) {
     [t("slashLink"), "link note wikilink", (v, f, to) => insert(v, f, to, "[[", 2), "[["],
     [t("slashBlockRef"), "block reference portal", (v, f, to) => insert(v, f, to, "((", 2), "(("],
     [t("slashDate"), "date today daily", (v, f, to) => insert(v, f, to, `[[${today()}]]`)],
-    [t("slashImage"), "image upload file picture pdf", pickImage],
+    [t("slashImage"), "image upload file picture pdf", (v, f, to) => pickImage(env, v, f, to)],
   ]
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
     const m = ctx.matchBefore(/(?:^|[\s(])\/[\p{L}\d-]*$/u)
@@ -253,12 +268,12 @@ export function formatToolbar(t: EditorEnv["t"]) {
   })
 }
 
-export const pasteImages = EditorView.domEventHandlers({
+const takeFiles = (env: EditorEnv) => EditorView.domEventHandlers({
   paste(e, view) {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"))
     if (!files.length) return false
     e.preventDefault()
-    void uploadFiles(view, files, view.state.selection.main.head)
+    void uploadFiles(env, view, files, view.state.selection.main.head)
     return true
   },
   drop(e, view) {
@@ -266,7 +281,9 @@ export const pasteImages = EditorView.domEventHandlers({
     if (!files.length) return false
     e.preventDefault()
     const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head
-    void uploadFiles(view, files, pos)
+    void uploadFiles(env, view, files, pos)
     return true
   },
 })
+
+export const pasteFiles = (env: EditorEnv) => [followPlaces, takeFiles(env)]

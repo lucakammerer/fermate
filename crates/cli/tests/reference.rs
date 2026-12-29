@@ -5,7 +5,10 @@ use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{OpenOptionsExt, symlink},
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -306,6 +309,19 @@ fn init_on_a_file_names_it() {
 }
 
 #[test]
+fn init_writes_no_file_that_a_link_leads_to() {
+    let written = programs().map(|mut program| {
+        let dir = TempDir::new().unwrap();
+        let outside = dir.path().join("outside.md");
+        symlink(&outside, dir.path().join("Welcome.md")).unwrap();
+        let output = program.arg("init").current_dir(dir.path()).output();
+        assert!(output.unwrap().status.success());
+        outside.exists()
+    });
+    assert_eq!(written, [false, false]);
+}
+
+#[test]
 fn vaults_are_found_the_same_way() {
     let (answer, _) = compare(&["doctor"], &[("FERMATE_VAULT", "~/vault")], demo);
     assert!(answer.stdout.contains(" 2 courses\n"));
@@ -426,7 +442,11 @@ fn review_without_a_terminal_matches() {
 
 /// Types the keys in a terminal, each when the program asks for one. Of several keys in one step,
 /// with commas between them, the first ones are ignored. Returns the exit code and the output.
-fn in_terminal(mut program: Command, keys: &[&str]) -> (Option<i32>, String) {
+fn in_terminal(
+    mut program: Command,
+    keys: &[&str],
+    before: impl Fn(&str),
+) -> (Option<i32>, String) {
     let terminal = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&terminal).unwrap();
     unlockpt(&terminal).unwrap();
@@ -470,6 +490,7 @@ fn in_terminal(mut program: Command, keys: &[&str]) -> (Option<i32>, String) {
                 }
             }
         }
+        before(step);
         for key in step.split(',') {
             terminal.write_all(key.as_bytes()).unwrap();
             if step.contains(',') {
@@ -506,7 +527,7 @@ fn compare_sessions(keys: &[&str]) -> (String, Files) {
         write(&vault.join("Session/Cards.md"), note);
         program.args(["review", "--course", "Session"]);
         program.current_dir(&vault);
-        let (code, output) = in_terminal(program, keys);
+        let (code, output) = in_terminal(program, keys, |_| {});
         (code, without_days(&output), files(&vault))
     });
     assert_eq!((reference.0, &reference.1), (rust.0, &rust.1));
@@ -577,6 +598,35 @@ fn review_in_a_terminal_matches() {
     // Four of the demo vault, ten new ones and one undo.
     assert_eq!(log.lines().count(), 15, "{log}");
     assert_eq!(files["Session/Cards.md"].matches("^g-id6").count(), 3);
+}
+
+#[test]
+fn undo_in_a_terminal_leaves_the_review_of_another_program() {
+    let undone = programs().map(|mut program| {
+        let dir = TempDir::new().unwrap();
+        let note = "- One >> 1 ^g-aaaaaa\n- Two >> 2 ^g-bbbbbb\n";
+        write(&dir.path().join("a.md"), note);
+        let log = dir.path().join(".fermate/reviews.jsonl");
+        let lines = || fs::read_to_string(&log).unwrap();
+        let grade_elsewhere = |key: &str| {
+            if key == "u" {
+                let mut review: Value = serde_json::from_str(&lines()).unwrap();
+                review["id"] = json!("theirs");
+                review["key"] = json!("g-bbbbbb:f");
+                let mut log = OpenOptions::new().append(true).open(&log).unwrap();
+                writeln!(log, "{review}").unwrap();
+            }
+        };
+        program.arg("review").arg("--vault").arg(dir.path());
+        let (code, output) = in_terminal(program, &[" ", "3", "u", "q"], grade_elsewhere);
+        assert_eq!(code, Some(0), "{output}");
+        let entries = lines();
+        let entries = entries.lines().map(serde_json::from_str::<Value>);
+        let entries: Vec<Value> = entries.collect::<Result<_, _>>().unwrap();
+        (entries[0]["id"].clone(), entries[2]["undo"].clone())
+    });
+    let is_own = undone.iter().all(|(own, undone)| own == undone);
+    assert!(is_own, "{undone:?}");
 }
 
 #[test]

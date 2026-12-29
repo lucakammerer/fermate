@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
@@ -11,11 +12,8 @@ use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode
 use rusqlite::ErrorCode;
 
 use crate::review_log::is_review_log;
-use crate::vault::{Error, Event, Result, Vault, WriteLock, is_ignored};
-use crate::vault_dir;
+use crate::vault::{Error, Event, REST, Result, Vault, insist, is_ignored};
 
-/// How long nothing may change before the files are read, as programs write them in parts.
-const PAUSE: Duration = Duration::from_millis(80);
 /// The files are read after this time even if there was no pause.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
@@ -55,28 +53,28 @@ pub fn open(
     // If this came first, changes between the reading and the watching would be missed.
     let mut vault = Vault::open(&root, tz)?;
     vault.on_event(listener);
-    let write_lock = WriteLock::open(&vault_dir(&root))?;
+    let write_lock = vault.write_lock()?;
     let vault = Arc::new(Mutex::new(vault));
 
     let watched = Arc::clone(&vault);
     // The thread only ends when nothing else keeps the watcher.
     let system = Arc::downgrade(&watcher);
     std::thread::spawn(move || {
-        while let Ok(first) = changes.recv() {
-            let start = Instant::now();
-            let mut paths = BTreeSet::from([first]);
-            while start.elapsed() < LONGEST_WAIT
-                && let Ok(path) = changes.recv_timeout(PAUSE)
-            {
-                paths.insert(path);
+        // The notes that were still being written stay in it.
+        let mut paths = BTreeSet::new();
+        loop {
+            if paths.is_empty() {
+                let Ok(first) = changes.recv() else { return };
+                paths.insert(first);
             }
-            // Until another program is done with its write the vault still answers, and no change
-            // is lost if that takes too long.
-            while let Err(error) = write_lock.take() {
-                eprintln!("{error}");
-                if error.sqlite_error_code() != Some(ErrorCode::DatabaseBusy) {
-                    break;
-                }
+            let start = Instant::now();
+            while start.elapsed() < LONGEST_WAIT {
+                // Programs write a file in parts.
+                match changes.recv_timeout(REST) {
+                    Ok(path) => paths.insert(path),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
             }
             // The system does not watch new folders whose events it dropped.
             if paths.contains("")
@@ -85,10 +83,34 @@ pub fn open(
             {
                 eprintln!("{error}");
             }
-            lock(&watched).refresh(&paths);
+            // Until another program is done with its write the vault still answers, and no change
+            // is lost if that takes too long. The lock is not kept while this waits for the vault,
+            // as whoever uses the vault can be waiting for the lock.
+            loop {
+                if let Err(error) = write_lock.take() {
+                    eprintln!("{error}");
+                }
+                let mut vault = lock(&watched);
+                paths = match write_lock.take_now() {
+                    Ok(_locked) => vault.locked(|vault| vault.refresh(&paths)),
+                    Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+                        continue;
+                    }
+                    Err(_) => vault.refresh(&paths),
+                };
+                break;
+            }
         }
     });
     Ok((vault, Watcher { _watcher: watcher }))
+}
+
+/// Runs this once no other program writes. Until then the vault answers others. It runs again if it
+/// meets a note that a program without the lock is writing.
+pub fn change<T>(vault: &Mutex<Vault>, mut run: impl FnMut(&mut Vault) -> Result<T>) -> Result<T> {
+    let write_lock = lock(vault).write_lock()?;
+    let _locked = write_lock.take()?;
+    insist(|| lock(vault).locked(&mut run))
 }
 
 /// Also after a thread panicked with it, or one bug would stop all other requests of a server.

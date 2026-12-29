@@ -58,8 +58,8 @@ export const forgetAhead = (): void => ahead.clear()
 
 async function ask(url: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(base + url, init)
+  if (res.ok) return res.json()
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  if (res.ok) return data
   if (data.error === "demo_over" || data.error === "demo_full") demoIsOver(data.error)
   throw new ApiError(res.status, data)
 }
@@ -71,12 +71,14 @@ function req<T>(method: string, url: string, body?: unknown, init?: RequestInit)
     ahead.delete(url)
     if (entry.until > Date.now()) return entry.answer as Promise<T>
   }
-  return ask(url, {
+  const answer = ask(url, {
     ...init,
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   }) as Promise<T>
+  // What was asked for meanwhile can be from before it.
+  return method === "GET" ? answer : answer.finally(forgetAhead)
 }
 
 /** For requests that others wait for, so that one without an answer does not hold up the rest for ever. */
@@ -113,8 +115,9 @@ export const api = {
   /** Can change links in many notes. */
   renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
-  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
-  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, timed()),
+  /** `ago`: how long ago the answer was given, as the clocks can differ. */
+  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number; ago: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
+  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, { ...timed(), keepalive: true }),
   stats: (course?: string) => req<Stats>("GET", apiUrl("/api/stats", { course })),
   courses: () => req<Course[]>("GET", "/api/courses"),
   updateCourse: (path: string, patch: { exam?: string | null; exam_mode?: boolean; retention?: number }) => req<{ hash: string }>("PATCH", "/api/courses", { path, ...patch }),

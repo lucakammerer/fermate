@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react"
 import { nav } from "./nav"
 
-/** On the website, where each visitor has a copy of the notes for an hour. */
-export const isDemo = globalThis.document?.documentElement.hasAttribute("data-demo") ?? false
+/** The language of the notes on the website, where each visitor has a copy of them for an hour. */
+export const demoLang = globalThis.document?.documentElement.dataset.demo
+export const isDemo = demoLang !== undefined
 /** The window on the website shows the app too. */
 export const isFramed = globalThis.window !== globalThis.window?.top
 
@@ -20,7 +21,12 @@ export function demoIsOver(why: End): void {
 }
 export const useDemoEnd = (): End | undefined => useSyncExternalStore((s) => (subs.add(s), () => void subs.delete(s)), () => end)
 
-/** Back to the page of the website that somebody came from. It is there in two languages. */
+/** Back to the page of the website in the same language. */
 export function endDemo(): void {
-  location.href = sessionStorage.getItem("fermate.site") ?? "/"
+  location.href = demoLang === "en" ? "/en" : "/"
+}
+
+/** The demo in another language has other notes, and a copy of its own. */
+export function changeDemo(lang: string): void {
+  location.href = lang === "en" ? "/en/demo/" : "/demo/"
 }

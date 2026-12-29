@@ -1,6 +1,7 @@
 import { type ComponentType, useEffect, useState } from "react"
-// Here, so that the code of a note has no file of styles to wait for.
+// Here, so that the code of a view has no file of styles to wait for. Vite asks for one only once, also if it did not arrive.
 import "../pages/note.css"
+import "../pages/pdf.css"
 import { Wait } from "./Wait"
 
 /** A view whose code comes in a file of its own, which calls `is` with it. From then on it is there in the first frame, which `lazy` is not. */

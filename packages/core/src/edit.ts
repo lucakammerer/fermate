@@ -1,5 +1,5 @@
-import { blockTempIds } from "./cards"
-import { type Block, isCodeItem, parseBlocks, splitLines, stripEol } from "./markdown"
+import { cardsFromNote } from "./cards"
+import { type Block, isCodeItem, parseBlocks, parseNote, splitLines, stripEol } from "./markdown"
 
 export class EncodingError extends Error {
   constructor(path: string) {
@@ -21,9 +21,14 @@ export function newBlockId(): string {
   return `g-${[...bytes].map((b) => (b % 36).toString(36)).join("")}`
 }
 
-export function insertBlockId(source: string, b: Block, id: string): string {
+/** The end of the block without its line ending, or of the line with the fence if it is code in a list item. */
+function idPlace(source: string, b: Block): number {
   const text = source.slice(b.start, b.end)
-  const at = b.start + stripEol(isCodeItem(b) ? splitLines(text)[0] : text).length
+  return b.start + stripEol(isCodeItem(b) ? splitLines(text)[0] : text).length
+}
+
+export function insertBlockId(source: string, b: Block, id: string): string {
+  const at = idPlace(source, b)
   return `${source.slice(0, at)} ^${id}${source.slice(at)}`
 }
 
@@ -66,17 +71,19 @@ export function lineEnding(source: string): string {
 
 export function assignIds(path: string, source: string, tempIds: string[]): { source: string; ids: Map<string, string> } {
   const ids = new Map<string, string>()
-  let out = source
-  const blocks = parseBlocks(source)
-  const temps = blockTempIds(path, source, blocks)
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i]
-    if (b.id) continue
-    const temp = temps[i]
-    if (!tempIds.includes(temp)) continue
+  const wanted = new Set(tempIds)
+  const note = parseNote(path, source)
+  const temps = new Map(cardsFromNote(path, note).map((c) => [c.line, c.tempId]))
+  let out = ""
+  let at = 0
+  for (const b of note.blocks) {
+    const temp = temps.get(b.line)
+    if (b.id || b.kind === "blank" || !temp || !wanted.has(temp)) continue
     const id = newBlockId()
-    out = insertBlockId(out, b, id)
+    const place = idPlace(source, b)
+    out += `${source.slice(at, place)} ^${id}`
+    at = place
     ids.set(temp, id)
   }
-  return { source: out, ids }
+  return { source: out + source.slice(at), ids }
 }

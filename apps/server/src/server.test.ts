@@ -33,7 +33,7 @@ it("serves MCP over HTTP and maps write conflicts to 409", async () => {
 
 it("grades a card as it was shown and undoes the review it is asked to", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-review-"))
-  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n")
+  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n- Golgi >> Vesicles ^g-cccccc\n")
   const vault = await Vault.open(dir)
   try {
     const app = createApp({ vault })
@@ -55,6 +55,12 @@ it("grades a card as it was shown and undoes the review it is asked to", async (
     await post("/api/undo")
     expect(ids()).toHaveLength(5)
     expect((await post("/api/undo")).body).toMatchObject({ card: { key: "g-bbbbbb:f", reps: 0 } })
+    // Given an hour before it could be sent.
+    await grade("g-bbbbbb:f", { id: "r4", reps: 0, ago: 3_600_000 })
+    expect(Date.now() - Date.parse(vault.reviewEntries().at(-1)!.ts)).toBeGreaterThan(3_500_000)
+    // The clock was set since then.
+    for (const [i, ago] of [60 * 365 * 86_400_000, 1e15, 1e300].entries()) expect(await grade("g-cccccc:f", { ago })).toMatchObject({ status: 200, body: { reps: i + 1 } })
+    expect((await grade("g-cccccc:f", { ago: "3600000" })).status).toBe(400)
   } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
@@ -133,12 +139,27 @@ it("keeps the text of a PDF highlight and of its card as text", async () => {
   }
 })
 
+it("begins the note of a PDF only once when two highlights arrive together", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-pdf-"))
+  const vault = await Vault.open(dir)
+  try {
+    const app = createApp({ vault })
+    const highlight = (text: string) => app.request("http://127.0.0.1/api/highlight", { method: "POST", body: JSON.stringify({ pdf: "Bio.pdf", page: 1, text }) })
+    await Promise.all(["Nucleus", "Membrane"].map(highlight))
+    const note = vault.read("Bio highlights.md").content.replace(/ \^g-\w{6}/g, "")
+    expect(note).toBe(`---\nsource: "[[Bio.pdf]]"\n---\n# Bio\n\n- Nucleus [[Bio.pdf#page=1]]\n- Membrane [[Bio.pdf#page=1]]\n`)
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it("counts all due cards after a long break", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-due-"))
   writeFileSync(join(dir, "Bio.md"), Array.from({ length: 605 }, (_, n) => `- a${n} >> b ^g-${n}\n`).join(""))
   const vault = await Vault.open(dir)
   try {
-    vault.importReviews(Array.from({ length: 600 }, (_, n) => ({ id: `r${n}`, key: `g-${n}:f`, rating: 3, ts: "2026-01-01T08:00:00Z" })))
+    await vault.importReviews(Array.from({ length: 600 }, (_, n) => ({ id: `r${n}`, key: `g-${n}:f`, rating: 3, ts: "2026-01-01T08:00:00Z" })))
     const stats = await createApp({ vault }).request("/api/stats")
     expect(await stats.json()).toMatchObject({ queue: 605, newToday: 5 })
   } finally {

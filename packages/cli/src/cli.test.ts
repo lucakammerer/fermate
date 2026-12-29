@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { pathToFileURL } from "node:url"
-import { Vault } from "@fermate/core/node"
+import { ConflictError, Vault } from "@fermate/core/node"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { doctor } from "./doctor"
 import { reviewTerminal } from "./review"
@@ -54,6 +54,11 @@ describe("the vault of a command", () => {
     expect(fermate(dir, ["review", "--vault", "."]).output).toContain("2 cards due")
     expect(fermate(dir, ["review"]).output).toContain("2 cards due")
   })
+})
+
+it("shows how many cards an import of Markdown has", () => {
+  writeFileSync(join(dir, "a.md"), "- a >> b\n- c >> d\n")
+  expect(fermate(dir, ["import", "markdown", join(dir, "a.md"), "--vault", dir]).output).toContain("1 files, 2 cards, 0 reviews")
 })
 
 it("doctor reports the links that lead nowhere and only those", async () => {
@@ -113,6 +118,15 @@ describe("review", () => {
     expect(reviewed).toEqual(["one:f"])
     expect(output.match(/nothing to undo/g)).toHaveLength(2)
     expect(output).toContain("0 cards reviewed, 2 left.")
+  })
+
+  it("asks again for a card whose note another program is writing", async () => {
+    writeFileSync(join(dir, "A.md"), "- one >> two\n")
+    const vault = await Vault.open(dir)
+    vi.spyOn(vault, "grade").mockRejectedValueOnce(new ConflictError("A.md", "", ""))
+    const output = await review(vault, " 4 4").finally(() => vault.close())
+    expect(output).toContain("A.md changed on disk")
+    expect(output).toContain("1 cards reviewed, 0 left.")
   })
 
   it("does not take back what another program reviewed in between", async () => {

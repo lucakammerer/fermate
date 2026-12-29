@@ -24,6 +24,8 @@
     <link rel="icon" href="../public/favicon.ico" sizes="32x32" />
     <link rel="icon" href="../public/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="../public/icon-180.png" />
+    <link rel="preload" as="image" type="image/webp" href="./hills.webp" media="(min-width: 821px)" fetchpriority="high" />
+    <link rel="preload" as="image" type="image/webp" href="./hills-tall.webp" media="(max-width: 820px)" fetchpriority="high" />
     <script src="/head.js" data-frame></script>
     <link rel="stylesheet" href="./site.css" />
     <script type="module" src="./main.ts"></script>
@@ -47,98 +49,169 @@
     </script>
   </head>
   <body>
-    <header class="wide top">
-      <a class="name" href="/en"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
-      <nav aria-label="Main menu">
-        <a class="big-only" href="#install">Install</a>
-        <a href="https://github.com/lucakammerer/fermate">GitHub</a>
-        <a data-open href="/demo/">Demo</a>
-        <a href="/" lang="de" hreflang="de">Deutsch</a>
-      </nav>
+    <header class="top">
+      <div class="wide">
+        <a class="name" href="/en"><img src="../public/icon.svg" width="26" height="26" alt="" />%VITE_APP_NAME%</a>
+        <nav aria-label="Main menu">
+          <a class="big-only" href="#features">Features</a>
+          <a class="big-only" href="#install">Install</a>
+          <a class="big-only" href="https://github.com/lucakammerer/fermate">GitHub</a>
+          <a data-open href="/en/demo/">Demo</a>
+          <a href="/" lang="de" hreflang="de">Deutsch</a>
+        </nav>
+      </div>
     </header>
     <main>
-      <section class="wide lead">
-        <h1>Take notes and study for the exam</h1>
-        <div>
-          <p>%VITE_APP_NAME% is a notes app with built-in flashcards. It plans your reviews up to the date of the exam.</p>
+      <div class="land">
+        <div class="hills">
+          <picture>
+            <source media="(max-width: 820px)" srcset="./hills-tall.webp" type="image/webp" width="900" height="1079" />
+            <img src="./hills.webp" width="2200" height="1197" alt="" fetchpriority="high" />
+          </picture>
+        </div>
+        <section class="wide lead">
+          <h1>Take notes and study for the exam</h1>
+          <p>A notes app with built-in flashcards, planned up to the date of the exam.</p>
           <div class="go">
-            <a class="btn" data-open href="/demo/">Open the demo</a>
-            <a class="btn quiet" href="#install">Host it yourself</a>
-          </div>
-        </div>
-      </section>
-
-      <section class="stage" aria-label="Demo">
-        <a class="skip" href="#cards-from-lines">Skip the demo</a>
-        <div class="window">
-          <iframe src="/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
-          <p hidden>Too many people are trying the demo right now. Try again in a few minutes.</p>
-        </div>
-        <div class="caption">
-          <span>This is the real app with sample notes in German. Click into it.</span>
-          <a data-open href="/demo/">Open full screen</a>
-        </div>
-      </section>
-
-      <div class="wide">
-        <section class="row" id="cards-from-lines">
-          <div>
-            <h2>A line becomes a card</h2>
-            <p>Put <code>&gt;&gt;</code> between question and answer. The card stays in the note and changes with it. Try it in the line.</p>
-          </div>
-          <div class="box">
-            <div class="sheet">
-              <div class="line">Kernel and image are subspaces.</div>
-              <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
-              <dl id="cards" aria-live="polite"></dl>
-            </div>
+            <a class="btn" data-open href="/en/demo/">Open the demo</a>
+            <a class="more" href="#install">Host it yourself</a>
           </div>
         </section>
 
-        <section class="row">
-          <div>
-            <h2>The plan ends on the day of the exam</h2>
-            <p>You enter the date. %VITE_APP_NAME% puts all reviews before it and spreads new cards so that you get through in time. On the last day you go through everything once more.</p>
+        <section class="valley" aria-label="Demo">
+          <a class="btn skip" href="#features">Skip the demo</a>
+          <div class="window">
+            <iframe src="/en/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
+            <p hidden>The demo cannot be reached right now or is full. Try again in a few minutes.</p>
           </div>
-          <div class="box" id="plan">
-            <div class="exam"><b></b><span></span></div>
-            <div class="days" aria-hidden="true"></div>
-            <input type="range" min="10" max="42" value="28" aria-label="Days until the exam" />
-            <p>300 new cards, nine of ten answers are right. Calculated with the planner of the app.</p>
+          <div class="caption">
+            <span>This is the real app with sample data. Click into it.</span>
+            <a data-open href="/en/demo/">Open full screen</a>
           </div>
         </section>
+      </div>
 
-        <section class="row">
-          <div>
-            <h2>Notes are Markdown files</h2>
-            <p>They are in a folder that you own. Obsidian and every other editor can open them. A card gets an id at the end of its line when you first study it. Apart from that, %VITE_APP_NAME% changes only what you edit.</p>
-          </div>
-          <div class="box">
-            <div class="sheet">
-              <div class="path">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h6l2 2.5h9V19h-17z" /></svg>
-                Notes / Linear Algebra / Eigenvalues.md
+      <section class="wide features" id="features">
+        <h2>What %VITE_APP_NAME% does</h2>
+        <ul>
+          <li class="on">
+            <h3>A line becomes a card</h3>
+            <div class="says"><p>With <code>&gt;&gt;</code> between question and answer the line becomes a card and still stays in the note. <span>Write in the lower line to try it.</span></p></div>
+            <div class="scene" id="line">
+              <div class="sheet">
+                <p class="title">Vector Spaces</p>
+                <div class="line card">Spanning set &gt;&gt; Every vector is a linear combination of its vectors</div>
+                <div class="line card" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
               </div>
-              <pre id="excerpt">- Eigenvalue <i>&gt;&gt;</i> factor by which A stretches v
+              <dl class="sheet" id="cards"></dl>
+            </div>
+          </li>
+          <li>
+            <h3>The plan ends before the exam</h3>
+            <div class="says"><p>%VITE_APP_NAME% puts all reviews before the date and spreads new cards so that you get through in time. On the day before the exam you go through everything once more.</p></div>
+            <div class="scene" id="plan">
+              <div class="sheet">
+                <div class="exam"><b></b><span></span></div>
+                <div class="days" aria-hidden="true"></div>
+                <div class="ends" aria-hidden="true"><span>Today</span><span>Exam</span></div>
+                <input type="range" min="10" max="42" value="28" aria-label="Days until the exam" />
+                <p>300 new cards, nine of ten answers are right. Calculated with the planner of the app.</p>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Your answer sets the next date</h3>
+            <div class="says"><p>You see the question, then the answer, and say how well it went. Below each button is when the card comes back.</p></div>
+            <div class="scene" id="learn">
+              <div class="done"><div class="bar"><i></i></div><span></span></div>
+              <div class="pile">
+                <article class="sheet now"><small>Computer Architecture, Caches</small><h4>Write-back</h4><p>Changed blocks are written to memory only when they are evicted</p></article>
+                <article class="sheet"><small>Computer Architecture, Pipelining</small><h4>Data hazard</h4><p>An instruction needs a result that is not ready yet</p></article>
+                <article class="sheet"><small>Computer Architecture, Numbers</small><h4>Little endian</h4><p>The least significant byte is at the lowest address</p></article>
+              </div>
+              <div class="act">
+                <button class="btn" type="button" hidden>Show answer</button>
+                <div class="rate">
+                  <button type="button">Again<span></span></button>
+                  <button type="button">Hard<span></span></button>
+                  <button type="button">Good<span></span></button>
+                  <button type="button">Easy<span></span></button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Text in a PDF becomes a card</h3>
+            <div class="says"><p>You mark a passage and write the question, the answer is already there. The card links to the page in the PDF.</p></div>
+            <div class="scene" id="pdf" role="img" aria-label="A sentence is marked in a PDF. Next to it, it is the answer of a new card.">
+              <div class="page">
+                <b>Why this works</b>
+                <p>Programs do not access memory at random. An address that was just used is often needed again soon. <mark>A loop over an array needs the next address right away.</mark> That is why a cache always loads whole blocks.</p>
+              </div>
+              <div class="marking"><span>Keep as a note</span><span>Make card</span></div>
+              <div class="sheet form">
+                <b>Make card</b>
+                <span>Question</span>
+                <div class="input" data-text>Spatial locality</div>
+                <span>Answer</span>
+                <div class="input">A loop over an array needs the next address right away.</div>
+                <div class="acts"><span class="btn quiet">Cancel</span><span class="btn">Save</span></div>
+              </div>
+            </div>
+          </li>
+          <li>
+            <h3>Notes are Markdown files</h3>
+            <div class="says"><p>They are in a folder that you own, and Obsidian or any other editor can open them. A card gets an id at the end of its line when you first study or sync it, and links follow when you rename a note. Apart from that only what you edit changes.</p></div>
+            <div class="scene" id="folder">
+              <div class="sheet">
+                <ul class="tree">
+                  <li class="dir">Computer Architecture</li>
+                  <li class="dir">Linear Algebra</li>
+                  <li>course.md</li>
+                  <li class="on">Eigenvalues.md</li>
+                  <li>Eigenvector.svg</li>
+                  <li>Linear Maps.md</li>
+                  <li>Vector Spaces.md</li>
+                </ul>
+                <pre id="excerpt"># Eigenvalues
+
+An eigenvector stays on the same line under $A$.
+
+![[Eigenvector.svg]]
+
+- Eigenvalue &gt;&gt; factor λ by which A scales the eigenvector
   - A v = λ v with v ≠ 0
 - On the diagonal of a diagonal matrix
 - See [[Vector Spaces]]</pre>
+              </div>
             </div>
-          </div>
-        </section>
+          </li>
+        </ul>
+      </section>
 
-        <section class="install" id="install">
+      <section class="wide install" id="install">
+        <div>
           <h2>Start it on your own computer</h2>
           <p>You need Docker. After that %VITE_APP_NAME% runs at <code>localhost:4747</code>. Only the password counts when you log in, the name does not matter.</p>
           <div class="command">
-            <button type="button">Copy</button>
             <pre tabindex="0">docker run -d --name fermate -p 127.0.0.1:4747:4747 \
   -v ~/Notizen:/vault \
   -e FERMATE_PASSWORD=dein-passwort \
   ghcr.io/lucakammerer/fermate</pre>
+            <button type="button">Copy</button>
           </div>
-        </section>
-      </div>
+        </div>
+        <div>
+          <h2>What does not work yet</h2>
+          <ul id="missing">
+            <li>No accounts. One server has one folder and one password.</li>
+            <li>No sync of its own and no offline editing. Use any folder sync for the files.</li>
+            <li>No app in the app stores.</li>
+            <li>The Obsidian plugin is not in the plugin directory and is only tested against a stand-in for Obsidian.</li>
+            <li>RemNote's JSON backup is imported as far as its format is known.</li>
+          </ul>
+        </div>
+      </section>
     </main>
     <footer>
       <div class="wide">

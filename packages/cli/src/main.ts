@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -25,7 +25,7 @@ vaultOpt(program.command("init [dir]"))
     const root = vaultPath(dir ?? o.vault)
     mkdirSync(vaultDir(root), { recursive: true })
     const welcome = join(root, "Welcome.md")
-    if (!existsSync(welcome)) {
+    if (!lstatSync(welcome, { throwIfNoEntry: false })) {
       writeFileSync(
         welcome,
         [
@@ -137,12 +137,12 @@ vaultOpt(program.command("import <kind> <source>"))
   .action(async (kind: string, source: string, o: { vault?: string; apply?: boolean; into?: string }) => {
     const vault = await openVault(o.vault)
     const plans: Record<string, () => ReturnType<typeof importApkg>> = {
-      apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki" }),
+      apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki", log: vault.reviewEntries() }),
       ...Object.fromEntries(Object.entries(IMPORTERS).map(([k, fn]) => [k, () => fn(readSource(source), o.into)])),
     }
     const make = plans[kind]
     if (!make) throw new Error(`Unknown import kind "${kind}". Use one of: ${Object.keys(plans).join(", ")}`)
-    runPlan(vault, make(), !!o.apply)
+    await runPlan(vault, make(), !!o.apply)
     await vault.close()
   })
 

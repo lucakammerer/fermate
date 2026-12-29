@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from "node:readline"
 import { type DueCard, type Grade4, type Review, isUndo, lastReview } from "@fermate/core"
-import type { Vault } from "@fermate/core/node"
+import { ConflictError, type Vault } from "@fermate/core/node"
 
 const plain = (s: string) => s.replace(/<mark class="cloze">([\s\S]*?)<\/mark>/g, "\x1b[38;5;202m$1\x1b[0m")
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`
@@ -37,7 +37,8 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       if (k === "u") {
         const last = lastReview(vault.reviewEntries())
         if (last && last.id === done.at(-1)) {
-          vault.undo()
+          // By its id, as another program may have added a review that is not read yet.
+          await vault.undo(last.id)
           done.pop()
         } else console.log(dim("nothing to undo, the last review is not from this session"))
         continue
@@ -48,9 +49,15 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       do k = await key()
       while (!["1", "2", "3", "4", " ", "q"].includes(k))
       if (k === "q") break
-      const { key: graded } = await vault.grade(card.key, (k === " " ? 3 : Number(k)) as Grade4, { src: "cli" })
-      const review = vault.reviewEntries().findLast((e): e is Review => !isUndo(e) && e.key === graded)
-      if (review) done.push(review.id)
+      try {
+        const { key: graded } = await vault.grade(card.key, (k === " " ? 3 : Number(k)) as Grade4, { src: "cli" })
+        const review = vault.reviewEntries().findLast((e): e is Review => !isUndo(e) && e.key === graded)
+        if (review) done.push(review.id)
+      } catch (e) {
+        // Another program is writing the note, so the card comes again.
+        if (!(e instanceof ConflictError)) throw e
+        console.log(dim(e.message))
+      }
     }
   } finally {
     process.stdin.setRawMode(false)

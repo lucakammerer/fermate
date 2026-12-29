@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::DATA_DIRS;
+use crate::fsrs::Rating;
 use crate::schedule::{LogEntry, Review, parse_log};
-use crate::vault::{Result, file_error, if_present};
+use crate::vault::{Result, file_error, flush_folder, if_present};
 
 const NAME: &str = "reviews.jsonl";
 /// How much of the log is compared to notice that it was replaced.
@@ -23,6 +24,9 @@ pub(crate) struct ReviewLog {
     /// How many bytes of the log were read, and the last of them.
     read: u64,
     tail: Vec<u8>,
+    /// The lines that an error kept from the disk. The log can have them all the same, and then
+    /// another flush would not write them.
+    unsaved: String,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +51,7 @@ impl ReviewLog {
             copies: Vec::new(),
             read: 0,
             tail: Vec::new(),
+            unsaved: String::new(),
         }
     }
 
@@ -115,18 +120,60 @@ impl ReviewLog {
         self.tail.last().is_none_or(|byte| *byte == b'\n')
     }
 
-    /// Writes complete lines to the end of the log, which has to be loaded.
-    pub fn append(&self, lines: &str) -> Result<()> {
+    /// Writes complete lines to the end of the log, which has to be loaded. They are on the disk
+    /// when it is done.
+    pub fn append(&mut self, lines: &str) -> Result<()> {
         let path = self.dir.join(NAME);
+        let is_new = !path.exists() || !self.unsaved.is_empty();
+        self.unsaved = lines.to_owned();
         let write = || {
             let mut log = File::options().append(true).create(true).open(&path)?;
             // A crash can leave half a line, which would take the first new one with it.
             let is_torn = log.metadata()?.len() > self.read;
             let is_open = is_torn || !self.has_ending();
             let start = if is_open { "\n" } else { "" };
-            log.write_all(format!("{start}{lines}").as_bytes())
+            log.write_all(format!("{start}{lines}").as_bytes())?;
+            log.sync_data()
         };
-        write().map_err(file_error(&path))
+        write().map_err(file_error(&path))?;
+        if is_new {
+            for folder in self.dir.ancestors().take(2) {
+                flush_folder(folder).map_err(file_error(folder))?;
+            }
+        }
+        self.unsaved.clear();
+        Ok(())
+    }
+
+    /// The lines of the log, which has to be loaded, that may not be on the disk.
+    pub fn unsaved(&self) -> String {
+        if self.unsaved.is_empty() {
+            return String::new();
+        }
+        let logged: HashSet<(bool, &str)> = self.entries.iter().map(identity).collect();
+        let lines = self.unsaved.split_inclusive('\n');
+        let is_logged = |line: &&str| {
+            let entries = parse_log(&[line]);
+            entries
+                .iter()
+                .any(|entry| logged.contains(&identity(entry)))
+        };
+        lines.filter(is_logged).collect()
+    }
+
+    /// The id of a review that an error stopped.
+    pub fn unsaved_review(&self, key: &str, rating: Rating) -> Option<String> {
+        let entries = parse_log(&[&self.unsaved]);
+        let review = reviews(&entries).find(|review| review.key == key && review.rating == rating);
+        review.map(|review| review.id.clone())
+    }
+}
+
+/// Whether it is an undo, and of which review.
+fn identity(entry: &LogEntry) -> (bool, &str) {
+    match entry {
+        LogEntry::Review(review) => (false, review.id.as_str()),
+        LogEntry::Undo(id) => (true, id.as_str()),
     }
 }
 
@@ -149,7 +196,10 @@ pub(crate) fn is_review_log(path: &str) -> bool {
 
 fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {
     let mut copies = Vec::new();
-    for entry in fs::read_dir(dir).map_err(file_error(dir))? {
+    let Some(entries) = if_present(fs::read_dir(dir).map_err(file_error(dir)))? else {
+        return Ok(copies);
+    };
+    for entry in entries {
         let entry = entry.map_err(file_error(dir))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();

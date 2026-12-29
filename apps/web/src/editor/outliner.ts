@@ -1,8 +1,9 @@
 import { type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete"
-import { foldEffect, foldService, foldable, foldedRanges, indentUnit, unfoldEffect } from "@codemirror/language"
-import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state"
+import { foldEffect, foldService, foldable, foldedRanges, indentUnit, syntaxTree, unfoldEffect } from "@codemirror/language"
+import { EditorSelection, type EditorState, type Extension, type Line, Prec, StateEffect, StateField } from "@codemirror/state"
 import { type Command, Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view"
 import type { MarkdownConfig } from "@lezer/markdown"
+import { insert } from "./commands"
 import { textStart } from "./head"
 
 const indentOf = (text: string) => {
@@ -301,11 +302,61 @@ export function bulletDown(e: MouseEvent, view: EditorView, el: HTMLElement) {
   window.addEventListener("mouseup", up)
 }
 
+/** Where the words of a line start, behind its bullet and its box. In code a bullet is text. */
+function wordsStart(state: EditorState, line: Line): number {
+  const m = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(line.text)
+  return m && syntaxTree(state).resolveInner(line.from + m[1].length, 1).name === "ListMark" ? line.from + m[0].length : line.from
+}
+
+const toWords =
+  (extend: boolean): Command =>
+  (view) => {
+    const { main, ranges } = view.state.selection
+    const start = wordsStart(view.state, view.state.doc.lineAt(main.head))
+    if (ranges.length > 1 || main.head < start || view.moveToLineBoundary(main, false).head >= start) return false
+    view.dispatch({ selection: EditorSelection.single(extend ? main.anchor : start, start), scrollIntoView: true, userEvent: "select" })
+    return true
+  }
+
+/** At the end of a line the next one is joined to it without its bullet. */
+const joinNext: Command = ({ state, dispatch }) => {
+  const { main, ranges } = state.selection
+  const line = state.doc.lineAt(main.head)
+  if (ranges.length > 1 || !main.empty || main.head < line.to || !line.text.trim() || line.number === state.doc.lines) return false
+  const next = state.doc.line(line.number + 1)
+  const start = wordsStart(state, next)
+  if (start === next.from) return false
+  dispatch(state.update({ changes: { from: line.to, to: start }, scrollIntoView: true, userEvent: "delete.forward" }))
+  return true
+}
+
+/** A list that is pasted into an empty item takes its place, word by word. One line can also be a date or a number below zero, so it is only text. */
+const pasteList = EditorView.domEventHandlers({
+  paste(e, view) {
+    const { state } = view
+    const { main, ranges } = state.selection
+    const line = state.doc.lineAt(main.head)
+    const text = e.clipboardData?.getData("text/plain") ?? ""
+    const isEmptyItem = main.empty && ranges.length === 1 && main.head === line.to && main.head > line.from && wordsStart(state, line) === line.to
+    if (!isEmptyItem || !isItem(text.split("\n")[0]) || text.split("\n").filter(isItem).length < 2) return false
+    const [indent, own] = [line.text, text].map((t) => /^[ \t]*/.exec(t)![0])
+    const list = text.slice(own.length).replace(new RegExp(`\\n${own}(?=[^\\r\\n])`, "g"), `\n${indent}`)
+    const insert = state.toText(list)
+    const from = line.from + indent.length
+    view.dispatch({ changes: { from, to: line.to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.paste" })
+    return true
+  },
+})
+
 export function outliner(): Extension {
   return [
     itemFold,
     zoomField,
+    pasteList,
     keymap.of([
+      { key: "Home", run: toWords(false), shift: toWords(true) },
+      { mac: "Cmd-ArrowLeft", run: toWords(false), shift: toWords(true) },
+      { key: "Delete", run: joinNext },
       { key: "Mod-.", run: zoomIn },
       { key: "Escape", run: zoomOut },
       { key: "Mod-Shift-.", run: zoomOut },
@@ -321,16 +372,22 @@ export function detectIndent(text: string): string {
   return /\n\t+[-*+\d]/.test(text) ? "\t" : "  "
 }
 
-export function linkCompletion(getNames: () => { label: string; detail: string }[]) {
+export interface LinkName {
+  label: string
+  detail: string
+  /** What is written in the link. */
+  target: string
+}
+
+export function linkCompletion(getNames: () => LinkName[]) {
   return (ctx: CompletionContext): CompletionResult | null => {
     const m = ctx.matchBefore(/\[\[[^\]\n]*$/)
     if (!m) return null
-    const after = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2)
     const options: Completion[] = getNames().map((n) => ({
       label: n.label,
       detail: n.detail,
       type: "text",
-      apply: after === "]]" ? n.label : `${n.label}]]`,
+      apply: (view, _c, from, to) => insert(view, from, view.state.sliceDoc(to, to + 2) === "]]" ? to + 2 : to, `${n.target}]]`),
     }))
     return { from: m.from + 2, options, validFor: /^[^\]\n]*$/ }
   }

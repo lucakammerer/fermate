@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use serde::Serialize;
 
 use crate::schedule::Review;
-use crate::vault::{Error, Result, Vault, atomic_write, canonical, split_extension};
+use crate::vault::{Error, Result, Vault, split_extension, write_new};
 
 /// Other programs wait while files are written, and give up after a minute.
 const FILES_PER_LOCK: usize = 100;
@@ -64,7 +64,7 @@ pub fn resolve_plan(vault: &Vault, plan: &ImportPlan) -> Result<Vec<Step>> {
 pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
     // An invalid path stops the plan before anything is written.
     for file in &plan.files {
-        canonical(&file.path)?;
+        vault.expect_folders(&vault.canonical(&file.path)?)?;
     }
     let mut steps = Vec::new();
     for files in plan.files.chunks(FILES_PER_LOCK) {
@@ -78,13 +78,17 @@ pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
 fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<String>) {
     let mut written = Vec::new();
     let steps = files.iter().map(|file| {
-        // Programs that do not know the lock may have taken a place since the plan was shown.
-        let step = place(vault, file, &HashMap::new())?;
-        if step.action != Action::Skip {
-            atomic_write(&vault.root().join(&step.target), &file.content)?;
-            written.push(step.target.clone());
+        loop {
+            // Programs that do not know the lock can take a place until the last moment.
+            let step = place(vault, file, &HashMap::new())?;
+            if step.action == Action::Skip {
+                return Ok(step);
+            }
+            if write_new(&vault.root().join(&step.target), &file.content, None)? {
+                written.push(step.target.clone());
+                return Ok(step);
+            }
         }
-        Ok(step)
     });
     (steps.collect(), written)
 }
@@ -92,7 +96,8 @@ fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<
 /// The first place for a file that is free or has the same content. `planned` are the files that a
 /// dry run would have written before.
 fn place(vault: &Vault, file: &PlannedFile, planned: &HashMap<String, &[u8]>) -> Result<Step> {
-    let path = canonical(&file.path)?;
+    let path = vault.canonical(&file.path)?;
+    vault.expect_folders(&path)?;
     let (stem, extension) = split_extension(&path);
     let mut n = 0;
     loop {

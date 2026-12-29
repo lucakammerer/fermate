@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { parseCards } from "./cards"
+import { assignIds } from "./edit"
+import { maskUnlinkable, parseNote } from "./markdown"
 
 const cards = (src: string) => parseCards("n.md", src).map((c) => [c.variant, c.kind, c.front, c.back])
 
@@ -16,6 +18,53 @@ describe("card syntax", () => {
     const start = performance.now()
     expect(cards(`- a${" ".repeat(100_000)}b >> c   ^g-aaaaaa`)).toHaveLength(1)
     expect(performance.now() - start).toBeLessThan(1500)
+  })
+
+  it("reads a note with a large image in its text", () => {
+    const image = `![](data:image/png;base64,${"A".repeat(12_000_000)})`
+    expect(cards(`- ${image} >> b`)).toEqual([["f", "basic", image, "b"]])
+  })
+
+  const row = (piece: string) => piece.repeat(100_000 / piece.length)
+  it.each([
+    ["brackets", row("[")],
+    ["wikilinks that nothing closes", row("[[a ")],
+    ["links that nothing closes", row("[a](b")],
+    ["links with titles that nothing closes", row('[a](b "')],
+    ["clozes that nothing closes", row("{{a ")],
+    ["comments that nothing closes", row("<!-- ")],
+    ["addresses that nothing closes", row("<http:")],
+    ["backticks that nothing closes", `${"`".repeat(20_001)}b${row(" a")}`],
+    ["lines with links", row("[[a]] [b](c.md)\n")],
+    ["lines with cards", row("- a >> b\n")],
+    ["fences that nothing closes", row("```a\n")],
+  ])("reads a long row of %s quickly", (_, text) => {
+    // With `$$` in it, every line is also read as a part of a formula.
+    for (const source of [text, `$$ a\n${text}`]) {
+      const start = performance.now()
+      const ids = parseCards("n.md", source).map((c) => c.tempId)
+      assignIds("n.md", source, ids)
+      maskUnlinkable(source)
+      expect(performance.now() - start).toBeLessThan(1500)
+    }
+  })
+
+  it("cuts long text above a card between two characters, and keeps the key of the card", () => {
+    const key = parseCards("n.md", "# Cell\n- a ;; b")[0].key
+    const [card] = parseCards("n.md", `# a${"🧠".repeat(150)}\n- a ;; b`)
+    const above = `a${"🧠".repeat(99)}…`
+    expect([card.key, card.context, card.front]).toEqual([key, above, `${above} › a`])
+  })
+
+  it("cuts long text above a card before a formula, code or bold text and not in it", () => {
+    const start = "word ".repeat(38)
+    for (const end of ["$f(x) = \\frac{1}{2}$ b", "`code and more` b", "**bold and more** b", "*a **bold** word* b", "==a== ~~more~~ b", "[[A note|and its name]]"]) {
+      const [card] = parseCards("n.md", `- ${start}${end}\n  - a ;; b`)
+      expect(card.front.replace("==a== ", ""), end).toBe(`${start}… › a`)
+    }
+    // Signs that nothing closes are only text.
+    const [card] = parseCards("n.md", `- 2 * 3 *4 snake_case ${start}\n  - a ;; b`)
+    expect(card.front).toMatch(/word w?o?r?d?… › a$/)
   })
 
   it("collects children as multi-line and ordered list answers", () => {
@@ -177,5 +226,12 @@ describe("card syntax", () => {
     const context = (src: string) => parseCards("n.md", src)[0].context
     expect(context("Hotels $$\n- Ritz $$\n  - size ;; big")).toBe("n › Ritz $$")
     expect(context("- Hotels $$\n- Ritz\n  - cost $$\n    - size ;; big")).toBe("n › Ritz › cost $$")
+  })
+
+  it("finds properties and cards behind a byte order mark", () => {
+    const note = parseNote("n.md", "\uFEFF---\ntitle: Cell\n---\ntext")
+    expect(note.title).toBe("Cell")
+    expect(note.blocks.map((b) => [b.kind, b.start, b.line])).toEqual([["frontmatter", 0, 0], ["paragraph", 21, 3]])
+    expect(parseCards("n.md", "\uFEFF# Cell\n- a >> b")[0].context).toBe("Cell")
   })
 })

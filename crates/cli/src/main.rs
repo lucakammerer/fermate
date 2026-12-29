@@ -143,7 +143,7 @@ fn run(matches: &Matches) -> Result<ExitCode> {
             let data = fermate_core::vault_dir(&root);
             fs::create_dir_all(&data).map_err(|error| Error::File(data, error))?;
             let welcome = root.join("Welcome.md");
-            if !welcome.exists() {
+            if fs::symlink_metadata(&welcome).is_err() {
                 fs::write(&welcome, WELCOME).map_err(|error| Error::File(welcome, error))?;
             }
             writeln!(out, "Vault ready at {}", root.display())?;

@@ -91,6 +91,9 @@ fn generated_path(rng: &mut Rng, is_zip: bool) -> String {
         "a/.trash/",
         "__MACOSX/",
         "node_modules/x/",
+        "whiteboards/",
+        "LICENSE ID/",
+        "con/",
     ];
     const ZIP_FOLDERS: &[&str] = &["../", "a/../", "/", "a//b/", "C:/", "a\\..\\", "./"];
     const NAMES: &[&str] = &[
@@ -129,6 +132,25 @@ fn generated_path(rng: &mut Rng, is_zip: bool) -> String {
         "a.b",
         ".hidden",
         "node_modules",
+        "zelle",
+        "\u{e4}pfel ID",
+        "LICENSE",
+        "LICENSE",
+        ".NET ID",
+        ".NET",
+        "._a",
+        "con",
+        "LPT1",
+        "Untitled",
+        "a[b]#c^",
+        "a_all",
+        "What is it%3F",
+        "%3F%C3",
+        "Mar 1st, 2024",
+        "0099_13_00",
+        "SIGMA Σ",
+        "LONG",
+        "LONG a",
     ];
     const EXTENSIONS: &[&str] = &[
         ".md",
@@ -146,6 +168,9 @@ fn generated_path(rng: &mut Rng, is_zip: bool) -> String {
         ".png",
         ".org",
         ".zip",
+        ".rem",
+        ".edn",
+        ".html",
         "",
         ".",
     ];
@@ -155,7 +180,7 @@ fn generated_path(rng: &mut Rng, is_zip: bool) -> String {
     };
     let path = format!("{folder}{}{}", pick(rng, NAMES), pick(rng, EXTENSIONS));
     let id = if rng.bool() { ID } else { &ID.to_uppercase() };
-    path.replace("ID", id)
+    path.replace("ID", id).replace("LONG", &"ü".repeat(99))
 }
 
 /// Text made of what the importers decide on, valid or slightly broken.
@@ -176,6 +201,23 @@ fn generated_text(rng: &mut Rng) -> String {
         "tags:: #bio #[[a b]]",
         "tags:: a, \"b\\\u{1}\"",
         "type:: [[bio]] x",
+        "type:: [[bio]], #x, #[[a, b]]",
+        "type:: [[bio]], ",
+        "type:: #[[a, #b",
+        "tags:: [[a, b]], #card",
+        "tags:: x,  [[card]] , #",
+        "tags:: cards",
+        "übung:: 3",
+        "a/b::  \tc",
+        "logseq.order-list-type:: number",
+        "card-repeats:: 3",
+        "card-repeats:: 0",
+        "- title:: Äpfel ",
+        "  title:: a \u{2028}",
+        "- id:: BLOCK",
+        "@who: a: b",
+        "Note: a sentence.",
+        "a: $5",
         "empty::",
         "alias:: A,B",
         "id:: BLOCK",
@@ -205,6 +247,18 @@ fn generated_text(rng: &mut Rng) -> String {
         "- ",
         "- ",
         "- ",
+        "  - ",
+        "\t- ",
+        "- WAITING ",
+        "- IN-PROGRESS ",
+        "- ```js\n",
+        "```\n",
+        "```md\n",
+        "~~~~\n",
+        "~~~ `\n",
+        "> ```\n",
+        "| ",
+        "  | ",
         "* ",
         "+\t",
         "-",
@@ -227,6 +281,72 @@ fn generated_text(rng: &mut Rng) -> String {
         "a",
         "ä b",
         "🧠",
+        "std::vector",
+        "a::b,",
+        "*x>>*",
+        "`",
+        "`",
+        "``",
+        "```",
+        "`a >> b`",
+        "`#card`",
+        "$a::b$",
+        "$$a\\\\b$$",
+        "**a: b**",
+        "[[card]]",
+        " #[[card]].",
+        "\t[[card]]!",
+        "#card,",
+        "[[Zelle]]",
+        "[[zelle|x]]",
+        "[[Bio/Zelle]]",
+        "![[Zelle]]",
+        "!#[[Zelle]]",
+        "[[[Zelle]]",
+        "[[Äpfel ]]",
+        "[[Mar 1st, 2024]]",
+        "[[2024-03-01]]",
+        "[a](((BLOCK)))",
+        "[a[b](((BLOCK)))",
+        "[](((BLOCK)))",
+        "[a]([[Zelle]])",
+        "[a|b]([[no page]])",
+        "[]([[Zelle]])",
+        "{{embed [[Zelle]]}}",
+        "{{embed ((aaaaaaaa-1111-4222-8333-000000000000))}}",
+        "((aaaaaaaa-1111-4222-8333-000000000000))",
+        "{{cloze a\\\\b}}",
+        "{{cloze $\\frac{a}{b}$}}",
+        "{{cloze $a\\\\b$\\\\ hint\\\\2 }}",
+        "{{cloze: a}}}",
+        "{{query (todo)}}",
+        "{{query}}}",
+        "{{queryx}}",
+        "{{renderer :a, b}}",
+        "{{zotero-a b}}",
+        "{{zotero--}}",
+        "{{youtube-timestamp 5}}",
+        "{{video https://a.b/c }}",
+        "{{twitter http://}}",
+        "{{video a}}",
+        "{:height 10, :width 20}",
+        "[a](b.png){:width 5}",
+        "[![](Bild.png)](Week%201%20ID.md)",
+        "[a [b]](Zelle.md)",
+        "[Zelle](Zelle.md)",
+        "[Zelle.md](Zelle.md#a)",
+        "[x](pages/Zelle.md)",
+        "[x](../pages/Zelle.md)",
+        "[x](Kurs%20ID/Zelle.md)",
+        "[LICENSE](LICENSE)",
+        "[x](LICENSE%20ID/Zelle.md)",
+        "![](assets/Zelle.png)",
+        "[x](Zelle.csv)",
+        "[x](Tasks%20ID.csv)",
+        "[x](Tasks%20ID_all.csv)",
+        "[x](a%22%3Cb%3E*.md)",
+        "[x](a(b).md)",
+        "[x](a((b)).md)",
         " ",
         " ",
         "\t",
@@ -235,6 +355,8 @@ fn generated_text(rng: &mut Rng) -> String {
         "\u{85}",
         "\u{2028}",
         "\r",
+        "\u{e000}0\u{e002}",
+        "\u{e001}0\u{e002}",
         "#card",
         " #card",
         " #card ",
@@ -372,7 +494,19 @@ fn generated_table(rng: &mut Rng) -> String {
 /// some are numbers.
 fn generated_rems(rng: &mut Rng) -> String {
     const WORDS: &[&str] = &[
-        "Zelle", "ä", " b ", "a\nb", "a/b:c\\", "", " ", ">>", "\"", "🧠", "\\ud83e", "HALVES",
+        "Zelle",
+        "std::vector",
+        "ä",
+        " b ",
+        "a \n b",
+        "a/b:c\\",
+        "",
+        " ",
+        ">>",
+        "\"",
+        "🧠",
+        "\\ud83e",
+        "HALVES",
     ];
     let count = rng.usize(..12);
     let has_numbers = rng.u8(..8) == 0;
@@ -384,8 +518,22 @@ fn generated_rems(rng: &mut Rng) -> String {
     let rich_text = |rng: &mut Rng| {
         let part = |rng: &mut Rng| {
             let text = pick(rng, WORDS);
-            match rng.u8(..14) {
+            match rng.u8(..20) {
                 0..6 => json!(text),
+                14 => {
+                    json!({ "i": "m", "text": text, "cId": pick(rng, &["1", "2", ""]), "b": rng.bool() })
+                }
+                15 => {
+                    json!({ "i": "q", "_id": id(rng), "cId": "1", "textOfDeletedRem": ["gone ", { "i": "x", "text": "a" }] })
+                }
+                16 => {
+                    json!({ "i": "m", "text": text, "l": true, "q": rng.bool(), "iUrl": "https://a.b" })
+                }
+                17 => {
+                    json!({ "i": pick(rng, &["i", "a"]), "url": pick(rng, &["%LOCAL_FILE%Zelle.png", "%LOCAL_FILE%no.png", "https://a.b/c.mp3"]), "cId": "3" })
+                }
+                18 => json!({ "i": pick(rng, &["s", "p", "o"]) }),
+                19 => json!({ "i": "a", "url": "https://a.b", "text": text }),
                 6 => json!({ "i": "m", "text": text, "b": rng.bool(), "code": rng.bool() }),
                 7 => json!({ "i": "x", "text": text }),
                 8 => json!({ "i": "q", "_id": id(rng) }),
@@ -407,6 +555,9 @@ fn generated_rems(rng: &mut Rng) -> String {
         let mut rem = json!({ "_id": id_of(i), "key": rich_text(rng), "n": 1 });
         if rng.bool() {
             rem["value"] = rich_text(rng);
+        }
+        if rng.u8(..3) == 0 {
+            rem["type"] = json!(rng.u8(..4));
         }
         if rng.u8(..3) > 0 {
             // Most of them have a higher number than their parent.
@@ -434,6 +585,23 @@ fn generated_rems(rng: &mut Rng) -> String {
     json.replace("HALVES", r"a\udde0\ud83ea\ud83e\udde0")
 }
 
+/// The settings of a Logseq graph.
+fn generated_config(rng: &mut Rng) -> String {
+    let format = pick(
+        rng,
+        &[
+            "MMM do, yyyy",
+            "yyyy-MM-dd",
+            "EEE, dd.MM.yy",
+            "EEEE 'the' do MMMM",
+            "E d/M 'x",
+            "",
+        ],
+    );
+    let start = pick(rng, &["{", "\n {:a 1 ", ";; ", "{\n\u{2028}"]);
+    format!("{start}:journal/page-title-format  \"{format}\"\n}}")
+}
+
 /// The seed is the number of the export, so a difference stays reproducible.
 fn generated_export(rng: &mut Rng, is_zip: bool) -> Export {
     let folder = pick(rng, &["", "", "", "Export/", "Export ID/"]).to_owned();
@@ -442,18 +610,38 @@ fn generated_export(rng: &mut Rng, is_zip: bool) -> Export {
         let path = generated_path(rng, is_zip);
         let extension = path.rsplit('.').next().unwrap_or_default();
         let content = match extension.to_ascii_lowercase().as_str() {
-            "json" => generated_rems(rng),
+            "json" | "rem" => generated_rems(rng),
+            "edn" => generated_config(rng),
             "csv" if rng.u8(..4) > 0 => generated_table(rng),
             _ => generated_text(rng),
         };
         let mut content = content.into_bytes();
-        if rng.u8(..10) == 0 {
+        if rng.u8(..30) == 0 {
+            let text = format!("\u{feff}{}", String::from_utf8_lossy(&content));
+            content = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            content.truncate(content.len() - rng.usize(..2));
+        } else if rng.u8(..20) == 0 {
             // Cuts letters apart.
             content.retain(|_| rng.u8(..20) > 0);
         }
         (format!("{folder}{path}"), content)
     };
-    (0..count).map(file).collect()
+    let mut files: Export = (0..count).map(file).collect();
+    if rng.u8(..8) == 0 {
+        files.push((
+            format!("{folder}logseq/config.edn"),
+            generated_config(rng).into(),
+        ));
+    }
+    if rng.u8(..12) == 0 {
+        let names = ["Export-Part-1.zip", "a/x-part-20.ZIP", "Export-Part-.zip"];
+        let files_in_part = files.split_off(rng.usize(..=files.len()));
+        files.push((
+            format!("{folder}{}", pick(rng, &names)),
+            zipped(&files_in_part),
+        ));
+    }
+    files
 }
 
 #[test]

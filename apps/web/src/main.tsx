@@ -27,9 +27,11 @@ if (/\.md$/i.test(nav.file ?? "")) void Note.load(render).catch(render)
 else render()
 
 const idle = window.requestIdleCallback ?? ((fn: () => void) => setTimeout(fn, 500))
-idle(() => void Note.load().then(() => Pdf.load()))
+// Without a connection, or when the page is left, it is loaded once it is needed.
+idle(() => void Note.load().then(() => Pdf.load()).catch(() => {}))
 
 // It would keep pages of the demo for longer than the demo is there.
 if ("serviceWorker" in navigator && import.meta.env.PROD && !isDemo) {
-  window.addEventListener("load", () => void navigator.serviceWorker.register(`${base}/sw.js`))
+  // Without a connection the next page does it.
+  window.addEventListener("load", () => void navigator.serviceWorker.register(`${base}/sw.js`).catch(() => {}))
 }

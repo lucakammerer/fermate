@@ -22,7 +22,7 @@ use fermate_core::markdown::basename;
 use fermate_core::new_cards::{self, NewCard};
 use fermate_core::notes::{self, Highlight};
 use fermate_core::vault::{Base, Error, Event, FileInfo, FileKind, SaveId, Shown, Vault};
-use fermate_core::watch::lock;
+use fermate_core::watch::{self, lock};
 use futures_util::{Stream, stream};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -42,6 +42,15 @@ use tower_http::services::ServeDir;
 use crate::access::Guard;
 use crate::ai::Ai;
 
+/// A note of a whole book has 5 MB.
+const MAX_REQUEST: usize = 20_000_000;
+const MAX_UPLOAD: usize = 100_000_000;
+/// Pages that are open at once. Each one gets every event, and one that is refused asks again
+/// later.
+const MAX_PAGES: usize = 200;
+/// Nobody keeps an answer for so long. Then a clock was set in between.
+const TOO_LATE: f64 = 365.0 * 86_400_000.0;
+
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the built web app in `web`. Everything but `/api/health` needs the
@@ -60,10 +69,20 @@ pub fn app(
     lock(&vault).on_event(move |event| {
         lock(&listeners).retain(|client| client.send(event.clone()).is_ok());
     });
-    let mut app = api().with_state(Shared { vault, ai, now }).route(
-        "/api/events",
-        get(async move || Sse::new(events(&clients)).keep_alive(KeepAlive::default())),
-    );
+    let events = get(async move || match events(&clients) {
+        Some(events) => {
+            let events = Sse::new(events).keep_alive(KeepAlive::default());
+            events.into_response()
+        }
+        None => failed(StatusCode::SERVICE_UNAVAILABLE, "Too many open pages"),
+    });
+    let shared = Shared {
+        vault,
+        writes: Arc::default(),
+        ai,
+        now,
+    };
+    let mut app = api().with_state(shared).route("/api/events", events);
     if let Some(web) = web {
         app = app.merge(files(web));
     }
@@ -78,8 +97,7 @@ pub fn app(
         }),
     )
     .layer(from_fn(access::protect))
-    // A PDF may be larger than the 2 MB that axum allows.
-    .layer(DefaultBodyLimit::disable())
+    .layer(DefaultBodyLimit::max(MAX_REQUEST))
 }
 
 /// Unlike with `axum::serve`, a request is also done if its connection ends before the answer, as
@@ -135,7 +153,9 @@ fn own_scripts(page: &str) -> String {
     let hashes: String = inline
         .map(|code| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(code))))
         .collect();
-    format!("script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'")
+    format!(
+        "script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'; form-action 'none'"
+    )
 }
 
 /// The names of the files in `assets` change with their content.
@@ -157,18 +177,28 @@ async fn cache(request: Request, next: Next) -> Response {
     response
 }
 
-fn events(clients: &Clients) -> impl Stream<Item = Result<sse::Event, axum::Error>> + use<> {
+/// None if too many pages are open.
+fn events(
+    clients: &Clients,
+) -> Option<impl Stream<Item = Result<sse::Event, axum::Error>> + use<>> {
     let (client, events) = mpsc::unbounded_channel();
-    lock(clients).push(client);
-    stream::unfold(events, async |mut events| {
+    let mut clients = lock(clients);
+    clients.retain(|client| !client.is_closed());
+    if clients.len() >= MAX_PAGES {
+        return None;
+    }
+    clients.push(client);
+    Some(stream::unfold(events, async |mut events| {
         let event = events.recv().await?;
         Some((sse::Event::default().json_data(event), events))
-    })
+    }))
 }
 
 #[derive(Clone)]
 struct Shared {
     vault: Arc<Mutex<Vault>>,
+    /// Held by the request that writes or waits for another program to do so.
+    writes: Arc<Mutex<()>>,
     ai: Option<Ai>,
     now: fn() -> i64,
 }
@@ -184,6 +214,19 @@ impl Shared {
             .await
     }
 
+    /// Like `json`, for everything that writes. Others are answered while it waits for another
+    /// program.
+    async fn change<T: Serialize>(
+        self,
+        run: impl FnMut(&mut Vault) -> Result<T, Error> + Send + 'static,
+    ) -> Response {
+        let answer = finished(move || {
+            let _turn = lock(&self.writes);
+            Ok(Json(watch::change(&self.vault, run)?).into_response())
+        });
+        answer.await.unwrap_or_else(|failure| failure)
+    }
+
     async fn respond(
         self,
         ask: impl FnOnce(&mut Vault) -> Result<Response, Error> + Send + 'static,
@@ -195,11 +238,17 @@ impl Shared {
         self,
         ask: impl FnOnce(&mut Vault) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Response> {
-        let answer = spawn_blocking(move || ask(&mut lock(&self.vault)).map_err(failure));
-        // The words of the panic are in the log.
-        let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "The server has a bug");
-        answer.await.unwrap_or(Err(panicked))
+        finished(move || ask(&mut lock(&self.vault))).await
     }
+}
+
+async fn finished<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Response> {
+    let answer = spawn_blocking(move || work().map_err(failure));
+    // The words of the panic are in the log.
+    let panicked = failed(StatusCode::INTERNAL_SERVER_ERROR, "The server has a bug");
+    answer.await.unwrap_or(Err(panicked))
 }
 
 fn failed(status: StatusCode, error: &str) -> Response {
@@ -221,7 +270,7 @@ fn failure(error: Error) -> Response {
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
-        Error::File(..) | Error::Index(_) | Error::Watch(_) => {
+        Error::File(..) | Error::Index(_) | Error::Unsettled(..) | Error::Watch(_) => {
             eprintln!("{error}");
             StatusCode::INTERNAL_SERVER_ERROR
         }
@@ -323,6 +372,8 @@ struct Grade {
     ms: Option<i64>,
     id: Option<String>,
     reps: Option<u32>,
+    /// How long ago the answer was given.
+    ago: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -377,7 +428,10 @@ fn api() -> Router<Shared> {
         .route("/api/link-mention", post(link_mention))
         .route("/api/daily", post(daily))
         .route("/api/templates", get(templates))
-        .route("/api/upload", post(upload))
+        .route(
+            "/api/upload",
+            post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD)),
+        )
         .route("/api/grade", post(grade))
         .route("/api/undo", post(undo))
         .route("/api/stats", get(stats))
@@ -401,17 +455,17 @@ async fn save(State(api): Api, Json(note): Json<Save>) -> Response {
         };
         vault.save(&note.path, &note.content, base, note.save.as_ref())
     };
-    api.json(write).await
+    api.change(write).await
 }
 
 async fn create(State(api): Api, Json(note): Json<Create>) -> Response {
-    api.json(move |vault| vault.create(&note.path, &note.content))
+    api.change(move |vault| vault.create(&note.path, &note.content))
         .await
 }
 
 async fn trash(State(api): Api, Query(of): Query<OfPath>) -> Response {
     let trash = move |vault: &mut Vault| Ok(json!({ "path": vault.trash(&of.path)? }));
-    api.json(trash).await
+    api.change(trash).await
 }
 
 async fn raw(State(api): Api, Query(of): Query<OfPath>) -> Response {
@@ -480,7 +534,7 @@ async fn add_cards(State(api): Api, Json(new): Json<NewCards>) -> Response {
         new_cards::add_cards(vault, &new.path, &new.cards, "")?;
         Ok(json!({ "ok": true }))
     };
-    api.json(add).await
+    api.change(add).await
 }
 
 async fn due(State(api): Api, Query(of): Query<Among>) -> Response {
@@ -492,12 +546,12 @@ async fn due(State(api): Api, Query(of): Query<Among>) -> Response {
 }
 
 async fn append(State(api): Api, Json(new): Json<Append>) -> Response {
-    api.json(move |vault| vault.append(&new.path, &new.markdown))
+    api.change(move |vault| vault.append(&new.path, &new.markdown))
         .await
 }
 
 async fn rename(State(api): Api, Json(file): Json<Move>) -> Response {
-    api.json(move |vault| vault.rename(&file.from, &file.to))
+    api.change(move |vault| vault.rename(&file.from, &file.to))
         .await
 }
 
@@ -505,13 +559,13 @@ async fn rename_folder(State(api): Api, Json(folder): Json<Move>) -> Response {
     let rename = move |vault: &mut Vault| {
         Ok(json!({ "moved": vault.rename_folder(&folder.from, &folder.to)? }))
     };
-    api.json(rename).await
+    api.change(rename).await
 }
 
 async fn blockref(State(api): Api, Json(at): Json<Line>) -> Response {
     let id =
         move |vault: &mut Vault| Ok(json!({ "id": vault.ensure_block_at(&at.path, at.line)? }));
-    api.json(id).await
+    api.change(id).await
 }
 
 async fn preview(State(api): Api, Query(link): Query<Link>) -> Response {
@@ -533,13 +587,13 @@ async fn link_mention(State(api): Api, Json(at): Json<Mention>) -> Response {
         notes::link_mention(vault, &at.path, at.line, &at.target)?;
         Ok(json!({ "ok": true }))
     };
-    api.json(link).await
+    api.change(link).await
 }
 
 async fn daily(State(api): Api) -> Response {
     let now = (api.now)();
     let open = move |vault: &mut Vault| Ok(json!({ "path": notes::daily_note(vault, now)? }));
-    api.json(open).await
+    api.change(open).await
 }
 
 async fn templates(State(api): Api) -> Response {
@@ -559,7 +613,7 @@ async fn upload(State(api): Api, Query(of): Query<Upload>, content: Bytes) -> Re
     let save = move |vault: &mut Vault| {
         Ok(json!({ "path": notes::save_attachment(vault, &of.name, &content)? }))
     };
-    api.json(save).await
+    api.change(save).await
 }
 
 async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
@@ -569,7 +623,13 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
     let Some(rating) = rating else {
         return failed(StatusCode::BAD_REQUEST, "rating must be 1-4");
     };
-    let now = (api.now)();
+    let ago = match &review.ago {
+        None => 0.0,
+        Some(Value::Number(ago)) => ago.as_f64().unwrap_or_default(),
+        Some(_) => return failed(StatusCode::BAD_REQUEST, "ago must be a number"),
+    };
+    let late = (0.0..TOO_LATE).contains(&ago);
+    let now = (api.now)().saturating_sub(if late { ago as i64 } else { 0 });
     let ms = review.ms.and_then(|ms| u64::try_from(ms).ok());
     let grade = move |vault: &mut Vault| {
         let shown = Shown {
@@ -578,20 +638,20 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
         };
         vault.grade_shown(&review.key, rating, now, ms, "web", shown)
     };
-    api.json(grade).await
+    api.change(grade).await
 }
 
 async fn undo(State(api): Api, review: Option<Json<Undo>>) -> Response {
     let now = (api.now)();
     let undo = move |vault: &mut Vault| {
-        let key = match review.and_then(|Json(review)| review.id) {
-            Some(id) => vault.undo_review(&id, now)?,
+        let key = match review.as_ref().and_then(|review| review.id.as_deref()) {
+            Some(id) => vault.undo_review(id, now)?,
             None => vault.undo(now)?,
         };
         let card = key.map(|key| vault.card(&key)).transpose()?.flatten();
         Ok(json!({ "card": card.map(|row| vault.to_due(row, now)) }))
     };
-    api.json(undo).await
+    api.change(undo).await
 }
 
 async fn stats(State(api): Api, Query(of): Query<Among>) -> Response {
@@ -627,7 +687,7 @@ async fn update_course(State(api): Api, Json(course): Json<Properties>) -> Respo
             .collect();
         vault.update_frontmatter(&course.path, &patch)
     };
-    api.json(update).await
+    api.change(update).await
 }
 
 async fn plan(State(api): Api) -> Response {
@@ -636,7 +696,7 @@ async fn plan(State(api): Api) -> Response {
 }
 
 async fn highlight(State(api): Api, Json(new): Json<Highlight>) -> Response {
-    api.json(move |vault| notes::add_highlight(vault, &new))
+    api.change(move |vault| notes::add_highlight(vault, &new))
         .await
 }
 

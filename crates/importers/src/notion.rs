@@ -1,198 +1,191 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use fermate_core::cards::find_delimiter;
+use fermate_core::import::{Files, file_name, stem};
 use fermate_core::markdown::{is_space, strip_extension, trim, trim_end};
 use fermate_core::plan::ImportPlan;
-use serde_json::Value;
 
-use crate::source::Files;
-use crate::text::{decode_uri_component, is_reserved, squeeze_blank_lines, text, without_mark};
+use crate::links::{INLINE, frontmatter, outside_code, relink};
+use crate::source::{Exported, read_text, sorted};
+use crate::text::{is_line_end, is_word, quoted};
 use crate::{is_note, planned, with_extension};
 
-pub fn import(files: Files, into: &str) -> ImportPlan {
+type Table = Vec<Vec<String>>;
+
+pub fn import(mut sources: Exported, into: &str) -> ImportPlan {
     let mut plan = ImportPlan::default();
-    let notes = files.keys().filter(|path| is_note(path));
-    let notes: HashSet<String> = notes.map(|path| without_ids(path)).collect();
-    for (path, data) in files {
-        let target = without_ids(&path);
-        if is_note(&path) {
-            let page = convert_page(&path, &text(&data));
-            plan.files.push(planned(into, &target, page));
-        } else if let Some(table) = strip_extension(&path, "csv") {
-            // The same database without its filter, next to the one that the page shows.
-            if table.to_ascii_lowercase().ends_with("_all") {
-                continue;
-            }
-            let note = with_extension(&target, "csv", ".md").unwrap_or(target);
-            let table = table_note(base(&note), &text(&data));
-            let name = match notes.contains(&note) {
-                true => with_extension(&note, "md", " table.md").unwrap_or(note),
-                false => note,
-            };
-            plan.files.push(planned(into, &name, table));
+    let mut files = Files::new(into);
+    let paths = sorted(&sources);
+    let is_csv = |path: &str| strip_extension(path, "csv").is_some();
+    for path in paths.iter().filter(|path| !is_csv(path)) {
+        files.add(path, &as_markdown(&without_ids(path), "markdown"));
+    }
+    // The head of the table that the pages of a folder are the rows of.
+    let mut heads: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    for path in paths.iter().filter(|path| is_csv(path)) {
+        let folder = without_all(path);
+        // The other CSV of a database only has what its current view shows.
+        let all = format!("{folder}_all.csv");
+        if *path != all && sources.contains_key(&all) {
+            continue;
+        }
+        let is_all = path.len() > folder.len() + ".csv".len();
+        let view = if is_all {
+            format!("{folder}.csv")
         } else {
-            plan.files.push(planned(into, &target, data));
+            path.clone()
+        };
+        let data = std::mem::take(&mut sources[path]);
+        let target = without_ids(&view);
+        let note = as_markdown(&target, "csv");
+        let csv = read_text(path, &data, &mut plan);
+        let target = match &csv {
+            None => target,
+            Some(_) if files.has(&note) => format!("{} table.md", stem(&note)),
+            Some(_) => note.clone(),
+        };
+        files.add(path, &target);
+        files.alias(&view, path);
+        let Some(csv) = csv else {
+            plan.files.push(planned(files.path(path), data));
+            continue;
+        };
+        let table = csv_rows(&csv);
+        plan.files.push(planned(
+            files.path(path),
+            table_note(stem(file_name(&note)), &table),
+        ));
+        // Newer exports leave the id out of the names of folders.
+        for folder in [without_id(folder), folder.to_owned()] {
+            heads.insert(folder, table.first().cloned());
         }
     }
+    for path in paths.iter().filter(|path| !is_csv(path)) {
+        let data = std::mem::take(&mut sources[path]);
+        let text = if is_note(path) {
+            read_text(path, &data, &mut plan)
+        } else {
+            None
+        };
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let head = heads.get(folder).and_then(Option::as_deref);
+        let content = match text {
+            Some(page) => convert_page(path, &page, &files, head).into_bytes(),
+            None => data,
+        };
+        plan.files.push(planned(files.path(path), content));
+    }
+    let is_html = |path: &String| strip_extension(path, "html").is_some();
+    if paths.iter().any(is_html) && !paths.iter().any(|path| is_note(path)) {
+        plan.warnings.push("This is a HTML export, its pages do not become notes. Export it again in Notion as \"Markdown & CSV\".".to_owned());
+    }
     plan
+}
+
+/// The path of a CSV without its extension and `_all`.
+fn without_all(path: &str) -> &str {
+    let name = strip_extension(path, "csv").unwrap_or(path);
+    let all = name.len().checked_sub("_all".len());
+    match all.and_then(|at| name.split_at_checked(at)) {
+        Some((name, end)) if end.eq_ignore_ascii_case("_all") => name,
+        _ => name,
+    }
+}
+
+fn as_markdown(path: &str, extension: &str) -> String {
+    with_extension(path, extension, ".md").unwrap_or_else(|| path.to_owned())
 }
 
 /// Notion adds an id to the name of every page and folder.
 fn without_ids(path: &str) -> String {
     let names = path.split('/').map(|name| {
-        let (stem, extension) = match name.rsplit_once('.') {
-            Some((stem, end)) if !end.is_empty() => name.split_at(stem.len()),
-            _ => (name, ""),
-        };
-        let name = match (without_id(stem), without_id(name)) {
-            (Some(stem), _) => format!("{stem}{extension}"),
-            (None, short) => short.unwrap_or(name).to_owned(),
-        };
-        trim(&name.replace(is_reserved, "-")).to_owned()
+        let name = without_id(name);
+        let is_extension = |end: &str| !end.is_empty() && end.chars().all(is_word);
+        match name.strip_prefix('.') {
+            Some(end) if is_extension(end) => format!("Untitled{name}"),
+            _ => name,
+        }
     });
     names.collect::<Vec<_>>().join("/")
 }
 
-fn without_id(name: &str) -> Option<&str> {
+/// The path without the id of its last name.
+fn without_id(path: &str) -> String {
+    let (name, extension) = match path.rsplit_once('.') {
+        Some((name, end)) if !end.is_empty() && !end.contains('/') => path.split_at(name.len()),
+        _ => (path, ""),
+    };
+    match (before_id(name), before_id(path)) {
+        (Some(name), _) => format!("{name}{extension}"),
+        (None, short) => short.unwrap_or(path).to_owned(),
+    }
+}
+
+fn before_id(name: &str) -> Option<&str> {
     let (name, id) = name.split_at_checked(name.len().checked_sub(32)?)?;
     let is_id = name.ends_with(is_space) && id.bytes().all(|b| b.is_ascii_hexdigit());
     is_id.then(|| trim_end(name))
 }
 
-/// The name of a note.
-fn base(path: &str) -> &str {
-    let name = file_name(path);
-    strip_extension(name, "md").unwrap_or(name)
-}
-
-fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
-/// The path that a link in the note `from` leads to.
-fn resolve(from: &str, link: &str) -> String {
-    let folder = &from[..from.len() - file_name(from).len()];
-    let mut names = Vec::new();
-    for name in format!("{folder}{link}").split('/') {
-        match name {
-            ".." => drop(names.pop()),
-            "." => {}
-            _ => names.push(name.to_owned()),
-        }
-    }
-    names.join("/")
-}
-
-fn convert_page(path: &str, page: &str) -> String {
-    let page = convert_links(path, &page.replace("\r\n", "\n"));
-    let Some((title, rest)) = page
-        .split_once('\n')
-        .filter(|(title, _)| title.starts_with("# "))
-    else {
-        return page;
-    };
-    let mut lines = rest
-        .split('\n')
-        .skip_while(|line| line.is_empty())
-        .peekable();
-    let mut properties = String::new();
-    while let Some((name, value)) = lines.peek().and_then(|line| property(line)) {
-        let name: Vec<&str> = name
-            .split(is_space)
-            .filter(|part| !part.is_empty())
-            .collect();
-        let name = name.join("_").to_lowercase();
-        properties += &format!("{name}: {}\n", Value::from(trim(value)));
-        lines.next();
-    }
-    if properties.is_empty() {
-        return page;
-    }
-    let lines: Vec<&str> = [title].into_iter().chain(lines).collect();
-    let text = squeeze_blank_lines(&lines.join("\n"));
-    format!("---\n{properties}---\n{text}")
-}
-
-/// A line like `Name: value`, unless it is a card.
-fn property(line: &str) -> Option<(&str, &str)> {
-    let (name, value) = line.split_once(':')?;
-    let value = value.strip_prefix(' ')?;
-    let is_text = |c: char| !is_space(c);
-    let is_property = name.starts_with(|c| is_text(c) && !matches!(c, '#' | '>' | '|' | '-'))
-        && name.encode_utf16().count() <= 41
-        && value.starts_with(is_text)
-        && find_delimiter(value).is_none();
-    is_property.then_some((name, value))
-}
-
-/// Links to files become wikilinks.
-fn convert_links(path: &str, page: &str) -> String {
-    let mut converted = String::new();
-    let mut rest = page;
-    while let Some(start) = rest.find('[') {
-        let Some(len) = rest[start..].find(']') else {
-            break;
-        };
-        let end = start + len;
-        let href = rest[end + 1..].strip_prefix('(').and_then(|href| {
-            let stop = href.find(|c: char| c == ')' || is_space(c));
-            let (href, after) = href.split_at(stop.unwrap_or(href.len()));
-            (!href.is_empty()).then_some((href, after.strip_prefix(')')?))
-        });
-        let Some((href, after)) = href else {
-            // No other bracket before `end` can start a link either.
-            converted += &rest[..end];
-            rest = &rest[end..];
-            continue;
-        };
-        let is_embed = rest[..start].ends_with('!');
-        match wikilink(path, &rest[start + 1..end], href, is_embed) {
-            Some(link) => {
-                converted += &rest[..start - usize::from(is_embed)];
-                converted += &link;
-            }
-            None => converted += &rest[..rest.len() - after.len()],
-        }
-        rest = after;
-    }
-    converted + rest
-}
-
-/// None if the link leads to the web or into the page.
-fn wikilink(path: &str, label: &str, href: &str, is_embed: bool) -> Option<String> {
-    let is_url = href.split_once(':').is_some_and(|(scheme, _)| {
-        !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphabetic())
-    });
-    if is_url || href.starts_with('#') {
-        return None;
-    }
-    let target = without_ids(&resolve(path, &decode_uri_component(href)?));
-    if strip_extension(&target, "md").is_some() {
-        let name = base(&target);
-        return Some(if label.is_empty() || label == name {
-            format!("[[{name}]]")
-        } else {
-            format!("[[{name}|{label}]]")
-        });
-    }
-    if let Some(note) = with_extension(&target, "csv", ".md") {
-        return Some(format!("[[{}]]", base(&note)));
-    }
-    let name = file_name(&target);
-    Some(if is_embed {
-        format!("![[{name}]]")
-    } else {
-        format!("[[{name}|{label}]]")
+fn convert_page(path: &str, page: &str, files: &Files, columns: Option<&[String]>) -> String {
+    outside_code(&page.replace("\r\n", "\n"), |page| {
+        let body = relink(path, page, files);
+        with_frontmatter(&body, columns).unwrap_or(body)
     })
 }
 
-fn table_note(title: &str, csv: &str) -> String {
-    let rows = csv_rows(without_mark(csv));
-    let Some((head, rows)) = rows.split_first() else {
+/// None for a page without properties below its title.
+fn with_frontmatter(page: &str, columns: Option<&[String]>) -> Option<String> {
+    let (title, rest) = page.split_once('\n')?;
+    let rest = rest.trim_start_matches('\n');
+    if !title.starts_with("# ") || rest.is_empty() {
+        return None;
+    }
+    let (lines, rest) = rest.split_once("\n\n").unwrap_or((rest, ""));
+    let lines = lines.strip_suffix('\n').unwrap_or(lines).split('\n');
+    let properties: Vec<_> = lines
+        .map(|line| property(line, columns))
+        .collect::<Option<_>>()?;
+    let rest = rest.trim_start_matches('\n');
+    let gap = if rest.is_empty() { "" } else { "\n" };
+    Some(format!("{}{title}\n{gap}{rest}", frontmatter(&properties)))
+}
+
+/// A database page starts with its properties. Without the database it can also be a normal first
+/// paragraph.
+fn property(line: &str, columns: Option<&[String]>) -> Option<(String, String)> {
+    let (name, value) = line.split_once(':')?;
+    let value = value.strip_prefix(' ')?;
+    let is_text = |c: char| !is_space(c);
+    let is_line = name.starts_with(|c| is_text(c) && !matches!(c, '#' | '>' | '|' | '-'))
+        && name.encode_utf16().count() <= 41
+        && value.starts_with(is_text)
+        && !value.contains(is_line_end);
+    let is_property = match columns {
+        Some(columns) => columns.iter().any(|column| column == trim(name)),
+        None => !value.ends_with(['.', '!', '?']) && !value.contains("**") && !value.contains('$'),
+    };
+    if !is_line || !is_property || value.contains(INLINE) || find_delimiter(value).is_some() {
+        return None;
+    }
+    let words = trim(name)
+        .to_lowercase()
+        .split(is_space)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    Some((words, quoted(trim(value))))
+}
+
+fn table_note(title: &str, table: &Table) -> String {
+    let Some((head, rows)) = table.split_first() else {
         return format!("# {title}\n");
     };
     let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
-    let escaped = |cell: &String| cell.replace('|', "\\|").replace('\n', " ");
+    let escaped = |cell: &String| {
+        let cell = cell.replace('|', "\\|").replace("\r\n", " ");
+        cell.replace(['\n', '\r'], " ")
+    };
     let mut note = format!("# {title}\n\n");
     note += &line(head.iter().map(escaped).collect());
     note += &line(vec!["---".to_owned(); head.len()]);
@@ -203,7 +196,7 @@ fn table_note(title: &str, csv: &str) -> String {
     note
 }
 
-fn csv_rows(csv: &str) -> Vec<Vec<String>> {
+fn csv_rows(csv: &str) -> Table {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();

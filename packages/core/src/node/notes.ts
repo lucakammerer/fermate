@@ -1,7 +1,8 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type BlockKind, UNSPACED, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
+import { type BlockKind, UNSPACED, basename, headingAt, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
 import { dayKey } from "../stats"
+import { ConflictError, ifPresent } from "./fs"
 import { NotFoundError, type Vault } from "./vault"
 
 export interface Preview {
@@ -19,7 +20,7 @@ const wordRe = (name: string) =>
 export function preview(vault: Vault, target: string, from?: string): Preview {
   const { path, anchor: rest } = vault.lead(target, from) ?? { path: "", anchor: "" }
   if (!/\.md$/i.test(path)) throw new NotFoundError(`Not found: ${target}`)
-  const anchor = rest.split("#")[1] ?? ""
+  const anchor = rest.slice(1)
   const source = vault.read(path).content
   const title = vault.files().find((f) => f.path === path)?.title ?? basename(path)
   const blocks = parseBlocks(source)
@@ -33,7 +34,7 @@ export function preview(vault: Vault, target: string, from?: string): Preview {
     end = subtreeEnd(blocks, i)
     indent = /^\s*/.exec(source.slice(start, end).split("\n", 1)[0])![0].length
   } else if (anchor) {
-    const i = blocks.findIndex((b) => b.kind === "heading" && b.text.trim().toLowerCase() === anchor.trim().toLowerCase())
+    const i = headingAt(blocks, anchor)
     if (i >= 0) {
       start = blocks[i].end
       end = blocks.find((b, j) => j > i && b.kind === "heading" && b.level <= blocks[i].level)?.start ?? end
@@ -56,14 +57,14 @@ export interface TaggedLine {
 }
 
 /** The lines in which links and tags count, with what hides them masked. */
-function proseLines(source: string): { kind: BlockKind; line: number; start: number; text: string; masked: string }[] {
+function proseLines(source: string, mask = maskInline): { kind: BlockKind; line: number; start: number; text: string; masked: string }[] {
   return parseBlocks(source)
     .filter(isProse)
     .flatMap((b) => {
       const { kind, line, start, end } = b
       const shown = splitLines(withoutId(source, b))
       const block = source.slice(start, end)
-      const masked = maskInline(block)
+      const masked = mask(block)
       let at = 0
       return splitLines(block).map((text, i) => {
         const from = at
@@ -80,22 +81,23 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
   const lines: TaggedLine[] = []
   for (const { path, title } of vault.files()) {
     if (!vault.tagsOf(path).some(isMeant)) continue
-    const found = proseLines(vault.read(path).content).filter((l) => maskedTags(l.masked).some(isMeant))
+    // Another program may have deleted the note a moment ago.
+    const source = ifPresent(() => readFileSync(join(vault.root, path), "utf8"))
+    if (source === undefined) continue
+    const found = proseLines(source).filter((l) => maskedTags(l.masked).some(isMeant))
     if (!found.length) notes.push({ path, title })
     for (const { line, text } of found) lines.push({ path, title, line, text })
   }
   return { notes, lines }
 }
 
-/** The names under which other notes may mention this one, but not very short ones. */
-const names = (title: string, path: string) => [...new Set([title, basename(path)].map((n) => n.normalize("NFC")))].filter((n) => n.length >= 3 || TWO_UNSPACED.test(n))
+/** The names under which other notes may mention this one, but not very short ones and none that `[[...]]` cannot hold. */
+const names = (title: string, path: string) =>
+  /[\]|]/.test(path) ? [] : [...new Set([title, basename(path)].map((n) => n.normalize("NFC")))].filter((n) => !n.includes("]") && (n.length >= 3 || TWO_UNSPACED.test(n)))
 const TWO_UNSPACED = new RegExp(`[${UNSPACED}]{2}`, "u")
 
-/** In a table the `|` of a link would start a new cell. */
-const linkable = (source: string) =>
-  proseLines(source)
-    .filter((l) => l.kind !== "table")
-    .map((l) => ({ ...l, masked: maskUnlinkable(l.masked) }))
+/** In a table the `|` of a link would start a new cell, and other links name a heading by its text. */
+const linkable = (source: string) => proseLines(source, maskUnlinkable).filter((l) => l.kind !== "table" && l.kind !== "heading")
 
 export function unlinked(vault: Vault, path: string): TaggedLine[] {
   const info = vault.files().find((f) => f.path === path)
@@ -108,7 +110,8 @@ export function unlinked(vault: Vault, path: string): TaggedLine[] {
   for (const [note, title] of notes) {
     if (out.length >= 50) break
     if (note === path || linked.has(note)) continue
-    const found = linkable(vault.read(note).content).filter((l) => words.some((re) => re.test(l.masked.normalize("NFC"))))
+    const source = ifPresent(() => readFileSync(join(vault.root, note), "utf8")) ?? ""
+    const found = linkable(source).filter((l) => words.some((re) => re.test(l.masked.normalize("NFC"))))
     for (const { line, text } of found) out.push({ path: note, title, line, text })
   }
   return out.slice(0, 50)
@@ -122,11 +125,11 @@ function lengthOf(text: string, composed: string): number {
 }
 
 export async function linkMention(vault: Vault, path: string, line: number, target: string): Promise<void> {
-  const info = vault.files().find((f) => f.path === target)
-  if (!info) throw new NotFoundError(`Not found: ${target}`)
-  const name = basename(target).normalize("NFC")
-  const link = vault.resolve(name, path) === target ? name : target.replace(/\.md$/i, "")
   await vault.edit(path, (src) => {
+    const info = vault.files().find((f) => f.path === target)
+    if (!info) throw new NotFoundError(`Not found: ${target}`)
+    const name = basename(target).normalize("NFC")
+    const link = vault.resolve(name, path) === target ? name : target.replace(/\.md$/i, "")
     const place = linkable(src).find((l) => l.line === line)
     if (!place) return src
     const composed = place.masked.normalize("NFC")
@@ -152,14 +155,20 @@ export async function dailyNote(vault: Vault, date = vault.now()): Promise<strin
   if (existsSync(join(vault.root, path))) return path
   const template = vault.files().find((f) => /^templates\/daily\.md$/i.test(f.path))
   const body = template ? fillTemplate(vault.read(template.path).content, day, date) : `# ${day}\n\n- `
-  await vault.write(path, body, null)
+  await vault.write(path, body, null).catch((e) => {
+    // Another program was faster.
+    if (!(e instanceof ConflictError)) throw e
+  })
   return path
 }
 
 export async function saveAttachment(vault: Vault, name: string, data: Uint8Array): Promise<string> {
   const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, "-").replace(/\s+/g, " ").trim() || "file"
   let path = `Attachments/${clean}`
-  for (let i = 2; existsSync(join(vault.root, path)); i++) path = `Attachments/${clean.replace(/(\.[^.]+)?$/, ` ${i}$1`)}`
-  await vault.writeBinary(path, data)
+  const find = () => {
+    for (let i = 2; existsSync(join(vault.root, path)); i++) path = `Attachments/${clean.replace(/(\.[^.]+)?$/, ` ${i}$1`)}`
+    return path
+  }
+  await vault.writeBinary(find, data)
   return path
 }

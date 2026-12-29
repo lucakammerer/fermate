@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react"
+import { Answers } from "./answers"
 import { api } from "./api"
+import { base } from "./base"
 import { isDemo } from "./demo"
 import { Drafts } from "./drafts"
 import { onVaultEvent } from "./events"
@@ -7,9 +9,15 @@ import { Pages } from "./pages"
 
 // The next visit to the demo gets another copy of the notes.
 const storage = isDemo ? sessionStorage : localStorage
-export const drafts = new Drafts(api, storage, new Pages(new BroadcastChannel("fermate.pages")))
+const pages = new Pages(new BroadcastChannel("fermate.pages"))
+export const drafts = new Drafts(api, storage, pages)
+export const answers = new Answers(api, storage, pages)
 drafts.restore()
-onVaultEvent((e) => drafts.event(e))
+void answers.restore()
+onVaultEvent((e) => {
+  drafts.event(e)
+  if (e.type === "reconnect") void answers.restore()
+})
 window.addEventListener("online", () => void drafts.saveAll())
 
 document.addEventListener("visibilitychange", () => {
@@ -28,7 +36,7 @@ interface LeftTitle {
   from: string
   now: string
 }
-const TITLE = "fermate.title"
+const TITLE = `fermate.title${base}`
 export function leaveTitle(left: LeftTitle): void {
   try {
     storage.setItem(TITLE, JSON.stringify(left))
@@ -36,6 +44,9 @@ export function leaveTitle(left: LeftTitle): void {
     // Without room only the name of the file stays as it was. The text has its title.
   }
 }
+/** The name that a file is getting, until it has it. Its note may be gone from the screen, and a reload breaks the request off before the page goes. */
+export const renaming: { title?: LeftTitle } = {}
+window.addEventListener("pagehide", () => renaming.title && leaveTitle(renaming.title))
 export function takeTitle(): LeftTitle | null {
   const left = JSON.parse(storage.getItem(TITLE) ?? "null") as LeftTitle | null
   storage.removeItem(TITLE)

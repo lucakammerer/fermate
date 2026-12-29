@@ -77,6 +77,9 @@ export function outsideEdit(state: EditorState, text: string, undoable: boolean)
   }
 }
 
+/** Where a place in the text of an editor is in a newer text. */
+export const placeIn = (state: EditorState, at: number, text: string): number => state.changes(changesTo(state.doc.toString(), text)).mapPos(at)
+
 export function setText(view: EditorView, text: string, undoable: boolean): void {
   if (view.state.doc.toString() !== text) view.dispatch(outsideEdit(view.state, text, undoable))
 }
