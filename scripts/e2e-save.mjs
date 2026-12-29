@@ -104,7 +104,7 @@ async function setUp(name, command, serviceWorkers = "allow") {
   const visit = async (path, prepare) => {
     const tab = await visitor.newPage()
     await prepare?.(tab)
-    tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message} [name: ${e.name}]`))
+    tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(urlOf(path), { waitUntil: "networkidle" })
     await tab.waitForSelector(editor)
@@ -144,7 +144,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       const startBrowser = async () => {
         const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
         const tab = await context.newPage()
-        tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message} [name: ${e.name}]`))
+        tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
         return tab
       }
       let tab = await startBrowser()
