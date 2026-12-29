@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -98,4 +98,16 @@ it("changes nothing in Anki the second time after a long text above a card was c
   await syncAnki(vault, { client })
   await vault.close()
   expect(client.mutations).toEqual([])
+})
+
+it("goes on deleting after a link came into the vault in the same days as a card went, or names the notes to delete by hand", async () => {
+  const { url } = await anki()
+  const dir = folder({ "a.md": "- a >> b ^g-aaaaaa\n- c >> d ^g-bbbbbb\n", "b.md": "- e >> f ^g-cccccc\n- g >> h ^g-dddddd\n" })
+  await sync(dir, url)
+  symlinkSync(folder({ "x.md": "" }), join(dir, "linked"))
+  put(dir, { "a.md": "- a >> b ^g-aaaaaa\n" })
+  await sync(dir, url)
+  put(dir, { "b.md": "- e >> f ^g-cccccc\n" })
+  const { deleted, skipped } = await sync(dir, url)
+  expect(deleted ? "a.md b.md" : skipped.join()).toMatch(/a\.md.*b\.md/)
 })
