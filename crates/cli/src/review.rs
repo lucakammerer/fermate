@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use fermate_core::fsrs::Rating;
-use fermate_core::schedule::LogEntry;
+use fermate_core::schedule::{LogEntry, last_review};
 use fermate_core::vault::Vault;
 
 use crate::{Result, now};
@@ -49,9 +49,11 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
         match key()? {
             'q' => break,
             'u' => {
-                // Not simply the last one, which can be of another program.
-                if let Some(last) = reviewed.pop() {
-                    vault.undo_review(&last, now())?;
+                let last = last_review(vault.review_entries());
+                let own = reviewed.pop_if(|own| last.is_some_and(|last| last.id == *own));
+                if let Some(id) = own {
+                    // By its id, as another program may have added a review that is not read yet.
+                    vault.undo_review(&id, now())?;
                 } else {
                     let text = "nothing to undo, the last review is not from this session";
                     show(&dim(text))?;
