@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { dataDir } from "../schedule"
 
@@ -7,7 +7,10 @@ export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
 /** Who may read and write the file stays the same as for the one it replaces. */
 export function atomicWrite(abs: string, content: string | Uint8Array, replaced = abs): void {
-  mkdirSync(dirname(abs), { recursive: true })
+  // A link stays one, and the file it leads to gets the text.
+  const isLink = ifPresent(() => lstatSync(abs))?.isSymbolicLink()
+  if (isLink) abs = realpathSync(abs)
+  makeFolder(dirname(abs))
   const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
   try {
     const old = ifPresent(() => statSync(replaced))
@@ -21,10 +24,40 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
       closeSync(fd)
     }
     renameSync(tmp, abs)
+    // Callers only know the folder of the link.
+    if (isLink) flushFolder(dirname(abs))
   } catch (e) {
     rmSync(tmp, { force: true })
     throw e
   }
+}
+
+/** What Windows and some file systems answer, which cannot flush folders. */
+const CANNOT_FLUSH = ["EACCES", "EINVAL", "EISDIR", "ENOTSUP", "EPERM"]
+
+/** Until a folder is on the disk, a power cut can take what is new in it, or bring back the file that was replaced. */
+export function flushFolder(folder: string): void {
+  try {
+    // One that is gone does not need it.
+    ifPresent(() => {
+      const fd = openSync(folder, "r")
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    })
+  } catch (e) {
+    if (!CANNOT_FLUSH.includes((e as NodeJS.ErrnoException).code!)) throw e
+  }
+}
+
+/** Also makes the folders above, all with their names on the disk. */
+export function makeFolder(folder: string): void {
+  const parents: string[] = []
+  for (let missing = folder; !existsSync(missing) && dirname(missing) !== missing; missing = dirname(missing)) parents.push(dirname(missing))
+  mkdirSync(folder, { recursive: true })
+  for (const parent of parents) flushFolder(parent)
 }
 
 type Access = Pick<Stats, "uid" | "gid" | "mode">
@@ -59,6 +92,7 @@ export function makeFolderLike(folder: string, { uid, gid, mode }: Access): void
   } finally {
     closeSync(fd)
   }
+  flushFolder(dirname(folder))
 }
 
 /** Lets nobody list or use a folder who may not do that with all of these. */
@@ -106,6 +140,8 @@ export function ownFile(dir: string, name: string): string {
 export function moveFile(from: string, to: string): void {
   atomicWrite(to, readFileSync(from), from)
   try {
+    // The original must not be gone before the copy is on the disk.
+    flushFolder(dirname(to))
     unlinkSync(from)
   } catch (e) {
     // If the file is gone all the same, the copy is the only one.

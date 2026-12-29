@@ -329,6 +329,60 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
     assert_eq!(vault.files().unwrap()[1].path, "b/c.md");
 }
 
+/// Bad zip files leave such names on macOS and Linux.
+#[cfg(unix)]
+#[test]
+fn a_note_with_a_backslash_in_its_name_is_not_taken_for_another() {
+    const NOTE: &str = "Bio\\Cell.md";
+    let (dir, mut vault) = vault_with(&[("Bio/Cell.md", CARD), (NOTE, "- a >> b\n")]);
+    let mut cards = vault.cards().unwrap().iter();
+    let key = cards.find(|row| row.card.path == NOTE).unwrap();
+    let key = key.card.key.clone();
+    let graded = vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    assert_eq!(graded.reps, 1);
+    vault.append(NOTE, "- c >> d").unwrap();
+    let note = content(&vault, NOTE);
+    assert!(note.starts_with("- a >> b ^g-") && note.ends_with("\n- c >> d\n"));
+    assert_eq!(vault.trash(NOTE).unwrap(), format!(".trash/{NOTE}"));
+    // A path from Windows still means the folder.
+    assert_eq!(content(&vault, NOTE), CARD);
+    assert_eq!(vault.create("Bio\\Core", "").unwrap().path, "Bio/Core.md");
+    assert!(dir.path().join("Bio/Core.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_stays_in_the_name_of_a_file_that_is_imported_or_moves_with_its_folder() {
+    let (dir, mut vault) = vault_with(&[
+        ("Bio\\Cell.md", "a"),
+        ("Bio/x\\y.md", "[[Bio/z]]\n"),
+        ("Bio/z.md", ""),
+    ]);
+    let import = plan(&[("Bio\\Cell.md", "new")]);
+    let target = "Bio\\Cell (imported).md";
+    for action in [Action::Rename, Action::Skip] {
+        let step = apply_plan(&mut vault, &import).unwrap().steps.remove(0);
+        assert_eq!((step.action, step.target.as_str()), (action, target));
+    }
+    let moved = vault.rename_folder("Bio", "Chem").unwrap();
+    assert_eq!(moved, ["Chem/x\\y.md", "Chem/z.md"]);
+    let paths = [target, "Bio\\Cell.md", "Chem/x\\y.md", "Chem/z.md"];
+    assert!(paths.iter().all(|path| dir.path().join(path).exists()));
+    let files = vault.files().unwrap().into_iter().map(|file| file.path);
+    assert_eq!(files.collect::<Vec<_>>(), paths);
+    assert_eq!(content(&vault, "Chem/x\\y.md"), "[[z]]\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn notes_stay_in_a_folder_with_a_backslash_in_its_name() {
+    let (dir, mut vault) = vault_with(&[("Bio\\Sub/a.md", CARD)]);
+    vault.rename("Bio\\Sub/a.md", "Bio\\Sub/b.md").unwrap();
+    vault.create("Bio\\Sub/New/c", "").unwrap();
+    let paths = ["Bio\\Sub/New/c.md", "Bio\\Sub/b.md"].map(|path| dir.path().join(path));
+    assert!(snapshot(dir.path()).into_keys().eq(paths));
+}
+
 #[test]
 fn a_copied_note_keeps_its_cards_without_the_original() {
     let (_dir, mut vault) = vault_with(&[("a.md", CARD), ("b.md", CARD)]);
@@ -1311,6 +1365,181 @@ fn the_next_review_is_kept_when_a_crash_left_half_a_line() {
         assert_eq!(history(&vault, KEY).len(), reviews);
         assert!(std::fs::read(&log).unwrap().starts_with(before));
     }
+}
+
+/// Nothing that is written to `/dev/null` can be flushed to a disk.
+#[cfg(unix)]
+#[test]
+fn a_review_that_does_not_reach_the_disk_is_not_reported_as_saved() {
+    let (dir, mut vault) = vault_with(&[("a.md", CARD)]);
+    std::os::unix::fs::symlink("/dev/null", dir.path().join(LOG)).unwrap();
+    let graded = vault.grade(KEY, Rating::Good, 0, None, "");
+    assert!(matches!(graded, Err(Error::File(..))), "{graded:?}");
+}
+
+/// Errors of the disk for the thread of one test.
+#[cfg(target_os = "linux")]
+mod disk {
+    use std::cell::Cell;
+
+    use libc::{c_int, c_long};
+
+    thread_local! {
+        /// For the log, the only file that is flushed without its times.
+        pub static LOG_ERROR: Cell<c_int> = const { Cell::new(0) };
+        pub static FOLDER_ERROR: Cell<c_int> = const { Cell::new(0) };
+    }
+
+    fn flush(call: c_long, file: c_int, error: c_int) -> c_int {
+        if error == 0 {
+            // SAFETY: The call takes any number.
+            return unsafe { libc::syscall(call, file) as c_int };
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn fdatasync(file: c_int) -> c_int {
+        flush(libc::SYS_fdatasync, file, LOG_ERROR.get())
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn fsync(file: c_int) -> c_int {
+        // SAFETY: All zeros are valid, and the call fills it.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: The pointer is valid for the call.
+        unsafe { libc::fstat(file, &mut stat) };
+        let is_folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
+        let error = if is_folder { FOLDER_ERROR.get() } else { 0 };
+        flush(libc::SYS_fsync, file, error)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_did_not_reach_the_disk_is_written_again_and_counts_once() {
+    type Send = fn(&mut Vault) -> Result<(), Error>;
+    let sent: [(&str, Send, usize); 4] = [
+        (
+            "\"id\":\"r1\"",
+            |vault| {
+                let shown = Shown {
+                    id: Some("r1"),
+                    reps: Some(1),
+                };
+                let graded = vault.grade_shown(KEY, Rating::Good, 0, None, "web", shown);
+                graded.map(drop)
+            },
+            2,
+        ),
+        (
+            "\"src\":\"mcp\"",
+            |vault| vault.grade(KEY, Rating::Good, 0, None, "mcp").map(drop),
+            2,
+        ),
+        (
+            "\"undo\":\"first\"",
+            |vault| vault.undo_review("first", 0).map(drop),
+            0,
+        ),
+        (
+            "\"id\":\"anki-1\"",
+            |vault| {
+                let review = Review {
+                    id: "anki-1".to_owned(),
+                    key: KEY.to_owned(),
+                    rating: Rating::Good,
+                    at: 0,
+                    ms: None,
+                    src: None,
+                };
+                vault.import_reviews(&[review]).map(drop)
+            },
+            2,
+        ),
+    ];
+    for (line, send, reviews) in sent {
+        let first = review_line("first", "2026-10-19T08:00:00Z");
+        let (dir, mut vault) = vault_with(&[("a.md", CARD), (LOG, &first)]);
+        disk::LOG_ERROR.set(libc::EIO);
+        let failed = send(&mut vault);
+        assert!(matches!(failed, Err(Error::File(..))), "{failed:?}");
+        disk::LOG_ERROR.set(0);
+        send(&mut vault).unwrap();
+        // The system forgets what it could not write, so flushing it again would not be enough.
+        let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+        assert_eq!(log.matches(line).count(), 2, "{log}");
+        assert_eq!(history(&vault, KEY).len(), reviews);
+        assert_same_after_opening(dir.path(), &vault, KEY);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_stays_until_the_name_of_its_copy_is_on_the_disk_unless_folders_cannot_be_flushed() {
+    let (dir, mut vault) = vault_with(&[("a.md", CARD), (".trash/old.md", "")]);
+    let before = snapshot(dir.path());
+    for error in [libc::EIO, libc::ENOSPC] {
+        disk::FOLDER_ERROR.set(error);
+        let trashed = vault.trash("a.md").map(drop);
+        let renamed = vault.rename("a.md", "b.md").map(drop);
+        disk::FOLDER_ERROR.set(0);
+        for moved in [trashed, renamed] {
+            assert!(matches!(moved, Err(Error::File(..))), "{moved:?}");
+        }
+        assert_eq!(snapshot(dir.path()), before);
+    }
+    for (error, from, to) in [
+        (libc::EINVAL, "a.md", "b.md"),
+        (libc::EOPNOTSUPP, "b.md", "c.md"),
+    ] {
+        disk::FOLDER_ERROR.set(error);
+        let renamed = vault.rename(from, to);
+        disk::FOLDER_ERROR.set(0);
+        renamed.unwrap();
+        assert_eq!(card_paths(&vault), [to]);
+    }
+}
+
+#[test]
+fn one_of_the_grades_counts_that_two_programs_give_a_card_at_once() {
+    const NAME: &str = "one_of_the_grades_counts_that_two_programs_give_a_card_at_once";
+    if let Ok(program) = std::env::var("FERMATE_TEST_PROGRAM") {
+        let mut vault = open(Path::new(&std::env::var_os("FERMATE_TEST_VAULT").unwrap()));
+        for reps in 0..500 {
+            let shown = Shown {
+                id: Some(&format!("{reps} {program}")),
+                reps: Some(reps),
+            };
+            let graded = vault.grade_shown(KEY, Rating::Good, 0, None, "", shown);
+            assert!(
+                matches!(graded, Ok(_) | Err(Error::Graded(_))),
+                "{graded:?}"
+            );
+        }
+        return;
+    }
+    let (dir, vault) = vault_with(&[("a.md", CARD)]);
+    drop(vault);
+    let programs = ["a", "b"].map(|program| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("FERMATE_TEST_VAULT", dir.path())
+            .env("FERMATE_TEST_PROGRAM", program)
+            .spawn()
+            .unwrap()
+    });
+    // All of them have to end before the folder is deleted.
+    let ends = programs.map(|mut program| program.wait().unwrap());
+    assert!(ends.iter().all(|end| end.success()));
+    let vault = open(dir.path());
+    let graded = history(&vault, KEY).into_iter();
+    let graded = graded.map(|id| id.split(' ').next().unwrap().parse().unwrap());
+    assert_eq!(graded.collect::<Vec<u32>>(), Vec::from_iter(0..500));
 }
 
 #[test]
@@ -3164,6 +3393,32 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
     }
 }
 
+/// This is what is left when the program is killed after it changed the links.
+#[test]
+fn a_folder_rename_that_was_killed_can_be_repeated() {
+    let files = [
+        ("Cell.md", "x\n"),
+        ("Bio/Cell.md", "y\n"),
+        ("Bio/a.md", "[[Bio/Cell]]\n"),
+        ("b.md", "[[Bio/Cell]] [[a]]\n"),
+    ];
+    let texts = |vault: &Vault| {
+        let paths = vault.files().unwrap().into_iter().map(|file| file.path);
+        let texts = paths.map(|path| (content(vault, &path), path));
+        texts.collect::<Vec<_>>()
+    };
+    let (_dir, mut vault) = vault_with(&files);
+    vault.rename_folder("Bio", "Chem").unwrap();
+    let expected = texts(&vault);
+    let (a, b) = (content(&vault, "Chem/a.md"), content(&vault, "b.md"));
+    assert_eq!([&*a, &*b], ["[[Chem/Cell]]\n", "[[Chem/Cell]] [[a]]\n"]);
+    let [cell, other, ..] = files;
+    let killed = [cell, other, ("Bio/a.md", &*a), ("b.md", &*b)];
+    let (_dir, mut vault) = vault_with(&killed);
+    vault.rename_folder("Bio", "Chem").unwrap();
+    assert_eq!(texts(&vault), expected);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_deleted_gets_no_second_copy() {
@@ -3395,6 +3650,25 @@ fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
 
 #[cfg(unix)]
 #[test]
+fn the_file_that_a_link_leads_to_is_written_and_the_link_stays() {
+    let (dir, mut vault) = vault_with(&[("Bio/Inbox.md", "a\n")]);
+    let (file, link) = (dir.path().join("Bio/Inbox.md"), dir.path().join("Inbox.md"));
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    vault.append("Inbox.md", "b").unwrap();
+    let text = content(&vault, "Inbox.md") + "c\n";
+    vault.write("Inbox.md", &text, Base::Any).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\nb\nc\n");
+    // The new name would get a copy.
+    let renamed = vault.rename("Inbox.md", "Start.md");
+    assert!(matches!(renamed, Err(Error::InvalidPath(_))), "{renamed:?}");
+    assert_eq!(std::fs::read_link(&link).unwrap(), file);
+    std::fs::remove_file(&file).unwrap();
+    assert!(vault.append("Inbox.md", "d").is_err());
+    assert_eq!(std::fs::read_link(&link).unwrap(), file);
+}
+
+#[cfg(unix)]
+#[test]
 fn files_behind_links_stay_out_of_the_vault_when_they_change() {
     let outside = tempfile::tempdir().unwrap();
     let write = |content| std::fs::write(outside.path().join("a.md"), content).unwrap();
@@ -3455,14 +3729,13 @@ fn a_file_behind_a_link_is_read_but_never_written() {
         vault.append("Linked/b.md", "- more").map(drop),
         daily_note(&mut vault, 0).map(drop),
         save_attachment(&mut vault, "a.png", b"").map(drop),
+        vault.append("file.md", "- more").map(drop),
     ];
     for refused in refused {
         assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
     }
-    // The note takes the place of such a link.
-    for path in ["file.md", "gone.md"] {
-        vault.append(path, "- more").unwrap();
-    }
+    assert!(vault.append("gone.md", "- more").is_err());
+    assert!(dir.path().join("file.md").is_symlink());
     assert_eq!(snapshot(outside.path()), before);
     assert_eq!(content(&vault, "Linked/b.md"), CARD);
 }

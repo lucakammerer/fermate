@@ -1315,6 +1315,7 @@ const VAULT_PATHS: &[&str] = &[
     "Bio/Äpfel/1 a.md",
     "Bio/Äpfel/10 a.md",
     "Bio/apfel.md",
+    "Bio\\apfel.md",
     "ÄÖ/cell copy.md",
     "Zebra.md",
     "a_b-c.md",

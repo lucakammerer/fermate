@@ -11,13 +11,15 @@ What still holds and is not obvious from the code.
 - **A cloze beats a delimiter.** A line with `{{...}}` makes only cloze cards.
 - **Links resolve like in Obsidian**: exact path, then the name closest to the folder of the note, then the shortest path. A Markdown link looks next to its note first.
 - **A rename that would break a link is refused.** Links change first and the file moves last, so a rename that was killed can be repeated.
+- **What is reported as saved is on the disk.** This holds for the text of a note, a line in the review log, and the names of new files and folders. So the log is flushed once for each review, undo or import, and the folder of a changed note once for each call, for an import once for every 100 files. What other programs changed is only read and never flushed. Folders cannot be flushed on Windows and some file systems, and the Obsidian plugin can only append. Every other error is reported. Linux forgets what it could not write, so lines of the log that met an error are written again with the next review. They can then be in the log twice and count once.
 - **Marks in a PDF are Markdown**, in `<name> highlights.md` next to it. There is no other store for them.
-- **Symbolic links are only read.** What is behind one is not in the index and opens only by its path. A write, a rename, a deletion or an import through a folder that is a link is refused, as it would change files outside of the vault. Where a note itself is a link, a write puts a file in its place.
+- **A `\` separates folders only if no file has it in its name.** Paths from Windows come this way, but on macOS and Linux `Bio\Cell.md` can also be one name, for example from a bad zip file. A new file in a folder with such a name goes there. This is decided once, when a path comes in.
+- **Symbolic links are only read.** What is behind one is not in the index and opens only by its path. A write, a rename, a deletion or an import through a folder that is a link is refused, as it would change files outside of the vault. Where a note itself is a link, a write changes the note that it leads to, and is refused if that is not in the vault. Such a note cannot be renamed, as the new name would get a copy.
 - **Notes that are not valid UTF-8** can be read and reviewed, but not changed.
 
 ## Several programs on one folder
 
-- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides.
+- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
 - **The index does not use WAL**, because a folder sync that replaces the file would then lose writes. A damaged index is deleted and made again.
 - **Conflict copies of the review log are read, not merged.** Every `reviews*.jsonl` counts, each review once.
 - **The index belongs to one user.** It has the text of private notes, so others get their own with what they may read.
@@ -33,6 +35,10 @@ What still holds and is not obvious from the code.
 - **SQLite of Node** instead of a native module. The whole server is one file without `node_modules`.
 - **MCP over HTTP has no state.** Every request gets a new server.
 - **Fermate decides in the Anki sync** which cards exist and when they are due. Edits of simple cards and reviews go both ways. A second sync changes nothing.
+- **The Anki sync deletes only what is gone for certain**, as a deleted note loses its schedule there. `anki.json` has the note of every card. A card is gone at once if its note is there without it, or is in the trash of the vault. If the whole note is missing, a folder sync may not have brought it yet, so its cards stay until a sync at least a day later still finds the folder without it. The day starts again when the note or the folder was away in between.
+- **A folder that is not mounted never leads to a deletion**, no matter how long. A folder counts as there if it still has a card from the last sync; a new note in it proves nothing. If the folder is gone and one of its notes is in another folder under the same name, it was renamed. Otherwise the cards stay in Anki and only the user can delete them there. This also holds for cards that were synced last before `anki.json` had their notes.
+- **A card can have moved to a place that cannot be read**: a closed note or folder, a link, or a note that iCloud keeps off this device. If such a place is new when a card goes, the card stays in Anki until the place can be read or is gone. Other deletions go on. Every message of the sync names the notes in question.
+- **Reviews come from Anki before anything is deleted there.** An edit from Anki waits for the next sync if another program has changed the note meanwhile.
 - **Imports are plans.** They are shown first, never overwrite, and can be applied again.
 - **Basic auth is the login.** The browser sends it with every request, also with server-sent events, so the app needs no login page. The name does not matter. Without a password the server only listens on this computer.
 - **The demo has no way to a real vault.** With `FERMATE_DEMO=1` the server ignores every configured folder. What visitors upload is sent in a sandbox and never runs as a page of the website.

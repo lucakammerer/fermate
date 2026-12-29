@@ -386,7 +386,10 @@ fn every_tool_answers_like_the_reference() {
             "quiz",
             json!({ "course": "Linear Algebra", "reveal": true }),
         ),
-        ("grade_card", json!({ "key": "nope", "rating": 3 })),
+        (
+            "grade_card",
+            json!({ "key": "nope", "rating": 3, "reps": 0 }),
+        ),
         ("get_study_plan", json!({ "other": 1 })),
         ("stats", json!({ "course": "Linear Algebra" })),
     ];
