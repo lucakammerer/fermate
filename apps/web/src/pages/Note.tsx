@@ -21,7 +21,7 @@ import { detectIndent } from "../editor/outliner"
 import { type Place, badgeFor, setBadges } from "../editor/preview"
 import { runTo } from "../editor/run"
 import { editorExtensions } from "../editor/setup"
-import { fromOutside, setText } from "../editor/sync"
+import { fromOutside, placeIn, setText } from "../editor/sync"
 import { takeFresh, useActions } from "../lib/actions"
 import { ApiError, type Mention, api, known } from "../lib/api"
 import { base } from "../lib/base"
@@ -203,7 +203,15 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
             editorExtensions({
               indent: detectIndent(content),
               placeholder: t("emptyNote"),
-              env: { path, t: t as (k: string) => string },
+              env: {
+                path,
+                t: t as (k: string) => string,
+                insertLater: (last, at, words) =>
+                  void drafts.load(d.path).then((now) => {
+                    const place = placeIn(last, at, now.text)
+                    drafts.change(now, now.text.slice(0, place) + words + now.text.slice(place))
+                  }, tell),
+              },
               onUp: toTitle,
               onLink: (...link) => void openRef.current(...link).catch(tell),
               names: () => {

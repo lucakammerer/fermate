@@ -56,7 +56,7 @@ export function editorExtensions(opts: {
     snippetKeymap.of([{ key: "Tab", run: nextSnippetField, shift: prevSnippetField }, { key: "Enter", run: nextSnippetField }, { key: "Escape", run: clearSnippet }]),
     formatToolbar(opts.env.t),
     linkPreview(opts.env.t("notFound")),
-    pasteFiles,
+    pasteFiles(opts.env),
     search({ top: true }),
     EditorState.phrases.of(Object.fromEntries(PHRASES.map(([phrase, key]) => [phrase, opts.env.t(key)]))),
     // Not cut off by the page, which scrolls.
