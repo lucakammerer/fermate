@@ -30,9 +30,12 @@ jobs:
       - if: ${{ !cancelled() }}
         run: pnpm lint
 
-  pdf:
+  pictures:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CHROME_PATH: /usr/bin/google-chrome
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -41,17 +44,35 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - name: font
+        run: |
+          mkdir -p .run/out .run/font ~/.fonts ~/.config/fontconfig
+          gh release download v4.1 -R rsms/inter -p "Inter-4.1.zip" -D .run/font
+          unzip -q -j .run/font/Inter-4.1.zip InterVariable.ttf -d .run/font
+          cp .run/font/InterVariable.ttf ~/.fonts/
+          cp .run/font/InterVariable.ttf .github/probe/
+          echo '<fontconfig><match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="prepend" binding="strong"><string>Inter Variable</string></edit></match></fontconfig>' > ~/.config/fontconfig/fonts.conf
+          fc-cache -f
+          fc-match system-ui
+          sed -i 's/-apple-system, BlinkMacSystemFont, "SF Pro Text"/"Inter Variable"/' apps/web/site/site.css apps/web/src/app.css
+          grep -c '"Inter Variable"' apps/web/site/site.css apps/web/src/app.css
+      - run: node .github/probe/pdf.mjs .github/probe/pdf.html .run/out
       - run: |
-          cd .github/probe
-          npm pack @fontsource-variable/inter@5
-          tar xzf fontsource-variable-inter-*.tgz --strip-components=1
-          cd ../..
-          cp .github/probe/pdf.mjs scripts/pdf.mjs
-          mkdir -p .run/out
-          node scripts/pdf.mjs .github/probe/pdf.html .run/out
+          [ -e "demo/en/Computer Architecture/Memory Hierarchy.pdf" ] || cp ".run/out/Memory Hierarchy.pdf" "demo/en/Computer Architecture/"
+          pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
+      - name: visit
+        run: |
+          pnpm demo .run/en --reset --from demo/en
+          FERMATE_DEMO=1 node packages/cli/dist/fermate.js serve --port 4751 &
+          node packages/cli/dist/fermate.js serve --vault .run/en --port 4752 &
+          for port in 4751 4752; do curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:$port/api/health; done
+          node scripts/screenshots.mjs
+          cp apps/web/site/public/og.png apps/web/site/public/og-en.png docs/today.png .run/github.png .run/out/
+          node .github/probe/demo.mjs .run/out
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          name: pdf
+          name: pictures
           path: .run/out
           include-hidden-files: true
+          retention-days: 7
