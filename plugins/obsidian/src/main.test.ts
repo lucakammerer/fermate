@@ -68,9 +68,7 @@ vi.mock("obsidian", () => {
   class Component {
     load() {}
   }
-  class MarkdownView {
-    constructor(public save: () => Promise<void>) {}
-  }
+  class MarkdownView {}
   class Notice {
     constructor(message: string) {
       notices.push(message)
@@ -111,6 +109,9 @@ function fakeApp(files: Record<string, string | Buffer>, hidden = new Map<string
   const views: { view: unknown }[] = []
   return { app: { vault, workspace: { onLayoutReady: (f: () => void) => f(), getLeavesOfType: () => views } }, files, hidden, vault, views }
 }
+
+/** A note in an editor, which had `data` when it was opened and has `text` by now. */
+const editor = (path: string, data: string, text: string, save: () => Promise<void>) => ({ view: Object.assign(new (MarkdownView as unknown as new () => object)(), { file: { path }, data, getViewData: () => text, save }) })
 
 const LOG = ".fermate/reviews.jsonl"
 const TWO = "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> Protein ^g-bbbbbb\n"
@@ -414,13 +415,25 @@ it("goes on with the others when a card changed or its note cannot take an id", 
 it("saves what is typed into the open note before a card gets its id", async () => {
   const { files, views } = await openReview({ "Bio.md": "- Nucleus >> DNA\n" })
   await reveal("Nucleus")
-  views.push({ view: new (MarkdownView as unknown as new (save: () => Promise<void>) => object)(async () => void (files["Bio.md"] = "- Nucleus >> DNA and more\n")) })
+  const typed = "- Nucleus >> DNA and more\n"
+  views.push(editor("Bio.md", "- Nucleus >> DNA\n", typed, async () => void (files["Bio.md"] = typed)))
   press("3")
   await vi.waitFor(() => expect(notices).toHaveLength(1))
   await reveal("Nucleus")
   await shows("and more")
   press("3")
   await vi.waitFor(() => expect(files["Bio.md"]).toMatch(/^- Nucleus >> DNA and more \^g-\w{6}\n$/))
+})
+
+it("grades new cards while another open note cannot be saved", async () => {
+  const { files, plugin, ratings, views } = await openReview({ "Locked.md": "Text\n" })
+  views.push(editor("Locked.md", "Text\n", "Text and more\n", async () => Promise.reject(new Error("EACCES"))))
+  files["Bio.md"] = "- Nucleus >> DNA\n"
+  plugin.openReview()
+  await reveal("Nucleus")
+  press("3")
+  await vi.waitFor(() => expect(ratings()).toHaveLength(1))
+  expect(notices).toEqual([])
 })
 
 it("gives no card the id of another one", async () => {
