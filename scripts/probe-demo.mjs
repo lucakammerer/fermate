@@ -79,12 +79,26 @@ for (const [name, content] of Object.entries(notes)) {
   await timed(`rename: ${name}`, () => v("POST", "rename", { from: "Big.md", to: "Bigger.md" }))
 }
 
+// Every sign in long rows, as a visitor could try.
+{
+  const v = await visit()
+  await v("PUT", "file", { path: "Mine.md", content: "a\n" })
+  const signs = [..."!\"#$%&'*+,-./:;=?@\\^_`|~", "**", "__", "``", "$$", "~~", "==", ">>", "((", "[[", "{{", "](", "![", "<b>", "</", "&a", "^g-", "- ", "1. ", "| ", "---", "- a >> "]
+  for (const sign of signs) {
+    for (const [way, unit] of [["row", sign], ["words", `${sign}a `], ["lines", `${sign}a\n`], ["cards", `- ${sign}a >> b\n`]]) {
+      const size = /[[\](){}<>]/.test(unit) ? Math.min(49_000, Math.floor(2900 / unit.replace(/[^[\](){}<>]/g, "").length) * unit.length) : 49_000
+      await timed(`row of signs: ${JSON.stringify(sign)} ${way}`, () => v("PUT", "file", { path: "Mine.md", content: unit.repeat(Math.floor(size / unit.length)) }))
+      await timed(`unlinked: ${JSON.stringify(sign)} ${way}`, () => v("GET", "unlinked?path=Mine.md"))
+    }
+  }
+}
+
 // A copy that is as full as the limits allow.
 const full = await visit()
 let saved = 0
 for (let i = 0; i < 12; i++) if ((await full("PUT", "file", { path: `Full ${i}.md`, content: Array.from({ length: 75 }, (_, k) => `- question ${i} ${k} ${words} >> answer ${words} ${words} [[Inbox]] Inbox #a\n`).join("") + fill((k) => `- ${words} Inbox ${k}\n`, 12_000) })).status === 200) saved++
 const cards = await (await full("GET", "cards")).json()
-rows.push([0, 0, 0, 0, `--- full copy: ${saved} notes, ${cards.length} cards`])
+console.log(`PROBE --- full copy: ${saved} notes, ${cards.length} cards`)
 await timed("full: first grade", () => full("POST", "grade", { key: cards.at(-1).key, rating: 3 }))
 await timed("full: second grade", () => full("POST", "grade", { key: cards.at(-2).key, rating: 3 }))
 for (let i = 0; i < 1500; i++) await full("POST", "grade", { key: cards[i % 20].key, rating: 1 + (i % 4) })
@@ -105,6 +119,6 @@ await timed("full: opened again", () => full("GET", "files"))
 stop = true
 await pulse
 console.log(`PROBE ${"others wait".padStart(12)} ${"took".padStart(6)} status  bytes  request`)
-for (const [w, t, s, b, name] of rows.sort((x, y) => y[0] - x[0]).slice(0, 70)) console.log(`PROBE ${String(w).padStart(9)} ms ${String(t).padStart(6)} ${String(s).padStart(6)} ${String(b).padStart(8)}  ${name}`)
+for (const [w, t, s, b, name] of rows.sort((x, y) => y[0] - x[0]).slice(0, 40)) console.log(`PROBE ${String(w).padStart(9)} ms ${String(t).padStart(6)} ${String(s).padStart(6)} ${String(b).padStart(8)}  ${name}`)
 server.kill()
 process.exit()

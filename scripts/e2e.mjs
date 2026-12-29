@@ -750,7 +750,11 @@ check(!existsSync(join(vault, "C.md")), "clicking a link to a name with a # make
 await page.goto(`${base}/courses?course=Linear%20Algebra&exam`, { waitUntil: "networkidle" })
 const courseFile = () => read("Linear Algebra/course.md")
 check(await page.evaluate(() => document.activeElement?.type === "date"), "the settings of a course start at its exam")
-await page.keyboard.type("03022031", { delay: 60 })
+// The WebKit of Playwright does not go to the month and the year by itself, also in a plain field.
+for (const [i, part] of (engine === "webkit" ? ["03", "02", "2031"] : ["03022031"]).entries()) {
+  if (i) await page.keyboard.press("ArrowRight")
+  await page.keyboard.type(part, { delay: 60 })
+}
 await page.keyboard.press("Tab")
 check(await until(() => /exam: .?2031-0[23]-0[23]/.test(courseFile())), "the date of an exam can be typed")
 await page.locator("main select").selectOption("95")
@@ -1132,11 +1136,13 @@ for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear
 // The first picture is the finished page: nothing moves and no word is added after it. The Rust server does not put the data into the page yet.
 if (await page.locator("#start").count()) {
   const start = await browser.newContext({ ...VISITOR, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
-  await start.addInitScript(() => {
+  await start.addInitScript((waits) => {
     window.moved = 0
     new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
-    window.requestAnimationFrame(() => (window.first = document.body.innerText))
-  })
+    const look = () => (window.first = document.body.innerText) || (waits && window.requestAnimationFrame(look))
+    window.requestAnimationFrame(look)
+    // Firefox does not know `blocking="render"` and shows the empty ground before the app is there.
+  }, engine === "firefox")
   for (const path of ["/", "/review", "/plan", "/courses?course=Linear%20Algebra", "/notes", "/note/Inbox.md", "/search?q=cache"]) {
     const tab = await start.newPage()
     await tab.goto(base + path, { waitUntil: "networkidle" })

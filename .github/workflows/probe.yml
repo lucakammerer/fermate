@@ -81,13 +81,19 @@ jobs:
           sed -i 's/if (!ok) throw new Error(`FAIL ${msg}`)/if (!ok) return console.log(`FAIL ${msg}`)/' scripts/e2e.mjs
           pnpm e2e .run/demo-vault
       - if: always()
-        run: node scripts/probe-date.mjs
+        run: node scripts/probe-close.mjs
 
   demo:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, work/browsers]
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -95,7 +101,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: node scripts/probe-demo.mjs
+      - run: |
+          curl -sSfo scripts/probe-demo.mjs https://raw.githubusercontent.com/lucakammerer/fermate/${{ github.sha }}/scripts/probe-demo.mjs
+          node scripts/probe-demo.mjs
 
   rust:
     runs-on: ubuntu-latest
