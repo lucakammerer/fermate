@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A review, a note and the name of a new file are on the disk before they are shown as saved, so a power cut no longer takes the last ones. An error of the disk is reported, and the review is written again when it is sent again
+- A note no longer loses its text when Fermate changes it in the moment in which Obsidian or another program saves it. These programs empty a note before they write it, and Fermate took that for the whole note. It now waits until nobody has written the note for 0.2 seconds. The cards of such a note no longer disappear for a moment, and the Anki sync no longer deletes them. If a note is empty, its cards stay in Anki for a day
 - Two programs that grade a card at once no longer both count
 - Linking a mention no longer changes headings, footnotes, references or addresses
 - Links to headings with punctuation and to `Note#Heading#Subheading` lead to the heading
