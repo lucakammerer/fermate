@@ -22,6 +22,12 @@ pub fn definitions() -> String {
     TOOLS.lines().map(str::trim).collect()
 }
 
+pub fn is_write(name: &str) -> bool {
+    let tools: Vec<Value> = serde_json::from_str(TOOLS).unwrap_or_default();
+    let tool = tools.iter().find(|tool| tool["name"] == name);
+    tool.is_some_and(|tool| tool["annotations"]["readOnlyHint"] != true)
+}
+
 pub fn call(vault: &mut Vault, name: &str, args: &Value, now: i64) -> Result<String> {
     let tools: Vec<Value> = serde_json::from_str(TOOLS)?;
     let Some(tool) = tools.iter().find(|tool| tool["name"] == name) else {

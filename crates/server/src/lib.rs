@@ -2,6 +2,7 @@
 
 mod access;
 pub mod ai;
+mod mcp;
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +15,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::sse::{self, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fermate_core::fsrs::{Rating, State as Learned};
@@ -61,7 +62,7 @@ pub fn app(
     vault: Arc<Mutex<Vault>>,
     web: Option<&Path>,
     password: Option<&str>,
-    _token: Option<&str>,
+    token: Option<&str>,
     ai: Option<Ai>,
     now: fn() -> i64,
 ) -> Router {
@@ -87,7 +88,7 @@ pub fn app(
     if let Some(web) = web {
         app = app.merge(files(web));
     }
-    let guard = Guard::new(password, now);
+    let guard = Guard::new(password, token, now);
     app.layer(from_fn(move |request, next| {
         guard.clone().check(request, next)
     }))
@@ -441,6 +442,7 @@ fn api() -> Router<Shared> {
         .route("/api/highlight", post(highlight))
         .route("/api/ai", get(ai_available))
         .route("/api/ai/cards", post(suggest_cards))
+        .route("/mcp", any(mcp::handle))
 }
 
 async fn read(State(api): Api, Query(of): Query<OfPath>) -> Response {

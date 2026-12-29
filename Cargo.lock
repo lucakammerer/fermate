@@ -395,6 +395,7 @@ dependencies = [
  "axum",
  "base64",
  "fermate-core",
+ "fermate-mcp",
  "futures-util",
  "hyper",
  "hyper-util",

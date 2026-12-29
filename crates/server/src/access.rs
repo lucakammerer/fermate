@@ -19,15 +19,12 @@ const MAX_WRONG_TOGETHER: u32 = 100;
 const WAIT_MS: i64 = 60_000;
 
 #[derive(Clone)]
-pub enum Guard {
-    Password {
-        password: String,
-        logins: Arc<Mutex<Logins>>,
-        now: fn() -> i64,
-    },
-    /// Without a password the server only listens on this computer. A website could still reach it
-    /// through a name of its own that leads here.
-    Localhost,
+pub struct Guard {
+    password: Option<String>,
+    /// For agents, on `/mcp` in place of the password.
+    token: Option<String>,
+    logins: Arc<Mutex<Logins>>,
+    now: fn() -> i64,
 }
 
 /// An IPv6 network has many addresses, so it has a limit too. It does not count for who has already
@@ -41,67 +38,78 @@ pub struct Logins {
 }
 
 impl Guard {
-    pub fn new(password: Option<&str>, now: fn() -> i64) -> Self {
-        match password {
-            Some(password) => Self::Password {
-                password: password.to_owned(),
-                logins: Arc::default(),
-                now,
-            },
-            None => Self::Localhost,
+    pub fn new(password: Option<&str>, token: Option<&str>, now: fn() -> i64) -> Self {
+        Self {
+            password: password.map(str::to_owned),
+            token: token.map(str::to_owned),
+            logins: Arc::default(),
+            now,
         }
     }
 
     pub async fn check(self, request: Request, next: Next) -> Response {
-        let headers = request.headers();
-        match self {
-            Self::Password {
-                password,
-                logins,
-                now,
-            } => {
-                let (now, (proxy, visitor)) = (now(), origin(&request));
-                let mut logins = lock(&logins);
-                logins.wrong.retain(|_, (_, until)| *until > now);
-                let own = format!("{proxy} {}", network(&visitor, 4));
-                let mut limits = vec![(own.clone(), MAX_WRONG)];
-                if !logins.known.contains(&own) {
-                    let network = format!("{proxy} {}/48", network(&visitor, 3));
-                    limits.push((network, MAX_WRONG_TOGETHER));
-                }
-                let stops = limits.iter().filter_map(|(from, most)| {
-                    let (count, until) = logins.wrong.get(from)?;
-                    (count >= most).then_some(*until)
-                });
-                if let Some(until) = stops.max() {
-                    let wait = [(
-                        header::RETRY_AFTER,
-                        ((until - now + 999) / 1000).to_string(),
-                    )];
-                    let error = "Too many wrong logins";
-                    return (StatusCode::TOO_MANY_REQUESTS, wait, error).into_response();
-                }
-                let given = headers.get(header::AUTHORIZATION);
-                if !given.is_some_and(|given| has_password(given, &password)) {
-                    if given.is_some() {
-                        for (from, _) in limits {
-                            logins.wrong.entry(from).or_insert((0, now + WAIT_MS)).0 += 1;
-                        }
-                    }
-                    let realm = format!("Basic realm=\"{}\"", fermate_core::app_name());
-                    let realm = [(header::WWW_AUTHENTICATE, realm)];
-                    return (StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response();
-                }
-                logins.known.insert(own);
-            }
-            Self::Localhost => {
-                let host = headers.get(header::HOST);
-                if !host.is_some_and(|host| host.to_str().is_ok_and(is_localhost)) {
-                    return (StatusCode::FORBIDDEN, "Forbidden host").into_response();
-                }
+        let token = self.token.as_deref();
+        let token = token.filter(|_| request.uri().path() == "/mcp");
+        if let Some(expected) = token.or(self.password.as_deref())
+            && let Some(refusal) = self.refusal(&request, expected, token.is_some())
+        {
+            return refusal;
+        }
+        // Without a password the server only listens on this computer. A website could still
+        // reach it through a name of its own that leads here.
+        if self.password.is_none() {
+            let host = request.headers().get(header::HOST);
+            if !host.is_some_and(|host| host.to_str().is_ok_and(is_localhost)) {
+                return (StatusCode::FORBIDDEN, "Forbidden host").into_response();
             }
         }
         next.run(request).await
+    }
+
+    /// None if the request has the password, or the token.
+    fn refusal(&self, request: &Request, expected: &str, is_token: bool) -> Option<Response> {
+        let (now, (proxy, visitor)) = ((self.now)(), origin(request));
+        let mut logins = lock(&self.logins);
+        logins.wrong.retain(|_, (_, until)| *until > now);
+        let own = format!("{proxy} {}", network(&visitor, 4));
+        let mut limits = vec![(own.clone(), MAX_WRONG)];
+        if !logins.known.contains(&own) {
+            let network = format!("{proxy} {}/48", network(&visitor, 3));
+            limits.push((network, MAX_WRONG_TOGETHER));
+        }
+        let stops = limits.iter().filter_map(|(from, most)| {
+            let (count, until) = logins.wrong.get(from)?;
+            (count >= most).then_some(*until)
+        });
+        if let Some(until) = stops.max() {
+            let wait = [(
+                header::RETRY_AFTER,
+                ((until - now + 999) / 1000).to_string(),
+            )];
+            let error = "Too many wrong logins";
+            return Some((StatusCode::TOO_MANY_REQUESTS, wait, error).into_response());
+        }
+        let given = request.headers().get(header::AUTHORIZATION);
+        let is_right = |given: &HeaderValue| {
+            if is_token {
+                has_token(given, expected)
+            } else {
+                has_password(given, expected)
+            }
+        };
+        if !given.is_some_and(is_right) {
+            if given.is_some() {
+                for (from, _) in limits {
+                    logins.wrong.entry(from).or_insert((0, now + WAIT_MS)).0 += 1;
+                }
+            }
+            let scheme = if is_token { "Bearer" } else { "Basic" };
+            let realm = format!("{scheme} realm=\"{}\"", fermate_core::app_name());
+            let realm = [(header::WWW_AUTHENTICATE, realm)];
+            return Some((StatusCode::UNAUTHORIZED, realm, "Unauthorized").into_response());
+        }
+        logins.known.insert(own);
+        None
     }
 }
 
@@ -114,6 +122,13 @@ fn has_password(login: &HeaderValue, password: &str) -> bool {
         Some(&login[end + 1..])
     });
     given.is_some_and(|given| given.ct_eq(password.as_bytes()).into())
+}
+
+fn has_token(login: &HeaderValue, token: &str) -> bool {
+    let login = login.as_bytes().split_at_checked(7);
+    let login = login.filter(|(scheme, _)| scheme.eq_ignore_ascii_case(b"Bearer "));
+    let given = login.map(|(_, given)| given.trim_ascii_start());
+    given.is_some_and(|given| given.ct_eq(token.as_bytes()).into())
 }
 
 /// The proxy, or nothing without one, and where a request comes from. A proxy writes what it sees
