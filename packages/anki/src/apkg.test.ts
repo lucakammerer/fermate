@@ -16,14 +16,14 @@ it("round-trips cards and review history through an .apkg", async () => {
     const bytes = exportApkg(a, { course: "Linear Algebra" })
     const plan = importApkg(bytes)
     expect(plan.files.map((f) => f.path).sort()).toEqual(["Anki/Fermate/Linear Algebra.md"])
-    const result = applyPlan(b, plan)
+    const result = await applyPlan(b, plan)
     expect(result.reviews).toBe(1)
 
     const fronts = (v: Vault) => v.cards().filter((c) => c.variant === "f" && (c.course === "Linear Algebra" || c.path.startsWith("Anki/"))).map((c) => c.front).sort()
     expect(fronts(b)).toEqual(fronts(a))
     expect(b.state(graded.key)?.history.map((h) => h.rating)).toEqual([4])
 
-    expect(applyPlan(b, importApkg(bytes)).skipped).toEqual(["Anki/Fermate/Linear Algebra.md"])
+    expect((await applyPlan(b, importApkg(bytes))).skipped).toEqual(["Anki/Fermate/Linear Algebra.md"])
   } finally {
     await a.close()
     await b.close()

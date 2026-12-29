@@ -1953,7 +1953,7 @@ fn run_step(dir: &Path, vault: &mut Vault, step: &Value) -> Result<Value, Error>
             let written = vault.create(path, text(2))?;
             with_path(vault, &written)
         }
-        "writeBinary" => json!(vault.write_binary(path, text(2).as_bytes())?),
+        "writeBinary" => json!(vault.write_binary(|_| path.to_owned(), text(2).as_bytes())?),
         "append" => {
             let written = vault.append(path, text(2))?;
             is_current(vault, &written)
