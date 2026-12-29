@@ -42,3 +42,49 @@ jobs:
         if: always()
       - run: cargo test --locked -p fermate-core --test vault --lib
         if: always()
+
+  # The probes of work/torn-check.
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        disk: [local, cifs]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git checkout -q origin/work/torn-check -- packages/mcp/src/torn-again.test.ts packages/anki/src/torn-again.test.ts crates/core/tests/torn_check.rs
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup toolchain install && pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: torn-probes-${{ matrix.disk }}-${{ github.sha }}
+          restore-keys: torn-
+      - run: cargo build --locked -p fermate-server && cargo test --locked -p fermate-core --test torn_check --no-run
+      - if: matrix.disk == 'cifs'
+        run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y samba cifs-utils "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y samba cifs-utils >/dev/null
+          sudo mkdir -p /mnt/check /mnt/other /srv/share
+          sudo chmod 777 /srv/share
+          printf '[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = root\nforce create mode = 0777\nforce directory mode = 0777\n[global]\nmap to guest = Bad User\n' | sudo tee /etc/samba/smb.conf >/dev/null
+          sudo systemctl restart smbd
+          sudo mount -t cifs -o guest,nobrl,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/check
+          sudo mount -t cifs -o guest,nobrl,nosharesock,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/other
+          mount | grep /mnt/
+          echo TMPDIR=/mnt/check >> "$GITHUB_ENV"
+      - run: RUST_SERVER=$PWD/target/debug/fermate-server pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "leaves alone|no save of another|in the same order|right after a rename|more than a minute" --reporter=verbose
+        if: always()
+      - run: pnpm exec vitest run packages/anki/src/torn-again.test.ts --reporter=verbose
+        if: always()
+      - if: always()
+        run: cargo test --locked -p fermate-core --test torn_check ${{ matrix.disk == 'cifs' && 'own_writes' || 'a_' }} -- --nocapture --test-threads=1
