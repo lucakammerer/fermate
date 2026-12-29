@@ -6,10 +6,7 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  actions: read
 
 defaults:
   run:
@@ -17,88 +14,57 @@ defaults:
     working-directory: programs
 
 jobs:
-  promises:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs, fetch-depth: 0 }
-      - uses: ./programs/.github/actions/setup
-      - run: node scripts/secrets.mjs --history
-      - run: cp check/floating.config.js floating.config.js && pnpm exec eslint -c floating.config.js apps/server/src packages plugins scripts || true
-
-
-  race:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        modes: ["edit move", "save replace"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: ./programs/.github/actions/setup
-      - run: |
-          for mode in ${{ matrix.modes }}; do for tree in site programs; do
-            node --import tsx check/race.mjs ../$tree $mode 45 6 || echo "RESULT $tree $mode ended with $?"
-          done; done
-
-
-  names:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: ./programs/.github/actions/setup
-      - run: for tree in site programs; do node --import tsx check/names.mjs ../$tree || echo "RESULT $tree ended with $?"; done
-      - if: matrix.os == 'windows-latest'
-        run: for tree in site programs; do (cd ../$tree && pnpm exec vitest run packages/core/src/node 2>&1 | grep -E "FAIL|Tests |Error:" | sort | uniq -c | head -60) || true; done
-
-
   typescript:
     strategy:
       fail-fast: false
       matrix:
-        proofs: ["undo undolast parts anki open", "attachment import", "busy", "nolock many", "long"]
+        tree: [site, programs]
+        proofs: ["large", "again stopping"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with: { path: programs }
       - uses: ./programs/.github/actions/setup
+      - run: for proof in ${{ matrix.proofs }}; do timeout 700 node --import tsx check/proofs.mjs ../${{ matrix.tree }} ts $proof || echo "RESULT $proof ended with $?"; done
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [site, programs]
+        proofs: ["large", "again stopping nolock"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: programs }
+      - uses: ./programs/.github/actions/setup
+      # Built from the same commits by the first run.
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.tree }}
+          path: built
+          run-id: 52491497628
+          github-token: ${{ github.token }}
       - run: |
-          for proof in ${{ matrix.proofs }}; do for tree in site programs; do
-            timeout 330 node --import tsx check/proofs.mjs ../$tree ts $proof || echo "RESULT $tree $proof ended with $?"
-          done; done
+          mkdir -p ../${{ matrix.tree }}/target/debug && install -m 755 ../built/fermate-server ../${{ matrix.tree }}/target/debug/fermate-server
+          for proof in ${{ matrix.proofs }}; do timeout 700 node --import tsx check/proofs.mjs ../${{ matrix.tree }} rust $proof || echo "RESULT $proof ended with $?"; done
 
-
-  mounted:
+  move:
+    strategy:
+      fail-fast: false
+      matrix:
+        pause: [6, 30, 100]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with: { path: programs }
       - uses: ./programs/.github/actions/setup
-      - run: |
-          for tree in site programs; do
-            export FOLDER=$RUNNER_TEMP/vault-$tree
-            mkdir -p $FOLDER/.trash && sudo mount -t tmpfs -o mode=777 tmpfs $FOLDER/.trash
-            timeout 200 node --import tsx check/proofs.mjs ../$tree ts mounted || echo "RESULT $tree ended with $?"
-          done
+      - run: for tree in site programs; do timeout -s KILL 100 node --import tsx check/race.mjs ../$tree move 45 ${{ matrix.pause }} || echo "RESULT $tree ${{ matrix.pause }} ended with $?"; done
 
-
-  servers:
-    strategy:
-      fail-fast: false
-      matrix:
-        kill: ["", "kill"]
+  speed:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -106,55 +72,5 @@ jobs:
         with: { path: programs }
       - uses: ./programs/.github/actions/setup
       - run: |
-          for tree in site programs; do
-            timeout 240 node --import tsx check/servers.mjs ../$tree ts ts 60 ${{ matrix.kill }} || echo "RESULT $tree ended with $?"
-          done
-
-
-  build:
-    strategy:
-      matrix:
-        tree: [programs, site]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run: { working-directory: . }
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.tree == 'site' && 'c3655ca5eb1192ef335f2d8ecfacbd3c99f3fd34' || github.sha }}
-      - run: rustup toolchain install && cargo build --locked -p fermate-server
-      - uses: actions/upload-artifact@v6
-        with:
-          name: ${{ matrix.tree }}
-          path: target/debug/fermate-server
-          retention-days: 3
-
-
-  rust:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        run:
-          - "proofs.mjs TREE rust undo;proofs.mjs TREE rust undolast;proofs.mjs TREE rust parts;proofs.mjs TREE rust attachment"
-          - "proofs.mjs TREE rust busy;proofs.mjs TREE rust nolock;proofs.mjs TREE rust many"
-          - "proofs.mjs TREE rust long"
-          - "servers.mjs TREE ts rust 60;servers.mjs TREE rust rust 60 kill"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: ./programs/.github/actions/setup
-      - uses: actions/download-artifact@v7
-        with: { path: built }
-      - run: |
-          for tree in site programs; do
-            mkdir -p ../$tree/target/debug && install -m 755 ../built/$tree/fermate-server ../$tree/target/debug/fermate-server
-            IFS=';' read -ra runs <<< "${{ matrix.run }}"
-            for run in "${runs[@]}"; do
-              timeout 330 node --import tsx check/${run/TREE/../$tree} || echo "RESULT $tree $run ended with $?"
-            done
-          done
-
+          pnpm exec tsx scripts/gates.ts $RUNNER_TEMP/notes 2>&1 | head -40 || true
+          for i in 1 2; do for tree in site programs; do node --import tsx check/speed.mjs ../$tree $RUNNER_TEMP/notes || echo "RESULT $tree ended with $?"; done; done

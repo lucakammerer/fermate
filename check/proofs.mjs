@@ -123,6 +123,68 @@ const proofs = {
       await stop(s, "SIGKILL")
     }
   },
+  /** A large note, or one with many links, that another program changes at a steady pace. */
+  async large() {
+    const many = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`N/note ${i}.md`, `# ${i}\n`]))
+    const cases = [
+      ["append to a note of 1 MB", { "log.md": "- a line of the note\n".repeat(50_000) }, "POST", "/api/append", { path: "log.md", markdown: "- mine" }],
+      ["append to a note of 5 MB", { "log.md": "- a line of the note\n".repeat(250_000) }, "POST", "/api/append", { path: "log.md", markdown: "- mine" }],
+      ["rename a note that one with 2000 links has", { ...many, "log.md": Array.from({ length: 2000 }, (_, i) => `- [[note ${i}]]\n`).join("") }, "POST", "/api/rename", { from: "N/note 7.md", to: "N/other.md" }],
+    ]
+    for (const [what, files, method, path, body] of cases) {
+      for (const pause of [0, 500, 100, 50, 20]) {
+        const dir = vaultWith(files)
+        const log = `${dir}.log`
+        writeFileSync(log, "")
+        const s = await serve(kind, tree, dir)
+        const p = pause ? node("outside.mjs", ["append", dir, log, `=${pause}`, "log.md"]) : undefined
+        await p?.says("running")
+        await sleep(700)
+        const answer = s.ask(method, path, body, { signal: AbortSignal.timeout(20_000) }).then((r) => `${r.status} after ${r.ms} ms`, () => "no answer in 20 s")
+        await sleep(5)
+        const page = await s.ask("GET", "/api/files", undefined, { signal: AbortSignal.timeout(20_000) }).then((r) => `${r.ms} ms`, () => "no answer in 20 s")
+        const said = await answer
+        p?.stdin.write("stop")
+        await p?.done
+        await sleep(1500)
+        const out = readFileSync(log, "utf8").split("\n").filter(Boolean)
+        result(`${what}, ${pause ? `written every ${pause} ms` : "nobody else writes"}: ${said}, a page meanwhile ${page}, lines outside lost ${missing(dir, out).length} of ${out.length}`)
+        await stop(s, "SIGKILL")
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  },
+  /** The app sends an answer and a save again when it got no reply. */
+  async again() {
+    const dir = vaultWith({ "a.md": "- Nucleus >> DNA\n", "b.md": "# B\n" })
+    const s = await serve(kind, tree, dir)
+    const [due] = (await s.ask("GET", "/api/due")).data
+    const { hash } = (await s.ask("GET", "/api/file?path=b.md")).data
+    const held = await hold(dir, 1500)
+    const send = (n) => [
+      s.ask("POST", "/api/grade", { key: due.key, rating: 3, id: "same", reps: 0 }),
+      s.ask("PUT", "/api/file", { path: "b.md", content: "# B\n- typed\n", baseHash: hash, save: { page: "p", n: 1 } }),
+    ].map((r) => r.then((x) => `${x.status}${x.data.arrived ? " arrived" : ""}`))
+    const first = send()
+    await sleep(200)
+    const all = await Promise.all([...first, ...send()])
+    await held.done
+    result("grade, save, grade, save:", all, "in the log", reviews(dir).length, "ids in the note", (readFileSync(join(dir, "a.md"), "utf8").match(/\^g-/g) ?? []).length, JSON.stringify(readFileSync(join(dir, "b.md"), "utf8")))
+    await stop(s)
+  },
+  /** The server is told to stop while a write waits. */
+  async stopping() {
+    const dir = vaultWith({ "a.md": "# A\n" })
+    const s = await serve(kind, tree, dir)
+    const held = await hold(dir, 5000)
+    const answers = [1, 2, 3].map((i) => s.ask("POST", "/api/append", { path: "a.md", markdown: `- line ${i}` }).then((r) => r.status, () => "no answer"))
+    await sleep(500)
+    const start = performance.now()
+    await stop(s)
+    const took = Math.round(performance.now() - start)
+    await held.done
+    result(`answers ${await Promise.all(answers)}, ended after ${took} ms with ${s.exit}, lines not there ${missing(dir, ["- line 1", "- line 2", "- line 3"]).length}`, s.log.split("\n").slice(1, 4))
+  },
   /** `.fermate` is deleted while a server runs, and another program starts after that. */
   async nolock() {
     for (const isDeleted of [false, true]) {

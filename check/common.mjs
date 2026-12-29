@@ -55,7 +55,7 @@ export async function hold(dir, ms) {
   return p
 }
 
-let port = 4800 + Math.floor(Math.random() * 800)
+let port = 20_000 + Math.floor(Math.random() * 9000)
 export async function serve(kind, tree, dir) {
   const own = ++port
   const root = resolve(tree)

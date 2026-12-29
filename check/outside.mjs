@@ -7,6 +7,7 @@ let running = true
 process.stdin.on("data", () => (running = false))
 console.log("running")
 const wait = () => {
+  if (most.startsWith("=")) return sleep(Number(most.slice(1)))
   const ms = Math.random() * Number(most)
   return ms < 1 ? new Promise((r) => setImmediate(r)) : sleep(ms)
 }
