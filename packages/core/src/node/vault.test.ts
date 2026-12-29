@@ -2719,6 +2719,16 @@ aliases: ['${"`"}', DNA]
     expect(readdirSync(dir)).toHaveLength(3)
   })
 
+  it("keeps all that another program is writing into an empty note from Fermate", async () => {
+    const dir = vaultWith({})
+    const v = await open(dir)
+    await v.write("a.md", "", null)
+    const editor = await start(saveInParts("a.md", "half and half\n"), dir)
+    await v.append("a.md", "mine")
+    await editor.out()
+    expect(v.read("a.md").content).toBe("half and half\nmine\n")
+  })
+
   it("compares a save with all of the note that another program is writing", async () => {
     const dir = vaultWith({ "a.md": "old\n" })
     const v = await open(dir)

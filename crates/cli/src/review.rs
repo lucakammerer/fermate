@@ -4,7 +4,7 @@ use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use fermate_core::fsrs::Rating;
 use fermate_core::schedule::{LogEntry, last_review};
-use fermate_core::vault::Vault;
+use fermate_core::vault::{Error, Vault};
 
 use crate::{Result, now};
 
@@ -77,11 +77,14 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
                 _ => {}
             }
         };
-        let graded = vault
-            .grade(&card.key, rating, now(), None, "cli")?
-            .row
-            .card
-            .key;
+        let graded = match vault.grade(&card.key, rating, now(), None, "cli") {
+            // Another program is writing the note, so the card comes again.
+            Err(error @ Error::Conflict { .. }) => {
+                show(&dim(&error.to_string()))?;
+                continue;
+            }
+            graded => graded?.row.card.key,
+        };
         let mut entries = vault.review_entries().iter().rev();
         reviewed.extend(entries.find_map(|entry| match entry {
             LogEntry::Review(review) if review.key == graded => Some(review.id.clone()),

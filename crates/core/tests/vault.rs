@@ -4357,6 +4357,17 @@ fn all_that_another_program_is_writing_is_kept_by_every_change() {
 }
 
 #[test]
+fn all_that_another_program_is_writing_into_an_empty_note_from_fermate_is_kept() {
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    vault.write("a.md", "", Base::New).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let editor = save_in_parts(dir.path().join("a.md"), "half and half\n".to_owned());
+    vault.append("a.md", "mine").unwrap();
+    editor.join().unwrap();
+    assert_eq!(content(&vault, "a.md"), "half and half\nmine\n");
+}
+
+#[test]
 fn a_save_is_compared_with_all_of_the_note_that_another_program_is_writing() {
     let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
     let hash = vault.read("a.md").unwrap().hash;

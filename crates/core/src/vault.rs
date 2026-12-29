@@ -52,9 +52,9 @@ use crate::stats::{
 use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 33;
+const SCHEMA: i64 = 34;
 const TABLES: &str = "
-    CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
+    CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT, own INTEGER);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
     CREATE INDEX ids_bid ON ids(bid);
     CREATE INDEX ids_path ON ids(path);
@@ -136,16 +136,18 @@ fn unsettled(path: &str, current: Option<&str>, wait: Duration) -> Error {
     Error::Unsettled(Box::new(conflict), wait)
 }
 
-/// Tries again until no other program writes the note. The first tries are free, but a program that
-/// never stops would keep all others waiting, so after a second this fails.
+/// Tries again until no other program writes the notes. The first tries are free, but a program that
+/// never stops would keep all others waiting, so after a second for the same note this fails.
 pub(crate) fn insist<T>(mut run: impl FnMut() -> Result<T>) -> Result<T> {
-    let end = Instant::now() + Duration::from_secs(1);
-    let mut tries = 0;
+    let mut notes = HashMap::new();
     loop {
         match run() {
             Err(Error::Unsettled(conflict, wait)) => {
-                tries += 1;
-                if tries > 2 && Instant::now() > end {
+                let (start, tries) = notes
+                    .entry(conflict.to_string())
+                    .or_insert_with(|| (Instant::now(), 0));
+                *tries += 1;
+                if *tries > 2 && start.elapsed() > Duration::from_secs(1) {
                     return Err(*conflict);
                 }
                 std::thread::sleep(wait);
@@ -376,6 +378,8 @@ pub struct Vault {
     assigned: RefCell<HashMap<String, String>>,
     /// Notes that another program was writing when they were to be read into the index.
     busy: RefCell<BTreeSet<String>>,
+    /// The hashes of the notes that this vault has written and the index does not have yet.
+    written: RefCell<HashMap<String, String>>,
     pub courses: Vec<Course>,
     /// Read again when they are asked for after a change.
     cards: OnceCell<Vec<CardRow>>,
@@ -405,6 +409,7 @@ impl Vault {
             collator: collator.expect("the crate contains its data"),
             assigned: RefCell::default(),
             busy: RefCell::default(),
+            written: RefCell::default(),
             courses: Vec::new(),
             cards: OnceCell::new(),
             log: ReviewLog::new(dir.clone()),
@@ -431,16 +436,15 @@ impl Vault {
     }
 
     /// Reads the files that changed since the last time. Waits for notes that another program is
-    /// writing, but takes them as they are after a second.
+    /// writing, but not longer than a second.
     pub fn sync(&mut self) -> Result<()> {
         for tries in (0..=5).rev() {
             let mut busy = Vec::new();
-            let waits = (tries > 0).then_some(&mut busy);
-            match self.transaction(|vault| read_changes(&vault.db, &vault.root, waits)) {
+            match self.transaction(|vault| read_changes(&vault.db, &vault.root, Some(&mut busy))) {
                 Err(Error::Index(error)) if is_damage(&error) => self.seen = self.renew()?,
                 seen => self.seen = seen?,
             }
-            if busy.is_empty() {
+            if busy.is_empty() || tries == 0 {
                 break;
             }
             std::thread::sleep(REST);
@@ -599,6 +603,7 @@ impl Vault {
     /// Returns what the index has of them now.
     fn index_files(&self, paths: &[String]) -> Result<Vec<Option<Seen>>> {
         let mut files = Vec::new();
+        let written = self.written.take();
         for path in paths {
             let full = self.root.join(path);
             let metadata = if_shared(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
@@ -608,7 +613,8 @@ impl Vault {
                 }
                 Some(metadata) => {
                     let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
-                    if index_file(&self.db, &self.root, path, mtime, metadata.len(), true)? {
+                    let (size, written) = (metadata.len(), written.get(path).map(String::as_str));
+                    if index_file(&self.db, &self.root, path, mtime, size, written, true)? {
                         self.busy.borrow_mut().insert(path.clone());
                     }
                 }
@@ -1151,7 +1157,36 @@ impl Vault {
     /// The text of a note that is about to be changed, if there is one. Fails while another program
     /// writes it.
     fn source(&self, path: &str) -> Result<Option<String>> {
-        read_source(&self.root.join(path), path, 0.0)
+        self.source_at(&self.root.join(path), path, 0.0)
+    }
+
+    fn source_at(&self, full: &Path, path: &str, ahead: f64) -> Result<Option<String>> {
+        let Some(file) = if_present(read_resting(full, ahead))? else {
+            return Ok(None);
+        };
+        if !file.wait.is_zero() {
+            let text = String::from_utf8_lossy(&file.content);
+            let (hash, written) = (hash(&text), self.written.borrow());
+            let is_own = written.get(path) == Some(&hash);
+            if !is_own && !is_own_version(&self.db, path, file.mtime, &hash)? {
+                return Err(unsettled(path, Some(&text), file.wait));
+            }
+        }
+        let source = String::from_utf8(file.content);
+        source
+            .map(Some)
+            .map_err(|_| Error::Encoding(path.to_owned()))
+    }
+
+    /// Obsidian and folder syncs do not know the lock and may write until the last moment.
+    fn expect_text(&self, path: &str, text: &str) -> impl Fn(&Path, f64) -> Result<()> {
+        move |full, ahead| {
+            let current = self.source_at(full, path, ahead)?;
+            if current.as_deref() != Some(text) {
+                return Err(unsettled(path, current.as_deref(), Duration::ZERO));
+            }
+            Ok(())
+        }
     }
 
     pub fn write(&mut self, path: &str, content: &str, base: Base) -> Result<Written> {
@@ -1230,12 +1265,14 @@ impl Vault {
                 || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
             self.canonical(target.ok_or_else(outside)?)?;
         }
-        let Some(before) = before else {
-            let is_written = write_new(&full, after, None)?;
-            let taken = || unsettled(path, None, Duration::ZERO);
-            return is_written.then_some(()).ok_or_else(taken);
-        };
-        atomic_write(&full, after, expect_text(path, before))
+        if let Some(before) = before {
+            atomic_write(&full, after, self.expect_text(path, before))?;
+        } else if !write_new(&full, after, None)? {
+            return Err(unsettled(path, None, Duration::ZERO));
+        }
+        let written = hash(&String::from_utf8_lossy(after));
+        self.written.borrow_mut().insert(path.to_owned(), written);
+        Ok(())
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1570,7 +1607,11 @@ impl Vault {
                 return Ok(());
             }
             let full = self.root.join(note);
-            atomic_write(&full, restored.as_bytes(), expect_text(note, &source))
+            atomic_write(
+                &full,
+                restored.as_bytes(),
+                self.expect_text(note, &source),
+            )
         })
     }
 
@@ -1627,7 +1668,7 @@ impl Vault {
 
     fn move_copy(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
-        let content = read_whole(&full, from, 0.0)?;
+        let content = read_whole(&full, from)?;
         let access = fs::metadata(&full).map_err(file_error(&full))?;
         if !write_new(&copy, &content, Some(&access))? {
             return Err(Error::InvalidPath(format!("{to} already exists")));
@@ -1636,7 +1677,7 @@ impl Vault {
         let flushed = flush_folder(copy.parent().unwrap_or(&copy));
         let moved = flushed.map_err(file_error(&full)).and_then(|()| {
             // What another program has saved meanwhile is not in the copy.
-            let current = read_whole(&full, from, 0.0)?;
+            let current = read_whole(&full, from)?;
             if current != content {
                 let current = String::from_utf8_lossy(&current);
                 return Err(unsettled(from, Some(&current), Duration::ZERO));
@@ -2400,8 +2441,8 @@ fn expect_readable(index: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// `busy` gets the notes that another program is writing. Those that the index has stay in it as they
-/// are, or their cards would be gone meanwhile.
+/// `busy` gets the notes that another program is writing. The index keeps what it has of them if a
+/// part is missing, or their cards would be gone meanwhile.
 fn read_changes(
     index: &Connection,
     root: &Path,
@@ -2415,7 +2456,7 @@ fn read_changes(
         .collect::<rusqlite::Result<_>>()?;
     for (path, mtime, size) in found {
         if known.remove(&path) != Some((mtime, size))
-            && index_file(index, root, &path, mtime, size, busy.is_some())?
+            && index_file(index, root, &path, mtime, size, None, busy.is_some())?
             && let Some(busy) = &mut busy
         {
             busy.push(path);
@@ -2478,9 +2519,15 @@ fn is_course(path: &str) -> bool {
 /// file first and write the text a moment later, a long one in parts.
 pub(crate) const REST: Duration = Duration::from_millis(200);
 
-/// Also returns how long the file still has to rest. A time far in the future says nothing. `ahead`
-/// is how many milliseconds the clock of the disk is ahead of the one here.
-fn read_resting(path: &Path, ahead: f64) -> Result<(Vec<u8>, Duration)> {
+struct Resting {
+    content: Vec<u8>,
+    mtime: f64,
+    /// How long the file still has to rest. A time far in the future says nothing.
+    wait: Duration,
+}
+
+/// `ahead` is how many milliseconds the clock of the disk is ahead of the one here.
+fn read_resting(path: &Path, ahead: f64) -> Result<Resting> {
     let read = || {
         let mut file = File::open(path)?;
         let mut content = Vec::new();
@@ -2488,41 +2535,28 @@ fn read_resting(path: &Path, ahead: f64) -> Result<(Vec<u8>, Duration)> {
         Ok((content, file.metadata()?.modified()?))
     };
     let (content, modified) = read().map_err(file_error(path))?;
-    let rest = REST.as_millis() as f64;
-    let age = milliseconds(SystemTime::now()) + ahead - milliseconds(modified);
+    let (rest, mtime) = (REST.as_millis() as f64, milliseconds(modified));
+    let age = milliseconds(SystemTime::now()) + ahead - mtime;
     let wait = if age.abs() < rest {
         Duration::from_millis((rest - age) as u64 + 10)
     } else {
         Duration::ZERO
     };
-    Ok((content, wait))
+    Ok(Resting {
+        content,
+        mtime,
+        wait,
+    })
 }
 
 /// Fails while another program writes the file, which is `path` in the vault.
-fn read_whole(full: &Path, path: &str, ahead: f64) -> Result<Vec<u8>> {
-    let (content, wait) = read_resting(full, ahead)?;
-    if !wait.is_zero() {
-        let current = String::from_utf8_lossy(&content);
-        return Err(unsettled(path, Some(&current), wait));
+fn read_whole(full: &Path, path: &str) -> Result<Vec<u8>> {
+    let file = read_resting(full, 0.0)?;
+    if !file.wait.is_zero() {
+        let current = String::from_utf8_lossy(&file.content);
+        return Err(unsettled(path, Some(&current), file.wait));
     }
-    Ok(content)
-}
-
-fn read_source(full: &Path, path: &str, ahead: f64) -> Result<Option<String>> {
-    let content = if_present(read_whole(full, path, ahead))?;
-    let source = content.map(String::from_utf8).transpose();
-    source.map_err(|_| Error::Encoding(path.to_owned()))
-}
-
-/// Obsidian and folder syncs do not know the lock and may write until the last moment.
-fn expect_text(path: &str, text: &str) -> impl Fn(&Path, f64) -> Result<()> {
-    move |full, ahead| {
-        let current = read_source(full, path, ahead)?;
-        if current.as_deref() != Some(text) {
-            return Err(unsettled(path, current.as_deref(), Duration::ZERO));
-        }
-        Ok(())
-    }
+    Ok(file.content)
 }
 
 /// Who may read and write the file stays the same as for the one it replaces. Changes nothing if
@@ -2586,7 +2620,7 @@ fn name_beside(path: &Path) -> PathBuf {
 }
 
 /// `place` gets a file with the content that is on the disk, and how many milliseconds its clock is
-/// ahead. The same users may read and write it as `like`.
+/// ahead. It is newer than `like`, and the same users may read and write it.
 fn write_beside(
     path: &Path,
     content: &[u8],
@@ -2601,9 +2635,13 @@ fn write_beside(
         file.write_all(content)?;
         let modified = file.metadata()?.modified()?;
         let ahead = milliseconds(modified) - milliseconds(SystemTime::now());
-        // It is whole, so nobody has to wait before the next change. The clock of a disk goes in
-        // steps of up to 16 ms. If this fails, they wait.
-        let _ = file.set_modified(modified - REST - Duration::from_millis(20));
+        // The one that is replaced can be from a clock that is ahead, and a folder sync keeps the
+        // newer one. Only its owner can set the time of a file, and some file systems cannot at all.
+        if let Some(Ok(replaced)) = like.map(Metadata::modified)
+            && modified <= replaced
+        {
+            let _ = file.set_modified(replaced + Duration::from_millis(1));
+        }
         file.sync_all()?;
         Ok(ahead)
     };
@@ -2707,39 +2745,83 @@ fn remove_file(index: &Connection, path: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Parses a file unless the index has it already. Returns whether it has to be read again, as another
-/// program is writing it. With `waits`, the index keeps what it has of such a note.
+/// Whether Fermate has written this version, which is whole at once then. Programs that share the index
+/// know that of each other.
+fn is_own_version(
+    index: &Connection,
+    path: &str,
+    mtime: f64,
+    hash: &str,
+) -> rusqlite::Result<bool> {
+    const OWN: &str = "SELECT 1 FROM files WHERE path = ?1 AND own AND mtime = ?2 AND hash = ?3";
+    index
+        .prepare_cached(OWN)?
+        .exists(params![path, mtime, hash])
+}
+
+/// Whether the index has something of the note that is not in this version.
+fn is_less(
+    index: &Connection,
+    path: &str,
+    size: usize,
+    note: &ParsedNote,
+    cards: &[Card],
+) -> rusqlite::Result<bool> {
+    const LONGER: &str = "SELECT 1 FROM files WHERE path = ?1 AND size > ?2";
+    const PARTS: &str = "SELECT key FROM cards WHERE path = ?1
+        UNION ALL SELECT target FROM links WHERE path = ?1";
+    if index.prepare_cached(LONGER)?.exists(params![path, size])? {
+        return Ok(true);
+    }
+    let parts = cards.iter().map(|card| card.key.as_str());
+    let links = note.links.iter().map(|link| link.target.as_str());
+    let parts: HashSet<&str> = parts.chain(links).collect();
+    let mut known = index.prepare_cached(PARTS)?;
+    let mut known = known.query([path])?;
+    while let Some(row) = known.next()? {
+        if !parts.contains(row.get_ref(0)?.as_str()?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Parses a file unless the index has it already. `written` is the hash of what this vault has just
+/// written there. Returns whether it has to be read again, as another program is writing it. With
+/// `waits`, the index keeps what it has of such a note if a part is missing.
 fn index_file(
     index: &Connection,
     root: &Path,
     path: &str,
     mtime: f64,
     size: u64,
+    written: Option<&str>,
     waits: bool,
 ) -> Result<bool> {
-    const SAME: &str = "UPDATE files SET mtime = ?2, size = ?3 WHERE path = ?1 AND hash IS ?4";
-    const FILE: &str = "INSERT INTO files VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+    const SAME: &str =
+        "UPDATE files SET mtime = ?2, size = ?3, own = ?5 WHERE path = ?1 AND hash IS ?4";
+    const FILE: &str = "INSERT INTO files VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
     const TEXT: &str = "INSERT INTO fts(rowid, title, context, text, bid)
         VALUES (?1 << 32 | ?2, ?3, ?4, ?5, ?6)";
     let kind = FileKind::of(path);
-    let content = match kind {
+    let file = match kind {
         FileKind::Note => if_shared(read_resting(&root.join(path), 0.0))?,
         _ => None,
     };
-    let is_busy = waits && content.as_ref().is_some_and(|(_, wait)| !wait.is_zero());
-    const KNOWN: &str = "SELECT 1 FROM files WHERE path = ?1";
-    if is_busy && index.prepare_cached(KNOWN)?.exists([path])? {
-        return Ok(true);
-    }
-    let source = content.map(|(content, _)| String::from_utf8_lossy(&content).into_owned());
+    let text = |file: &Resting| String::from_utf8_lossy(&file.content).into_owned();
+    let source = file.as_ref().map(text);
     let hash = source.as_deref().map(hash);
-    let is_known = params![path, mtime, size, hash];
+    let (mut is_own, mut is_busy) = (false, false);
+    if let (Some(file), Some(hash)) = (&file, hash.as_deref()) {
+        is_own = written == Some(hash) || is_own_version(index, path, file.mtime, hash)?;
+        is_busy = waits && !is_own && !file.wait.is_zero();
+    }
+    let is_known = params![path, mtime, size, hash, is_own];
     if index.prepare_cached(SAME)?.execute(is_known)? > 0 {
         return Ok(is_busy);
     }
-    remove_file(index, path)?;
-    let mut insert_file = index.prepare_cached(FILE)?;
     if kind != FileKind::Note {
+        remove_file(index, path)?;
         let name = path.rsplit('/').next().map(nfc);
         let kind = if kind == FileKind::Pdf {
             "pdf"
@@ -2747,16 +2829,23 @@ fn index_file(
             "asset"
         };
         let none = None::<String>;
-        insert_file.execute(params![path, kind, name, mtime, size, none, none, none])?;
-        return Ok(is_busy);
+        let row = params![path, kind, name, mtime, size, none, none, none, false];
+        index.prepare_cached(FILE)?.execute(row)?;
+        return Ok(false);
     }
     let Some(source) = source else {
-        return Ok(is_busy);
+        remove_file(index, path)?;
+        return Ok(false);
     };
     let note = parse_note(path, &source);
+    let cards = cards_from_note(path, &note);
+    if is_busy && is_less(index, path, source.len(), &note, &cards)? {
+        return Ok(true);
+    }
+    remove_file(index, path)?;
     let frontmatter = json!(note.frontmatter).to_string();
     let tags = json!(note.tags).to_string();
-    insert_file.execute(params![
+    index.prepare_cached(FILE)?.execute(params![
         path,
         "note",
         note.title,
@@ -2764,7 +2853,8 @@ fn index_file(
         size,
         hash,
         frontmatter,
-        tags
+        tags,
+        is_own
     ])?;
     let file = index.last_insert_rowid();
 
@@ -2808,7 +2898,7 @@ fn index_file(
         ])?;
     }
     let mut insert_card = index.prepare_cached("INSERT INTO cards VALUES (?1, ?2, ?3)")?;
-    for card in cards_from_note(path, &note) {
+    for card in cards {
         insert_card.execute(params![card.key, path, json!(card).to_string()])?;
     }
     Ok(is_busy)
