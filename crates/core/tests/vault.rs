@@ -2934,6 +2934,34 @@ fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is
 
 #[cfg(unix)]
 #[test]
+fn an_edit_is_kept_during_which_a_sync_replaces_the_index_and_another_program_reads_the_new_one() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let place = |name| dir.path().join(".fermate").join(name);
+    let [index, journal, synced] = ["index.db", "index.db-journal", "synced"].map(place);
+    std::fs::copy(&index, &synced).unwrap();
+    let mut runs = 0;
+    let edit = |source: &str| {
+        runs += 1;
+        assert!(journal.exists());
+        std::fs::rename(&synced, &index).unwrap();
+        // SQLite takes the journal for one that a crash has left behind in the new index, and
+        // deletes it.
+        let reader = Connection::open(&index).unwrap();
+        let count = "SELECT count(*) FROM files";
+        reader.query_row(count, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert!(!journal.exists());
+        Ok(format!("{source}- a >> b\n"))
+    };
+    vault.edit("Bio.md", edit).unwrap();
+    assert_eq!(runs, 1);
+    vault.append("Bio.md", "- c >> d").unwrap();
+    let text = format!("{CARD}- a >> b\n- c >> d\n");
+    assert_eq!(content(&vault, "Bio.md"), text);
+    assert_as_on_disk(dir.path(), &vault);
+}
+
+#[cfg(unix)]
+#[test]
 fn changes_of_other_programs_are_known_and_reported_after_a_sync_replaced_the_index() {
     use std::os::unix::fs::PermissionsExt;
     let notes = [("Cell.md", CARD), ("links.md", ""), ("Secret.md", "")];

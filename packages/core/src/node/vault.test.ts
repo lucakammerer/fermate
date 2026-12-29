@@ -1978,6 +1978,29 @@ aliases: ['${"`"}', DNA]
     expect(lines).toHaveLength(401)
   }, 60_000)
 
+  it("keeps an edit during which a sync replaces the index and another program reads the new one", async () => {
+    const dir = vaultWith({ "Bio.md": CARD })
+    const v = await open(dir)
+    const place = (name: string) => join(dir, ".fermate", name)
+    cpSync(place("index.db"), place("synced"))
+    let runs = 0
+    await v.edit("Bio.md", (source) => {
+      runs++
+      expect(existsSync(place("index.db-journal"))).toBe(true)
+      renameSync(place("synced"), place("index.db"))
+      // SQLite takes the journal for one that a crash has left behind in the new index, and deletes it.
+      const reader = new DatabaseSync(place("index.db"))
+      reader.prepare("SELECT path FROM files").all()
+      reader.close()
+      expect(existsSync(place("index.db-journal"))).toBe(false)
+      return `${source}- a >> b\n`
+    })
+    expect(runs).toBe(1)
+    await v.append("Bio.md", "- c >> d")
+    expect(v.read("Bio.md").content).toBe(`${CARD}- a >> b\n- c >> d\n`)
+    await expectAsOnDisk(v, dir)
+  })
+
   it("knows and reports what another program changed after a sync replaced the index", async () => {
     const dir = vaultWith({ "Cell.md": CARD, "links.md": "", "Secret.md": "" })
     const v = await open(dir, true)
