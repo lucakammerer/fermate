@@ -133,9 +133,12 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   const parts = {
     async "answers of a browser that is closed"() {
       const { vault, port, net, read, noted, urlOf } = await start()
-      const path = await noted("Cards.md", [0, 1, 2].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
+      const path = await noted("Cards.md", [0, 1, 2, 3].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
       const log = join(vault, ".fermate/reviews.jsonl")
-      const ratings = () => (existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line).rating) : [])
+      const ratings = () => {
+        const entries = existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line)) : []
+        return entries.filter((e) => e.rating && !entries.some(({ undo }) => undo === e.id)).map((e) => e.rating)
+      }
       const profile = mkdtempSync(join(tmpdir(), "fermate-profile-"))
       const startBrowser = async () => {
         const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
@@ -149,12 +152,13 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       await tab.waitForFunction(() => window.navigator.serviceWorker.controller)
       await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
       net.lag = 1500
-      for (const [i, key] of ["3", "1", "4"].entries()) {
+      for (const [i, key] of ["3", "1", "4", "2"].entries()) {
         await tab.locator("main .sheet:not([inert]) h1", { hasText: `question ${i}` }).waitFor()
         await tab.keyboard.press("Space")
         await tab.locator("main .sheet:not([inert]) .ans").waitFor()
         await tab.keyboard.press(key)
       }
+      await tab.keyboard.press("u")
       await tab.context().close()
       const arrived = ratings().length
       net.lag = 100
@@ -162,7 +166,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       await tab.goto(urlOf("Other.md"))
       await until(() => ratings().length >= 3, 5000)
       await sleep(1500)
-      check(ratings().sort().join() === "1,3,4", `three answers count once each, also if the browser is closed while the server is slow (${arrived} at once, then ${ratings()})`)
+      check(ratings().sort().join() === "1,3,4", `three answers count once each, and one that was taken back does not, also if the browser is closed while the server is slow (${arrived} at once, then ${ratings()})`)
       await tab.context().close()
       rmSync(profile, { recursive: true, force: true })
     },
