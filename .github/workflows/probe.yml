@@ -77,3 +77,35 @@ jobs:
           curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
           sed -i 's/if (!ok) throw new Error(`FAIL ${msg}`)/if (!ok) return console.log(`FAIL ${msg}`)/' scripts/e2e.mjs
           pnpm e2e .run/demo-vault
+
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/probe-demo.mjs
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm build
+      - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: node scripts/e2e-save.mjs Rust
+      - if: always()
+        run: cargo test --locked -p fermate-server
