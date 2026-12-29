@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { connect, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -71,9 +71,10 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
 
   // Like many proxies this one is a little slow and gives up a request when the browser does. Without it, the server is gone.
   const connections = new Set()
+  let lag = 100
   const proxy = createServer((client) => {
     const upstream = connect(target, "127.0.0.1")
-    client.on("data", (data) => setTimeout(() => upstream.write(data), 100))
+    client.on("data", (data) => setTimeout(() => upstream.write(data), lag))
     upstream.pipe(client)
     for (const [from, to] of [[client, upstream], [upstream, client]]) {
       connections.add(from)
@@ -106,6 +107,31 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   const shown = async (tab) => (await tab.locator(lines).allInnerTexts()).join("\n").trim()
   const conflicts = (tab) => tab.locator(conflict).count()
   const noted = async (path, text = "- a\n") => (await write(path, text), path)
+
+  {
+    const path = await noted("Cards.md", [0, 1, 2].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
+    const log = join(vault, ".fermate/reviews.jsonl")
+    const ratings = () => (existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line).rating) : [])
+    let tab = await visit("Other.md")
+    // From then on every request of the app goes through the service worker.
+    await tab.waitForFunction(() => navigator.serviceWorker.controller)
+    await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
+    await tab.locator("main .sheet .card-body", { hasText: "question 0" }).waitFor()
+    lag = 1500
+    for (const [i, key] of ["3", "1", "4"].entries()) {
+      await tab.locator("main .sheet:not([inert]) h1", { hasText: `question ${i}` }).waitFor()
+      await tab.keyboard.press("Space")
+      await tab.locator("button", { hasText: "Again" }).waitFor()
+      await tab.keyboard.press(key)
+    }
+    await close(tab)
+    lag = 100
+    tab = await visit("Other.md")
+    await until(() => ratings().length >= 3)
+    await sleep(2000)
+    check(ratings().sort().join() === "1,3,4", `answers on their way to a slow server when the tab closes count once each (${ratings()})`)
+    await tab.close()
+  }
 
   const ways = {
     "closing the tab": close,

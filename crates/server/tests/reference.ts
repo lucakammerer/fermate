@@ -116,6 +116,8 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   // An answer that is sent again, and one from a window that still shows the card as it was.
   const { key, reps } = due.find((card) => card.blockId)!
   for (const shown of [{ id: "first", reps }, { id: "first", reps }, { id: "second", reps }, { id: "second", reps: reps + 1 }, { id: "second" }]) await post("grade", { key, rating: 3, ...shown })
+  const late = due.filter((card) => card.blockId && card.key !== key).slice(0, 3)
+  for (const [i, ago] of [3 * 86_400_000, -5, 0.5].entries()) await post("grade", { key: late[i].key, rating: 2, ago })
   for (const id of ["first", "first", "none"]) await post("undo", { id })
   await post("undo")
   for (const path of ["stats", "plan", "due", "cards"]) await get(path)

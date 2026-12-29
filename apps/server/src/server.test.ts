@@ -55,6 +55,9 @@ it("grades a card as it was shown and undoes the review it is asked to", async (
     await post("/api/undo")
     expect(ids()).toHaveLength(5)
     expect((await post("/api/undo")).body).toMatchObject({ card: { key: "g-bbbbbb:f", reps: 0 } })
+    // Given an hour before it could be sent.
+    await grade("g-bbbbbb:f", { id: "r4", reps: 0, ago: 3_600_000 })
+    expect(Date.now() - Date.parse(vault.reviewEntries().at(-1)!.ts)).toBeGreaterThan(3_500_000)
   } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
