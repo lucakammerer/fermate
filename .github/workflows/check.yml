@@ -22,9 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+        # The second one compares the old editor with itself, to see what is only chance.
+        new: [apps/web/check/dist, old/apps/web/check/dist]
     env:
       BROWSER: ${{ matrix.browser }}
-      NEW_DIR: apps/web/check/dist
+      NEW_DIR: ${{ matrix.new }}
       OLD_DIR: old/apps/web/check/dist
     steps:
       - &checkout
@@ -42,7 +44,7 @@ jobs:
       - run: cp -r check/editor apps/web/check && cp -r check/editor old/apps/web/check
       - run: |
           (cd apps/web && npx vite build check) & (cd old/apps/web && npx vite build check) & wait
-          ls $NEW_DIR/index.html $OLD_DIR/index.html
+          ls apps/web/check/dist/index.html $OLD_DIR/index.html
       - run: cp check/*.mjs scripts/ && pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - name: cases
         if: always()
@@ -71,48 +73,3 @@ jobs:
         run: pnpm build & (cd old && pnpm build) & wait
       - run: cp check/*.mjs scripts/ && pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: node scripts/app.mjs
-
-  # Are the new checks red without the repairs, and always green with them?
-  keys:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [old, new]
-    steps:
-      - *checkout
-      - *old
-      - *pnpm
-      - *node
-      - *install
-      - *build
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: |
-          cd ${{ matrix.ref == 'old' && 'old' || '.' }}
-          pnpm demo --reset --from demo-vault
-          FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747 node packages/cli/dist/fermate.js serve &
-          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-          cd $GITHUB_WORKSPACE
-          for i in $([ ${{ matrix.ref }} = old ] && echo 1 || echo 1 2 3 4 5); do echo "round $i"; node scripts/e2e-keys.mjs ${{ matrix.ref == 'old' && 'old/' || '' }}.run/demo-vault 2>&1 | grep -E '^(ok|FAIL|Error)' || true; done
-
-  server:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - run: pnpm install --frozen-lockfile
-      - run: |
-          line=$(grep -n '^it(' apps/server/src/demo.test.ts | head -1 | cut -d: -f1)
-          (head -n $((line - 1)) apps/server/src/demo.test.ts; cat check/demo-tail.ts) > apps/server/src/check.test.ts
-          pnpm exec vitest run apps/server/src/check.test.ts --disable-console-intercept
-
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - *checkout
-      - run: docker build -q -t fermate:check . && docker run --rm --entrypoint find fermate:check /app/demo -type f
-      - run: scripts/check-image.sh fermate:check

@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { launch } from "./lib.mjs"
+import { launch, paste } from "./lib.mjs"
 
 const dirs = { old: resolve(process.env.OLD_REPO), new: resolve(".") }
 let port = 5000
@@ -41,8 +41,9 @@ const vaultOf = () => {
 const tree = (page) => page.locator(".tree").evaluate((el) => Math.round(el.scrollTop))
 
 const urls = {}
+const vaults = {}
 for (const k of ["old", "new"]) {
-  const vault = vaultOf()
+  const vault = (vaults[k] = vaultOf())
   urls[k] = await start(k, {}, ["--vault", vault])
 }
 
@@ -118,9 +119,10 @@ await part("the study plan without a connection", async () => {
     const retry = page.locator("main button", { hasText: "Try again" })
     const isThere = await retry.isVisible()
     await context.setOffline(false)
-    if (isThere) await retry.click()
+    const alone = isThere && !(await retry.waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false))
+    if (alone) await retry.click()
     await sleep(1500)
-    say(`     ${k}: says so ${isThere}; with a connection again: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 90)}`)
+    say(`     ${k}: says so ${isThere}, needs a click ${alone}; with a connection again: ${(await page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 90)}`)
     await page.route("**/api/plan", (r) => r.fulfill({ status: 500, json: { error: "x" } }))
     await page.goto(urls[k], { waitUntil: "networkidle" })
     await page.locator("main a", { hasText: "Study plan" }).first().click()
@@ -130,7 +132,58 @@ await part("the study plan without a connection", async () => {
   }
 })
 
+await part("lists on the disk", async () => {
+  const cases = [
+    ["a date", "# N\n\n- one\n- ", ["End"], "24. Dezember: Abgabe"],
+    ["a list, with CRLF in the note", "# N\r\n\r\n- one\r\n- \r\n", ["ArrowUp", "End"], "- a\n- b"],
+  ]
+  for (const k of ["old", "new"]) {
+    for (const [i, [name, text, keys, clip]] of cases.entries()) {
+      writeFileSync(join(vaults[k], `N${i}.md`), text)
+      await sleep(700)
+      const context = await open()
+      const page = await context.newPage()
+      await page.goto(`${urls[k]}/note/N${i}.md`, { waitUntil: "networkidle" })
+      await page.locator("main .cm-content").click()
+      await page.keyboard.press("ControlOrMeta+End")
+      for (const key of keys) await page.keyboard.press(key)
+      await paste(page, clip)
+      await sleep(1500)
+      say(`     ${k}, ${name}: ${JSON.stringify(readFileSync(join(vaults[k], `N${i}.md`), "utf8"))}`)
+      await context.close()
+    }
+    writeFileSync(join(vaults[k], "D.md"), "# D\r\n\r\n- one\r\n- two\r\n- three\r\n")
+    await sleep(700)
+    const context = await open()
+    const page = await context.newPage()
+    await page.goto(`${urls[k]}/note/D.md`, { waitUntil: "networkidle" })
+    await page.locator("main .cm-content").click()
+    await page.keyboard.press("ControlOrMeta+Home")
+    for (const key of ["End", "Delete", "End", "Enter", "Enter", "x"]) await page.keyboard.press(key)
+    await sleep(1500)
+    say(`     ${k}, Delete and Enter twice with CRLF: ${JSON.stringify(readFileSync(join(vaults[k], "D.md"), "utf8"))}`)
+    // A picture that is still on its way when somebody goes to another note.
+    await page.route("**/api/upload?*", async (r) => (await sleep(1500), await r.fulfill({ json: { path: "p.png" } })))
+    await paste(page, "", "p.png")
+    await page.locator(".tree a", { hasText: "Aaa" }).click()
+    await sleep(2500)
+    say(`     ${k}, another note while a picture is on its way: ${JSON.stringify(readFileSync(join(vaults[k], "D.md"), "utf8"))}`)
+    await context.close()
+  }
+})
+
+await part("links to notes with the same name", async () => {
+  for (const p of ["Same.md", "A/Same.md", "A/B/Same.md", "B/Same.md"]) (mkdirSync(dirname(join(vaults.new, p)), { recursive: true }), writeFileSync(join(vaults.new, p), "# x\n"))
+  await sleep(1500)
+  for (const from of ["A/Note.md", "B/x.md", "Note.md"])
+    for (const target of ["Same", "A/Same", "A/B/Same", "B/Same"]) {
+      const r = await fetch(`${urls.new}/api/resolve?target=${encodeURIComponent(target)}&from=${encodeURIComponent(from)}`).then((x) => x.json())
+      say(`     [[${target}]] in ${from} leads to ${r.path}`)
+    }
+})
+
 const demo = await start("new", { FERMATE_DEMO: "1" })
+const before = await start("old", { FERMATE_DEMO: "1" })
 const write = async (page, text) => {
   await page.locator("main .cm-content").click()
   await page.keyboard.press("ControlOrMeta+End")
@@ -188,6 +241,23 @@ await part("another language right after typing", async () => {
   await context.close()
 })
 
+await part("back to a changed note", async () => {
+  for (const [k, url] of [["old", before], ["new", demo]]) {
+    const context = await open()
+    const page = await context.newPage()
+    await page.goto(`${url}/demo/note/%C3%9Cbungsgruppe.md`, { waitUntil: "networkidle" })
+    await write(page, " ZURUECK")
+    await sleep(1500)
+    await page.goto(`${url}/en`, { waitUntil: "networkidle" })
+    await page.goBack({ waitUntil: "networkidle" })
+    for (const ms of [300, 1200, 4000]) (await sleep(ms), say(`     ${k}, website and back, ${ms} ms: the text is there ${(await body(page)).includes("ZURUECK")}`))
+    await write(page, " MEHR")
+    await sleep(2500)
+    say(`     ${k}, after more typing: ${JSON.stringify((await body(page)).slice(-60))} warning: ${await page.locator(".warn").allInnerTexts()}`)
+    await context.close()
+  }
+})
+
 await part("from the website into the demo and back", async () => {
   const context = await open()
   const page = await context.newPage()
@@ -195,8 +265,9 @@ await part("from the website into the demo and back", async () => {
     await page.goto(demo + site, { waitUntil: "networkidle" })
     const frame = page.frameLocator(".window iframe")
     say(`     ${site}: the window has ${await frame.locator("html").getAttribute("data-demo")}, inside ${await page.locator(".window iframe").evaluate((el) => `${el.clientWidth}x${el.clientHeight}`)}`)
-    await frame.locator(".side button.nav", { hasText: name }).click()
-    await frame.locator("dialog[open] button, dialog[open] label", { hasText: other }).first().click()
+    await frame.locator(".side button.nav", { hasText: name }).evaluate((el) => el.click())
+    await sleep(500)
+    await frame.locator("dialog[open] button, dialog[open] label", { hasText: other }).first().evaluate((el) => el.click())
     await sleep(2000)
     say(`     ${site}: after another language in the window ${await frame.locator("html").getAttribute("data-demo")}, the page is ${new URL(page.url()).pathname}`)
     await page.locator(".lead [data-open]").click()

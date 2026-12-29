@@ -28,7 +28,25 @@ export async function editors(browser) {
   return out
 }
 export const state = (p) => p.evaluate(() => window.state())
-export const paste = (p, text, file) =>
+/** Firefox takes no text from an event that a script has made. */
+const real = async (p, text) => {
+  await p.evaluate((t) => {
+    const el = document.body.appendChild(document.createElement("textarea"))
+    el.id = "clip"
+    el.value = t
+    el.select()
+  }, text)
+  await p.keyboard.press("ControlOrMeta+c")
+  await p.evaluate(() => document.querySelector("#clip").remove())
+  await p.locator("main .cm-content, #host .cm-content").first().evaluate((el) => el.focus())
+  await p.keyboard.press("ControlOrMeta+v")
+}
+let turn = Promise.resolve()
+export const paste = (p, text, file) => {
+  if (process.env.BROWSER !== "firefox" || file) return made(p, text, file)
+  return (turn = turn.then(() => real(p, text)))
+}
+const made = (p, text, file) =>
   p.locator(".cm-content").evaluate((el, [text, file]) => {
     const data = new DataTransfer()
     if (text) data.setData("text/plain", text)

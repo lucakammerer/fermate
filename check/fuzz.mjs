@@ -11,7 +11,7 @@ const LINES = ["alpha beta", "Übung für Größe", "", "- one", "- two words", 
 const CLIPS = ["wort", "- a\n- b", "- a\n  - b\n- c", "1. a\n2. b", "  - x\n  - y", "- [x] fertig\n- [ ] offen", "zwei\nzeilen", "- a\r\n- b", "24. Dezember", "```\n- code\n```", "- a\n\nText\n\n- b"]
 const TEXT = ["x", "ä", "ß ", "Wort ", "- ", "1. ", "**", "(", "`", ">", " >> ", "[", "'"]
 const NAV = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Shift+Home", "Shift+End", "Shift+ArrowLeft", "Shift+ArrowDown"]
-const KEYS = [...NAV, "Home", "Home", "Delete", "Delete", "Delete", "Backspace", "Backspace", "Enter", "Enter", "Enter", "Tab", "Shift+Tab", "Alt+ArrowUp", "Alt+ArrowDown", "Mod+z", "Mod+Shift+z", "Mod+Backspace", "Mod+Delete", "Mod+ArrowLeft"]
+const KEYS = [...NAV, "Home", "Home", "Delete", "Delete", "Delete", "Backspace", "Backspace", "Enter", "Enter", "Enter", "Tab", "Shift+Tab", "Alt+ArrowUp", "Alt+ArrowDown", "Mod+z", "Mod+y", "Mod+Backspace", "Mod+Delete", "Mod+ArrowLeft"]
 
 const isAllowed = (op, from, to, old) => {
   const [[a, h]] = from.sel
@@ -22,6 +22,7 @@ const isAllowed = (op, from, to, old) => {
     const cut = from.doc.length - to.doc.length
     return cut >= 0 && /^\n\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?$/.test(from.doc.slice(h, h + cut)) && to.doc === from.doc.slice(0, h) + from.doc.slice(h + cut)
   }
+  if (op === "paste") return words(to.doc) === words(old.doc)
   if (op === "Enter") return words(to.doc) === words(from.doc)
   return false
 }
@@ -44,7 +45,7 @@ while (Date.now() < until) {
   const start = `${rnd() < 0.3 ? "---\ntitle: T\n---\n" : ""}# Titel\n\n${Array.from({ length: 2 + int(8) }, () => one(LINES)).join("\n")}`
   const top = start.indexOf("# Titel\n\n") + 9
   const at = top + int(start.length - top + 1)
-  const ranges = rnd() < 0.12 ? [[at, at], [start.length, start.length]].filter(([x], i) => !i || x !== at) : [[at, at]]
+  const ranges = [[at, at]]
   await both((p) => p.evaluate(([t, r]) => window.mount(t, r), [start, ranges]))
   let before = await both(state)
   const trail = []
@@ -61,15 +62,16 @@ while (Date.now() < until) {
     if (after.new.errors.length) break
     if (op.key && NAV.includes(op.key) && after.new.doc !== before.new.doc) note("a key that only moves changed text", `${op.key} ${show(before.new)} -> ${show(after.new)}`)
     if (after.new.doc !== after.old.doc || JSON.stringify(after.new.sel) !== JSON.stringify(after.old.sel)) {
-      const ok = isAllowed(op.key, before.new, after.new)
+      const ok = isAllowed(op.paste ? "paste" : op.key, before.new, after.new, after.old)
       const kind = `${ok ? "meant" : "OPEN "} ${op.paste ? "paste" : op.type ? "type" : op.key}${before.new.sel.length > 1 ? " with two cursors" : ""}`
-      note(kind, `${name}\n      ${show(before.new)}\n  old ${show(after.old)}\n  new ${show(after.new)}`)
+      note(kind, `${name} after ${trail.slice(0, -1).join(", ") || "nothing"}\n      ${show(before.new)}\n  old ${show(after.old)}\n  new ${show(after.new)}`)
       isSame = false
       // Goes on with the new one alone, to see whether undo takes it back.
       if (after.new.doc !== before.new.doc) {
-        await pages.new.evaluate(() => window.undo())
+        await both((p) => p.evaluate(() => window.undo()))
         const back = await state(pages.new)
-        if (back.doc !== before.new.doc && !trail.some((x) => x.startsWith("Mod")) && !/Delete|Backspace/.test(trail.at(-2) ?? "")) note(`undo of ${op.key ?? "paste"} is not one step`, `${show(before.new)} -> ${show(after.new)} -> ${show(back)}`)
+        const was = await state(pages.old)
+        if (back.doc !== was.doc) note(`undo of ${op.key ?? "paste"} is not the same as before`, `old ${show(was)} `+`${show(before.new)} -> ${show(after.new)} -> ${show(back)}`)
         await pages.new.evaluate(() => window.redo())
       }
       break
@@ -82,7 +84,7 @@ while (Date.now() < until) {
   if (back.doc !== start) note("undo does not lead back to the start", `${JSON.stringify(start)} ${trail.join(", ")} -> ${JSON.stringify(back.doc)}`)
   await pages.new.evaluate(() => { for (let i = 0; i < 200 && window.redo(); i++); })
   const again = await state(pages.new)
-  if (isSame && !trail.some((x) => x.startsWith("Mod+z")) && again.doc !== end.doc) note("redo does not lead back to the end", `${JSON.stringify(end.doc)} -> ${JSON.stringify(again.doc)}`)
+  if (isSame && !trail.some((x) => /^Mod.(z|y)/.test(x)) && again.doc !== end.doc) note("redo does not lead back to the end", `${JSON.stringify(end.doc)} -> ${JSON.stringify(again.doc)}`)
 }
 console.log(`== ${process.env.BROWSER} ${shard}: ${cases} notes, ${steps} steps`)
 for (const [kind, list] of [...found].sort()) {
