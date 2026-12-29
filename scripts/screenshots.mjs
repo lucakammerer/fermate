@@ -9,7 +9,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 async function picture(path, url, locale, [width, height], style = "") {
   const page = await browser.newPage({ viewport: { width, height }, colorScheme: "light", locale, reducedMotion: "reduce", bypassCSP: true })
   await page.goto(url, { waitUntil: "networkidle" })
-  await page.addStyleTag({ content: style })
+  if (style) await page.addStyleTag({ content: style })
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path })
   await page.close()
