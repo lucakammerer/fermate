@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -257,6 +257,22 @@ it("deletes the cards of a missing note only if it is still missing after a day"
   expect(await sync(await open(7))).toMatchObject(kept)
   expect([...mock.notes.keys()]).toEqual(before)
   expect(await sync(await open(8))).toMatchObject({ deleted: 1, skipped: [] })
+})
+
+it("deletes nothing in Anki while another program writes the note", async () => {
+  const { dir, mock, open, sync } = await synced({ "a.md": CARD, "b.md": "- c >> d ^g-bbbbbb\n" })
+  const vault = await open()
+  const file = openSync(join(dir, "a.md"), "w")
+  setTimeout(() => (writeSync(file, CARD), closeSync(file)), 90)
+  expect(await sync(vault)).toMatchObject({ added: 0, deleted: 0, skipped: [] })
+  expect(mock.notes.size).toBe(2)
+})
+
+it("deletes the cards of an empty note only if it is still empty after a day", async () => {
+  const { dir, open, sync } = await synced({ "a.md": CARD, "b.md": "- c >> d ^g-bbbbbb\n" })
+  writeFileSync(join(dir, "a.md"), "")
+  for (const days of [0, 0.5]) expect(await sync(await open(days))).toMatchObject({ deleted: 0, skipped: [expect.stringContaining("a.md")] })
+  expect(await sync(await open(2))).toMatchObject({ deleted: 1, skipped: [] })
 })
 
 it("deletes the cards of a note whose name was in the trash already", async () => {

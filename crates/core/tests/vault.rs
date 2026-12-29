@@ -29,7 +29,11 @@ fn vault_with<T: AsRef<[u8]>>(files: &[(&str, T)]) -> (TempDir, Vault) {
     for (path, content) in files {
         let path = dir.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
+        std::fs::write(&path, content).unwrap();
+        // As if nobody had written it just now.
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
     }
     let vault = open(dir.path());
     (dir, vault)
@@ -1500,6 +1504,15 @@ mod disk {
         pub static RENAME_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static LINK_ERROR: Cell<c_int> = const { Cell::new(0) };
         static ON_FLUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+        static ON_RENAME: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `renamed` right before every rename by `run`.
+    pub fn with_rename<T>(renamed: impl FnMut() + 'static, run: impl FnOnce() -> T) -> T {
+        ON_RENAME.set(Some(Box::new(renamed)));
+        let result = run();
+        ON_RENAME.set(None);
+        result
     }
 
     /// Runs `flushed` at every flush of a file or folder by `run`.
@@ -1513,6 +1526,11 @@ mod disk {
     /// Takes the place of the one in libc.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> c_int {
+        ON_RENAME.with_borrow_mut(|renamed| {
+            if let Some(renamed) = renamed {
+                renamed();
+            }
+        });
         // SAFETY: Callers of the one in libc promise the same.
         let is_temporary = unsafe { CStr::from_ptr(from) }
             .to_bytes()
@@ -4280,6 +4298,127 @@ fn what_an_editor_saves_while_an_edit_writes_the_note_is_kept() {
     vault.edit("a.md", edit).unwrap();
     assert_eq!(content(&vault, "a.md"), "start\ntyped\nadded\n");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+/// Like Obsidian, which empties the file before it writes the text, and a long one in parts.
+fn save_in_parts(note: PathBuf, text: String) -> std::thread::JoinHandle<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(note).unwrap();
+    std::thread::spawn(move || {
+        let (start, end) = text.as_bytes().split_at(text.len() / 2);
+        for part in [start, end] {
+            std::thread::sleep(Duration::from_millis(90));
+            file.write_all(part).unwrap();
+        }
+    })
+}
+
+#[test]
+fn all_that_another_program_is_writing_is_kept_by_every_change() {
+    let changes: [fn(&mut Vault); 4] = [
+        |vault| drop(vault.append("a.md", "- new").unwrap()),
+        |vault| {
+            let exam = ("exam", json!("2030-01-01"));
+            vault.update_frontmatter("a.md", &[exam]).unwrap();
+        },
+        |vault| {
+            let key = vault.cards().unwrap()[0].card.key.clone();
+            vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+        },
+        |vault| drop(vault.rename("Cell.md", "Zelle.md").unwrap()),
+    ];
+    let text = format!("[[Cell]]\n{}", "- one >> two\n".repeat(300));
+    for change in changes {
+        let (dir, mut vault) = vault_with(&[("a.md", &*text), ("Cell.md", "")]);
+        let note = dir.path().join("a.md");
+        let editor = save_in_parts(note.clone(), format!("{text}typed\n"));
+        change(&mut vault);
+        editor.join().unwrap();
+        let after = std::fs::read_to_string(note).unwrap();
+        assert_eq!(after.matches("- one >> two").count(), 300);
+        assert_eq!(after.matches("typed\n").count(), 1);
+        assert_ne!(after, format!("{text}typed\n"));
+    }
+}
+
+#[test]
+fn a_save_is_compared_with_all_of_the_note_that_another_program_is_writing() {
+    let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
+    let hash = vault.read("a.md").unwrap().hash;
+    let editor = save_in_parts(dir.path().join("a.md"), "half and half\n".to_owned());
+    let saved = vault.write("a.md", "mine\n", Base::Hash(&hash));
+    editor.join().unwrap();
+    let is_whole =
+        matches!(&saved, Err(Error::Conflict { current, .. }) if current == "half and half\n");
+    assert!(is_whole, "{saved:?}");
+    assert_eq!(content(&vault, "a.md"), "half and half\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_another_program_writes_that_empties_the_note_at_the_last_moment_is_kept() {
+    let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
+    let note = dir.path().join("a.md");
+    let mut editor = None;
+    let save = move || {
+        editor.get_or_insert_with(|| save_in_parts(note.clone(), "typed\n".to_owned()));
+    };
+    disk::with_rename(save, || vault.append("a.md", "mine").unwrap());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(content(&vault, "a.md"), "typed\nmine\n");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn all_of_a_note_that_another_program_is_writing_is_copied_to_another_file_system() {
+    let (dir, mut vault) = vault_with(&[("a.md", CARD)]);
+    let text = format!("{CARD}typed\n");
+    let editor = save_in_parts(dir.path().join("a.md"), text.clone());
+    disk::RENAME_ERROR.set(libc::EXDEV);
+    let renamed = vault.rename("a.md", "b.md");
+    disk::RENAME_ERROR.set(0);
+    renamed.unwrap();
+    editor.join().unwrap();
+    let copy = BTreeMap::from([(dir.path().join("b.md"), text.into_bytes())]);
+    assert_eq!(snapshot(dir.path()), copy);
+}
+
+#[test]
+fn the_cards_of_a_note_stay_while_another_program_writes_it() {
+    let watched = Watched::new(vault_with(&[("a.md", CARD)]));
+    let mut other = open(watched.dir.path());
+    let text = format!("{CARD}- c >> d\n");
+    let editor = save_in_parts(watched.dir.path().join("a.md"), text);
+    let synced = std::thread::spawn(move || {
+        other.sync().unwrap();
+        other.cards().unwrap().len()
+    });
+    watched.wait_until(|vault| match vault.cards().unwrap().len() {
+        0 => panic!("the cards are gone"),
+        cards => cards == 2,
+    });
+    editor.join().unwrap();
+    assert_eq!(synced.join().unwrap(), 2);
+}
+
+#[test]
+fn a_vault_answers_while_a_change_waits_for_the_program_that_writes_its_note() {
+    let watched = Watched::new(vault_with(&[("a.md", CARD)]));
+    let editor = save_in_parts(watched.dir.path().join("a.md"), format!("{CARD}typed\n"));
+    let vault = Arc::clone(&watched.vault);
+    let change = std::thread::spawn(move || watch::change(&vault, |vault| vault.append("a.md", "mine")));
+    let mut longest = Duration::ZERO;
+    while !change.is_finished() {
+        let start = Instant::now();
+        assert_eq!(watched.vault().cards().unwrap().len(), 1);
+        longest = longest.max(start.elapsed());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    change.join().unwrap().unwrap();
+    editor.join().unwrap();
+    assert!(longest < Duration::from_millis(80), "{longest:?}");
+    assert_eq!(content(&watched.vault(), "a.md"), format!("{CARD}typed\nmine\n"));
 }
 
 #[cfg(target_os = "linux")]
