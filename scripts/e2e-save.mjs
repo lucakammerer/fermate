@@ -95,7 +95,8 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   const visit = async (path) => {
     const tab = await visitor.newPage()
     tab.on("pageerror", (e) => errors.push(`${name}: ${e.message}`))
-    await tab.goto(urlOf(path))
+    // Once its events connect, a page saves at once what is typed by then, and the rest after that.
+    await tab.goto(urlOf(path), { waitUntil: "networkidle" })
     await tab.waitForSelector(editor)
     return tab
   }
@@ -211,16 +212,12 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   {
     const path = await noted("Lost answer.md")
     const tab = await visit(path)
-    let isLost = false
     await tab.route("**/api/file", async (route) => {
-      // What is typed while the events connect is saved in two parts.
-      if (isLost || !route.request().postDataJSON().content.endsWith("mine")) return route.continue()
-      isLost = true
       await route.fetch()
       check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
       writeFileSync(join(vault, path), "- a\n")
       await route.abort()
-    })
+    }, { times: 1 })
     await type(tab, "- mine")
     await tab.locator(lines, { hasText: "mine" }).waitFor({ state: "detached" })
     await sleep(1000)

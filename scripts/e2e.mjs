@@ -890,7 +890,8 @@ const stop = () => {
 const visitor = await browser.newContext(VISITOR)
 const visit = async (path) => {
   const tab = await visitor.newPage()
-  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
+  // Once its events connect, a page saves at once what is typed by then, and the rest after that.
+  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.waitForSelector(".cm-content")
   return tab
 }
