@@ -111,12 +111,16 @@ async function setUp(name, command, serviceWorkers = "allow") {
   await startServer()
   const visitor = await browser.newContext({ locale: "en-US", serviceWorkers })
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
-  const visit = async (path, prepare) => {
+  const open = async (url, prepare) => {
     const tab = await visitor.newPage()
     await prepare?.(tab)
     keepErrors(tab, name)
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
-    await tab.goto(urlOf(path), { waitUntil: "networkidle" })
+    await tab.goto(url, { waitUntil: "networkidle" })
+    return tab
+  }
+  const visit = async (path, prepare) => {
+    const tab = await open(urlOf(path), prepare)
     await tab.waitForSelector(editor)
     return tab
   }
@@ -127,7 +131,7 @@ async function setUp(name, command, serviceWorkers = "allow") {
     await stopServer()
     rmSync(vault, { recursive: true, force: true })
   }
-  return { vault, port, target, net, read, write, noted, urlOf, visit, startServer, stopServer, connectAgain, disconnect, end }
+  return { vault, port, target, net, read, write, noted, urlOf, open, visit, startServer, stopServer, connectAgain, disconnect, end }
 }
 
 for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n === only)) {
@@ -287,6 +291,48 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
           if (arrives) check(!(await conflicts(tab)) && seen === now.replaceAll("- ", "").trim() && read(path) === now, `and is not made again after another program ${change} and the server starts again`)
           else check((await conflicts(tab)) === 1 && seen === "a\nmine" && read(path) === now, "what did not arrive is offered after the server starts again")
           await tab.close()
+        }
+      }
+    },
+    async "a file that comes after its page"() {
+      const { vault, read, urlOf, open } = await start(HELD)
+      const pdf = readFileSync("demo-vault/Rechnerarchitektur/Caches in a Nutshell.pdf")
+      for (const pane of ["main", "[data-pane=side]"]) {
+        for (const [kind, words, view] of [["md", "This note does not exist", ".cm-content"], ["pdf", "This PDF cannot be opened", ".textLayer"]]) {
+          for (const meanwhile of [false, true]) {
+            const path = `Late ${pane === "main"} ${meanwhile}.${kind}`
+            const come = () => writeFileSync(join(vault, path), kind === "md" ? "- a\n" : pdf)
+            const url = pane === "main" ? urlOf(path).replace("/note/", kind === "md" ? "/note/" : "/pdf/") : `${urlOf("Other.md")}?side=${encodeURIComponent(path)}`
+            const tab = await open(url, (tab) =>
+              meanwhile &&
+              tab.route(({ pathname, searchParams }) => /^\/api\/(file|raw)$/.test(pathname) && searchParams.get("path") === path, async (route) => {
+                const response = await route.fetch()
+                come()
+                // By then the page has its event.
+                await tab.locator(linkTo(path)).waitFor()
+                await route.fulfill({ response })
+              }, { times: 1 }),
+            )
+            const gone = tab.locator(pane, { hasText: words })
+            if (!meanwhile) {
+              await gone.waitFor()
+              come()
+            }
+            const what = `a ${kind === "md" ? "note" : "PDF"}${pane === "main" ? "" : " beside another one"}`
+            check(await until(() => tab.locator(`${pane} ${view}`).count(), 5000), `${what} is shown when its file comes ${meanwhile ? "while the page asks for it" : "after the page"}`)
+            if (kind === "md") {
+              const text = async () => (await tab.locator(`${pane} .cm-line`).allInnerTexts()).join("\n").trim()
+              await tab.locator(`${pane} .cm-content`).click()
+              await tab.keyboard.press("ControlOrMeta+End")
+              await tab.keyboard.type("- mine")
+              check((await until(() => read(path) === "- a\n- mine")) && (await text()) === "a\nmine", "and what is typed then is saved and stays there")
+              rmSync(join(vault, path))
+              await gone.waitFor()
+              writeFileSync(join(vault, path), "- b\n")
+              check(await until(async () => (await text()) === "b", 5000), `${what} is shown again when its file comes back`)
+            }
+            await tab.close()
+          }
         }
       }
     },
