@@ -16,11 +16,14 @@ process.on("message", ({ note, line, delay, gap, parts }) => {
   const text = readFileSync(note, "utf8") + line
   const start = now()
   const file = openSync(note, "w")
+  let [last, pause] = [start, 0]
   const size = Math.ceil(text.length / parts)
   for (let i = 0; i < parts; i++) {
     wait(gap / parts)
     writeSync(file, text.slice(i * size, (i + 1) * size))
+    pause = Math.max(pause, now() - last)
+    last = now()
   }
   closeSync(file)
-  process.send({ start, end: now() })
+  process.send({ start, end: now(), pause })
 })

@@ -8,7 +8,7 @@ import { join } from "node:path"
 const [core, op, lanes, seconds] = process.argv.slice(2)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const now = () => performance.timeOrigin + performance.now()
-const total = { attempts: 0, overlapping: 0, "text gone": 0, "line of the editor gone": 0, "line, id or link of Fermate gone": 0, "review whose card has no id": 0, refused: 0 }
+const total = { attempts: 0, overlapping: 0, "text gone": 0, "of these after a pause of over 200 ms": 0, "pauses of over 200 ms": 0, "line of the editor gone": 0, "line, id or link of Fermate gone": 0, "review whose card has no id": 0, refused: 0 }
 const examples = []
 const times = []
 const busy = []
@@ -80,10 +80,13 @@ async function lane(n) {
     if (save.start < done && save.end > start) total.overlapping++
     if (error) total.refused++
     const isLost = !plain(text).includes(base)
+    const isEditorLost = isLost || !text.includes(`editor ${i}.\n`)
     if (isLost) total["text gone"]++
-    if (!text.includes(`editor ${i}.\n`)) total["line of the editor gone"]++
+    if (isEditorLost) total["line of the editor gone"]++
+    if (save.pause > 200) total["pauses of over 200 ms"]++
+    if (isEditorLost && save.pause > 200) total["of these after a pause of over 200 ms"]++
     if (isThere && !isThere()) total["line, id or link of Fermate gone"]++
-    if ((isLost || error) && examples.length < 5) examples.push({ error, gap, bytes: text.length, text: text.slice(-60) })
+    if (isEditorLost && examples.length < 5) examples.push({ error, gap, pause: save.pause, bytes: text.length, text: text.slice(-60) })
     if (isLost) writeFileSync(note, op === "rename" ? `[[${link}]]\n${base}` : base)
   }
   editor.kill()

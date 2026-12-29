@@ -8,58 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  typescript:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck && pnpm lint
-        if: always()
-      - run: pnpm vitest run packages/core/src/node packages/anki --reporter=verbose
-        if: always()
-
-  rust:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: torn-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: torn-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        if: always()
-      - run: cargo test --locked -p fermate-core --test vault --lib
-        if: always()
-
-  # Both states on one machine.
-  speed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: rustup toolchain install && pnpm install --frozen-lockfile
-      - run: git checkout -q eaa6b62 -- packages apps crates && pnpm exec tsx .github/torn/own.ts && pnpm gates "$RUNNER_TEMP/gates-before" --release
-      - run: git checkout -q "$GITHUB_SHA" -- packages apps crates && pnpm exec tsx .github/torn/own.ts && pnpm gates "$RUNNER_TEMP/gates-after" --release
-
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -97,7 +45,7 @@ jobs:
   load:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -113,37 +61,4 @@ jobs:
         with:
           name: ${{ matrix.state }}
       - run: tar xf built.tar
-      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 10 120
-
-  obsidian:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        state: [before, after]
-        part: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - if: matrix.state == 'before'
-        run: git checkout -q eaa6b62 -- packages apps plugins
-      - run: |
-          mkdir "$RUNNER_TEMP/obsidian"
-          (cd "$RUNNER_TEMP/obsidian" && curl -sSfLo app https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.AppImage && chmod +x app && ./app --appimage-extract > /dev/null) & app=$!
-          (sudo apt-get update -qq && sudo apt-get install -qqy xvfb) > /dev/null & apt=$!
-          pnpm install --frozen-lockfile > /dev/null
-          pnpm --filter @fermate/obsidian build
-          wait $app
-          wait $apt
-      - run: |
-          export DISPLAY=:99
-          Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &
-          sleep 1
-          timeout 780 pnpm exec tsx .github/torn/write.mjs "$RUNNER_TEMP/obsidian/squashfs-root" 1000
+      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 4 300
