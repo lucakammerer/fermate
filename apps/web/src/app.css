@@ -281,6 +281,8 @@ textarea.input { resize: vertical; }
   .main, .wide .main { flex: 1; padding: 0; }
   .topbar, .pane .topbar { height: 50px; padding: 0 8px; }
   .path { margin-left: 2px; }
+  /* The name of a course needs the room more. */
+  .tools { gap: 0; }
   /* Of a path the phone shows only the step up. */
   .path a { padding-block: 12px; overflow: hidden; text-overflow: ellipsis; }
   .path > .icon, .path > b:not(:only-child), .path > a:not(:nth-last-child(3)) { display: none; }

@@ -377,9 +377,9 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         {!side && (
           <>
             {cards && (
-              <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel}>
+              <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel} aria-label={t("nCards", { n: cards.length })}>
                 <Cards className="icon" />
-                {t("nCards", { n: cards.length })}
+                {phone ? cards.length : t("nCards", { n: cards.length })}
               </button>
             )}
             <button className="btn bare" onClick={menu} aria-label={t("more")} aria-haspopup="menu">
