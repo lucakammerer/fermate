@@ -123,7 +123,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
     let tab = await startBrowser()
     await tab.goto(urlOf("Other.md"))
     // From then on every request of the app goes through the service worker.
-    await tab.waitForFunction(() => navigator.serviceWorker.controller)
+    await tab.waitForFunction(() => window.navigator.serviceWorker.controller)
     await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
     lag = 1500
     for (const [i, key] of ["3", "1", "4"].entries()) {
