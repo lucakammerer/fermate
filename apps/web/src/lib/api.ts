@@ -117,7 +117,7 @@ export const api = {
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
   /** `ago`: how long ago the answer was given, as the clocks can differ. */
   grade: (body: { key: string; rating: number; ms: number; id: string; reps: number; ago: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
-  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, timed()),
+  undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, { ...timed(), keepalive: true }),
   stats: (course?: string) => req<Stats>("GET", apiUrl("/api/stats", { course })),
   courses: () => req<Course[]>("GET", "/api/courses"),
   updateCourse: (path: string, patch: { exam?: string | null; exam_mode?: boolean; retention?: number }) => req<{ hash: string }>("PATCH", "/api/courses", { path, ...patch }),

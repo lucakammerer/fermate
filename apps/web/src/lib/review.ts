@@ -56,6 +56,8 @@ export class ReviewSession {
   private loads = 0
   private shownAt = 0
   private revealedAt = 0
+  /** The ids of the answers that are being taken back. */
+  private undone = new Set<string>()
 
   constructor(
     private api: Api,
@@ -105,6 +107,7 @@ export class ReviewSession {
     if (!card || !revealed) return
     const answer = unsure?.rating === rating ? unsure : { id: newId(), key: card.key, reps: card.reps, rating, from: this.shownAt, to: Date.now() }
     const own = { card, answer }
+    if (unsure && unsure !== answer) this.answers.keep({ ...unsure, rating: 0 })
     this.answers.keep(answer)
     this.set({ unsure: undefined, error: "", done: [...done, answer], pending: [...pending, own] })
     this.put(queue.slice(1), false, sideOf(rating))
@@ -113,7 +116,7 @@ export class ReviewSession {
       if (!this.state.pending.includes(own)) return
       let doubt = unsure && { ...unsure, rating: 0 }
       try {
-        if (unsure && unsure !== answer) await this.api.undo(unsure.id)
+        if (unsure && unsure !== answer) await this.answers.takeBack(unsure)
         doubt = answer
         const { key } = await this.answers.send(answer)
         // The first answer gives a new card its id, and it comes back with that.
@@ -137,35 +140,41 @@ export class ReviewSession {
   }
 
   undo = () => {
-    const { busy, unsure, done } = this.state
-    if (!busy && !unsure && !done.length) return
+    const { unsure, done } = this.state
+    const answer = [...done, ...(unsure ? [unsure] : [])].findLast((a) => !this.undone.has(a.id))
+    if (!answer) return
+    const { id } = answer
+    this.undone.add(id)
+    // Its turn may come too late. Then the next page takes it back.
+    this.answers.keep({ ...answer, rating: 0 })
     this.set({ error: "" })
     return this.run(async () => {
-      const { unsure, done } = this.state
-      const answer = unsure ?? done.at(-1)
-      if (!answer) return
-      const { card } = await this.takeBack(answer)
-      this.set({ unsure: undefined, error: "", done: done.filter((x) => x !== answer) })
-      const queue = (await this.due()) ?? this.state.queue ?? []
-      if (!card) return this.show(queue)
-      this.put([card, ...queue.filter((c) => c.key !== card.key)], true, 0, sideOf(answer.rating))
+      try {
+        const { unsure, done } = this.state
+        // The server refused it, or one before it got lost. Its card is back or gone already.
+        if (unsure ? unsure.id !== id : !done.some((a) => a.id === id)) return
+        // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.
+        if (unsure) this.set({ unsure: { ...unsure, rating: 0 } })
+        const { card } = await this.answers.takeBack(answer)
+        this.set({ unsure: undefined, error: "", done: this.state.done.filter((a) => a.id !== id) })
+        const queue = (await this.due()) ?? this.state.queue ?? []
+        if (!card) return this.show(queue)
+        this.put([card, ...queue.filter((c) => c.key !== card.key)], true, 0, sideOf(answer.rating))
+      } finally {
+        this.undone.delete(id)
+      }
     })
   }
 
   /** For a page that is closed or hidden: nobody may be left to send what waits in line. The server counts each answer once. */
   keep = () => {
-    for (const { answer } of this.state.pending) this.answers.send(answer).catch(() => {})
+    for (const { answer } of this.state.pending) if (!this.undone.has(answer.id)) this.answers.send(answer).catch(() => {})
+    // Each can get there before its answer, so the next page does it once more.
+    for (const id of this.undone) this.api.undo(id).catch(() => {})
   }
 
   /** When all that was answered is on the server, or will not get there. */
   settled = () => this.chain
-
-  private takeBack(answer: Answer) {
-    // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.
-    if (this.state.unsure) this.set({ unsure: { ...answer, rating: 0 } })
-    this.answers.forget(answer)
-    return this.api.undo(answer.id)
-  }
 
   private due() {
     return this.api.due(this.course, this.path).catch(() => undefined)

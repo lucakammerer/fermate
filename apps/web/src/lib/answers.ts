@@ -2,7 +2,7 @@ import type { DueCard } from "@fermate/core"
 import { ApiError, type api } from "./api"
 import type { Pages } from "./pages"
 
-type Api = Pick<typeof api, "grade">
+type Api = Pick<typeof api, "grade" | "undo">
 
 const PREFIX = "fermate.answers."
 
@@ -12,6 +12,7 @@ export interface Answer {
   key: string
   /** How many reviews the card had when it was shown. */
   reps: number
+  /** 0 once it was taken back. */
   rating: number
   from: number
   to: number
@@ -25,7 +26,7 @@ export const isRefused = (e: unknown) => e instanceof ApiError && !!e.body.error
  * closed, what a slow server has not taken yet is lost. The server counts each one once.
  */
 export class Answers {
-  /** The last one for each card. */
+  /** The last one for each card, and all that were taken back, by their ids. */
   private readonly own = new Map<string, Answer>()
 
   constructor(
@@ -35,14 +36,15 @@ export class Answers {
   ) {}
 
   keep(answer: Answer): void {
-    this.own.delete(answer.key)
-    this.own.set(answer.key, answer)
+    for (const { id, key, rating } of this.own.values()) if (rating && key === answer.key) this.own.delete(id)
+    this.own.set(answer.id, answer)
     this.store()
   }
 
-  forget({ key, id }: Answer): void {
-    if (this.own.get(key)?.id !== id) return
-    this.own.delete(key)
+  /** Not one that was taken back since. */
+  forget({ id, rating }: Answer): void {
+    if (this.own.get(id)?.rating !== rating) return
+    this.own.delete(id)
     this.store()
   }
 
@@ -58,6 +60,12 @@ export class Answers {
     }
   }
 
+  async takeBack(answer: Answer): Promise<{ card: DueCard | null }> {
+    const r = await this.api.undo(answer.id)
+    this.forget({ ...answer, rating: 0 })
+    return r
+  }
+
   /** Sends the answers of pages that are gone. One that is still open sends its own. */
   async restore(): Promise<void> {
     const kept = () => Array.from({ length: this.storage.length }, (_, i) => this.storage.key(i)!).filter((key) => key.startsWith(PREFIX) && key !== PREFIX + this.pages.id)
@@ -67,7 +75,7 @@ export class Answers {
       if (open.has(place.slice(PREFIX.length))) continue
       for (const answer of JSON.parse(this.storage.getItem(place) ?? "[]") as Answer[]) {
         try {
-          await this.send(answer)
+          await (answer.rating ? this.send(answer) : this.takeBack(answer))
         } catch (e) {
           // All of them wait for the next connection.
           if (!isRefused(e)) return
