@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { type Vault, setting } from "@fermate/core/node"
 import { handleHttp } from "@fermate/mcp"
 import type { Hono } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import { aiAvailable, generateCards } from "./ai"
 import { vaultApi } from "./api"
 import { guard } from "./brake"
@@ -15,6 +16,12 @@ export interface ServerOptions {
   webDir?: string
 }
 
+const MB = 1_000_000
+const atMost = (size: number) => bodyLimit({ maxSize: size, onError: (c) => c.json({ error: `Larger than ${size / MB} MB` }, 413) })
+const uploads = atMost(100 * MB)
+/** A note of a whole book has 5 MB. */
+const others = atMost(20 * MB)
+
 export function createApp({ vault, webDir }: ServerOptions): Hono {
   const server = plainServer()
   const password = setting("PASSWORD")
@@ -25,6 +32,7 @@ export function createApp({ vault, webDir }: ServerOptions): Hono {
     server.use("*", (c, next) => (["localhost", "127.0.0.1", "[::1]"].includes(new URL(c.req.url).hostname) ? next() : Promise.resolve(c.text("Forbidden host", 403))))
   }
 
+  server.use("*", (c, next) => (c.req.path === "/api/upload" ? uploads : others)(c, next))
 
   const api = vaultApi(vault)
   api.get("/api/ai", (c) => c.json({ available: aiAvailable() }))
