@@ -308,6 +308,26 @@ it("leaves the answers that did not get to the server to the next page, and each
   expect(shelf.length).toBe(0)
 })
 
+it("sends the other answers when an entry is broken or the server fails at one", async () => {
+  const { api, graded } = server()
+  const shelf = new Shelf()
+  const keep = (page: string, key: string) => answersOf(api, page, shelf).keep({ id: `r-${key}`, key, reps: 0, rating: 3, from: 0, to: 0 })
+  keep("1", "a")
+  const [place] = shelf.map.keys()
+  for (const [i, text] of ["[{", "null", "[null]"].entries()) shelf.map.set(`${place}-broken-${i}`, text)
+  keep("2", "b")
+  shelf.map = new Map([...shelf.map].reverse())
+  keep("3", "c")
+  const real = api.grade
+  api.grade = async (sent) => (sent.key === "b" ? Promise.reject(new ApiError(500, { error: "EACCES" })) : real(sent))
+  await answersOf(api, "next", shelf).restore().catch(() => {})
+  expect(graded()).toEqual([["a", 3], ["c", 3]])
+  api.grade = real
+  await answersOf(api, "next", shelf).restore()
+  expect(graded()).toEqual([["a", 3], ["c", 3], ["b", 3]])
+  expect(shelf.length).toBe(0)
+})
+
 it.each([true, false])("does not count an answer that was taken back right before the page was closed, already at the server: %s", async (arrived) => {
   const { api, graded } = server()
   const shelf = new Shelf()
