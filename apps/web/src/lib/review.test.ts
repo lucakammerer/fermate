@@ -1,5 +1,5 @@
 import { type DueCard, type LogEntry, type Review, isUndo, undoneIds } from "@fermate/core"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 import { Answers } from "./answers"
 import { ApiError } from "./api"
 import { ReviewSession, progress } from "./review"
@@ -326,6 +326,23 @@ it("sends the other answers when an entry is broken or the server fails at one",
   await answersOf(api, "next", shelf).restore()
   expect(graded()).toEqual([["a", 3], ["c", 3], ["b", 3]])
   expect(shelf.length).toBe(0)
+})
+
+it("does not send the answers of one demo to the other one at the same address", async () => {
+  const { api, graded } = server()
+  const shelf = new Shelf()
+  const at = async (base: string, page: string) => {
+    vi.resetModules()
+    vi.doMock("./base", () => ({ base }))
+    const own = await import("./answers")
+    return new own.Answers(api, shelf as unknown as Storage, { id: page, open: async () => new Set<string>() })
+  }
+  onTestFinished(() => void vi.doUnmock("./base"))
+  ;(await at("/demo", "first")).keep({ id: "r", key: "a", reps: 0, rating: 3, from: 0, to: 0 })
+  await (await at("/en/demo", "second")).restore()
+  expect(graded()).toEqual([])
+  await (await at("/demo", "third")).restore()
+  expect(graded()).toEqual([["a", 3]])
 })
 
 it.each([true, false])("does not count an answer that was taken back right before the page was closed, already at the server: %s", async (arrived) => {
