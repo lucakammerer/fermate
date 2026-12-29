@@ -77,3 +77,40 @@ fn a_note_in_the_trash_keeps_its_original_while_the_name_of_the_copy_is_not_on_t
     let _ = vault.trash("a.md");
     assert!(dir.path().join("a.md").exists());
 }
+
+#[test]
+fn a_review_that_found_the_disk_full_can_be_sent_again() {
+    const NAME: &str = "a_review_that_found_the_disk_full_can_be_sent_again";
+    let send = |vault: &mut Vault| {
+        let shown = Shown {
+            id: Some("full"),
+            reps: Some(1),
+        };
+        vault.grade_shown(KEY, Rating::Good, 0, None, "web", shown)
+    };
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
+        let mut vault = Vault::open(dir, TimeZone::UTC).unwrap();
+        assert!(send(&mut vault).is_err());
+        return;
+    }
+    let (dir, mut vault) = vault();
+    vault.grade(KEY, Rating::Good, 0, None, "").unwrap();
+    let log = dir.path().join(".fermate/reviews.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    // Leaves room for half a line.
+    text += &"x".repeat(1_024_000 - 50 - text.len());
+    text.replace_range(text.len() - 1.., "\n");
+    std::fs::write(&log, &text).unwrap();
+    let status = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 2000; exec \"$@\"", "sh"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env("FERMATE_TEST_VAULT", dir.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(std::fs::metadata(&log).unwrap().len(), 1_024_000);
+    let mut vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
+    assert_eq!(send(&mut vault).unwrap().reps, 2);
+    assert_eq!(vault.review_entries().len(), 2);
+}

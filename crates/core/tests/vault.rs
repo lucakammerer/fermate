@@ -3477,10 +3477,7 @@ fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
 #[test]
 fn the_file_that_a_link_leads_to_is_written_and_the_link_stays() {
     let (dir, mut vault) = vault_with(&[("Bio/Inbox.md", "a\n")]);
-    let (file, link) = (
-        dir.path().join("Bio/Inbox.md"),
-        dir.path().join("Inbox.md"),
-    );
+    let (file, link) = (dir.path().join("Bio/Inbox.md"), dir.path().join("Inbox.md"));
     std::os::unix::fs::symlink(&file, &link).unwrap();
     vault.append("Inbox.md", "b").unwrap();
     let text = content(&vault, "Inbox.md") + "c\n";
