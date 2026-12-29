@@ -308,6 +308,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
         "..\\b.md",
         ".fermate/b.md",
         "a/.b",
+        "b\0.md",
         "node_modules/b.md",
         "",
         "/",
@@ -2150,6 +2151,25 @@ fn a_plan_never_overwrites_a_file_not_even_its_own_and_is_applied_once() {
     assert_eq!(snapshot(dir.path()), after);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_plan_writes_nothing_if_a_folder_of_it_is_a_link_or_a_file() {
+    let (dir, mut vault) = vault_with(&[("LICENSE", "mine")]);
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Linked")).unwrap();
+    for path in ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"] {
+        let plan = plan(&[("a.md", "x"), (path, "x")]);
+        for refused in [
+            resolve_plan(&vault, &plan).err(),
+            apply_plan(&mut vault, &plan).err(),
+        ] {
+            assert!(matches!(refused, Some(Error::InvalidPath(_))), "{path}");
+        }
+        assert!(!dir.path().join("a.md").exists());
+    }
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn the_files_of_both_are_kept_when_two_programs_apply_a_plan_at_once() {
     let (dir, vault) = vault_with::<&str>(&[]);
@@ -3456,9 +3476,11 @@ fn files_that_cannot_be_read_do_not_hide_the_changes_of_others() {
 #[cfg(unix)]
 #[test]
 fn the_file_that_a_link_leads_to_is_written_and_the_link_stays() {
-    let (dir, mut vault) = vault_with(&[("a.md", "")]);
-    let (other, _) = vault_with(&[("Inbox.md", "a\n")]);
-    let (file, link) = (other.path().join("Inbox.md"), dir.path().join("Inbox.md"));
+    let (dir, mut vault) = vault_with(&[("Bio/Inbox.md", "a\n")]);
+    let (file, link) = (
+        dir.path().join("Bio/Inbox.md"),
+        dir.path().join("Inbox.md"),
+    );
     std::os::unix::fs::symlink(&file, &link).unwrap();
     vault.append("Inbox.md", "b").unwrap();
     let text = content(&vault, "Inbox.md") + "c\n";
@@ -3511,6 +3533,64 @@ fn nothing_moves_behind_a_link_where_it_would_leave_the_vault() {
     }
     assert_eq!(content(&vault, "Index.md"), "[[Bio/a]]\n");
     assert_eq!(card_paths(&vault), ["Bio/a.md"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_behind_a_link_is_read_but_never_written() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.md"), CARD).unwrap();
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    for folder in ["Linked", "Daily", "Attachments"] {
+        symlink(outside.path(), dir.path().join(folder)).unwrap();
+    }
+    symlink(outside.path().join("b.md"), dir.path().join("file.md")).unwrap();
+    symlink(outside.path().join("new.md"), dir.path().join("gone.md")).unwrap();
+    let before = snapshot(outside.path());
+    let refused = [
+        vault.write("Linked/b.md", "", Base::Any).map(drop),
+        vault.create("Linked/new/c", "").map(drop),
+        vault.append("Linked/b.md", "- more").map(drop),
+        daily_note(&mut vault, 0).map(drop),
+        save_attachment(&mut vault, "a.png", b"").map(drop),
+        vault.append("file.md", "- more").map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    }
+    assert!(vault.append("gone.md", "- more").is_err());
+    assert!(dir.path().join("file.md").is_symlink());
+    assert_eq!(snapshot(outside.path()), before);
+    assert_eq!(content(&vault, "Linked/b.md"), CARD);
+}
+
+#[cfg(unix)]
+#[test]
+fn no_file_is_taken_away_from_behind_a_link() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("b.md"), CARD).unwrap();
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("Linked")).unwrap();
+    let refused = [
+        vault.rename("Linked/b.md", "b.md").map(drop),
+        vault.trash("Linked/b.md").map(drop),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(Error::InvalidPath(_))), "{refused:?}");
+    }
+    assert!(outside.path().join("b.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_trash_is_not_used_as_a_folder() {
+    let outside = tempfile::tempdir().unwrap();
+    let (dir, mut vault) = vault_with(&[("Bio/a.md", CARD), (".trash/old.md", "")]);
+    // Obsidian moves a link that is deleted there as it is.
+    std::os::unix::fs::symlink(outside.path(), dir.path().join(".trash/Bio")).unwrap();
+    assert_eq!(vault.trash("Bio/a.md").unwrap(), ".trash/Bio 2/a.md");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
 #[test]

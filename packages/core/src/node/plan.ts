@@ -46,6 +46,7 @@ function onDisk(full: string): Uint8Array | null | undefined {
 /** The first place for a file that is free or has the same content. `planned` are the files that a dry run would have written before. */
 function place(vault: Vault, file: PlannedFile, planned?: Map<string, Uint8Array>): Step {
   const path = vault.canonical(file.path)
+  vault.expectFolders(path)
   const content = Buffer.from(file.content as string)
   for (let i = 0; ; i++) {
     const target = i ? path.replace(/(\.[^./]+)?$/, ` (imported${i > 1 ? ` ${i}` : ""})$1`) : path
@@ -64,7 +65,7 @@ export function resolvePlan(vault: Vault, plan: ImportPlan): Step[] {
 
 export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
   // An invalid path stops the plan before anything is written.
-  for (const f of plan.files) vault.canonical(f.path)
+  for (const f of plan.files) vault.expectFolders(vault.canonical(f.path))
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
   const write = (files: PlannedFile[], targets: string[]) => {
     for (const f of files) {

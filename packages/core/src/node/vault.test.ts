@@ -344,9 +344,8 @@ describe("vault", () => {
   })
 
   it("writes to the file that a link leads to, and the link stays", async () => {
-    const dir = vaultWith({ "a.md": "" })
-    const file = join(vaultWith({ "Inbox.md": "a\n" }), "Inbox.md")
-    const link = join(dir, "Inbox.md")
+    const dir = vaultWith({ "Bio/Inbox.md": "a\n" })
+    const [file, link] = [join(dir, "Bio/Inbox.md"), join(dir, "Inbox.md")]
     symlinkSync(file, link)
     const v = await open(dir)
     await v.append("Inbox.md", "b")
@@ -1169,6 +1168,55 @@ aliases: ['${"`"}', DNA]
     expect([...snapshot(dir).keys()].sort()).toEqual(paths)
     expect(v.files().map((f) => f.path)).toEqual(paths)
     expect(v.read("Chem/x\\y.md").content).toBe("[[z]]\n")
+  })
+
+  it("writes to no file behind a link, but still reads it", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    for (const folder of ["Linked", "Daily", "Attachments"]) symlinkSync(outside, join(dir, folder))
+    symlinkSync(join(outside, "b.md"), join(dir, "file.md"))
+    symlinkSync(join(outside, "new.md"), join(dir, "gone.md"))
+    const before = snapshot(outside)
+    const v = await open(dir)
+    const writes = {
+      write: () => v.write("Linked/b.md", ""),
+      create: () => v.create("Linked/new/c", ""),
+      append: () => v.append("Linked/b.md", "- more"),
+      dailyNote: () => dailyNote(v),
+      saveAttachment: () => saveAttachment(v, "a.png", new Uint8Array()),
+    }
+    for (const [name, write] of Object.entries(writes)) await expect(write(), name).rejects.toThrow("Invalid path")
+    await expect(v.append("file.md", "- more")).rejects.toThrow("Invalid path")
+    await expect(v.append("gone.md", "- more")).rejects.toThrow("ENOENT")
+    expect(snapshot(outside)).toEqual(before)
+    expect(readlinkSync(join(dir, "file.md"))).toBe(join(outside, "b.md"))
+    expect(v.read("Linked/b.md").content).toBe(CARD)
+  })
+
+  it("takes no file away from behind a link", async () => {
+    const [dir, outside] = [vaultWith({}), vaultWith({ "b.md": CARD })]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    await expect(v.rename("Linked/b.md", "b.md")).rejects.toThrow("Invalid path")
+    await expect(v.trash("Linked/b.md")).rejects.toThrow("Invalid path")
+    expect(readdirSync(outside)).toEqual(["b.md"])
+  })
+
+  it("does not use a link in the trash as a folder", async () => {
+    const [dir, outside] = [vaultWith({ "Bio/a.md": CARD, ".trash/old.md": "" }), join(vaultWith({}), "Bio")]
+    mkdirSync(outside)
+    // Obsidian moves a link that is deleted there as it is.
+    symlinkSync(outside, join(dir, ".trash/Bio"))
+    expect(await (await open(dir)).trash("Bio/a.md")).toEqual({ path: ".trash/Bio 2/a.md" })
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  it("refuses a name with a zero byte before anything is written", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    await expect(v.write("New/b\0.md", "")).rejects.toThrow("Invalid path")
+    const files = ["c.md", "b\0.md"].map((path) => ({ path, content: "" }))
+    expect(() => applyPlan(v, { ...emptyPlan(), files })).toThrow("Invalid path")
+    expect(readdirSync(dir)).toEqual([".fermate", "a.md"])
   })
 
   it("never gives a card the id of another note", async () => {
@@ -2226,6 +2274,18 @@ aliases: ['${"`"}', DNA]
     expect(v.files().map((f) => f.path)).toEqual([...after.keys()].sort())
     expect(applyPlan(v, plan)).toMatchObject({ written: [], renamed: [] })
     expect(snapshot(dir)).toEqual(after)
+  })
+
+  it("writes nothing of a plan that leads out of the vault through a link, or into a file", async () => {
+    const [dir, outside] = [vaultWith({ LICENSE: "mine" }), vaultWith({})]
+    symlinkSync(outside, join(dir, "Linked"))
+    const v = await open(dir)
+    for (const path of ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"]) {
+      const plan = { ...emptyPlan(), files: ["a.md", path].map((path) => ({ path, content: "x" })) }
+      expect(() => resolvePlan(v, plan), path).toThrow("is a link or a file")
+      expect(() => applyPlan(v, plan), path).toThrow("is a link or a file")
+    }
+    expect([readdirSync(outside), v.files().map((f) => f.path), existsSync(join(dir, "a.md"))]).toEqual([[], ["LICENSE"], false])
   })
 
   it("keeps the files of both when two programs apply a plan at once", async () => {

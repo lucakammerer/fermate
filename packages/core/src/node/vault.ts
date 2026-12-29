@@ -339,7 +339,7 @@ export class Vault extends EventEmitter {
     const clean = (isName ? rel : rel.replace(/\\/g, "/")).replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
-    if (!inside || inside.startsWith("..") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
+    if (!inside || inside.startsWith("..") || clean.includes("\0") || clean.split("/").some((p) => p !== "." && isIgnored(p))) {
       throw new Error(`Invalid path: ${rel}`)
     }
     return full
@@ -556,6 +556,13 @@ export class Vault extends EventEmitter {
     return [...foldersOf(rel), rel].some((path) => ifPresent(() => lstatSync(join(this.root, path)))?.isSymbolicLink())
   }
 
+  /** A link would lead a write out of the vault, and a file cannot hold another one. */
+  expectFolders(rel: string): void {
+    for (const folder of foldersOf(rel)) {
+      if (ifPresent(() => lstatSync(join(this.root, folder)))?.isDirectory() === false) throw new Error(`Invalid path: ${rel}, because ${folder} is a link or a file`)
+    }
+  }
+
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     const st = ifShared(() => lstatSync(full))
@@ -732,8 +739,12 @@ export class Vault extends EventEmitter {
   }
 
   private put(rel: string, content: string | Uint8Array): void {
+    this.expectFolders(rel)
     this.allow(rel, content)
-    atomicWrite(join(this.root, rel), content)
+    const full = join(this.root, rel)
+    // Fails where a link leads out of the vault or to a hidden file.
+    if (ifPresent(() => lstatSync(full))?.isSymbolicLink()) this.canonical(relative(realpathSync(this.root), realpathSync(full)))
+    atomicWrite(full, content)
   }
 
   private expectFree(rel: string): void {
@@ -859,6 +870,7 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
+      this.expectFolders(from)
       // What was only a file until now can become a note.
       for (const file of files) this.allow(placeOf(file), noteKind(file) === noteKind(placeOf(file)) ? "" : this.readRaw(file))
       expectFree()
@@ -959,6 +971,7 @@ export class Vault extends EventEmitter {
     if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
     let dest = ""
     this.reindex(rel, () => {
+      this.expectFolders(rel)
       let folder = join(this.root, ".trash")
       makeFolder(folder)
       for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)
@@ -976,7 +989,7 @@ export class Vault extends EventEmitter {
     const original = statSync(join(this.root, path))
     for (let i = 1; ; i++) {
       const folder = join(parent, i === 1 ? fileName(path) : `${fileName(path)} ${i}`)
-      const found = ifPresent(() => statSync(folder))
+      const found = ifPresent(() => lstatSync(folder))
       if (!found) makeFolderLike(folder, original)
       else if (!found.isDirectory() || !isFolderLike(found, original)) continue
       return folder

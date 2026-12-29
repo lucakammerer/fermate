@@ -64,7 +64,7 @@ pub fn resolve_plan(vault: &Vault, plan: &ImportPlan) -> Result<Vec<Step>> {
 pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
     // An invalid path stops the plan before anything is written.
     for file in &plan.files {
-        vault.canonical(&file.path)?;
+        vault.expect_folders(&vault.canonical(&file.path)?)?;
     }
     let mut steps = Vec::new();
     for files in plan.files.chunks(FILES_PER_LOCK) {
@@ -93,6 +93,7 @@ fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<
 /// dry run would have written before.
 fn place(vault: &Vault, file: &PlannedFile, planned: &HashMap<String, &[u8]>) -> Result<Step> {
     let path = vault.canonical(&file.path)?;
+    vault.expect_folders(&path)?;
     let (stem, extension) = split_extension(&path);
     let mut n = 0;
     loop {

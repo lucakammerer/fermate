@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -25,7 +25,7 @@ vaultOpt(program.command("init [dir]"))
     const root = vaultPath(dir ?? o.vault)
     mkdirSync(vaultDir(root), { recursive: true })
     const welcome = join(root, "Welcome.md")
-    if (!existsSync(welcome)) {
+    if (!lstatSync(welcome, { throwIfNoEntry: false })) {
       writeFileSync(
         welcome,
         [
