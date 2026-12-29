@@ -1142,14 +1142,14 @@ if (await page.locator("#start").count()) {
   await page.waitForTimeout(600)
   await other.goto(`${base}/note/Foreign%20table.md`, { waitUntil: "networkidle" })
   await other.waitForTimeout(1500)
-  const stays = other.url().endsWith("/note/Foreign%20table.md")
+  const shown = new URL(other.url()).pathname
   await other.goto(`${base}/review?path=${encodeURIComponent("Foreign card.md")}`, { waitUntil: "networkidle" })
   const button = other.locator(`${CARD} form button`)
   if (await button.count()) await button.click()
   await other.waitForTimeout(1500)
   const isKept = read("Target.md") === "mine\n"
   await other.close()
-  check(stays && isKept, `HTML in a note neither leaves the page nor changes other notes ${JSON.stringify({ stays, isKept })}`)
+  check(shown === "/note/Foreign%20table.md" && isKept, `HTML in a note neither leaves the page nor changes other notes ${JSON.stringify({ shown, isKept })}`)
 }
 
 check(errors.length === 0, `no page errors ${errors.join("; ")}`)
