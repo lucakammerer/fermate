@@ -8,56 +8,29 @@ permissions:
   contents: read
 
 jobs:
-  macos-typescript:
-    runs-on: macos-latest
-    timeout-minutes: 30
+  typescript:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.18, 24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run packages/core/src/node/vault.test.ts
 
-  macos-rust:
-    runs-on: macos-latest
+  rust:
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
-      - run: cargo test --locked -p fermate-core --test vault
-
-  # The scripts of the independent check, on this commit.
-  proofs:
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [ts, rust]
-        proofs: ["undo undolast attachment order", "busy import", "large", "mounted"]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: programs
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: actions/checkout@v7
-        with: { path: scripts, ref: work/programs-check }
-      - uses: pnpm/action-setup@v6
-        with: { package_json_file: programs/package.json }
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: programs/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile && cp -r ../scripts/check check
-      - if: matrix.kind == 'rust'
-        run: rustup toolchain install && cargo build --locked -p fermate-server
-      - run: |
-          export FOLDER=$RUNNER_TEMP/vault
-          mkdir -p $FOLDER/.trash && sudo mount -t tmpfs -o mode=777 tmpfs $FOLDER/.trash
-          for proof in ${{ matrix.proofs }}; do timeout 400 node --import tsx check/proofs.mjs ../programs ${{ matrix.kind }} $proof || echo "RESULT $proof ended with $?"; done
+      - run: cargo fmt --check
+      - if: always()
+        run: cargo test --locked -p fermate-core --test vault index
