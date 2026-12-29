@@ -308,18 +308,18 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const isNew = (place: string) => !state.leftOut?.includes(place)
   const now = vault.now().getTime()
   const gone: [string, NoteState][] = []
-  const waiting: [string, NoteState][] = []
+  const delayed: [string, NoteState][] = []
   const unsure: [string, NoteState][] = []
   for (const [key, n] of Object.entries(state.notes)) {
     if (current.has(key) || n.model !== MODEL || n.pulled) continue
     const { path } = n
     const unread = leftOut.filter((place) => isNew(place) || n.unread?.includes(place))
-    const isWaiting = path && !unread.length && folders.has(dirname(path))
+    const isDelayed = path && !unread.length && folders.has(dirname(path))
     n.unread = unread.length ? unread : undefined
-    n.missing = isWaiting ? (n.missing ?? now) : undefined
+    n.missing = isDelayed ? (n.missing ?? now) : undefined
     const isDeleted = path && ((!unread.length && files.has(path)) || isTrashed(vault, key, path))
     if (!infos.has(n.noteId) || isDeleted || (n.missing !== undefined && now - n.missing >= DAY)) gone.push([key, n])
-    else (isWaiting ? waiting : unsure).push([key, n])
+    else (isDelayed ? delayed : unsure).push([key, n])
   }
   state.leftOut = leftOut.length ? leftOut : undefined
   const list = (names: string[]) => {
@@ -327,7 +327,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     return all.slice(0, 10).join(", ") + (all.length > 10 ? ` and ${all.length - 10} more` : "")
   }
   const notesOf = (kept: [string, NoteState][]) => list(kept.map(([key, { path }]) => path ?? key))
-  if (waiting.length) report.skipped.push(`${waiting.length} notes stay in Anki for a day, as the notes with their cards are missing: ${notesOf(waiting)}. The first sync after that deletes them if the cards are still missing.`)
+  if (delayed.length) report.skipped.push(`${delayed.length} notes stay in Anki for a day, as the notes with their cards are missing: ${notesOf(delayed)}. The first sync after that deletes them if the cards are still missing.`)
   if (unsure.length) {
     const places = list(unsure.flatMap(([, { unread }]) => unread ?? []))
     report.skipped.push(`${unsure.length} notes stay in Anki, as their cards may only be out of reach: ${notesOf(unsure)}${places && `. This could not be read: ${places}`}. If they are gone for good, delete them in Anki.`)
