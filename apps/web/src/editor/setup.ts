@@ -7,11 +7,11 @@ import { EditorState, type Extension } from "@codemirror/state"
 import { EditorView, drawSelection, keymap, tooltips } from "@codemirror/view"
 import { languages } from "@codemirror/language-data"
 import { blockWidgets } from "./blocks"
-import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteImages, slashCompletion } from "./commands"
+import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteFiles, slashCompletion } from "./commands"
 import { head } from "./head"
 import { linkPreview } from "./hover"
 import { keepIds } from "./ids"
-import { frontmatter, linkCompletion, outliner } from "./outliner"
+import { type LinkName, frontmatter, linkCompletion, outliner } from "./outliner"
 import { type LinkHandler, badgeField, linkHandler, livePreview, notePath } from "./preview"
 import { highlight, theme } from "./theme"
 
@@ -32,7 +32,7 @@ const PHRASES = [
 
 export function editorExtensions(opts: {
   indent: string
-  names: () => { label: string; detail: string }[]
+  names: () => LinkName[]
   placeholder: string
   env: EditorEnv
   onLink: LinkHandler
@@ -56,7 +56,7 @@ export function editorExtensions(opts: {
     snippetKeymap.of([{ key: "Tab", run: nextSnippetField, shift: prevSnippetField }, { key: "Enter", run: nextSnippetField }, { key: "Escape", run: clearSnippet }]),
     formatToolbar(opts.env.t),
     linkPreview(opts.env.t("notFound")),
-    pasteImages,
+    pasteFiles,
     search({ top: true }),
     EditorState.phrases.of(Object.fromEntries(PHRASES.map(([phrase, key]) => [phrase, opts.env.t(key)]))),
     // Not cut off by the page, which scrolls.

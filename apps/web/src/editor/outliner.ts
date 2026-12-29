@@ -3,6 +3,7 @@ import { foldEffect, foldService, foldable, foldedRanges, indentUnit, unfoldEffe
 import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state"
 import { type Command, Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view"
 import type { MarkdownConfig } from "@lezer/markdown"
+import { insert } from "./commands"
 import { textStart } from "./head"
 
 const indentOf = (text: string) => {
@@ -321,16 +322,22 @@ export function detectIndent(text: string): string {
   return /\n\t+[-*+\d]/.test(text) ? "\t" : "  "
 }
 
-export function linkCompletion(getNames: () => { label: string; detail: string }[]) {
+export interface LinkName {
+  label: string
+  detail: string
+  /** What is written in the link. */
+  target: string
+}
+
+export function linkCompletion(getNames: () => LinkName[]) {
   return (ctx: CompletionContext): CompletionResult | null => {
     const m = ctx.matchBefore(/\[\[[^\]\n]*$/)
     if (!m) return null
-    const after = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2)
     const options: Completion[] = getNames().map((n) => ({
       label: n.label,
       detail: n.detail,
       type: "text",
-      apply: after === "]]" ? n.label : `${n.label}]]`,
+      apply: (view, _c, from, to) => insert(view, from, view.state.sliceDoc(to, to + 2) === "]]" ? to + 2 : to, `${n.target}]]`),
     }))
     return { from: m.from + 2, options, validFor: /^[^\]\n]*$/ }
   }

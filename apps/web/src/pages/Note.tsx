@@ -206,12 +206,15 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
               env: { path, t: t as (k: string) => string },
               onUp: toTitle,
               onLink: (...link) => void openRef.current(...link).catch(tell),
-              names: () => [
-                ...filesRef.current
-                  .filter((f) => f.kind !== "asset")
-                  .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
-                ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
-              ],
+              names: () => {
+                const linked = filesRef.current.filter((f) => f.kind !== "asset").map((f) => ({ label: nameOf(f.path), path: f.path }))
+                const seen = new Set<string>()
+                const shared = new Set(linked.map((f) => f.label.toLowerCase()).filter((name) => seen.has(name) || !seen.add(name)))
+                return [
+                  ...linked.map(({ label, path }) => ({ label, detail: folderOf(path), target: shared.has(label.toLowerCase()) ? path.replace(/\.md$/i, "") : label })),
+                  ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}`, target: a })),
+                ]
+              },
             }),
             EditorView.updateListener.of((u) => {
               if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromOutside))) drafts.change(owner.current!, u.state.doc.toString(), show)

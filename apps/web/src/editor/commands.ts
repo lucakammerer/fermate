@@ -20,12 +20,12 @@ const MARKER = /^(\s*)(?:[-*+]\s+(?:\[.\]\s+)?|\d+[.)]\s+|#{1,6}\s+|>\s?)?/
 function setPrefix(view: EditorView, from: number, to: number, prefix: string) {
   const line = view.state.doc.lineAt(from)
   const m = MARKER.exec(line.text)!
-  const rest = line.text.slice(m[0].length).replace(line.text.slice(from - line.from, to - line.from), "")
+  const rest = line.text.slice(m[0].length, from - line.from) + line.text.slice(to - line.from)
   const text = `${m[1]}${prefix}${rest}`
   view.dispatch({ changes: { from: line.from, to: line.to, insert: text }, selection: EditorSelection.cursor(line.from + text.length), userEvent: "input" })
 }
 
-function insert(view: EditorView, from: number, to: number, text: string, cursor = text.length) {
+export function insert(view: EditorView, from: number, to: number, text: string, cursor = text.length) {
   view.dispatch({ changes: { from, to, insert: text }, selection: EditorSelection.cursor(from + cursor), userEvent: "input" })
 }
 
@@ -54,14 +54,26 @@ function pickImage(view: EditorView, from: number, to: number) {
   input.click()
 }
 
+/** Where files go that are still on their way, while the text around changes. */
+const places = new Set<{ view: EditorView; at: number }>()
+const followPlaces = EditorView.updateListener.of((u) => {
+  for (const p of places) if (p.view === u.view) p.at = u.changes.mapPos(p.at)
+})
+
 async function uploadFiles(view: EditorView, files: File[], at: number) {
+  const place = { view, at }
+  places.add(place)
   const links: string[] = []
   try {
     for (const f of files) links.push(`![[${(await api.upload(f)).path.split("/").pop()}]]`)
   } catch (e) {
     tell(e as Error)
   }
-  if (links.length) insert(view, at, at, links.join("\n"))
+  places.delete(place)
+  if (!links.length) return
+  const text = links.join("\n")
+  const isThere = view.state.selection.main.head === place.at
+  view.dispatch({ changes: { from: place.at, insert: text }, selection: isThere ? EditorSelection.cursor(place.at + text.length) : undefined, userEvent: "input" })
 }
 
 let templateCache: { at: number; list: Promise<{ path: string; title: string }[]> } | undefined
@@ -253,7 +265,7 @@ export function formatToolbar(t: EditorEnv["t"]) {
   })
 }
 
-export const pasteImages = EditorView.domEventHandlers({
+const takeFiles = EditorView.domEventHandlers({
   paste(e, view) {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"))
     if (!files.length) return false
@@ -270,3 +282,5 @@ export const pasteImages = EditorView.domEventHandlers({
     return true
   },
 })
+
+export const pasteFiles = [followPlaces, takeFiles]
