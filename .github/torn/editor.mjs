@@ -1,0 +1,26 @@
+/* eslint-disable no-undef */
+// Saves like Obsidian: reads the note, empties it and writes the text a little later, a long one in parts.
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs"
+
+const sleep = (ms) => {
+  if (ms > 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms - 1)
+}
+const now = () => performance.timeOrigin + performance.now()
+process.on("message", ({ note, line, delay, gap, parts }) => {
+  const wait = (ms) => {
+    const end = performance.now() + ms
+    sleep(ms)
+    while (performance.now() < end);
+  }
+  wait(delay)
+  const text = readFileSync(note, "utf8") + line
+  const start = now()
+  const file = openSync(note, "w")
+  const size = Math.ceil(text.length / parts)
+  for (let i = 0; i < parts; i++) {
+    wait(gap / parts)
+    writeSync(file, text.slice(i * size, (i + 1) * size))
+  }
+  closeSync(file)
+  process.send({ start, end: now() })
+})
