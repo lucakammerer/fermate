@@ -15,6 +15,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: |
+          cp packages/cli/dist/fermate.js packages/cli/dist/before.js
+          node .github/probe/patch-write.mjs
+          pnpm --filter @fermate/core typecheck
+          pnpm --filter @fermate/cli exec node -e "import('esbuild').then(({ build }) => build({ entryPoints: { after: 'src/main.ts' }, bundle: true, platform: 'node', format: 'esm', target: 'node22', outdir: 'dist', banner: { js: '#!/usr/bin/env node\nimport { createRequire as __cr } from \'node:module\'; const require = __cr(import.meta.url);' } }))"
       - run: tar -czf dist.tgz apps/web/dist packages/*/dist target/debug/fermate-server
       - uses: actions/upload-artifact@v6
         with: { name: dist, path: dist.tgz }
@@ -27,15 +32,7 @@ jobs:
       max-parallel: 14
       matrix:
         browser: [webkit, chromium]
-        server: [TypeScript]
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        script: [e2e, save, keys]
-        times: [5]
-        include:
-          - { browser: chromium, server: Rust, part: 1, script: save, times: 25 }
-          - { browser: chromium, server: Rust, part: 2, script: save, times: 25 }
-          - { browser: webkit, server: Rust, part: 1, script: save, times: 25 }
-          - { browser: webkit, server: Rust, part: 2, script: save, times: 25 }
+        part: [1, 2, 3, 4, 5]
     env: { BROWSER: "${{ matrix.browser }}", TIMES: "${{ matrix.times }}", SCRIPT: "${{ matrix.script }}", SERVER: "${{ matrix.server }}", LOAD: "${{ matrix.load }}" }
     steps:
       - uses: actions/checkout@v7
@@ -48,4 +45,10 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: dist }
       - run: tar -xzf dist.tgz
-      - run: bash .github/probe/again.sh
+      - run: |
+          node .github/probe/quick.mjs before node packages/cli/dist/before.js serve --port 20900
+          node .github/probe/quick.mjs after node packages/cli/dist/after.js serve --port 20900
+          node .github/probe/quick.mjs Rust target/debug/fermate-server
+      - run: |
+          node .github/probe/outside.mjs before 120 node packages/cli/dist/before.js serve --port 20901
+          node .github/probe/outside.mjs after 120 node packages/cli/dist/after.js serve --port 20901
