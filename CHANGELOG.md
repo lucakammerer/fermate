@@ -21,6 +21,12 @@
 - HTML in a note keeps only tags that show something, such as `details`, `sub`, `kbd` or `img`. Forms, styles and the like are shown as text
 - Wrong passwords are also counted for a whole IPv6 network. Whoever has already logged in is not locked out by others
 - An upload can have up to 100 MB, every other request up to 20 MB
+- Obsidian plugin: a key that is held down or pressed twice no longer grades cards that you did not see, and Enter on a button presses this button
+- Obsidian plugin: a card that was graded in the app or on another device since it was shown is not graded twice. A card that got its id from another program meanwhile can be graded, and one that cannot no longer holds up the others
+- Obsidian plugin: undo takes back only grades of the open review, not the last one of another program
+- Obsidian plugin: a card that is graded right after you typed in its note no longer gets its id in the middle of the text
+- Obsidian plugin: cards come in the same order as in the app, a copied note counts once, and reviews of other programs are noticed on Linux too
+- Obsidian plugin: only lines that are cards are marked, also when you scroll into code or a card has a picture
 - `compose.yaml` limits the memory to 1 GB and lets no process gain privileges
 
 ## 0.1.0
