@@ -142,7 +142,7 @@ fn origin(request: &Request) -> (String, String) {
 fn network(address: &str, groups: usize) -> String {
     match address.parse().map(|ip: IpAddr| ip.to_canonical()) {
         Ok(IpAddr::V6(ip)) => {
-            let groups = ip.segments()[..groups].iter();
+            let groups = ip.segments().into_iter().take(groups);
             groups.map(|group| format!("{group:x}:")).collect()
         }
         Ok(ip) => ip.to_string(),
