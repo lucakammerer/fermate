@@ -56,6 +56,17 @@ describe("card syntax", () => {
     expect([card.key, card.context, card.front]).toEqual([key, above, `${above} › a`])
   })
 
+  it("cuts long text above a card before a formula, code or bold text and not in it", () => {
+    const start = "word ".repeat(38)
+    for (const end of ["$f(x) = \\frac{1}{2}$ b", "`code and more` b", "**bold and more** b", "*a **bold** word* b", "==a== ~~more~~ b", "[[A note|and its name]]"]) {
+      const [card] = parseCards("n.md", `- ${start}${end}\n  - a ;; b`)
+      expect(card.front.replace("==a== ", ""), end).toBe(`${start}… › a`)
+    }
+    // Signs that nothing closes are only text.
+    const [card] = parseCards("n.md", `- 2 * 3 *4 snake_case ${start}\n  - a ;; b`)
+    expect(card.front).toMatch(/word w?o?r?d?… › a$/)
+  })
+
   it("collects children as multi-line and ordered list answers", () => {
     expect(cards("- Q >>>\n  - one\n  - two\n- next")).toEqual([["f", "basic", "Q", "- one\n- two"]])
     expect(cards("- Q >>1.\n\t- one\n\t- two")).toEqual([["f", "list", "Q", "1. one\n2. two"]])

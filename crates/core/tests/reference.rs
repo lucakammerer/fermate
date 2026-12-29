@@ -446,6 +446,16 @@ fn generated_text(seed: u64) -> String {
         "%41",
         "%+1",
         "%4",
+        "*",
+        "*",
+        "**",
+        "**",
+        "_",
+        "_",
+        "~~",
+        "~~",
+        "==",
+        "==",
     ];
     let mut rng = fastrand::Rng::with_seed(seed);
     (0..rng.usize(1..16))
@@ -833,7 +843,16 @@ fn cards(path: &str, note: &str) -> Vec<Card> {
 
 #[test]
 fn cards_match() {
-    let calls = card_notes().map(|(path, note)| {
+    // The text above the card is cut in one of the pieces.
+    let long = (0..20_000).map(|seed| {
+        let [first, second, third] = [0, 1, 2].map(|n| generated_text(3 * seed + n));
+        let words = "ä ".repeat(85);
+        (
+            "b.md",
+            format!("- {first}{words}{second}{third}\n  - a ;; b"),
+        )
+    });
+    let calls = card_notes().chain(long).map(|(path, note)| {
         let rust = json!(cards(path, &note));
         ("parseCards", json!([path, note]), rust)
     });
@@ -889,6 +908,8 @@ fn long_notes() -> Vec<String> {
         format!("# a{}\n{cards}", "🧠".repeat(150)),
         format!("---\ntitle: {}\n---\n{cards}", "ä ".repeat(300)),
         format!("- {} >> b\n  {cards}", "{{ä}} ".repeat(300)),
+        format!("- {}\n  {cards}", row("*a **b")),
+        format!("- {}\n  {cards}", row("**a** $b$ ")),
         "{{ä}} ".repeat(5000),
         "{{c1::ä}} {{c2::🧠}} {{b}} ".repeat(3000),
         format!("[a](b.md \"{}\")", "🧠".repeat(500)),
