@@ -1,0 +1,51 @@
+name: probe
+on:
+  push:
+    branches: ["work/browsers-probe"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: tar -czf dist.tgz apps/web/dist packages/*/dist
+      - uses: actions/upload-artifact@v6
+        with: { name: dist, path: dist.tgz }
+  names:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chromium, firefox, webkit] }
+    env: { BROWSER: "${{ matrix.browser }}" }
+    steps: &steps
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium $BROWSER
+      - uses: actions/download-artifact@v7
+        with: { name: dist }
+      - run: tar -xzf dist.tgz
+      - run: node .github/probe/names.mjs
+        if: github.job == 'names'
+      - run: |
+          bad=0
+          for i in $(seq $TIMES); do node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 && echo "RUN $i green, $(grep -c '^ok' out.txt) checks" || { bad=1; echo "RUN $i red"; grep -E "FAIL|^TypeScript:|Error" out.txt; }; done
+          exit $bad
+        env: { TIMES: "${{ github.job == 'names' && 1 || 5 }}" }
+  save:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3, 4, 5, 6] }
+    env: { BROWSER: webkit }
+    steps: *steps
