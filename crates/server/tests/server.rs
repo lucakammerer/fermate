@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
+use axum::response::Response;
 use fermate_core::vault::Vault;
 use fermate_core::watch::{self, Watcher};
 use jiff::tz::TimeZone;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -63,7 +65,7 @@ async fn answers_events_and_notes_match_the_reference() {
     }
 
     let (vault, _watcher) = open(&ours);
-    let app = fermate_server::app(vault, Some(&web), None, None, || NOW);
+    let app = fermate_server::app(vault, Some(&web), None, None, None, || NOW);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(fermate_server::serve(listener, app));
@@ -77,7 +79,7 @@ async fn answers_events_and_notes_match_the_reference() {
     let output = node.await.expect("node is installed");
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "reference.ts failed: {errors}");
-    let differences: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let differences: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
     assert!(differences.is_empty(), "{differences:#?}");
 }
 
@@ -86,10 +88,14 @@ fn guarded(password: Option<&str>) -> (TempDir, Router) {
 }
 
 fn guarded_at(password: Option<&str>, now: fn() -> i64) -> (TempDir, Router) {
+    guarded_with(password, None, now)
+}
+
+fn guarded_with(password: Option<&str>, token: Option<&str>, now: fn() -> i64) -> (TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     let vault = Arc::new(Mutex::new(vault));
-    let app = fermate_server::app(vault, None, password, None, now);
+    let app = fermate_server::app(vault, None, password, token, None, now);
     (dir, app)
 }
 
@@ -104,6 +110,26 @@ async fn send(app: &Router, method: &str, path: &str, headers: &[(&str, &str)]) 
     }
     let response = app.clone().oneshot(request.body(Body::empty()).unwrap());
     response.await.unwrap().status()
+}
+
+const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+/// What an agent sends.
+async fn mcp(app: &Router, headers: &[(&str, &str)], message: &str) -> Response {
+    let mut request = Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(Body::from(message.to_owned())).unwrap();
+    app.clone().oneshot(request).await.unwrap()
+}
+
+fn tool(name: &str, arguments: Value) -> String {
+    let params = json!({ "name": name, "arguments": arguments });
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+    call.to_string()
 }
 
 #[tokio::test]
@@ -210,7 +236,11 @@ async fn large_bodies_and_too_many_pages_with_events_are_refused() {
     let host = ("host", "localhost");
     let json = ("content-type", "application/json");
     let large = vec![b' '; 30_000_000];
-    for (path, expected) in [("/api/file", 413), ("/api/upload?name=a.pdf", 200)] {
+    for (path, expected) in [
+        ("/api/file", 413),
+        ("/mcp", 413),
+        ("/api/upload?name=a.pdf", 200),
+    ] {
         let request = Request::post(path).header(host.0, host.1);
         let request = request
             .header(json.0, json.1)
@@ -295,30 +325,102 @@ async fn another_website_cannot_change_the_vault() {
 
 #[tokio::test]
 async fn reads_are_answered_while_a_write_waits_for_another_program() {
-    let (dir, app) = guarded(None);
-    let (started, is_writing) = mpsc::channel();
-    let (end, is_over) = mpsc::channel::<()>();
-    let mut other = Vault::open(dir.path(), TimeZone::UTC).unwrap();
-    let other = std::thread::spawn(move || {
-        let write = |_: &str| {
-            started.send(()).unwrap();
-            let _ = is_over.recv();
-            Ok("theirs\n".to_owned())
+    for is_agent in [false, true] {
+        let (dir, app) = guarded(None);
+        let (started, is_writing) = mpsc::channel();
+        let (end, is_over) = mpsc::channel::<()>();
+        let mut other = Vault::open(dir.path(), TimeZone::UTC).unwrap();
+        let other = std::thread::spawn(move || {
+            let write = |_: &str| {
+                started.send(()).unwrap();
+                let _ = is_over.recv();
+                Ok("theirs\n".to_owned())
+            };
+            other.edit("a.md", write).unwrap();
+        });
+        is_writing.recv().unwrap();
+        let host = [("host", "localhost")];
+        let write = tokio::spawn({
+            let app = app.clone();
+            async move {
+                if is_agent {
+                    let create = tool("create", json!({ "path": "b.md", "content": "" }));
+                    mcp(&app, &host, &create).await.status()
+                } else {
+                    send(&app, "POST", "/api/daily", &host).await
+                }
+            }
+        });
+        sleep(Duration::from_millis(300)).await;
+        let reads = async {
+            let search = tool("search", json!({ "query": "a" }));
+            let found = mcp(&app, &host, &search).await.status();
+            [status(&app, "/api/files", &host).await, found]
         };
-        other.edit("a.md", write).unwrap();
-    });
-    is_writing.recv().unwrap();
-    let host = [("host", "localhost")];
-    let write = tokio::spawn({
-        let app = app.clone();
-        async move { send(&app, "POST", "/api/daily", &host).await }
-    });
-    sleep(Duration::from_millis(300)).await;
-    let read = timeout(Duration::from_secs(5), status(&app, "/api/files", &host)).await;
-    end.send(()).unwrap();
-    other.join().unwrap();
-    assert_eq!(read, Ok(StatusCode::OK));
-    assert_eq!(write.await.unwrap(), StatusCode::OK);
+        let read = timeout(Duration::from_secs(5), reads).await;
+        end.send(()).unwrap();
+        other.join().unwrap();
+        assert_eq!(read, Ok([StatusCode::OK; 2]), "{is_agent}");
+        assert_eq!(write.await.unwrap(), StatusCode::OK);
+    }
+}
+
+/// Like the app, an agent waits for a note that another program has just written.
+#[tokio::test]
+async fn an_agent_waits_for_a_note_that_was_just_written() {
+    let (dir, app) = guarded(None);
+    std::fs::write(dir.path().join("a.md"), "a\n").unwrap();
+    let cards = json!({ "path": "a.md", "cards": [{ "front": "b", "back": "c" }] });
+    let create = tool("create_cards", cards);
+    let answer = mcp(&app, &[("host", "localhost")], &create).await;
+    let answer = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    let answer: Value = serde_json::from_slice(&answer).unwrap();
+    assert_eq!(answer["result"]["isError"], Value::Null, "{answer}");
+    let note = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert!(note.starts_with("a\n- b >> c ^g-"), "{note}");
+}
+
+/// The token of agents opens nothing but `/mcp`.
+#[tokio::test]
+async fn agents_need_the_token_or_else_the_password() {
+    // `gyrus:pw`
+    let basic = "Basic Z3lydXM6cHc=";
+    let logins = [
+        None,
+        Some(basic),
+        Some("Bearer tok"),
+        Some("bearer  tok"),
+        Some("Bearer to"),
+    ];
+    let away = "fermate.example";
+    for (password, token, host, expected) in [
+        (Some("pw"), Some("tok"), away, [401, 401, 200, 200, 401]),
+        (Some("pw"), None, away, [401, 200, 401, 401, 401]),
+        (None, Some("tok"), "localhost", [401, 401, 200, 200, 401]),
+        (None, Some("tok"), away, [401, 401, 403, 403, 401]),
+        (None, None, "localhost", [200; 5]),
+        (None, None, away, [403; 5]),
+    ] {
+        let (_dir, app) = guarded_with(password, token, || NOW);
+        for (login, expected) in logins.into_iter().zip(expected) {
+            let mut headers = vec![("host", host)];
+            headers.extend(login.map(|login| ("authorization", login)));
+            let got = mcp(&app, &headers, PING).await.status();
+            assert_eq!(got, expected, "{password:?} {token:?} {host} {login:?}");
+        }
+    }
+    let (_dir, app) = guarded_with(Some("pw"), Some("tok"), || NOW);
+    let refused = mcp(&app, &[], PING).await;
+    let realm = format!("Bearer realm=\"{}\"", fermate_core::app_name());
+    assert_eq!(refused.headers()["www-authenticate"], realm);
+    let agent = [("authorization", "Bearer tok")];
+    assert_eq!(status(&app, "/api/files", &agent).await, 401);
+    // An address has one limit for the password and the token.
+    for _ in 0..10 {
+        mcp(&app, &[("authorization", "Bearer wrong")], PING).await;
+    }
+    let right = [("authorization", basic)];
+    assert_eq!(status(&app, "/api/files", &right).await, 429);
 }
 
 /// The last save of a page that closes.

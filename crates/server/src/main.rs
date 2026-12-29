@@ -25,6 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         vault,
         web.as_deref(),
         password.as_deref(),
+        var("TOKEN").as_deref(),
         Ai::from_env()?,
         now,
     );

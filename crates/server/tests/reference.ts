@@ -150,6 +150,56 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   await post("cards", { path: "Inbox", cards })
   await post("cards", { path: "Inbox.md", cards: [cards[0], { front: "no gap" }] })
   await get("file", { path: "Inbox.md" })
+
+  // Agents. Each request stands alone.
+  const mcp = async (message: unknown, headers: Record<string, string> = {}, method = "POST") => {
+    const sent = method === "GET" || method === "HEAD" ? undefined : typeof message === "string" ? message : JSON.stringify(message)
+    const res = await fetch(`${base}/mcp`, { method, headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers }, body: sent })
+    const type = res.headers.get("content-type")
+    // The stream never ends.
+    const text = type === "text/event-stream" ? (await res.body!.cancel(), "") : await res.text()
+    const data = type === "application/json" && text ? JSON.parse(text) : text
+    // A tool answers with JSON as text, whose ids and hashes are named like all others.
+    for (const { result } of [data].flat()) if (result?.content && !result.isError) result.content[0].text = JSON.parse(result.content[0].text)
+    const names = [...HEADERS, "allow", "x-accel-buffering"]
+    answers.push({ call: `mcp ${method} ${String(JSON.stringify(message)).slice(0, 200)}`, status: res.status, headers: Object.fromEntries(names.map((name) => [name, res.headers.get(name)])), answer: data })
+    return data
+  }
+  const rpc = (method: string, params?: object, id: unknown = 1) => ({ jsonrpc: "2.0", id, method, params })
+  const tool = (name: string, args: object = {}) => mcp(rpc("tools/call", { name, arguments: args }))
+  const ping = rpc("ping", undefined, "a")
+  const initialized = { jsonrpc: "2.0", method: "notifications/initialized" }
+  const initialize = (protocolVersion: string) => rpc("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "1" } })
+  const old = { "mcp-protocol-version": "1999-01-01" }
+  await mcp(initialize("2025-06-18"))
+  await mcp(initialize("1999-01-01"), old)
+  for (const message of [initialized, ping, rpc("none"), rpc("tools/list"), [ping, initialized, rpc("ping", {}, 2)], [ping], [initialized], [], { jsonrpc: "2.0", id: 1, result: {} }]) await mcp(message)
+  const invalid = [{ id: 1, method: "ping" }, { ...ping, extra: 1 }, { ...ping, id: 1.5 }, { ...ping, params: [] }, "1", "{", [initialize("2025-06-18"), ping], Array(101).fill(ping)]
+  for (const message of invalid) await mcp(message)
+  await mcp(rpc("ping", { large: "x".repeat(5_000_000) }))
+  await mcp(ping, { Accept: "application/json" })
+  await mcp(ping, { "Content-Type": "text/plain" })
+  await mcp(ping, { "Content-Type": "Application/JSON; charset=utf-8" })
+  await mcp(ping, { "mcp-protocol-version": "2025-03-26" })
+  await mcp(ping, old)
+  for (const method of ["GET", "DELETE", "PUT", "HEAD"]) await mcp(undefined, {}, method)
+  await mcp(undefined, { Accept: "application/json" }, "GET")
+  for (const method of ["GET", "DELETE"]) await mcp(undefined, old, method)
+
+  await tool("create", { path: "Agent", content: "- Agent >> question ^g-agent1\n" })
+  await tool("create", { path: "Agent", content: "" })
+  await tool("update_block", { blockId: "g-agent1", text: "Agent >> answer" })
+  await tool("read", { blockId: "g-agent1" })
+  await tool("read", { path: "Agent" })
+  await tool("search", { query: "agent" })
+  const made = await tool("create_cards", { path: "Agent", cards: [{ front: "from", back: "an agent" }] })
+  const key = made.result?.content[0].text.cards[0].key
+  await tool("grade_card", { key, rating: "good", reps: 0 })
+  await tool("grade_card", { key, rating: "good", reps: 0 })
+  for (const name of ["get_due_cards", "quiz", "get_study_plan", "stats", "none"]) await tool(name)
+  await tool("create_cards", { path: "Agent", cards: [] })
+  await mcp([rpc("tools/call", { name: "create", arguments: { path: "One", content: "1\n" } }), rpc("tools/call", { name: "read", arguments: { path: "One" } }, 2)])
+  await get("file", { path: "Agent.md" })
   await call("DELETE", `/api/file?path=Biology/Cell.md`)
   await call("DELETE", `/api/file?path=Biology/Cell.md`)
   await get("files")

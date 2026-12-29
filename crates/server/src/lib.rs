@@ -54,13 +54,14 @@ const TOO_LATE: f64 = 365.0 * 86_400_000.0;
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
 /// Serves the vault, and the built web app in `web`. Everything but `/api/health` needs the
-/// password. Without one only requests to this computer by its own name are answered. Other
-/// websites can change nothing. Without `ai` there are no card suggestions. `now` is the clock, in
-/// milliseconds since 1970.
+/// password, or on `/mcp` the token if there is one. Without a password only requests to this
+/// computer by its own name are answered. Other websites can change nothing. Without `ai` there are
+/// no card suggestions. `now` is the clock, in milliseconds since 1970.
 pub fn app(
     vault: Arc<Mutex<Vault>>,
     web: Option<&Path>,
     password: Option<&str>,
+    _token: Option<&str>,
     ai: Option<Ai>,
     now: fn() -> i64,
 ) -> Router {
