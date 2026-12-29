@@ -43,6 +43,7 @@ interface Cloze {
 }
 
 function clozes(text: string): Cloze[] {
+  if (!text.includes("{{")) return []
   return clozeSpans(maskInline(text)).map((m) => {
     const end = m.index + m[0].length
     const raw = /^\{\{(?:c(\d+)::)?([\s\S]*?)\}\}$/.exec(text.slice(m.index, end))!
@@ -96,6 +97,7 @@ function tempIds(path: string, note: ParsedNote, cards: Card[], fronts: string[]
 }
 
 export function findDelimiter(text: string): { delim: Delim; index: number } | undefined {
+  if (!DELIMS.some((d) => text.includes(d))) return undefined
   const masked = maskClozes(maskInline(text))
   for (let i = 0; i < masked.length; i++) {
     for (const d of DELIMS) if (masked.startsWith(d, i)) return { delim: d, index: i }

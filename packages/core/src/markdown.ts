@@ -684,7 +684,7 @@ function safeDecode(s: string): string {
   }
 }
 
-export const extractTags = (text: string) => maskedTags(maskInline(text))
+export const extractTags = (text: string) => (text.includes("#") ? maskedTags(maskInline(text)) : [])
 
 /** The tags in a text from `maskInline`. */
 export function maskedTags(masked: string): string[] {
