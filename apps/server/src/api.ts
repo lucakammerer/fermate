@@ -135,7 +135,7 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
   })
   app.post("/api/undo", async (c) => {
     const { id } = await c.req.json<{ id?: string }>().catch(() => ({ id: undefined }))
-    const r = vault.undo(id)
+    const r = await vault.undo(id)
     const card = r && vault.cardByKey(r.key)
     return c.json({ card: card ? vault.toDue(card) : null })
   })
@@ -160,9 +160,8 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     const blockId = newBlockId()
     const link = `[[${name}#page=${page}]]`
     const block = card ? `${cardMarkdown({ type: "basic", front: one(card.front), back: one(card.back) }, blockId)}\n  - ${link}` : `- ${literal(one(text))} ${link} ^${blockId}`
-    const exists = vault.files().some((f) => f.path === target)
-    const head = exists ? "" : `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
-    await vault.append(target, head + block)
+    const head = `---\nsource: "[[${name}]]"\n---\n# ${name.replace(/\.pdf$/i, "")}\n\n`
+    await vault.append(target, block, head)
     return c.json({ path: target, blockId })
   })
   app.get("/api/events", (c) => {

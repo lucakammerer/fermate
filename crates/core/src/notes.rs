@@ -187,7 +187,10 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
         if !vault.tags_of(&file.path)?.iter().any(|tag| is_meant(tag)) {
             continue;
         }
-        let source = vault.read(&file.path)?.content;
+        // Another program may have deleted the note a moment ago.
+        let Some(source) = vault.text(&file.path)? else {
+            continue;
+        };
         let mut found = prose_lines(&source, mask_inline);
         found.retain(|line| masked_tags(&line.masked).any(|tag| is_meant(&tag)));
         lines.extend(
@@ -271,7 +274,7 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
             if mentions.len() >= 50 || !done.insert(note.clone()) {
                 continue;
             }
-            let source = vault.read(&note)?.content;
+            let source = vault.text(&note)?.unwrap_or_default();
             let has_name = |line: &ProseLine| {
                 let text = nfc(&line.masked);
                 names.iter().any(|name| find_name(&text, name).is_some())
@@ -286,13 +289,13 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
 
 /// Makes a link of the first mention of `target` on this line. Does nothing if it is gone.
 pub fn link_mention(vault: &mut Vault, path: &str, line: usize, target: &str) -> Result<()> {
-    let title = title_of(vault, target)?;
-    let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
-    let mut link = nfc(basename(target));
-    if vault.resolve(&link, Some(path))?.as_deref() != Some(target) {
-        link = strip_extension(target, "md").unwrap_or(target).to_owned();
-    }
-    vault.edit(path, |source| {
+    vault.edit_with(path, |vault, source| {
+        let title = title_of(vault, target)?;
+        let title = title.ok_or_else(|| Error::NotFound(target.to_owned()))?;
+        let mut link = nfc(basename(target));
+        if vault.resolve(&link, Some(path))?.as_deref() != Some(target) {
+            link = strip_extension(target, "md").unwrap_or(target).to_owned();
+        }
         let mut linked = source.to_owned();
         if let Some(place) = linkable(source).find(|place| place.line == line) {
             let composed = nfc(&place.masked);
@@ -331,8 +334,11 @@ pub fn daily_note(vault: &mut Vault, now: i64) -> Result<String> {
         }
         None => format!("# {day}\n\n- "),
     };
-    vault.write(&path, &body, Base::New)?;
-    Ok(path)
+    match vault.write(&path, &body, Base::New) {
+        // With a conflict, another program was faster.
+        Ok(_) | Err(Error::Conflict { .. }) => Ok(path),
+        Err(error) => Err(error),
+    }
 }
 
 fn fill_template(template: &str, day: &str, time: &str) -> String {
@@ -366,12 +372,15 @@ pub fn save_attachment(vault: &mut Vault, name: &str, content: &[u8]) -> Result<
     }
     let (stem, extension) = split_extension(&name);
     let mut path = format!("Attachments/{name}");
-    let mut n = 2;
-    while vault.root().join(&path).exists() {
-        path = format!("Attachments/{stem} {n}{extension}");
-        n += 1;
-    }
-    vault.write_binary(&path, content)?;
+    let find = |vault: &Vault| {
+        let mut n = 2;
+        while vault.root().join(&path).exists() {
+            path = format!("Attachments/{stem} {n}{extension}");
+            n += 1;
+        }
+        path.clone()
+    };
+    vault.write_binary(find, content)?;
     Ok(path)
 }
 
@@ -412,7 +421,7 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
     let name = pdf.rsplit('/').next().unwrap_or(pdf);
     let link = format!("[[{name}#page={}]]", highlight.page);
     let id = new_block_id();
-    let mut markdown = match &highlight.card {
+    let markdown = match &highlight.card {
         Some(HighlightCard { front, back }) => {
             let card = NewCard {
                 kind: Some(NewCardKind::Basic),
@@ -426,10 +435,8 @@ pub fn add_highlight(vault: &mut Vault, highlight: &Highlight) -> Result<Highlig
             format!("- {text} {link} ^{id}")
         }
     };
-    if !vault.root().join(&note).exists() {
-        let title = basename(stem);
-        markdown = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n{markdown}");
-    }
-    let path = vault.append(&note, &markdown)?.path;
+    let title = basename(stem);
+    let start = format!("---\nsource: \"[[{name}]]\"\n---\n# {title}\n\n");
+    let path = vault.append_after(&note, &start, &markdown)?.path;
     Ok(Highlighted { path, block_id: id })
 }

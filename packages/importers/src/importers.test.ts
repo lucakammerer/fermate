@@ -84,10 +84,10 @@ describe("importers", () => {
         ["Imported/img/p.png", "write"],
       ])
       expect(readFileSync(join(vaultDir, "Imported/a.md"), "utf8")).toBe("mine\n")
-      applyPlan(vault, p)
+      await applyPlan(vault, p)
       expect(readFileSync(join(vaultDir, "Imported/a.md"), "utf8")).toBe("mine\n")
       expect(readFileSync(join(vaultDir, "Imported/a (imported).md"))).toEqual(readFileSync(join(src, "a.md")))
-      expect(applyPlan(vault, IMPORTERS.markdown(readSource(src))).written).toEqual([])
+      expect((await applyPlan(vault, IMPORTERS.markdown(readSource(src)))).written).toEqual([])
     } finally {
       await vault.close()
     }

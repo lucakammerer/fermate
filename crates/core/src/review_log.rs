@@ -196,7 +196,10 @@ pub(crate) fn is_review_log(path: &str) -> bool {
 
 fn conflict_copies(dir: &Path) -> Result<Vec<ConflictCopy>> {
     let mut copies = Vec::new();
-    for entry in fs::read_dir(dir).map_err(file_error(dir))? {
+    let Some(entries) = if_present(fs::read_dir(dir).map_err(file_error(dir)))? else {
+        return Ok(copies);
+    };
+    for entry in entries {
         let entry = entry.map_err(file_error(dir))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();

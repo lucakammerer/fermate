@@ -249,7 +249,7 @@ it("keeps the reviews of a card when its note gets another one before it", async
   try {
     for (const ords of [[1], [0, 1]]) {
       const opts = { folder: "Anki", log: vault.reviewEntries() }
-      applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "", ""], ords }], { reviews: ords.map((ord) => ({ id: ord + 1, cid: 10000 + ord })) }), opts))
+      await applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "", ""], ords }], { reviews: ords.map((ord) => ({ id: ord + 1, cid: 10000 + ord })) }), opts))
     }
     expect(vault.cards().map((c) => [c.front, vault.state(c.key)?.history.map((h) => h.ts)])).toEqual([["house", [2]], ["Haus", [1]], ["house", [2]]])
   } finally {
@@ -272,9 +272,9 @@ it("takes over the reviews of a second card that an earlier version imported", a
   }
   try {
     const times = () => ["g-e3cbba:f", "g-e3cbba:b", "g-e3cbba-2:f"].map((key) => vault.state(key)?.history.map((h) => h.ts))
-    apply()
+    await apply()
     expect(times()).toEqual([[1], [2, 3], [2, 3, 4]])
-    expect(apply().reviews).toBe(0)
+    expect((await apply()).reviews).toBe(0)
     expect(times()).toEqual([[1], [2, 3], [2, 3, 4]])
   } finally {
     await vault.close()
@@ -300,7 +300,7 @@ it("keeps the reviews of cards that an earlier version imported", async () => {
   )
   let vault = await Vault.open(dir)
   try {
-    const { reviews, renamed } = applyPlan(vault, plan)
+    const { reviews, renamed } = await applyPlan(vault, plan)
     expect([reviews, renamed.length]).toEqual([0, 1])
     await vault.close()
     rmSync(join(dir, before))

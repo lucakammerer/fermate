@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use fermate_core::fsrs::Rating;
 use fermate_core::markdown::extract_links;
-use fermate_core::notes::{daily_note, link_mention, preview, save_attachment, tagged, unlinked};
+use fermate_core::notes::{
+    Highlight, add_highlight, daily_note, link_mention, preview, save_attachment, tagged, unlinked,
+};
 use fermate_core::plan::{Action, ImportPlan, PlannedFile, Step, apply_plan, resolve_plan};
 use fermate_core::schedule::Review;
-use fermate_core::vault::{Base, Error, Event, SaveId, Shown, Vault};
+use fermate_core::vault::{Base, Error, Event, NoteLine, SaveId, Shown, Vault};
 use fermate_core::watch::{self, Watcher};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use rusqlite::Connection;
@@ -318,7 +320,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
             assert!(matches!(result, Err(Error::InvalidPath(_))), "{path:?}");
         };
         refused(vault.write(path, "b", Base::Any).map(drop));
-        refused(vault.write_binary(path, b"b"));
+        refused(vault.write_binary(|_| path.to_owned(), b"b"));
         refused(vault.rename("a.md", &format!("{path}/.md")).map(drop));
         refused(vault.trash(path).map(drop));
         refused(vault.read(path).map(drop));
@@ -1485,14 +1487,67 @@ fn a_review_that_does_not_reach_the_disk_is_not_reported_as_saved() {
 /// Errors of the disk for the thread of one test.
 #[cfg(target_os = "linux")]
 mod disk {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::ffi::CStr;
 
-    use libc::{c_int, c_long};
+    use libc::{AT_FDCWD, c_char, c_int, c_long};
 
     thread_local! {
         /// For the log, the only file that is flushed without its times.
         pub static LOG_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static FOLDER_ERROR: Cell<c_int> = const { Cell::new(0) };
+        /// For notes and folders, not for the temporary files that take the place of a note.
+        pub static RENAME_ERROR: Cell<c_int> = const { Cell::new(0) };
+        pub static LINK_ERROR: Cell<c_int> = const { Cell::new(0) };
+        static ON_FLUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `flushed` at every flush of a file or folder by `run`.
+    pub fn with_flush<T>(flushed: impl FnMut() + 'static, run: impl FnOnce() -> T) -> T {
+        ON_FLUSH.set(Some(Box::new(flushed)));
+        let result = run();
+        ON_FLUSH.set(None);
+        result
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> c_int {
+        // SAFETY: Callers of the one in libc promise the same.
+        let is_temporary = unsafe { CStr::from_ptr(from) }
+            .to_bytes()
+            .ends_with(b".tmp");
+        let error = RENAME_ERROR.get();
+        if error == 0 || is_temporary {
+            // SAFETY: As above.
+            let call =
+                unsafe { libc::syscall(libc::SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0) };
+            return call as c_int;
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn linkat(
+        from_dir: c_int,
+        from: *const c_char,
+        to_dir: c_int,
+        to: *const c_char,
+        flags: c_int,
+    ) -> c_int {
+        let error = LINK_ERROR.get();
+        if error == 0 {
+            // SAFETY: Callers of the one in libc promise the same.
+            let call =
+                unsafe { libc::syscall(libc::SYS_linkat, from_dir, from, to_dir, to, flags) };
+            return call as c_int;
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
     }
 
     fn flush(call: c_long, file: c_int, error: c_int) -> c_int {
@@ -1520,6 +1575,11 @@ mod disk {
         unsafe { libc::fstat(file, &mut stat) };
         let is_folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
         let error = if is_folder { FOLDER_ERROR.get() } else { 0 };
+        ON_FLUSH.with_borrow_mut(|flushed| {
+            if let Some(flushed) = flushed {
+                flushed();
+            }
+        });
         flush(libc::SYS_fsync, file, error)
     }
 }
@@ -2572,6 +2632,56 @@ fn a_program_that_uses_the_index_at_the_same_time_is_waited_for() {
 }
 
 #[test]
+fn a_write_looks_for_its_place_once_others_can_no_longer_take_or_move_it() {
+    let day = "Daily/1970-01-01.md";
+    let run = |write: fn(&mut Vault) -> String| {
+        let (dir, mut vault) = vault_with(&[("Cell.md", CARD), ("a.md", "The cell\n")]);
+        let lock = Connection::open(dir.path().join(".fermate/lock.db")).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let root = dir.path().to_owned();
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::rename(root.join("Cell.md"), root.join("Zelle.md")).unwrap();
+            let index = Connection::open(root.join(".fermate/index.db")).unwrap();
+            for table in ["ids", "cards", "files"] {
+                let sql = format!("UPDATE {table} SET path = 'Zelle.md' WHERE path = 'Cell.md'");
+                index.execute_batch(&sql).unwrap();
+            }
+            for path in ["Attachments/a.png", day, "Bio/highlights.md"] {
+                std::fs::create_dir(root.join(path).parent().unwrap()).unwrap();
+                std::fs::write(root.join(path), "theirs").unwrap();
+            }
+            drop(lock);
+        });
+        let path = write(&mut vault);
+        other.join().unwrap();
+        (content(&vault, &path), path)
+    };
+    let changed = run(|vault| vault.update_block("g-aaaaaa", "Changed").unwrap().path);
+    assert_eq!(changed.0, "- Changed ^g-aaaaaa\n");
+    let saved = run(|vault| save_attachment(vault, "a.png", b"mine").unwrap());
+    assert_eq!(saved, ("mine".into(), "Attachments/a 2.png".into()));
+    let daily = run(|vault| daily_note(vault, 0).unwrap());
+    assert_eq!(daily, ("theirs".into(), day.into()));
+    let marked = run(|vault| {
+        let highlight = Highlight {
+            pdf: "Bio.pdf".into(),
+            page: 1,
+            text: "Nucleus".into(),
+            note: Some("Bio/highlights.md".into()),
+            card: None,
+        };
+        add_highlight(vault, &highlight).unwrap().path
+    });
+    assert!(marked.0.starts_with("theirs\n- Nucleus "), "{}", marked.0);
+    let linked = run(|vault| {
+        link_mention(vault, "a.md", 0, "Cell.md").unwrap_err();
+        "a.md".into()
+    });
+    assert_eq!(linked.0, "The cell\n");
+}
+
+#[test]
 fn several_programs_can_open_a_vault_without_a_current_index_at_once() {
     for round in 0..20 {
         let (dir, vault) = vault_with(&[("Bio.md", CARD)]);
@@ -2995,6 +3105,36 @@ fn what_two_programs_append_while_a_sync_replaces_the_index_with_an_older_one_is
         assert!(appended.eq((0..200).map(|i| format!("- {name} {i}"))));
     }
     assert_eq!(note.lines().count(), 401);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_is_kept_during_which_a_sync_replaces_the_index_and_another_program_reads_the_new_one() {
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
+    let place = |name| dir.path().join(".fermate").join(name);
+    let [index, journal, synced] = ["index.db", "index.db-journal", "synced"].map(place);
+    std::fs::copy(&index, &synced).unwrap();
+    let mut runs = 0;
+    let edit = |source: &str| {
+        runs += 1;
+        assert!(journal.exists());
+        std::fs::rename(&synced, &index).unwrap();
+        // SQLite takes the journal for one that a crash has left behind in the new index, and
+        // deletes it.
+        let reader = Connection::open(&index).unwrap();
+        let count = "SELECT count(*) FROM files";
+        reader
+            .query_row(count, [], |row| row.get::<_, i64>(0))
+            .unwrap();
+        assert!(!journal.exists());
+        Ok(format!("{source}- a >> b\n"))
+    };
+    vault.edit("Bio.md", edit).unwrap();
+    assert_eq!(runs, 1);
+    vault.append("Bio.md", "- c >> d").unwrap();
+    let text = format!("{CARD}- a >> b\n- c >> d\n");
+    assert_eq!(content(&vault, "Bio.md"), text);
+    assert_as_on_disk(dir.path(), &vault);
 }
 
 #[cfg(unix)]
@@ -3533,9 +3673,9 @@ fn a_rename_that_is_killed_can_be_repeated_and_one_that_fails_changes_nothing() 
     for large in NOTES {
         let notes = NOTES.map(|path| {
             let start = if path == "Cell.md" {
-                CARD
+                format!("[[Cell]]\n{CARD}")
             } else {
-                "[[Cell#Core]]\n"
+                "[[Cell#Core]]\n".to_owned()
             };
             let code = if path == large { 2_100_000 } else { 0 };
             (path, format!("{start}```\n{}\n```\n", "x".repeat(code)))
@@ -3643,7 +3783,7 @@ fn changes_of_other_programs_are_noticed_and_own_ones_reported_once() {
     vault.append("Mine.md", "more\n").unwrap();
     vault.rename("Old.md", "New.md").unwrap();
     vault.trash("Gone.md").unwrap();
-    vault.write_binary("cell.png", b"1").unwrap();
+    vault.write_binary(|_| "cell.png".into(), b"1").unwrap();
     drop(vault);
     std::thread::sleep(Duration::from_millis(500));
     watched.expect_events(&["+Mine.md", "+New.md", "+cell.png", "-Gone.md", "-Old.md"]);
@@ -4024,4 +4164,348 @@ fn a_vault_of_gyrus_goes_on_in_its_folder() {
     assert_eq!(vault.state("g-aaaaaa:f").unwrap().history.len(), 2);
     assert!(old.join("index.db").exists());
     assert!(!dir.path().join(".fermate").exists());
+}
+
+fn paths(vault: &Vault) -> Vec<String> {
+    let files = vault.files().unwrap().into_iter();
+    files.map(|file| file.path).collect()
+}
+
+/// The vault has to have the files as the folders list them, as one that is opened now.
+fn assert_as_on_disk(dir: &Path, vault: &Vault) {
+    let files = snapshot(dir).into_keys();
+    let on_disk = files.map(|path| path.strip_prefix(dir).unwrap().to_str().unwrap().to_owned());
+    let mut on_disk: Vec<String> = on_disk.collect();
+    on_disk.sort();
+    let fresh = open(dir);
+    assert_eq!(paths(vault), on_disk);
+    assert_eq!(json!(vault.cards().unwrap()), json!(fresh.cards().unwrap()));
+}
+
+/// The name with `ö` as two characters, as macOS often writes it, and as one.
+const DECOMPOSED: &str = "Zellko\u{308}rper";
+const COMPOSED: &str = "Zellk\u{f6}rper";
+
+#[test]
+fn a_new_case_or_unicode_form_of_a_name_is_no_other_file() {
+    let old = format!("bio/{DECOMPOSED}.md");
+    let (dir, mut vault) = vault_with(&[
+        ("bio/cell.md", CARD),
+        (&old, "- a >> b\n"),
+        ("links.md", "[[bio/cell]]\n"),
+    ]);
+    let renamed = vault.rename("bio/cell.md", "bio/Cell").unwrap();
+    assert_eq!(renamed.path, "bio/Cell.md");
+    let old = format!("Bio/{DECOMPOSED}.md");
+    assert_eq!(
+        vault.rename_folder("bio", "Bio").unwrap(),
+        ["Bio/Cell.md", &old]
+    );
+    let new = format!("Bio/{COMPOSED}.md");
+    assert_eq!(vault.rename(&old, &new).unwrap().path, new);
+    assert_eq!(paths(&vault), ["Bio/Cell.md", &new, "links.md"]);
+    assert_eq!(vault.backlinks("Bio/Cell.md").unwrap().len(), 1);
+    assert_as_on_disk(dir.path(), &vault);
+}
+
+#[test]
+fn a_note_that_is_written_under_a_name_in_another_case_or_unicode_form_is_there_once() {
+    let name = |stem| format!("{stem}.md");
+    let (dir, mut vault) = vault_with(&[
+        ("Bio/Cell.md", "- a >> b\n"),
+        (&name(DECOMPOSED), "- c >> d\n"),
+    ]);
+    vault.append("bio/cell.md", "- e >> f").unwrap();
+    vault.append("bio/new.md", "- g >> h").unwrap();
+    vault.append(&name(COMPOSED), "- i >> j").unwrap();
+    apply_plan(&mut vault, &plan(&[("BIO/plan.md", "- k >> l\n")])).unwrap();
+    assert_as_on_disk(dir.path(), &vault);
+}
+
+#[test]
+fn a_name_whose_case_another_program_changes_is_noticed() {
+    let watched = Watched::new(vault_with(&[
+        ("cell.md", CARD),
+        ("bio/deep/a.md", "- a >> b\n"),
+    ]));
+    let dir = watched.dir.path();
+    std::fs::rename(dir.join("cell.md"), dir.join("Cell.md")).unwrap();
+    watched.wait_until(|vault| paths(vault) == ["Cell.md", "bio/deep/a.md"]);
+    std::fs::rename(dir.join("bio"), dir.join("Bio")).unwrap();
+    watched.wait_until(|vault| paths(vault) == ["Bio/deep/a.md", "Cell.md"]);
+    assert_as_on_disk(dir, &watched.vault());
+}
+
+#[test]
+fn what_an_editor_saves_while_a_note_is_renamed_or_put_in_the_trash_is_kept() {
+    use std::io::Write;
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    let note = dir.path().join("a.md");
+    let moves: [fn(&mut Vault) -> String; 2] = [
+        |vault| vault.rename("a.md", "b.md").unwrap().path,
+        |vault| vault.trash("a.md").unwrap(),
+    ];
+    for move_note in moves {
+        std::fs::write(&note, "0       ").unwrap();
+        let (sender, saved) = mpsc::channel();
+        let (path, saves) = std::thread::scope(|scope| {
+            let editor = scope.spawn(|| {
+                let mut saves = 0;
+                while let Ok(mut file) = std::fs::File::options().write(true).open(&note) {
+                    saves += 1;
+                    file.write_all(saves.to_string().as_bytes()).unwrap();
+                    let _ = sender.send(());
+                }
+                saves
+            });
+            saved.recv().unwrap();
+            (move_note(&mut vault), editor.join().unwrap())
+        });
+        let text = std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert_eq!(text.trim(), saves.to_string());
+    }
+}
+
+#[test]
+fn what_an_editor_saves_while_an_edit_writes_the_note_is_kept() {
+    let (dir, mut vault) = vault_with(&[("a.md", "start\n")]);
+    let mut is_saved = false;
+    let edit = |source: &str| {
+        if !is_saved {
+            is_saved = true;
+            std::fs::write(dir.path().join("a.md"), format!("{source}typed\n")).unwrap();
+        }
+        Ok(format!("{source}added\n"))
+    };
+    vault.edit("a.md", edit).unwrap();
+    assert_eq!(content(&vault, "a.md"), "start\ntyped\nadded\n");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_that_another_program_never_stops_changing_is_given_up_and_left_to_that_one() {
+    let notes = [
+        ("Cell.md", ""),
+        ("a.md", "[[Cell]]\n"),
+        ("b.md", "[[Cell]]\n"),
+    ];
+    let (dir, mut vault) = vault_with(&notes);
+    let [a, b] = ["a.md", "b.md"].map(|note| dir.path().join(note));
+    let start = Instant::now();
+    let save = move || {
+        // The test has an end also if the vault does not give up.
+        if start.elapsed() < Duration::from_secs(10) {
+            std::fs::write(&b, format!("[[Cell]] {:?}\n", start.elapsed())).unwrap();
+        }
+        if std::fs::read_to_string(&a).unwrap() == "[[Zelle]]\n" {
+            std::fs::write(&a, "[[Zelle]]\ntyped\n").unwrap();
+        }
+    };
+    let given_up = disk::with_flush(save, || {
+        [
+            vault.append("b.md", "mine").map(drop),
+            vault.rename("Cell.md", "Zelle.md").map(drop),
+        ]
+    });
+    for change in given_up {
+        let is_conflict = matches!(&change, Err(Error::Conflict { path, .. }) if path == "b.md");
+        assert!(is_conflict, "{change:?}");
+    }
+    let theirs = content(&vault, "b.md");
+    let is_theirs = theirs.starts_with("[[Cell]] ") && !theirs.contains("mine");
+    assert!(is_theirs, "{theirs}");
+    assert_eq!(content(&vault, "a.md"), "[[Cell]]\ntyped\n");
+    let left: Vec<PathBuf> = snapshot(dir.path()).into_keys().collect();
+    assert_eq!(left, notes.map(|(note, _)| dir.path().join(note)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_another_program_adds_under_the_name_of_one_that_is_written_is_kept() {
+    // Some file systems have no hard links.
+    for error in [0, libc::EPERM] {
+        let (dir, mut vault) = vault_with(&[("Attachments/a.png", ""), ("Bio/a.md", "")]);
+        let takes = |path: &str| {
+            let path = dir.path().join(path);
+            move || {
+                if !path.exists() {
+                    std::fs::write(&path, "theirs").unwrap();
+                }
+            }
+        };
+        let plan = ImportPlan {
+            files: vec![PlannedFile {
+                path: "Bio/Cell.md".to_owned(),
+                content: b"mine".to_vec(),
+            }],
+            ..ImportPlan::default()
+        };
+        disk::LINK_ERROR.set(error);
+        let attached = disk::with_flush(takes("Attachments/cell.png"), || {
+            save_attachment(&mut vault, "cell.png", b"mine")
+        });
+        let applied = disk::with_flush(takes("Bio/Cell.md"), || apply_plan(&mut vault, &plan));
+        disk::LINK_ERROR.set(0);
+        let step = &applied.unwrap().steps[0];
+        let new = [attached.unwrap(), step.target.clone()];
+        assert_eq!(new, ["Attachments/cell 2.png", "Bio/Cell (imported).md"]);
+        assert_eq!(step.action, Action::Rename);
+        let files = snapshot(dir.path());
+        assert_eq!(files.len(), 6);
+        for (path, text) in [
+            ("Attachments/cell.png", "theirs"),
+            ("Bio/Cell.md", "theirs"),
+            (new[0].as_str(), "mine"),
+            (new[1].as_str(), "mine"),
+        ] {
+            assert_eq!(files[&dir.path().join(path)], text.as_bytes(), "{path}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_another_program_saves_while_a_file_goes_to_another_file_system_is_copied() {
+    let (dir, mut vault) = vault_with(&[("Cell.md", CARD)]);
+    let [old, new] = ["Cell.md", "Zelle.md"].map(|note| dir.path().join(note));
+    disk::RENAME_ERROR.set(libc::EXDEV);
+    let (note, mut saves) = (old.clone(), 0);
+    let save = move || {
+        if saves < 5 {
+            saves += 1;
+            std::fs::write(&note, saves.to_string()).unwrap();
+        }
+    };
+    let moved = disk::with_flush(save, || vault.rename("Cell.md", "Zelle.md").map(drop));
+    let after = snapshot(dir.path());
+
+    let (note, start) = (new.clone(), Instant::now());
+    let never_stop = move || {
+        if start.elapsed() < Duration::from_secs(10) {
+            std::fs::write(&note, format!("{:?}", start.elapsed())).unwrap();
+        }
+    };
+    let given_up = disk::with_flush(never_stop, || vault.rename("Zelle.md", "Cell.md"));
+    disk::RENAME_ERROR.set(0);
+    moved.unwrap();
+    assert_eq!(after, BTreeMap::from([(new.clone(), b"5".to_vec())]));
+    let is_conflict = matches!(given_up, Err(Error::Conflict { .. }));
+    assert!(is_conflict, "{given_up:?}");
+    assert!(new.exists() && !old.exists());
+}
+
+#[test]
+fn a_block_is_changed_while_other_programs_move_it() {
+    const NAME: &str = "a_block_is_changed_while_other_programs_move_it";
+    if let Some(dir) = std::env::var_os("FERMATE_TEST_VAULT") {
+        let mut vault = open(Path::new(&dir));
+        for _ in 0..50 {
+            vault.rename("a.md", "b.md").unwrap();
+            vault.rename("b.md", "a.md").unwrap();
+        }
+        return;
+    }
+    let (dir, mut vault) = vault_with(&[("a.md", "- one ^b-1\n"), ("c.md", "- two ^b-2\n")]);
+    let mut mover = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env("FERMATE_TEST_VAULT", dir.path())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut updates = 0;
+    let end = loop {
+        updates += 1;
+        let updated = vault.update_block("b-1", &format!("new {updates}"));
+        if let Some(end) = mover.try_wait().unwrap() {
+            updated.unwrap();
+            break end;
+        }
+        if updated.is_err() {
+            mover.wait().unwrap();
+        }
+        updated.unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(end.success());
+    assert_eq!(content(&vault, "a.md"), format!("- new {updates} ^b-1\n"));
+
+    std::fs::write(dir.path().join("c.md"), "").unwrap();
+    std::fs::write(dir.path().join("d.md"), "- two ^b-2\n").unwrap();
+    assert_eq!(vault.update_block("b-2", "new").unwrap().path, "d.md");
+    assert_eq!(content(&vault, "d.md"), "- new ^b-2\n");
+    let unknown = vault.update_block("b-3", "new");
+    assert!(matches!(unknown, Err(Error::NotFound(_))), "{unknown:?}");
+}
+
+#[test]
+fn links_tags_and_mentions_are_listed_while_another_program_deletes_notes() {
+    const NOTE: &str = "[[Cell]] #bio\n\nThe cell.\n";
+    let (dir, vault) = vault_with(&[
+        ("Cell.md", CARD),
+        ("a.md", NOTE),
+        ("b.md", NOTE),
+        ("c.md", "a cell\n"),
+        ("d.md", "a cell\n"),
+    ]);
+    for path in ["a.md", "c.md"] {
+        std::fs::remove_file(dir.path().join(path)).unwrap();
+    }
+    let paths =
+        |lines: Vec<NoteLine>| -> Vec<String> { lines.into_iter().map(|line| line.path).collect() };
+    assert_eq!(paths(vault.backlinks("Cell.md").unwrap()), ["b.md"]);
+    assert_eq!(paths(tagged(&vault, "bio").unwrap().lines), ["b.md"]);
+    assert_eq!(paths(unlinked(&vault, "Cell.md").unwrap()), ["d.md"]);
+}
+
+#[test]
+fn a_vault_keeps_working_when_the_folder_of_its_index_is_deleted() {
+    let (dir, mut vault) = vault_with(&[("a.md", CARD), ("b.md", "- a >> b\n")]);
+    let index = dir.path().join(".fermate");
+    std::fs::remove_dir_all(&index).unwrap();
+    vault.append("a.md", "- new >> card").unwrap();
+    std::fs::remove_dir_all(&index).unwrap();
+    vault.grade(KEY, Rating::Good, 0, None, "").unwrap();
+    for vault in [&vault, &open(dir.path())] {
+        assert_eq!(vault.cards().unwrap().len(), 3);
+        assert_eq!(history(vault, KEY).len(), 1);
+    }
+    std::fs::remove_dir_all(dir.path()).unwrap();
+    assert!(vault.append("a.md", "x").is_err());
+    assert!(!dir.path().exists());
+}
+
+#[test]
+fn a_card_comes_from_the_note_and_not_from_a_copy_that_a_sync_or_the_user_made() {
+    const OLD: &str = "- Nucleus >> old ^g-aaaaaa\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("Bio/Cell.md", CARD),
+        ("Bio 2/Cell.md", OLD),
+        ("Bio copy/Cell.md", OLD),
+        ("Bio/Cell 2.md", OLD),
+        ("Bio/Cell (conflicted copy 2026-12-01).md", OLD),
+        ("Bio/Cell-PC.md", OLD),
+        ("Bio/Cell.sync-conflict-20261201-101010-ABCDEFG.md", OLD),
+    ]);
+    assert_eq!(card_paths(&vault), ["Bio/Cell.md"]);
+    let updated = vault.update_block("g-aaaaaa", "Nucleus >> RNA").unwrap();
+    assert_eq!(updated.path, "Bio/Cell.md");
+}
+
+#[test]
+fn what_a_killed_program_left_behind_is_deleted_but_not_what_another_one_is_writing() {
+    const LEFT: &str = "Bio/.0123456789abcdef.tmp";
+    const WRITTEN: &str = "Bio/.fedcba9876543210.tmp";
+    const FOREIGN: &str = "Bio/.backup.tmp";
+    let (dir, _vault) = vault_with(&[(LEFT, "half"), (WRITTEN, "half"), (FOREIGN, "mine")]);
+    for path in [LEFT, FOREIGN] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(dir.path().join(path));
+        file.unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+    open(dir.path());
+    let left = snapshot(dir.path()).into_keys();
+    let left: Vec<PathBuf> = left.collect();
+    assert_eq!(left, [FOREIGN, WRITTEN].map(|path| dir.path().join(path)));
 }

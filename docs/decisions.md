@@ -24,9 +24,14 @@ What still holds and is not obvious from the code.
 
 ## Several programs on one folder
 
-- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
+- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Every write looks at the note once more right before it replaces it. No system replaces a file only if it is still the same, so between that look and the replacement stays a window, usually of less than a millisecond, in which a save of another editor is lost. A note moves with a rename and not as a copy, which has no such window. Between two file systems it is a copy, and its original is compared once more before it is deleted. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
+- **A new file never takes the place of another one.** It gets its name with a hard link, which fails if there is a file by now. Where a file system has no hard links, a last look leaves the same small window.
+- **A program that never stops writing gets its way.** After about a second of tries a change to the same note ends with a conflict, as every other write waits for the lock meanwhile. A rename that ends like this first changes its links back.
+- **Nobody waits for a lock with the vault in hand.** An import or a sync of another program can take long, and until it is done the server would answer no page. Only writes wait, one after the other.
 - **The index does not use WAL**, because a folder sync that replaces the file would then lose writes. A damaged index is deleted and made again.
 - **Conflict copies of the review log are read, not merged.** Every `reviews*.jsonl` counts, each review once.
+- **A name is written as its folder lists it.** On macOS and Windows `bio/cell.md` also opens `Bio/Cell.md`, and the note would be in the index twice.
+- **A card in a note and in a copy of it** counts for the note. Copies are told by what a sync or the user adds to the name.
 - **The index belongs to one user.** It has the text of private notes, so others get their own with what they may read.
 
 ## Learning

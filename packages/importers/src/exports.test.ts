@@ -29,7 +29,7 @@ function plan(kind: string, files: Files) {
 async function linksIn(kind: string, files: Files, note: string): Promise<(string | undefined)[]> {
   const vault = await Vault.open(tempDir())
   try {
-    applyPlan(vault, IMPORTERS[kind](new Map(Object.entries(files).map(([path, c]) => [path, bytes(c)]))))
+    await applyPlan(vault, IMPORTERS[kind](new Map(Object.entries(files).map(([path, c]) => [path, bytes(c)]))))
     return parseNote(note, vault.read(note).content).links.map((l) => vault.resolve(l.target, note))
   } finally {
     await vault.close()
@@ -60,10 +60,10 @@ describe("reading an export", () => {
       const vault = await Vault.open(tempDir())
       try {
         const apply = () => applyPlan(vault, IMPORTERS[kind](new Map(Object.entries(files).map(([path, c]) => [path, bytes(c)]))))
-        apply()
+        await apply()
         const { path, blockId } = vault.cards()[0]
         await vault.write(path, vault.read(path).content.replace("outside", "my own answer"))
-        expect(apply().renamed).toHaveLength(1)
+        expect((await apply()).renamed).toHaveLength(1)
         expect(vault.cards().map((c) => [c.path, c.back])).toEqual([[path, expect.stringContaining("my own answer")]])
         expect(vault.locateBlock(blockId!)?.path).toBe(path)
       } finally {
@@ -223,7 +223,7 @@ describe("Notion", () => {
     const files = { [`.NET ${id(1)}.md`]: "# .NET", [` ${id(2)}.md`]: "# ", [`${"ü".repeat(130)} ${id(3)}.md`]: "# long", [`con ${id(4)}.md`]: "# con" }
     const vault = await Vault.open(tempDir())
     try {
-      expect(applyPlan(vault, IMPORTERS.notion(readSource(zipped(files)))).written.length).toBe(4)
+      expect((await applyPlan(vault, IMPORTERS.notion(readSource(zipped(files))))).written.length).toBe(4)
       expect(vault.files().map((f) => f.path)).toEqual(["Notion/-NET.md", "Notion/Untitled.md", "Notion/con-.md", `Notion/${"ü".repeat(98)}.md`])
     } finally {
       await vault.close()
@@ -438,7 +438,7 @@ describe("Markdown", () => {
     const vault = await Vault.open(tempDir())
     try {
       const p = IMPORTERS.markdown(readSource(zipped({ ".NET.md": "a", "b.md": "b", ".obsidian/x.md": "c" })))
-      expect(applyPlan(vault, p).written).toEqual(["Imported/-NET.md", "Imported/b.md"])
+      expect((await applyPlan(vault, p)).written).toEqual(["Imported/-NET.md", "Imported/b.md"])
       expect(p.warnings).toEqual([expect.stringContaining(".NET.md")])
     } finally {
       await vault.close()

@@ -2,7 +2,7 @@ import { parseCards } from "@fermate/core"
 import type { ImportPlan, Vault } from "@fermate/core/node"
 import { applyPlan, resolvePlan } from "@fermate/core/node"
 
-export function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): void {
+export async function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): Promise<void> {
   const steps = resolvePlan(vault, plan)
   for (const w of plan.warnings) console.log(`warn   ${w}`)
   for (const s of steps) console.log(`${s.action.padEnd(6)} ${s.target}${s.action === "rename" ? `  (exists: ${s.path})` : ""}`)
@@ -12,6 +12,6 @@ export function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): void {
     console.log("Dry run. Nothing was written. Run again with --apply to import.")
     return
   }
-  const r = applyPlan(vault, plan)
+  const r = await applyPlan(vault, plan)
   console.log(`Imported: ${r.written.length} written, ${r.renamed.length} renamed, ${r.skipped.length} unchanged, ${r.reviews} reviews added.`)
 }
