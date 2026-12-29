@@ -42,3 +42,57 @@ jobs:
         if: always()
       - run: cargo test --locked -p fermate-core --test vault --lib
         if: always()
+
+  # The probes of work/torn-check.
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        disk: [local, cifs]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git checkout -q origin/work/torn-check -- packages/mcp/src/torn-check.test.ts packages/anki/src/torn-check.test.ts crates/core/tests/torn_check.rs
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup toolchain install && pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: torn-probes-${{ matrix.disk }}-${{ github.sha }}
+          restore-keys: torn-
+      - if: matrix.disk == 'cifs'
+        run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y samba cifs-utils "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y samba cifs-utils >/dev/null
+          sudo mkdir -p /mnt/check /srv/share
+          sudo chmod 777 /srv/share
+          printf '[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = root\n[global]\nmap to guest = Bad User\n' | sudo tee /etc/samba/smb.conf >/dev/null
+          sudo systemctl restart smbd
+          sudo mount -t cifs -o guest,nobrl,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/check
+          mount | grep /mnt/check
+          touch /mnt/check/x && (touch -d '1 hour ago' /mnt/check/x || echo "times cannot be set")
+          echo TMPDIR=/mnt/check >> "$GITHUB_ENV"
+      - if: matrix.disk == 'local'
+        run: pnpm exec vitest run packages/mcp/src/torn-check.test.ts packages/anki/src/torn-check.test.ts --reporter=verbose
+      - if: matrix.disk == 'cifs'
+        run: pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
+      - if: always()
+        run: cargo test --locked -p fermate-core --test torn_check ${{ matrix.disk == 'cifs' && 'own_writes' || '' }} -- --nocapture --test-threads=1
+      - if: always() && matrix.disk == 'local'
+        run: |
+          sudo apt-get install -y faketime >/dev/null
+          failed=0
+          for offset in -0.1 -0.3 -1 +0.1 +1; do
+            echo "clock $offset s"
+            NO_FAKE_STAT=1 FAKETIME_DONT_FAKE_MONOTONIC=1 faketime -f "$offset" cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture || failed=1
+          done
+          exit $failed
