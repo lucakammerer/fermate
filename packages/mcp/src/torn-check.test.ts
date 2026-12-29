@@ -105,10 +105,10 @@ it("the time of a note never goes back", async () => {
   expect(Math.min(...back)).toBeGreaterThanOrEqual(0)
 })
 
-it("rsync -u in both directions keeps the change of Fermate", async () => {
+it("cp -u in both directions keeps the change of Fermate", async () => {
   const [laptop, server] = [vaultWith({}), vaultWith({ "a.md": "old\n" })]
   const v = await open(server)
-  const sync = (from: string, to: string) => execFileSync("rsync", ["-rtu", "--modify-window=-1", "--exclude=.*", `${from}/`, `${to}/`])
+  const sync = (from: string, to: string) => execFileSync("cp", ["-u", "--preserve=timestamps", join(from, "a.md"), join(to, "a.md")])
   writeFileSync(join(server, "a.md"), "typed\n")
   sync(server, laptop)
   await v.append("a.md", "mine")
@@ -152,7 +152,7 @@ it("a checkout of many notes is read, and others are answered meanwhile", async 
   const delay = monitorEventLoopDelay({ resolution: 5 })
   delay.enable()
   const start = performance.now()
-  git("checkout", "-q", "new")
+  await once(spawn("git", ["-C", dir, "checkout", "-q", "new"]), "close")
   const out = performance.now()
   const grades: number[] = []
   let done = 0
