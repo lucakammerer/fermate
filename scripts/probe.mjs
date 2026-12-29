@@ -1,36 +1,47 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import playwright from "playwright-core"
 const base = "http://127.0.0.1:4747"
-const vault = ".run/demo-vault"
-const engine = process.env.BROWSER
-const browser = await playwright[engine].launch()
-const context = await browser.newContext()
-await context.addInitScript(() => {
-  const log = (x) => localStorage.setItem("log", `${localStorage.getItem("log") ?? ""}\n${Math.round(performance.now())} ${x}`)
-  log(`START ${location.pathname}`)
-  for (const type of ["blur", "focusin", "focusout", "pagehide", "pageshow", "beforeunload", "unload", "visibilitychange"]) window.addEventListener(type, (e) => log(`${type} ${e.target?.tagName ?? "window"} ${e.persisted ?? ""} title=${localStorage.getItem("fermate.title")}`), true)
-  const real = window.fetch
-  window.fetch = async (...a) => {
-    if (a[1]?.method && a[1].method !== "GET") log(`fetch ${a[1].method} ${a[0]} ${a[1].body}`)
-    return real(...a).catch((e) => {
-      log(`fetch failed ${a[0]} ${e}`)
-      throw e
-    })
-  }
-})
-mkdirSync(vault, { recursive: true })
-writeFileSync(join(vault, "Untitled.md"), "start\n")
-await new Promise((r) => setTimeout(r, 1000))
-const tab = await context.newPage()
-await tab.goto(`${base}/note/Untitled.md`, { waitUntil: "networkidle" })
-await tab.locator("main .title [contenteditable]").click()
-await tab.keyboard.press("End")
-await tab.keyboard.type(" no more")
-await tab.evaluate(() => localStorage.setItem("log", ""))
-await tab.reload()
-for (const ms of [500, 3000]) {
-  await tab.waitForTimeout(ms)
-  console.log(`PROBE ${engine}`, tab.url(), readdirSync(vault).filter((f) => /^Untitled/.test(f)), await tab.evaluate(() => localStorage.getItem("log")), await tab.locator("main").innerText())
+const file = join(".run/demo-vault", "Written.md")
+const browser = await playwright.chromium.launch()
+for (const ahead of [true, false]) {
+  writeFileSync(file, "# Written\n\n- one\n- What is it? >> a card\n")
+  await new Promise((r) => setTimeout(r, 1000))
+  const page = await (await browser.newContext({ locale: "en-US" })).newPage()
+  const start = Date.now()
+  const say = (what) => console.log(`PROBE ahead=${ahead} ${String(Date.now() - start).padStart(5)} ms ${what}`)
+  page.on("response", (r) => /api\/(grade|file|due)/.test(r.url()) && say(`${r.status()} ${r.request().method()} ${r.url().replace(base, "")}`))
+  await page.goto(`${base}/note/Written.md`, { waitUntil: "networkidle" })
+  const button = page.locator(".main > .topbar button[aria-pressed]")
+  if ((await button.getAttribute("aria-pressed")) === "false") await button.click()
+  const study = page.locator("main a", { hasText: "Study this card" })
+  await study.waitFor()
+  await page.route("**/api/file", async (r) => (await page.waitForTimeout(r.request().method() === "PUT" ? 900 : 0), await r.continue()))
+  await page.locator("main .cm-content").click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.press("ArrowUp")
+  await page.mouse.move(5, 5)
+  await page.locator("main .cm-content").press("Tab")
+  say("the card is moved in with Tab")
+  if (ahead) {
+    const asked = page.waitForResponse((r) => r.url().includes("/api/due?"))
+    await study.hover()
+    await (await asked).finished()
+    await study.click()
+  } else await study.evaluate((el) => el.click())
+  say("click on Study")
+  await page.waitForSelector("main .sheet .card-body")
+  say("the card is there")
+  await page.keyboard.press("Space")
+  await page.keyboard.press("4")
+  await page.locator("main .btn", { hasText: "Close" }).waitFor()
+  say(`Close is there, alerts: ${await page.locator("main [role=alert]").count()}, on the disk: ${JSON.stringify(readFileSync(file, "utf8"))}`)
+  await page.waitForTimeout(3000)
+  say(`3 s later, alerts: ${JSON.stringify(await page.locator("main [role=alert]").allInnerTexts())}, on the disk: ${JSON.stringify(readFileSync(file, "utf8"))}`)
+  await page.goBack()
+  await page.waitForSelector("main .cm-content")
+  await page.waitForTimeout(500)
+  say(`back in the note, alerts: ${JSON.stringify(await page.locator("main [role=alert]").allInnerTexts())}`)
+  await page.context().close()
 }
 await browser.close()

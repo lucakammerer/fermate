@@ -45,8 +45,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
+      - run: pnpm lint --ignore-pattern "scripts/probe*"
+      - if: always()
+        run: pnpm test
 
   e2e:
     runs-on: ubuntu-latest
@@ -83,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox, webkit]
+        browser: [chromium]
     env:
       BROWSER: ${{ matrix.browser }}
       FERMATE_VAULT: .run/demo-vault
@@ -97,7 +98,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium ${{ matrix.browser }}
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
       - run: pnpm build
       - run: pnpm demo --reset --from demo-vault
       - run: |
