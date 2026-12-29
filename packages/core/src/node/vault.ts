@@ -30,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, removeLeftover, sha1, vaultDir } from "./fs"
+import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, patience, removeLeftover, sha1, vaultDir, writeNew } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -103,6 +103,14 @@ const comparePaths = (a: string, b: string) => {
 }
 
 export class NotFoundError extends Error {}
+
+/** A note whose links are changed for a rename. */
+interface Relinked {
+  before: string
+  after: string
+  /** What the new links have to become again if the rename fails. */
+  back: Map<string, { name: string; anchor: string }>
+}
 
 /** Where a link leads. */
 export interface Lead {
@@ -787,12 +795,13 @@ export class Vault extends EventEmitter {
       rel = this.canonical(rel)
       this.reindexAll(() => {
         const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
+        const again = patience(rel)
         let current: string | undefined
         do {
           current = this.source(rel)
           const hash = current === undefined ? null : sha1(current)
           if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
-        } while (!this.replace(rel, current, content))
+        } while (!this.replace(rel, current, content) && again(current))
         if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
         return [rel]
       })
@@ -805,28 +814,26 @@ export class Vault extends EventEmitter {
   /** `find` looks for a free place when no other program can take it any more. */
   writeBinary(find: () => string, data: Uint8Array): Promise<void> {
     return this.locked(() => {
-      const rel = this.canonical(find())
+      let rel = ""
       this.reindexAll(() => {
-        this.expectFree(rel)
-        this.put(rel, data)
+        do {
+          rel = this.canonical(find())
+          this.expectFree(rel)
+        } while (!this.replace(rel, undefined, data))
         return [rel]
       })
       this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
     })
   }
 
-  /** Returns false if the text is no longer `before`. Obsidian and folder syncs do not know the lock and may write until the last moment. */
-  private replace(rel: string, before: string | undefined, after: string): boolean {
-    return this.put(rel, after, () => this.source(rel) === before)
-  }
-
-  private put(rel: string, content: string | Uint8Array, isCurrent?: () => boolean): boolean {
+  /** Returns false if the text is no longer `before`, or if there is a file by now. Obsidian and folder syncs do not know the lock and may write until the last moment. */
+  private replace(rel: string, before: string | undefined, after: string | Uint8Array): boolean {
     this.expectFolders(rel)
-    this.allow(rel, content)
+    this.allow(rel, after)
     const full = join(this.root, rel)
     // Fails where a link leads out of the vault or to a hidden file.
     if (ifPresent(() => lstatSync(full))?.isSymbolicLink()) this.canonical(relative(realpathSync(this.root), realpathSync(full)))
-    return atomicWrite(full, content, isCurrent)
+    return before === undefined ? writeNew(full, after) : atomicWrite(full, after, () => this.source(rel) === before)
   }
 
   private expectFree(rel: string): void {
@@ -845,23 +852,26 @@ export class Vault extends EventEmitter {
 
   /** `find` runs under the lock, where no other program can be moving the note. `fn` runs again if the note changes before it is written. */
   private editAt(find: () => string, fn: (source: string) => string): Promise<{ path: string; hash: string; content: string }> {
-    return this.locked(() => {
-      let source = ""
-      let content = ""
-      const [{ path, changed }] = this.reindexAll(() => {
-        const rel = find()
-        let current: string | undefined
-        do {
-          current = this.source(rel)
-          source = current ?? ""
-          content = fn(source)
-        } while (content !== source && !this.replace(rel, current, content))
-        return [rel]
-      })
-      const hash = sha1(content)
-      if (changed || content !== source) this.emit("event", { type: "file", path, hash } satisfies VaultEvent)
-      return { path, hash, content }
+    return this.locked(() => this.editLocked(find, fn))
+  }
+
+  private editLocked(find: () => string, fn: (source: string) => string): { path: string; hash: string; content: string } {
+    let source = ""
+    let content = ""
+    const [{ path, changed }] = this.reindexAll(() => {
+      const rel = find()
+      const again = patience(rel)
+      let current: string | undefined
+      do {
+        current = this.source(rel)
+        source = current ?? ""
+        content = fn(source)
+      } while (content !== source && !this.replace(rel, current, content) && again(current))
+      return [rel]
     })
+    const hash = sha1(content)
+    if (changed || content !== source) this.emit("event", { type: "file", path, hash } satisfies VaultEvent)
+    return { path, hash, content }
   }
 
   /** `start` comes before it in a note that is new. */
@@ -1006,7 +1016,7 @@ export class Vault extends EventEmitter {
       if (!isFolder || ifPresent(() => readdirSync(dest))?.length !== 0) this.expectFree(target)
     }
     let files = [from]
-    const written: { note: string; before: string; after: string }[] = []
+    const written: ({ note: string } & Relinked)[] = []
     this.reindexAndReport(() => {
       if (isFolder) files = this.files().map((f) => f.path).filter((path) => path.startsWith(`${from}/`))
       // Fails for a folder before any link is changed.
@@ -1022,8 +1032,9 @@ export class Vault extends EventEmitter {
       for (const note of notes) relinked(note)
       try {
         for (const note of notes) {
+          const again = patience(note)
           let version = relinked(note)
-          while (version.after !== version.before && !this.replace(note, version.before, version.after)) version = relinked(note)
+          while (version.after !== version.before && !this.replace(note, version.before, version.after) && again(version.before)) version = relinked(note)
           // The index does not know yet what another program has changed or deleted.
           if (version.after !== version.before) written.push({ note, ...version })
         }
@@ -1033,9 +1044,9 @@ export class Vault extends EventEmitter {
         if (isFolder) {
           renameSync(src, dest)
           for (const path of [dest, src]) flushFolder(dirname(path))
-        } else moveFile(src, dest)
+        } else moveFile(this.root, from, target)
       } catch (e) {
-        if (existsSync(src)) for (const { note, before, after } of written) this.restore(note, before, after)
+        if (existsSync(src)) for (const { note, ...links } of written) this.restore(note, links)
         throw e
       }
       return [...new Set([...notes, ...files, ...files.map(placeOf)])]
@@ -1053,9 +1064,17 @@ export class Vault extends EventEmitter {
     }
   }
 
-  private restore(note: string, before: string, after: string): void {
+  private restore(note: string, { before, after, back }: Relinked): void {
     try {
-      atomicWrite(join(this.root, note), before, () => this.source(note) === after)
+      const again = patience(note)
+      let current: string | undefined
+      let restored: string
+      do {
+        current = this.source(note)
+        if (current === undefined) return
+        // Another program may have saved something else in it since.
+        restored = current === after ? before : relink(current, (target) => back.get(target))
+      } while (restored !== current && !atomicWrite(join(this.root, note), restored, () => this.source(note) === current) && again())
     } catch {
       // The error that stopped the rename is the one to report.
     }
@@ -1081,12 +1100,14 @@ export class Vault extends EventEmitter {
     const links = this.db.prepare("SELECT path, target, markdown FROM links ORDER BY path").all() as { path: string; target: string; markdown: number }[]
     const notes = [...new Set(links.filter((l) => !isKept(l.target, l.path, l.markdown === 1)).map((l) => l.path))]
 
-    const relinked = (note: string) => {
+    const relinked = (note: string): Relinked => {
       const source = this.source(note) ?? ""
       const place = moved(note)
+      const targets: string[] = []
       const leads: (Lead | undefined)[] = []
       const changed = relink(source, (target, isMarkdown) => {
         const lead = leadOf(target, note, isMarkdown)
+        targets.push(target)
         leads.push(lead)
         if (!lead || isKept(target, note, isMarkdown, lead)) return undefined
         // Other programs take the path of a Markdown link as relative to its note.
@@ -1099,9 +1120,15 @@ export class Vault extends EventEmitter {
         return { name: names.find(isSafe) ?? names.slice(1).find(leadsThere) ?? path, anchor: lead.anchor }
       })
       const now: (Lead | undefined)[] = []
-      relink(changed, (target, isMarkdown) => void now.push(after(target, place, isMarkdown)))
+      const back: Relinked["back"] = new Map()
+      relink(changed, (target, isMarkdown) => {
+        const [old, anchor] = [targets[now.length], leads[now.length]?.anchor]
+        if (anchor !== undefined && old !== target) back.set(target, { name: old.slice(0, old.length - anchor.length), anchor })
+        now.push(after(target, place, isMarkdown))
+        return undefined
+      })
       if (now.length !== leads.length || leads.some((lead, i) => lead && !isSame(lead, now[i]))) throw new Error(`Invalid path: ${to} would break a link in ${note}`)
-      return { before: source, after: changed }
+      return { before: source, after: changed, back }
     }
     return { notes, relinked }
   }
@@ -1120,7 +1147,7 @@ export class Vault extends EventEmitter {
         const name = fileName(rel)
         dest = join(folder, name)
         for (let i = 2; existsSync(dest); i++) dest = join(folder, name.replace(/(\.[^.]+)?$/, ` ${i}$1`))
-        moveFile(src, dest)
+        moveFile(this.root, rel, relative(this.root, dest))
         return [rel]
       })
       this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)

@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Review } from "../schedule"
-import { atomicWrite } from "./fs"
+import { writeNew } from "./fs"
 import type { Vault } from "./vault"
 
 /** Other programs wait while files are written, and give up after a minute. */
@@ -69,13 +69,15 @@ export async function applyPlan(vault: Vault, plan: ImportPlan): Promise<ApplyRe
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
   const write = (files: PlannedFile[], targets: string[]) => {
     for (const f of files) {
-      // Programs that do not know the lock may have taken a place since the plan was shown.
-      const { path, target, action } = place(vault, f)
+      let step: Step
+      // Programs that do not know the lock can take a place until the last moment.
+      do step = place(vault, f)
+      while (step.action !== "skip" && !writeNew(join(vault.root, step.target), f.content))
+      const { path, target, action } = step
       if (action === "skip") {
         result.skipped.push(path)
         continue
       }
-      atomicWrite(join(vault.root, target), f.content)
       if (action === "rename") result.renamed.push({ from: path, to: target })
       else result.written.push(path)
       targets.push(target)

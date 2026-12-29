@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use serde::Serialize;
 
 use crate::schedule::Review;
-use crate::vault::{Error, Result, Vault, atomic_write, split_extension};
+use crate::vault::{Error, Result, Vault, split_extension, write_new};
 
 /// Other programs wait while files are written, and give up after a minute.
 const FILES_PER_LOCK: usize = 100;
@@ -78,13 +78,17 @@ pub fn apply_plan(vault: &mut Vault, plan: &ImportPlan) -> Result<Applied> {
 fn write_files(vault: &Vault, files: &[PlannedFile]) -> (Result<Vec<Step>>, Vec<String>) {
     let mut written = Vec::new();
     let steps = files.iter().map(|file| {
-        // Programs that do not know the lock may have taken a place since the plan was shown.
-        let step = place(vault, file, &HashMap::new())?;
-        if step.action != Action::Skip {
-            atomic_write(&vault.root().join(&step.target), &file.content)?;
-            written.push(step.target.clone());
+        loop {
+            // Programs that do not know the lock can take a place until the last moment.
+            let step = place(vault, file, &HashMap::new())?;
+            if step.action == Action::Skip {
+                return Ok(step);
+            }
+            if write_new(&vault.root().join(&step.target), &file.content, None)? {
+                written.push(step.target.clone());
+                return Ok(step);
+            }
         }
-        Ok(step)
     });
     (steps.collect(), written)
 }

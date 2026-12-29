@@ -5,10 +5,10 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
@@ -118,6 +118,26 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
     move |error| Error::File(path.to_owned(), error)
+}
+
+/// For another try after another program has changed the file. The first tries are free, but a
+/// program that never stops would keep all others waiting, so after a second this fails.
+fn patience(path: &str) -> impl FnMut(Option<&str>) -> Result<()> + use<> {
+    let path = path.to_owned();
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut tries = 0;
+    move |current| {
+        tries += 1;
+        if tries < 3 || Instant::now() < end {
+            return Ok(());
+        }
+        Err(Error::Conflict {
+            path: path.clone(),
+            current: current.unwrap_or_default().to_owned(),
+            hash: current.map(hash).unwrap_or_default(),
+            arrived: false,
+        })
+    }
 }
 
 /// None if the file is gone, as other programs can delete it at any time.
@@ -1110,6 +1130,7 @@ impl Vault {
                     .exists(params![page, n])?,
                 None => false,
             };
+            let mut again = patience(&path);
             loop {
                 let current = vault.source(&path)?;
                 let current_hash = current.as_deref().map(hash);
@@ -1126,9 +1147,10 @@ impl Vault {
                         arrived,
                     });
                 }
-                if vault.replace(&path, current.as_deref(), content)? {
+                if vault.replace(&path, current.as_deref(), content.as_bytes())? {
                     break;
                 }
+                again(current.as_deref())?;
             }
             if let Some(SaveId { page, n }) = save {
                 let sql = "REPLACE INTO saves VALUES (?, ?)";
@@ -1143,31 +1165,23 @@ impl Vault {
     /// `find` looks for a free place when no other program can take it any more.
     pub fn write_binary(
         &mut self,
-        find: impl FnOnce(&Self) -> String,
+        mut find: impl FnMut(&Self) -> String,
         content: &[u8],
     ) -> Result<()> {
         self.change_files(|vault| {
-            let path = vault.canonical(&find(vault))?;
-            vault.expect_free(&path)?;
-            vault.put(&path, content, || Ok(true))?;
-            Ok(((), vec![path]))
+            loop {
+                let path = vault.canonical(&find(vault))?;
+                vault.expect_free(&path)?;
+                if vault.replace(&path, None, content)? {
+                    return Ok(((), vec![path]));
+                }
+            }
         })
     }
 
-    /// Returns false if the text is no longer `before`. Obsidian and folder syncs do not know the
-    /// lock and may write until the last moment.
-    fn replace(&self, path: &str, before: Option<&str>, after: &str) -> Result<bool> {
-        self.put(path, after.as_bytes(), || {
-            Ok(self.source(path)?.as_deref() == before)
-        })
-    }
-
-    fn put(
-        &self,
-        path: &str,
-        content: &[u8],
-        is_current: impl FnOnce() -> Result<bool>,
-    ) -> Result<bool> {
+    /// Returns false if the text is no longer `before`, or if there is a file by now. Obsidian and
+    /// folder syncs do not know the lock and may write until the last moment.
+    fn replace(&self, path: &str, before: Option<&str>, after: &[u8]) -> Result<bool> {
         self.expect_folders(path)?;
         let full = self.root.join(path);
         if full.is_symlink() {
@@ -1178,7 +1192,10 @@ impl Vault {
                 || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
             self.canonical(target.ok_or_else(outside)?)?;
         }
-        write_in_place_of(&full, &full, content, is_current)
+        if before.is_none() {
+            return write_new(&full, after, None);
+        }
+        atomic_write(&full, after, || Ok(self.source(path)?.as_deref() == before))
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1218,14 +1235,17 @@ impl Vault {
     ) -> Result<Written> {
         self.change_files(|vault| {
             let path = find(vault)?;
+            let mut again = patience(&path);
             loop {
                 let source = vault.source(&path)?;
                 let text = source.as_deref().unwrap_or_default();
                 let content = change(vault, text)?;
-                if content == text || vault.replace(&path, source.as_deref(), &content)? {
+                let is_same = content == text;
+                if is_same || vault.replace(&path, source.as_deref(), content.as_bytes())? {
                     let (hash, paths) = (hash(&content), vec![path.clone()]);
                     return Ok((Written { path, hash }, paths));
                 }
+                again(source.as_deref())?;
             }
         })
     }
@@ -1428,10 +1448,8 @@ impl Vault {
                 from,
                 to,
             };
-            let relinked = |note: &str| -> Result<(String, String)> {
-                let before = vault.source(note)?.unwrap_or_default();
-                let after = links.relinked(note, &before)?;
-                Ok((before, after))
+            let relinked = |note: &str| -> Result<Relinked> {
+                links.relinked(note, vault.source(note)?.unwrap_or_default())
             };
             const LINKS: &str = "SELECT path, target, markdown FROM links";
             let notes = vault.rows(LINKS, [], |row| {
@@ -1446,16 +1464,18 @@ impl Vault {
 
             let mut written = Vec::new();
             let result = notes.iter().try_for_each(|note| {
+                let mut again = patience(note);
                 loop {
-                    let (before, after) = relinked(note)?;
+                    let links = relinked(note)?;
                     // The index does not know yet what another program has changed or deleted.
-                    if after == before {
+                    if links.after == links.before {
                         return Ok(());
                     }
-                    if vault.replace(note, Some(&before), &after)? {
-                        written.push((note, before, after));
+                    if vault.replace(note, Some(&links.before), links.after.as_bytes())? {
+                        written.push((note, links));
                         return Ok(());
                     }
+                    again(Some(&links.before))?;
                 }
             });
             let result = result.and_then(|()| {
@@ -1474,10 +1494,9 @@ impl Vault {
             });
             if let Err(error) = result {
                 if full.exists() {
-                    for (note, before, after) in written {
-                        let place = vault.root.join(note);
-                        let is_ours = || Ok(vault.source(note)?.as_ref() == Some(&after));
-                        let _ = write_in_place_of(&place, &place, before.as_bytes(), is_ours);
+                    for (note, links) in &written {
+                        // The error that stopped the rename is the one to report.
+                        let _ = vault.restore(note, links);
                     }
                 }
                 return Err(error);
@@ -1489,6 +1508,25 @@ impl Vault {
             let paths = others.chain(files).chain(moved.clone()).collect();
             Ok(((moved, updated), paths))
         })
+    }
+
+    fn restore(&self, note: &str, links: &Relinked) -> Result<()> {
+        let mut again = patience(note);
+        while let Some(source) = self.source(note)? {
+            let restored = if source == links.after {
+                links.before.clone()
+            } else {
+                // Another program has saved something else in it since.
+                relink(&source, |target, _| links.back.get(target).cloned())
+            };
+            let is_current = || Ok(self.source(note)?.as_ref() == Some(&source));
+            let full = self.root.join(note);
+            if restored == source || atomic_write(&full, restored.as_bytes(), is_current)? {
+                break;
+            }
+            again(None)?;
+        }
+        Ok(())
     }
 
     /// Who could not list a folder that the file or folder comes from cannot list the new ones
@@ -1543,17 +1581,33 @@ impl Vault {
 
     fn move_copy(&self, from: &str, to: &str) -> Result<()> {
         let (full, copy) = (self.root.join(from), self.root.join(to));
-        write_in_place_of(&full, &copy, &self.bytes(from)?, || Ok(true))?;
-        // The original must not be gone before the copy is on the disk.
-        let flushed = flush_folder(copy.parent().unwrap_or(&copy));
-        let removed = flushed.and_then(|()| fs::remove_file(&full));
-        removed.map_err(|error| {
+        let mut again = patience(from);
+        loop {
+            let content = self.bytes(from)?;
+            let access = fs::metadata(&full).map_err(file_error(&full))?;
+            if !write_new(&copy, &content, Some(&access))? {
+                return Err(Error::InvalidPath(format!("{to} already exists")));
+            }
+            // The original must not be gone before the copy is on the disk.
+            let flushed = flush_folder(copy.parent().unwrap_or(&copy));
+            let moved = flushed.map_err(file_error(&full)).and_then(|()| {
+                // What another program has saved meanwhile is not in the copy.
+                let is_current = self.bytes(from)? == content;
+                if is_current {
+                    fs::remove_file(&full).map_err(file_error(&full))?;
+                }
+                Ok(is_current)
+            });
+            if matches!(moved, Ok(true)) {
+                return Ok(());
+            }
             // If the file is gone all the same, the copy is the only one.
             if full.exists() {
-                let _ = fs::remove_file(copy);
+                let _ = fs::remove_file(&copy);
             }
-            Error::File(full, error)
-        })
+            moved?;
+            again(None)?;
+        }
     }
 
     /// Returns the path in the trash.
@@ -1911,6 +1965,14 @@ impl Targets {
     }
 }
 
+/// A note whose links are changed for a rename.
+struct Relinked {
+    before: String,
+    after: String,
+    /// The names and anchors that the new links have to get again if the rename fails.
+    back: HashMap<String, (String, String)>,
+}
+
 /// What links have to become when the file or folder `from` moves to `to`.
 struct LinksAfter<'a> {
     before: Targets,
@@ -1962,10 +2024,11 @@ impl LinksAfter<'_> {
         old != new && !new.is_empty() && file.starts_with(new) && was_exact
     }
 
-    fn relinked(&self, note: &str, source: &str) -> Result<String> {
+    fn relinked(&self, note: &str, before: String) -> Result<Relinked> {
         let place = &*self.moved(note);
-        let mut leads = Vec::new();
-        let relinked = relink(source, |target, is_markdown| {
+        let (mut targets, mut leads) = (Vec::new(), Vec::new());
+        let after = relink(&before, |target, is_markdown| {
+            targets.push(target.to_owned());
             let lead = self.lead(target, is_markdown, note);
             leads.push(lead.map(|(file, anchor)| (file.into_owned(), anchor.to_owned())));
             let (lead, anchor) = self.lost(target, is_markdown, note)?;
@@ -1992,7 +2055,15 @@ impl LinksAfter<'_> {
             Some((name.unwrap_or(&path).to_string(), anchor.to_owned()))
         });
         let mut now = Vec::new();
-        relink(&relinked, |target, is_markdown| {
+        let mut back = HashMap::new();
+        relink(&after, |target, is_markdown| {
+            let i = now.len();
+            if let Some(Some((_, anchor))) = leads.get(i)
+                && targets[i] != target
+                && let Some(name) = targets[i].strip_suffix(anchor)
+            {
+                back.insert(target.to_owned(), (name.to_owned(), anchor.clone()));
+            }
             let lead = self.after.resolve(target, is_markdown, Some(place));
             now.push(lead.map(|(file, anchor)| (file.to_owned(), anchor.to_owned())));
             None
@@ -2003,7 +2074,11 @@ impl LinksAfter<'_> {
             let error = format!("{} would break a link in {note}", self.to);
             return Err(Error::InvalidPath(error));
         }
-        Ok(relinked)
+        Ok(Relinked {
+            before,
+            after,
+            back,
+        })
     }
 }
 
@@ -2338,20 +2413,13 @@ fn is_course(path: &str) -> bool {
     path == "course.md" || path.ends_with("/course.md")
 }
 
-/// Replaces the file only when all of the content is on the disk.
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
-    write_in_place_of(path, path, content, || Ok(true)).map(drop)
-}
-
-/// Who may read and write the file stays the same as for the replaced one. Changes nothing and
-/// returns false if `is_current` does so once the content is on the disk.
-fn write_in_place_of(
-    replaced: &Path,
+/// Replaces the file only when all of the content is on the disk. Who may read and write it stays
+/// the same. Changes nothing and returns false if `is_current` does so by then.
+fn atomic_write(
     path: &Path,
     content: &[u8],
     is_current: impl FnOnce() -> Result<bool>,
 ) -> Result<bool> {
-    let old = if_present(fs::metadata(replaced).map_err(file_error(replaced)))?;
     // A link stays one, and the file it leads to gets the text.
     let is_link = path.is_symlink();
     let file = if is_link {
@@ -2360,28 +2428,56 @@ fn write_in_place_of(
         path.to_owned()
     };
     let path = file.as_path();
+    let old = if_present(fs::metadata(path).map_err(file_error(path)))?;
+    let is_written = write_beside(path, content, old.as_ref(), |temporary| {
+        let is_current = is_current()?;
+        if is_current {
+            fs::rename(temporary, path).map_err(file_error(path))?;
+        }
+        Ok(is_current)
+    })?;
+    if is_link && is_written {
+        // Callers only know the folder of the link.
+        let dir = path.parent().unwrap_or(path);
+        flush_folder(dir).map_err(file_error(dir))?;
+    }
+    Ok(is_written)
+}
+
+/// Changes nothing and returns false if there is a file already, also one that another program adds
+/// at the last moment.
+pub(crate) fn write_new(path: &Path, content: &[u8], like: Option<&Metadata>) -> Result<bool> {
+    write_beside(path, content, like, |temporary| {
+        let is_linked = fs::hard_link(temporary, path).is_ok();
+        // Some file systems have no hard links.
+        if !is_linked && fs::symlink_metadata(path).is_err() {
+            fs::rename(temporary, path).map_err(file_error(path))?;
+            return Ok(true);
+        }
+        Ok(is_linked)
+    })
+}
+
+/// `place` gets a file with the content that is on the disk. The same users may read and write it
+/// as `like`.
+fn write_beside(
+    path: &Path,
+    content: &[u8],
+    like: Option<&Metadata>,
+    place: impl FnOnce(&Path) -> Result<bool>,
+) -> Result<bool> {
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
         create_folder(dir)?;
-        let mut file = create_like(&temporary, old.as_ref())?;
+        let mut file = create_like(&temporary, like)?;
         file.write_all(content)?;
         file.sync_all()
     };
-    let result = write().map_err(file_error(path)).and_then(|()| {
-        let is_current = is_current()?;
-        if is_current {
-            fs::rename(&temporary, path).map_err(file_error(path))?;
-        }
-        Ok(is_current)
-    });
-    if !matches!(result, Ok(true)) {
-        let _ = fs::remove_file(&temporary);
-    } else if is_link {
-        // Callers only know the folder of the link.
-        flush_folder(dir).map_err(file_error(dir))?;
-    }
-    result
+    let written = write().map_err(file_error(path));
+    let placed = written.and_then(|()| place(&temporary));
+    let _ = fs::remove_file(&temporary);
+    placed
 }
 
 /// Deletes what a program that was killed while it wrote left behind. One that still writes takes

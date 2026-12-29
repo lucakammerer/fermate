@@ -1409,13 +1409,14 @@ mod disk {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> c_int {
         // SAFETY: Callers of the one in libc promise the same.
-        let is_temporary = unsafe { CStr::from_ptr(from) }.to_bytes().ends_with(b".tmp");
+        let is_temporary = unsafe { CStr::from_ptr(from) }
+            .to_bytes()
+            .ends_with(b".tmp");
         let error = RENAME_ERROR.get();
         if error == 0 || is_temporary {
             // SAFETY: As above.
-            let call = unsafe {
-                libc::syscall(libc::SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0)
-            };
+            let call =
+                unsafe { libc::syscall(libc::SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0) };
             return call as c_int;
         }
         // SAFETY: The place belongs to this thread.
@@ -1435,7 +1436,8 @@ mod disk {
         let error = LINK_ERROR.get();
         if error == 0 {
             // SAFETY: Callers of the one in libc promise the same.
-            let call = unsafe { libc::syscall(libc::SYS_linkat, from_dir, from, to_dir, to, flags) };
+            let call =
+                unsafe { libc::syscall(libc::SYS_linkat, from_dir, from, to_dir, to, flags) };
             return call as c_int;
         }
         // SAFETY: The place belongs to this thread.

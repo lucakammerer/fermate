@@ -93,7 +93,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const missing = new Map<string, string[]>()
   for (const c of vault.cards()) if (!c.blockId) missing.set(c.path, [...(missing.get(c.path) ?? []), c.tempId])
   const skip = (e: unknown) => {
-    if (!(e instanceof EncodingError)) throw e
+    if (!(e instanceof EncodingError || e instanceof ConflictError)) throw e
     report.skipped.push(e.message)
   }
   const conflict = (key: string, [front, back = ""]: string[]) => report.conflicts.push({ key, front: fromAnkiHtml(front), back: fromAnkiHtml(back) })
