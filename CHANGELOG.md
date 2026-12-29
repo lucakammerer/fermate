@@ -8,6 +8,7 @@
 - In Firefox and on a slow connection a file gets the new name also if you reload or close the page right after typing its title
 - When the connection breaks in the middle of an answer, the app tries again. It went blank before
 - On the smallest phones the bar above a note says which course it is in
+- A note no longer loses its text when Fermate changes it in the moment in which Obsidian or another program saves it. These programs empty a note before they write it, and Fermate took that for the whole note. It now waits until nobody has written the note for 0.2 seconds. The cards of such a note no longer disappear for a moment, and the Anki sync no longer deletes them. If a note is empty, its cards stay in Anki for a day
 - Two programs that grade a card at once no longer both count
 - On macOS, a note that another program moves or adds right after Fermate has started no longer keeps its old place until the next start
 - In the demo, many requests of one visitor at once no longer keep the others waiting for seconds

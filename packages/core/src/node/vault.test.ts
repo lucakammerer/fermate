@@ -29,6 +29,9 @@ function vaultWith(files: Record<string, string>): string {
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(dir, path, ".."), { recursive: true })
     writeFileSync(join(dir, path), content)
+    // As if nobody had written it just now.
+    const before = Date.now() / 1000 - 60
+    utimesSync(join(dir, path), before, before)
   }
   return dir
 }
@@ -90,6 +93,16 @@ async function start(script: string, dir: string) {
     },
   }
 }
+
+/** Like Obsidian, which empties the file before it writes the text, and a long one in parts. */
+const saveInParts = (path: string, text: string) => `const text = ${JSON.stringify(text)}
+  const file = fs.openSync("${path}", "w")
+  running()
+  for (const part of [text.slice(0, text.length / 2), text.slice(text.length / 2)]) {
+    await new Promise((r) => setTimeout(r, 90))
+    fs.writeSync(file, part)
+  }
+  fs.closeSync(file)`
 
 /** The files as the folders list them, which is also what a vault that is opened now has. */
 async function expectAsOnDisk(v: Vault, dir: string) {
@@ -1751,6 +1764,7 @@ aliases: ['${"`"}', DNA]
       rmSync(index)
       writeFileSync(index, damaged)
       appendFileSync(join(dir, "log.md"), "- changed\n")
+      utimesSync(join(dir, "log.md"), 1_700_000_000, 1_700_000_000)
       const v = await Vault.open(dir)
       expect(v.cards().map((c) => c.path).sort(), `damage ${i}`).toEqual(notes.map(([path]) => path).sort())
       if (![...mixed, ...stale].includes(damaged)) expect(v.search("question", 100)).toHaveLength(40)
@@ -2687,6 +2701,279 @@ aliases: ['${"`"}', DNA]
     })
     expect(v.read("a.md").content).toBe("start\ntyped\nadded\n")
     expect(readdirSync(dir).sort()).toEqual([".fermate", "a.md"])
+  })
+
+  it.each<[string, (v: Vault) => Promise<unknown>, (text: string) => string]>([
+    ["an append", (v) => v.append("a.md", "- new"), (text) => `${text}- new\n`],
+    ["a new property", (v) => v.updateFrontmatter("a.md", { exam: "2030-01-01" }), (text) => setFrontmatter(text, { exam: "2030-01-01" })],
+    ["the first review of a card", (v) => v.grade(v.cards()[0].key, 3), (text) => text],
+    ["a changed link", (v) => v.rename("Cell.md", "Zelle.md"), (text) => text.replace("Cell", "Zelle")],
+  ])("keeps all that another program is writing with %s", async (_, change, expected) => {
+    const text = `[[Cell]]\n${"- one >> two\n".repeat(300)}`
+    const dir = vaultWith({ "a.md": text, "Cell.md": "" })
+    const v = await open(dir)
+    const editor = await start(saveInParts("a.md", `${text}typed\n`), dir)
+    await change(v)
+    await editor.out()
+    expect(v.read("a.md").content.replace(/ \^g-\w{6}/, "")).toBe(expected(`${text}typed\n`))
+    expect(readdirSync(dir)).toHaveLength(3)
+  })
+
+  it("keeps all that another program is writing into an empty note from Fermate", async () => {
+    const dir = vaultWith({})
+    const v = await open(dir)
+    await v.write("a.md", "", null)
+    const editor = await start(saveInParts("a.md", "half and half\n"), dir)
+    await v.append("a.md", "mine")
+    await editor.out()
+    expect(v.read("a.md").content).toBe("half and half\nmine\n")
+  })
+
+  it("compares a save with all of the note that another program is writing", async () => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const { hash } = v.read("a.md")
+    const editor = await start(saveInParts("a.md", "half and half\n"), dir)
+    await expect(v.write("a.md", "mine\n", hash)).rejects.toMatchObject({ current: "half and half\n" })
+    await editor.out()
+    expect(v.read("a.md").content).toBe("half and half\n")
+  })
+
+  it("copies all of a note that another program is writing to another file system", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    const { renameSync: rename } = fs
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from).endsWith(".md")) throw diskError("EXDEV")
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      const editor = await start(saveInParts("a.md", `${CARD}typed\n`), dir)
+      await v.rename("a.md", "b.md")
+      await editor.out()
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect([...snapshot(dir)]).toEqual([["b.md", Buffer.from(`${CARD}typed\n`)]])
+  })
+
+  it.each([
+    ["at the last moment", 0],
+    ["on a disk whose clock is behind", 5000],
+  ])("keeps what another program writes that empties the note %s", async (_, ahead) => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const { renameSync: rename } = fs
+    const now = Date.now
+    let saves = 0
+    const save = () => {
+      if (saves++) return
+      const file = fs.openSync(join(dir, "a.md"), "w")
+      setTimeout(() => (fs.writeSync(file, "typed\n"), fs.closeSync(file)), 50)
+    }
+    const spies = [
+      vi.spyOn(Date, "now").mockImplementation(() => now() + ahead),
+      vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (!ahead) save()
+        rename(from, to)
+      }),
+    ]
+    syncBuiltinESMExports()
+    try {
+      if (ahead) save()
+      await v.append("a.md", "mine")
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(v.read("a.md").content).toBe("typed\nmine\n")
+    expect(readdirSync(dir)).toEqual([".fermate", "a.md"])
+  })
+
+  it("keeps the cards of a note while another program writes it", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const [watched, other] = [await open(dir, true), await open(dir)]
+    const editor = await start(saveInParts("a.md", `${CARD}- c >> d\n`), dir)
+    let ends = false
+    const written = editor.out().finally(() => (ends = true))
+    const fewest: number[] = []
+    while (!ends || watched.cards().length < 2) {
+      fewest.push(watched.cards().length)
+      await new Promise((r) => setTimeout(r, 5))
+      if (fewest.length === 1) await other.sync()
+    }
+    await written
+    expect(Math.min(...fewest)).toBe(1)
+    expect(other.cards()).toHaveLength(2)
+  })
+
+  it.each([
+    ["where no time can be set", 0],
+    ["on a disk whose clock is ahead", 100],
+  ])("knows its own writes at once %s", async (_, ahead) => {
+    const dir = vaultWith({ "a.md": "- a >> b\n", "b.md": "# b\n", "Cell.md": "" })
+    const v = await open(dir)
+    const now = Date.now
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
+    const times = vi.spyOn(fs, "futimesSync")
+    if (!ahead)
+      times.mockImplementation(() => {
+        throw diskError("EPERM")
+      })
+    syncBuiltinESMExports()
+    try {
+      expect((await v.grade(v.cards()[0].key, 3)).reps).toBe(1)
+      await v.append("b.md", "- c >> d [[Cell]]")
+      expect(v.cards()).toHaveLength(2)
+      await v.rename("Cell.md", "Zelle.md")
+      expect(v.read("b.md").content).toBe("# b\n- c >> d [[Zelle]]\n")
+      const start = performance.now()
+      for (let i = 0; i < 10; i++) await v.append("b.md", "more")
+      expect(performance.now() - start).toBeLessThan(1500)
+    } finally {
+      clock.mockRestore()
+      times.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it.each([
+    ["just now", 0],
+    ["by a device whose clock is ahead", 60],
+  ])("writes no version that is older than the one from %s", async (_, ahead) => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const note = join(dir, "a.md")
+    writeFileSync(note, "typed\n")
+    const time = Date.now() / 1000 + ahead
+    if (ahead) utimesSync(note, time, time)
+    const before = fs.statSync(note).mtimeMs
+    await v.append("a.md", "mine")
+    expect(fs.statSync(note).mtimeMs).toBeGreaterThan(before)
+  })
+
+  it("shows what another program adds to a note all the time", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir, true)
+    const start = performance.now()
+    const cards: number[] = []
+    for (let i = 0; performance.now() - start < 3000; i++) {
+      appendFileSync(join(dir, "a.md"), `- c${i} >> d\n`)
+      await new Promise((r) => setTimeout(r, i % 2 ? 30 : 120))
+      cards.push(v.cards().length)
+    }
+    const third = cards.length / 3
+    expect(cards[Math.ceil(2 * third)]).toBeGreaterThan(third / 2)
+    expect(cards).toEqual(cards.toSorted((a, b) => a - b))
+  })
+
+  it("renames a note while others that link to it arrive one after the other", async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `${i}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      for (let i = 0; i < 40; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        await new Promise((r) => setTimeout(r, 50))
+      }`,
+      dir,
+    )
+    await v.rename("Cell.md", "Zelle.md")
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map(() => "[[Zelle]] newer\n"))
+  })
+
+  it("gives up a rename while notes that link to it never stop arriving", async () => {
+    const names = Array.from({ length: 150 }, (_, i) => `${i}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      for (let i = 0; i < 150; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        await new Promise((r) => setTimeout(r, 100))
+      }`,
+      dir,
+    )
+    const begin = performance.now()
+    await expect(v.rename("Cell.md", "Zelle.md")).rejects.toThrow("Conflict")
+    expect(performance.now() - begin).toBeLessThan(12_000)
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map(() => "[[Cell]] newer\n"))
+  }, 30_000)
+
+  it("answers soon if notes begin to arrive once a rename has changed the first link", async () => {
+    const names = Array.from({ length: 400 }, (_, i) => `${i + 100}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      while (!fs.existsSync(".go") && performance.now() < 20_000) {}
+      for (let i = 101; i < 500; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        if (i > 250) await new Promise((r) => setTimeout(r, 40))
+      }`,
+      dir,
+    )
+    let [last, silent] = [performance.now(), 0]
+    const beat = setInterval(() => {
+      silent = Math.max(silent, performance.now() - last)
+      last = performance.now()
+    }, 10)
+    const { renameSync: rename } = fs
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (!existsSync(join(dir, ".go"))) {
+        writeFileSync(join(dir, ".go"), "")
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40)
+      }
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      await expect(v.rename("Cell.md", "Zelle.md")).rejects.toThrow("Conflict")
+      await new Promise((r) => setTimeout(r, 50))
+    } finally {
+      clearInterval(beat)
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(silent).toBeLessThan(4000)
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map((name) => (name === "100.md" ? "[[Cell]]\n" : "[[Cell]] newer\n")))
+  }, 30_000)
+
+  it.each([false, true])("changes a note whose second name cannot be opened, unless another program goes on writing: %s", async (writes) => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const editor = await start(
+      `const file = fs.openSync("a.md", "a")
+      running()
+      while (!fs.existsSync(".go") && performance.now() < 20_000) await new Promise((r) => setTimeout(r, 5))
+      await new Promise((r) => setTimeout(r, 60))
+      if (${writes}) fs.writeSync(file, "typed\\n")`,
+      dir,
+    )
+    const { openSync } = fs
+    // SMB under Linux does this while another program has the file open.
+    const spy = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (!String(path).endsWith(".tmp") || flags !== "r") return openSync(path, flags, mode)
+      writeFileSync(join(dir, ".go"), "")
+      throw Object.assign(diskError("EINVAL"), { syscall: "open" })
+    })
+    syncBuiltinESMExports()
+    try {
+      const append = v.append("a.md", "mine")
+      await (writes ? expect(append).rejects.toThrow("EINVAL") : append)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    await editor.out()
+    expect(v.read("a.md").content).toBe(writes ? "old\ntyped\n" : "old\nmine\n")
+    expect(readdirSync(dir).sort()).toEqual([".fermate", ".go", "a.md"])
   })
 
   it("gives up on a note that another program never stops changing, and leaves it to that one", async () => {

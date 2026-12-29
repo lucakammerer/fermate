@@ -218,7 +218,7 @@ impl Shared {
     /// program.
     async fn change<T: Serialize>(
         self,
-        run: impl FnOnce(&mut Vault) -> Result<T, Error> + Send + 'static,
+        run: impl FnMut(&mut Vault) -> Result<T, Error> + Send + 'static,
     ) -> Response {
         let answer = finished(move || {
             let _turn = lock(&self.writes);
@@ -270,7 +270,7 @@ fn failure(error: Error) -> Response {
         Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::Encoding(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::InvalidPath(_) | Error::NoCard(_) => StatusCode::BAD_REQUEST,
-        Error::File(..) | Error::Index(_) | Error::Watch(_) => {
+        Error::File(..) | Error::Index(_) | Error::Unsettled(..) | Error::Watch(_) => {
             eprintln!("{error}");
             StatusCode::INTERNAL_SERVER_ERROR
         }
@@ -644,8 +644,8 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
 async fn undo(State(api): Api, review: Option<Json<Undo>>) -> Response {
     let now = (api.now)();
     let undo = move |vault: &mut Vault| {
-        let key = match review.and_then(|Json(review)| review.id) {
-            Some(id) => vault.undo_review(&id, now)?,
+        let key = match review.as_ref().and_then(|review| review.id.as_deref()) {
+            Some(id) => vault.undo_review(id, now)?,
             None => vault.undo(now)?,
         };
         let card = key.map(|key| vault.card(&key)).transpose()?.flatten();
