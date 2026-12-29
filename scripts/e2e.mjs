@@ -21,7 +21,9 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 // High enough for the editor to draw a whole note.
 const page = await browser.newPage({ ...VISITOR, viewport: { width: 1280, height: 1200 } })
 const errors = []
-page.on("pageerror", (e) => errors.push(e.message))
+/** WebKit also reports requests that a page takes back when it is left. */
+const keepError = ({ message }) => message.endsWith("due to access control checks.") || errors.push(message)
+page.on("pageerror", keepError)
 const check = (ok, msg) => {
   if (!ok) throw new Error(`FAIL ${msg}`)
   console.log(`ok   ${msg}`)
@@ -542,7 +544,7 @@ const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   writeFileSync(join(vault, path), text)
   await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
   const tab = await (context ?? (await browser.newContext(VISITOR))).newPage()
-  tab.on("pageerror", (e) => errors.push(e.message))
+  tab.on("pageerror", keepError)
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
   await tab.keyboard.press("ControlOrMeta+End")
@@ -1030,7 +1032,7 @@ stop()
 {
   const phone = await browser.newContext({ ...VISITOR, ...PHONE })
   const tab = await phone.newPage()
-  tab.on("pageerror", (e) => errors.push(e.message))
+  tab.on("pageerror", keepError)
   const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))
   const small = () => tab.evaluate(() =>
     [...document.querySelectorAll(".topbar .btn, .dock > *, main .btn, main .entry, main .rate button, dialog[open] button, dialog[open] a")]
@@ -1089,6 +1091,10 @@ stop()
   await fits("the search")
   await tab.goto(`${base}/note/Linear%20Algebra/02%20Linear%20Maps.md`, { waitUntil: "networkidle" })
   await fits("a note with a table")
+  await tab.setViewportSize({ width: 320, height: 640 })
+  const above = await tab.locator(".topbar .path a:visible").evaluate((a) => a.getBoundingClientRect().width)
+  check(above >= 60, `the smallest phone says which course a note is in (${above} px)`)
+  await tab.setViewportSize(PHONE.viewport)
   await tab.locator(".topbar button[aria-label='More']").tap()
   await fits("its menu")
   await tab.keyboard.press("Escape")
@@ -1101,7 +1107,7 @@ stop()
 // Nothing is there yet: every page says what to do first, with one main button.
 {
   const nothing = await browser.newPage({ ...VISITOR, serviceWorkers: "block" })
-  nothing.on("pageerror", (e) => errors.push(e.message))
+  nothing.on("pageerror", keepError)
   const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
   for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
   // The page comes with its first data.
@@ -1145,7 +1151,7 @@ if (await page.locator("#start").count()) {
 // The website, whose scenes arrive after somebody has begun to write. Its files come from the disk, as this server only has the app.
 const written = Promise.withResolvers()
 const site = await browser.newPage({ viewport: { width: 1280, height: 340 }, locale: "de-DE" })
-site.on("pageerror", (e) => errors.push(e.message))
+site.on("pageerror", keepError)
 await site.route("http://localhost/**", async (route) => {
   const { pathname } = new URL(route.request().url())
   if (pathname === "/demo/") return route.fulfill({ body: "" })
