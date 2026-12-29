@@ -1,5 +1,6 @@
 // Goes through the website and the demos as a visitor, and takes pictures.
 import { readFileSync, readdirSync } from "node:fs"
+import { URL } from "node:url"
 import { chromium } from "playwright-core"
 
 const url = "http://127.0.0.1:4751"

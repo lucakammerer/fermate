@@ -1,4 +1,3 @@
-/* global document */
 // Takes the picture of the README and those of links to the website, all from what visitors see:
 //   pnpm build && FERMATE_DEMO=1 node packages/cli/dist/fermate.js serve --port 4751
 //   pnpm demo .run/en --reset --from demo/en && node packages/cli/dist/fermate.js serve --vault .run/en --port 4752
@@ -8,7 +7,7 @@ import { chromium } from "playwright-core"
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
 
 async function picture(path, url, locale, [width, height], style = "") {
-  const page = await browser.newPage({ viewport: { width, height }, colorScheme: "light", locale, reducedMotion: "reduce" })
+  const page = await browser.newPage({ viewport: { width, height }, colorScheme: "light", locale, reducedMotion: "reduce", bypassCSP: true })
   await page.goto(url, { waitUntil: "networkidle" })
   await page.addStyleTag({ content: style })
   await page.evaluate(() => document.fonts.ready)
