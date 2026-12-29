@@ -1,6 +1,6 @@
 import { type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete"
-import { foldEffect, foldService, foldable, foldedRanges, indentUnit, unfoldEffect } from "@codemirror/language"
-import { EditorSelection, type EditorState, type Extension, Prec, StateEffect, StateField } from "@codemirror/state"
+import { foldEffect, foldService, foldable, foldedRanges, indentUnit, syntaxTree, unfoldEffect } from "@codemirror/language"
+import { EditorSelection, type EditorState, type Extension, type Line, Prec, StateEffect, StateField } from "@codemirror/state"
 import { type Command, Decoration, type DecorationSet, EditorView, WidgetType, keymap } from "@codemirror/view"
 import type { MarkdownConfig } from "@lezer/markdown"
 import { insert } from "./commands"
@@ -302,11 +302,54 @@ export function bulletDown(e: MouseEvent, view: EditorView, el: HTMLElement) {
   window.addEventListener("mouseup", up)
 }
 
+/** Where the words of a line start, behind its bullet and its box. In code a bullet is text. */
+function wordsStart(state: EditorState, line: Line): number {
+  const m = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(line.text)
+  return m && syntaxTree(state).resolveInner(line.from + m[1].length, 1).name === "ListMark" ? line.from + m[0].length : line.from
+}
+
+const toWords =
+  (extend: boolean): Command =>
+  (view) => {
+    const { main, ranges } = view.state.selection
+    const start = wordsStart(view.state, view.state.doc.lineAt(main.head))
+    if (ranges.length > 1 || main.head < start || view.moveToLineBoundary(main, false).head >= start) return false
+    view.dispatch({ selection: EditorSelection.single(extend ? main.anchor : start, start), scrollIntoView: true, userEvent: "select" })
+    return true
+  }
+
+/** At the end of a line the next one is joined to it without its bullet. */
+const joinNext: Command = ({ state, dispatch }) => {
+  const { main, ranges } = state.selection
+  const line = state.doc.lineAt(main.head)
+  if (ranges.length > 1 || !main.empty || main.head < line.to || !line.text.trim() || line.number === state.doc.lines) return false
+  const next = state.doc.line(line.number + 1)
+  const start = wordsStart(state, next)
+  if (start === next.from) return false
+  dispatch(state.update({ changes: { from: line.to, to: start }, scrollIntoView: true, userEvent: "delete.forward" }))
+  return true
+}
+
+/** A list that is pasted behind an empty bullet starts with that one. */
+const pasteList = EditorView.clipboardInputFilter.of((text, state) => {
+  const { from } = state.selection.main
+  const line = state.doc.lineAt(from)
+  const bullet = /^(\s*)(?:[-*+]|\d+[.)])\s+(\[.\]\s+)?$/.exec(line.text.slice(0, from - line.from))
+  const first = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+(\[.\][ \t]+)?/.exec(text)
+  if (!bullet || !first) return text
+  const box = bullet[2] ? "" : (first[2] ?? "")
+  return box + text.slice(first[0].length).replaceAll(`\n${first[1]}`, `\n${bullet[1]}`)
+})
+
 export function outliner(): Extension {
   return [
     itemFold,
     zoomField,
+    pasteList,
     keymap.of([
+      { key: "Home", run: toWords(false), shift: toWords(true) },
+      { mac: "Cmd-ArrowLeft", run: toWords(false), shift: toWords(true) },
+      { key: "Delete", run: joinNext },
       { key: "Mod-.", run: zoomIn },
       { key: "Escape", run: zoomOut },
       { key: "Mod-Shift-.", run: zoomOut },

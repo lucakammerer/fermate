@@ -1,6 +1,6 @@
 import { autocompletion, clearSnippet, closeBrackets, closeBracketsKeymap, nextSnippetField, prevSnippetField, snippetKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
-import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown"
+import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown"
 import { codeFolding, foldKeymap, indentUnit, syntaxHighlighting } from "@codemirror/language"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
 import { EditorState, type Extension } from "@codemirror/state"
@@ -68,7 +68,8 @@ export function editorExtensions(opts: {
     outliner(),
     keepIds,
     head(opts.placeholder, opts.onUp),
-    keymap.of([...markdownKeymap, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+    // In an empty bullet it ends the list, and does not put an empty line above it.
+    keymap.of([{ key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) }, ...markdownKeymap, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
     theme,
   ]
 }
