@@ -12,52 +12,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  save:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      BROWSER: ${{ matrix.browser }}
+        ref: [ac0f6f98, "${{ github.sha }}"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git checkout -q "$REF"
+        env:
+          REF: ${{ matrix.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
-      - run: pnpm build
-      - run: node scripts/e2e-save.mjs TypeScript
+      - run: |
+          failed=0
+          for i in $(seq 40); do
+            pnpm vitest run packages/core/src/node/vault.test.ts -t "another program moves from|took its place|replaced folders|other programs|right before its new folder" > out.txt 2>&1 || { failed=$((failed + 1)); grep -a "FAIL\|Error:" out.txt; }
+          done
+          grep -a "Tests " out.txt
+          echo "MAC $failed of 40 failed"
 
-  unit:
+  firefox:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint --ignore-pattern "scripts/probe*"
-      - if: always()
-        run: pnpm test
-
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
     env:
-      BROWSER: ${{ matrix.browser }}
+      BROWSER: firefox
       FERMATE_VAULT: .run/demo-vault
       FERMATE_WEB_DIR: apps/web/dist
       PORT: 4747
@@ -69,58 +56,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium ${{ matrix.browser }}
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium firefox
       - run: pnpm build
       - run: pnpm demo --reset --from demo-vault
       - run: |
           node packages/cli/dist/fermate.js serve &
           curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-          sed -i 's/if (!ok) throw new Error(`FAIL ${msg}`)/if (!ok) return console.log(`FAIL ${msg}`)/' scripts/e2e.mjs
           pnpm e2e .run/demo-vault
-      - if: always()
-        run: node scripts/probe-first.mjs
-
-  demo:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [main, work/browsers]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: |
-          curl -sSfo scripts/probe-demo.mjs https://raw.githubusercontent.com/lucakammerer/fermate/${{ github.sha }}/scripts/probe-demo.mjs
-          node scripts/probe-demo.mjs
-
-  bar:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: pnpm build
-      - run: pnpm demo --reset --from demo-vault
-      - run: |
-          node packages/cli/dist/fermate.js serve --vault .run/demo-vault --port 4747 &
-          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-          node scripts/probe-bar.mjs
-      - uses: actions/upload-artifact@v6
-        with:
-          name: bar
-          path: .run/bar
