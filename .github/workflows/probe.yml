@@ -78,7 +78,7 @@ jobs:
           sed -i 's/if (!ok) throw new Error(`FAIL ${msg}`)/if (!ok) return console.log(`FAIL ${msg}`)/' scripts/e2e.mjs
           pnpm e2e .run/demo-vault
       - if: always()
-        run: node scripts/probe-close.mjs
+        run: node scripts/probe-first.mjs
 
   demo:
     runs-on: ubuntu-latest
