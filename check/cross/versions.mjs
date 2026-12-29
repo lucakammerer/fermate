@@ -1,6 +1,6 @@
 /** Two versions of the server on one vault. Usage: versions.mjs <old folder> <new folder> [server of the new version in Rust] */
 import { spawn, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -41,7 +41,7 @@ const vault = (files) => {
   }
   return dir
 }
-const log = (dir) => readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+const log = (dir) => !existsSync(join(dir, ".fermate/reviews.jsonl")) ? [] : readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
 const sight = (c) => `${c.path}: ${c.context} | ${c.front} => ${c.back.replace(/\n/g, "/")}`
 
 const NOTES = {
@@ -113,6 +113,18 @@ async function together(first, second) {
         const r = await s.grade(c)
         count(`${second} alone, ${again}: ${r.status === 200 ? "counted" : `REFUSED ${r.status}`}`)
         if (r.status !== 200 && examples.length < 3) examples.push(`${sight(c)} ${JSON.stringify(r.body).slice(0, 200)}`)
+      }
+      await s.stop()
+    }
+    for (const [again, change] of [
+      ["after a change of the notes", () => { for (let i = 0; i < 6; i++) appendFileSync(join(dir, `n${i}.md`), "\nmore\n"); appendFileSync(join(dir, "a.md"), "\nmore\n") }],
+      ["without the index", () => { for (const f of ["index.db", "index.db-wal", "index.db-shm"]) rmSync(join(dir, ".fermate", f), { force: true }) }],
+    ]) {
+      change()
+      const s = await serve(second, dir)
+      for (const c of (await s.due()).filter((c) => !c.blockId)) {
+        const r = await s.grade(c)
+        count(`${second} alone, ${again}: ${r.status === 200 ? "counted" : `REFUSED ${r.status}`}`)
       }
       await s.stop()
     }

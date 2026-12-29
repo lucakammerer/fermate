@@ -27,6 +27,8 @@ const result = await page.evaluate(async (count) => {
   const box = document.createElement("div")
   document.body.append(box)
   const bad = (el) => {
+    // The app sets the colour of a formula that is wrong.
+    if (el.classList.contains("katex-error")) return [...el.attributes].some((a) => !/^(class|title|style)$/.test(a.name)) || !/^color: ?#[0-9a-f]+;?$/i.test(el.getAttribute("style") ?? "color:#0")
     if (el.closest(".katex")) return /^(script|iframe|object|embed)$/.test(el.localName) || [...el.attributes].some((a) => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))
     if (/^(script|iframe|object|embed|svg|math|form|style|base|meta|link|template|input|button|textarea|select|frame)$/.test(el.localName) && !(el.localName === "input" && el.type === "checkbox" && el.disabled)) return true
     return [...el.attributes].some((a) => /^on|^style$|^srcdoc$|^srcset$|^formaction$/i.test(a.name)) || /^(javascript|vbscript):$/i.test(el.protocol ?? "") || (el.protocol === "data:" && !/^data:image\//i.test(el.href)) || (el.id && el.id !== "")

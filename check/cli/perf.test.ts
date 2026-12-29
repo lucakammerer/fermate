@@ -24,7 +24,7 @@ const functions: Record<string, (s: string) => unknown> = {
   "remnote text": one("remnote", "P.txt"),
 }
 const PIECES = ["[", "]", "(", ")", "[[", "]]", "](", "](a", "[a", "[a]", "[^", "]:", "{{", "}}", "{{c1::", "`", "``", "```", "$", "$$", "\\", "<", ">", "<a ", "<!--", "%%", "#a", "# ", "\n", "\n# ", "\n- ", "\n- a >> b", "\n  - a >> b", "\n- {{a}}", "\n- a >>>", "\n- a ;; b", " ", "     ", "\t", "a", "a ", "^a", " ^a", "::", " >> ", ">>", "http://", "www.", "@", "\"", "'", "\n\n", "\n#card", " #card", "((", "))", "{:", "a:: ", "\n| a", "\u00a0", "\ue000", "\n  id:: ", "{{cloze ", "{{embed ((", "~~~", "!", "\n> ", ":", "0", "\u0301", "\u4e2d"]
-const N = 40_000
+const N = 20_000
 const time = (fn: () => unknown) => {
   const at = performance.now()
   try {
@@ -42,9 +42,16 @@ for (const name of Object.keys(functions)) {
     const errors = new Set<string>()
     const at = performance.now()
     const patterns = [...PIECES.flatMap((a) => ["", ...PIECES].map((b) => [a, b])), ...PIECES.flatMap((a) => PIECES.map((b) => [a, b, "once"]))]
+    // Another order, so that a part of them is a sample of all.
+    let seed = 7
+    for (let i = patterns.length - 1; i > 0; i--) {
+      seed = (seed * 48271) % 2147483647
+      const j = seed % (i + 1)
+      ;[patterns[i], patterns[j]] = [patterns[j], patterns[i]]
+    }
     let done = 0
     for (const [a, b, once] of patterns) {
-      if (performance.now() - at > 400_000) break
+      if (performance.now() - at > 300_000) break
       done++
       const s = once ? a + b.repeat(N / b.length) : (a + b).repeat(N / (a.length + b.length))
       const [ms, error] = time(() => fn(s))

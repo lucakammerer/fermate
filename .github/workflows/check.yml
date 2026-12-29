@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   typescript:
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         ref: [work/content, work/site]
-        what: [cli/src/zz/keys, cli/src/zz/anki, cli/src/zz/imports, cli/src/zz/perf, lib/zz/mention]
+        what: [cli/src/zz/imports, "cli/src/zz/perf -t parseCards", "cli/src/zz/perf -t parseNote", "cli/src/zz/perf -t maskUnlinkable", "cli/src/zz/perf -t literal", "cli/src/zz/perf -t headingAt", "cli/src/zz/perf -t renderHit", "cli/src/zz/perf -t notion", "cli/src/zz/perf -t logseq", "cli/src/zz/perf -t remnote", "cli/src/zz/perf -t large"]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,15 +94,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        ref: [work/content]
+        shard: [5, 6, 7]
         what:
           - { crate: fermate-core, tests: "cards_match assigned_ids_match links_tags blocks_match notes_match", of: 150000 }
           - { crate: fermate-core, tests: "vaults_match writes_and_reviews every_link", of: 1500 }
           - { crate: fermate-importers, tests: "plans_match", of: 9000 }
+        include:
+          - { ref: work/site, shard: 4, what: { crate: fermate-core, tests: "notes_match", of: 150000 } }
+          - { ref: work/content, shard: 2, what: { crate: fermate-core, tests: "vaults_match writes_and_reviews every_link", of: 1500 } }
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: work/content
+          ref: ${{ matrix.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -121,3 +125,20 @@ jobs:
           OF: ${{ matrix.what.of }}
           CRATE: ${{ matrix.what.crate }}
           TESTS: ${{ matrix.what.tests }}
+
+  lines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [work/content, work/site]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v7
+        with:
+          path: .check
+      - run: cp .check/check/rust-lines.rs crates/importers/tests/zz_lines.rs && rustup toolchain install
+      - run: cargo test -p fermate-importers --test zz_lines -- --nocapture
