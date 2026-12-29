@@ -136,23 +136,45 @@ fn unsettled(path: &str, current: Option<&str>, wait: Duration) -> Error {
     Error::Unsettled(Box::new(conflict), wait)
 }
 
-/// Tries again until no other program writes the notes. The first tries are free, but a program that
-/// never stops would keep all others waiting, so after a second for the same note this fails.
-pub(crate) fn insist<T>(mut run: impl FnMut() -> Result<T>) -> Result<T> {
-    let mut notes = HashMap::new();
-    loop {
-        match run() {
-            Err(Error::Unsettled(conflict, wait)) => {
-                let (start, tries) = notes
-                    .entry(conflict.to_string())
-                    .or_insert_with(|| (Instant::now(), 0));
-                *tries += 1;
-                if *tries > 2 && start.elapsed() > Duration::from_secs(1) {
-                    return Err(*conflict);
+/// Tries again until no other program writes the notes.
+pub(crate) fn insist<T>(run: impl FnMut() -> Result<T>) -> Result<T> {
+    Patience::new(Duration::from_secs(10)).insist(run)
+}
+
+/// The first tries are free, but a program that never stops would keep all others waiting, so this
+/// ends after a second for the same note, and after `longest` for all of them.
+struct Patience {
+    longest: Duration,
+    start: Option<Instant>,
+    notes: HashMap<String, (Instant, u32)>,
+}
+
+impl Patience {
+    fn new(longest: Duration) -> Self {
+        Self {
+            longest,
+            start: None,
+            notes: HashMap::new(),
+        }
+    }
+
+    fn insist<T>(&mut self, mut run: impl FnMut() -> Result<T>) -> Result<T> {
+        loop {
+            match run() {
+                Err(Error::Unsettled(conflict, wait)) => {
+                    let now = Instant::now();
+                    let note = self.notes.entry(conflict.to_string());
+                    let (start, tries) = note.or_insert((now, 0));
+                    *tries += 1;
+                    if now - *self.start.get_or_insert(now) > self.longest
+                        || *tries > 2 && now - *start > Duration::from_secs(1)
+                    {
+                        return Err(*conflict);
+                    }
+                    std::thread::sleep(wait);
                 }
-                std::thread::sleep(wait);
+                result => return result,
             }
-            result => return result,
         }
     }
 }
@@ -1542,15 +1564,15 @@ impl Vault {
                 Ok(lost.map(|_| note.to_owned()))
             })?;
             let notes: BTreeSet<String> = notes.into_iter().flatten().collect();
-            for note in &notes {
-                vault.tried(|| relinked(note))?;
-            }
+            vault.tried(|| notes.iter().try_for_each(|note| relinked(note).map(drop)))?;
 
             let mut written = Vec::new();
+            // The vault answers nobody from here on.
+            let mut patience = Patience::new(Duration::from_secs(2));
             // What has begun cannot start again. All of them rested right before, so there is
             // hardly ever something to wait for.
             let result = notes.iter().try_for_each(|note| {
-                insist(|| {
+                patience.insist(|| {
                     let links = relinked(note)?;
                     // The index does not know yet what another program has changed or deleted.
                     if links.after != links.before {
@@ -1565,7 +1587,7 @@ impl Vault {
                 expect_free()?;
                 vault.create_folders(from, to)?;
                 if !is_folder {
-                    return insist(|| vault.move_file(from, to));
+                    return patience.insist(|| vault.move_file(from, to));
                 }
                 fs::rename(&full, &new).map_err(file_error(&full))?;
                 for path in [&new, &full] {
@@ -1576,9 +1598,10 @@ impl Vault {
             });
             if let Err(error) = result {
                 if full.exists() {
+                    let mut patience = Patience::new(Duration::from_secs(1));
                     for (note, links) in &written {
                         // The error that stopped the rename is the one to report.
-                        let _ = vault.restore(note, links);
+                        let _ = patience.insist(|| vault.restore(note, links));
                     }
                 }
                 return Err(error);
@@ -1593,22 +1616,20 @@ impl Vault {
     }
 
     fn restore(&self, note: &str, links: &Relinked) -> Result<()> {
-        insist(|| {
-            let Some(source) = self.source(note)? else {
-                return Ok(());
-            };
-            let restored = if source == links.after {
-                links.before.clone()
-            } else {
-                // Another program has saved something else in it since.
-                relink(&source, |target, _| links.back.get(target).cloned())
-            };
-            if restored == source {
-                return Ok(());
-            }
-            let full = self.root.join(note);
-            atomic_write(&full, restored.as_bytes(), self.expect_text(note, &source))
-        })
+        let Some(source) = self.source(note)? else {
+            return Ok(());
+        };
+        let restored = if source == links.after {
+            links.before.clone()
+        } else {
+            // Another program has saved something else in it since.
+            relink(&source, |target, _| links.back.get(target).cloned())
+        };
+        if restored == source {
+            return Ok(());
+        }
+        let full = self.root.join(note);
+        atomic_write(&full, restored.as_bytes(), self.expect_text(note, &source))
     }
 
     /// Who could not list a folder that the file or folder comes from cannot list the new ones
@@ -2580,6 +2601,10 @@ fn atomic_write(
         if replaced.exists()
             && let Err(error) = check(&replaced, ahead)
         {
+            // SMB under Linux cannot open a file by another name while a program has it open.
+            if matches!(error, Error::File(..)) && is_resting(&replaced)? {
+                return Ok(true);
+            }
             // A program that opened the file right before goes on writing to the old one, so that
             // one gets its place back.
             fs::rename(&replaced, path).map_err(file_error(path))?;
@@ -2595,6 +2620,14 @@ fn atomic_write(
         flush_folder(dir).map_err(file_error(dir))?;
     }
     Ok(())
+}
+
+/// Whether nobody adds to a file that cannot be read.
+fn is_resting(path: &Path) -> Result<bool> {
+    let size = || Ok(fs::metadata(path).map_err(file_error(path))?.len());
+    let before = size()?;
+    std::thread::sleep(REST);
+    Ok(size()? == before)
 }
 
 /// Changes nothing and returns false if there is a file already, also one that another program adds

@@ -1117,6 +1117,8 @@ export class Vault extends EventEmitter {
       if (isFolder) for (const path of this.walk(src, ifPresent)) if (noteKind(path) === "note") ifPresent(() => closeSync(openSync(join(this.root, path), "r")))
       const { notes, relinked } = this.linksAfter(from, target)
       for (const note of notes) relinked(note)
+      // The whole process waits from here on.
+      const waitAfter = patience(2000)
       try {
         // All of them rested right before, so there is hardly ever something to wait for.
         for (const note of notes)
@@ -1126,16 +1128,17 @@ export class Vault extends EventEmitter {
             if (version.after === version.before) return
             this.replace(note, version.before, version.after)
             written.push({ note, ...version })
-          })
+          }, waitAfter)
         // Programs that do not know the lock may have taken the name since.
         expectFree()
         this.makeFolders(from, target)
         if (isFolder) {
           renameSync(src, dest)
           for (const path of [dest, src]) flushFolder(dirname(path))
-        } else insist(() => moveFile(this.root, from, target))
+        } else insist(() => moveFile(this.root, from, target), waitAfter)
       } catch (e) {
-        if (existsSync(src)) for (const { note, ...links } of written) this.restore(note, links)
+        const waitAgain = patience(1000)
+        if (existsSync(src)) for (const { note, ...links } of written) this.restore(note, links, waitAgain)
         throw e
       }
       return [...new Set([...notes, ...files, ...files.map(placeOf)])]
@@ -1153,7 +1156,7 @@ export class Vault extends EventEmitter {
     }
   }
 
-  private restore(note: string, { before, after, back }: Relinked): void {
+  private restore(note: string, { before, after, back }: Relinked, waitAfter: (e: unknown) => number): void {
     try {
       insist(() => {
         const current = this.source(note)
@@ -1161,7 +1164,7 @@ export class Vault extends EventEmitter {
         // Another program may have saved something else in it since.
         const restored = current === after ? before : relink(current, (target) => back.get(target))
         if (restored !== current) atomicWrite(join(this.root, note), restored, this.expectText(note, current))
-      })
+      }, waitAfter)
     } catch {
       // The error that stopped the rename is the one to report.
     }

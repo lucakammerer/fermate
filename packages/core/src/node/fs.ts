@@ -57,6 +57,8 @@ export function atomicWrite(abs: string, content: string | Uint8Array, check: (a
       try {
         check(replaced, ahead)
       } catch (e) {
+        // SMB under Linux cannot open a file by another name while a program has it open.
+        if ("syscall" in (e as Error) && isResting(replaced)) return true
         // A program that opened the file right before goes on writing to the old one, so that one gets its place back.
         renameSync(replaced, abs)
         throw e
@@ -64,10 +66,23 @@ export function atomicWrite(abs: string, content: string | Uint8Array, check: (a
       return true
     })
   } finally {
-    rmSync(replaced, { force: true })
+    try {
+      rmSync(replaced, { force: true })
+    } catch {
+      // It takes up space, but the change is done.
+    }
   }
   // Callers only know the folder of the link.
   if (isLink) flushFolder(dirname(abs))
+}
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+/** Whether nobody adds to a file that cannot be read. */
+function isResting(abs: string): boolean {
+  const { size } = statSync(abs)
+  pause(REST)
+  return statSync(abs).size === size
 }
 
 /** Changes nothing and returns false if there is a file already, also one that another program adds at the last moment. */
@@ -317,26 +332,29 @@ export class UnsettledError extends ConflictError {
 
 /**
  * Returns how long to wait before another try after this error. The first tries are free, but a program that never stops
- * would keep all others waiting, so after a second this throws.
+ * would keep all others waiting, so this throws after a second for the same note, and after `longest` for all of them.
  */
-export function patience(): (e: unknown) => number {
+export function patience(longest = 10_000): (e: unknown) => number {
   const notes = new Map<string, { end: number; tries: number }>()
+  let end: number | undefined
   return (e) => {
     if (!(e instanceof UnsettledError)) throw e
-    const note = notes.get(e.path) ?? { end: performance.now() + 1000, tries: 0 }
+    const now = performance.now()
+    end ??= now + longest
+    const note = notes.get(e.path) ?? { end: now + 1000, tries: 0 }
     notes.set(e.path, note)
-    if (++note.tries > 2 && performance.now() > note.end) throw new ConflictError(e.path, e.current, e.hash)
+    if (now > end || (++note.tries > 2 && now > note.end)) throw new ConflictError(e.path, e.current, e.hash)
     return e.wait
   }
 }
 
 /** Tries again until no other program writes the note. All of this one waits, so it is only for a move that has begun and cannot start again. */
-export function insist<T>(run: () => T): T {
-  for (const waitAfter = patience(); ; ) {
+export function insist<T>(run: () => T, waitAfter: (e: unknown) => number): T {
+  for (;;) {
     try {
       return run()
     } catch (e) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitAfter(e))
+      pause(waitAfter(e))
     }
   }
 }
