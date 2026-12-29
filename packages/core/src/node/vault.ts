@@ -30,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, sha1, vaultDir } from "./fs"
+import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, removeLeftover, sha1, vaultDir } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -80,6 +80,12 @@ function inode(path: string, hidden?: number): number | undefined {
   } catch {
     return hidden
   }
+}
+
+/** Puts a note before copies like "Note 2" or "Note (conflicted copy)", also if they are of its folder. */
+const comparePaths = (a: string, b: string) => {
+  const [x, y] = [a, b].map((path) => path.replace(/\.md$/i, "").replaceAll("/", "\t"))
+  return x.localeCompare(y) || a.localeCompare(b)
 }
 
 export class NotFoundError extends Error {}
@@ -203,9 +209,14 @@ export class Vault extends EventEmitter {
     this.now = opts.now ?? (() => new Date())
     this.allow = opts.allow ?? (() => {})
     this.dir = vaultDir(root)
-    mkdirSync(this.dir, { recursive: true })
+    this.makeDir()
     this.turn = this.openLock("turn.db")
     this.lock = this.openLock("lock.db")
+  }
+
+  /** Something like `git clean` can delete it at any time. Fails if the vault itself is gone. */
+  private makeDir(): void {
+    if (!existsSync(this.dir)) mkdirSync(this.dir, { recursive: existsSync(this.root) })
   }
 
   private openLock(name: string): DatabaseSync {
@@ -239,6 +250,7 @@ export class Vault extends EventEmitter {
 
   /** Without the lock, a damaged index could be replaced by another program right before it is deleted here. */
   private openIndex(rebuild = true): void {
+    this.makeDir()
     const path = ownFile(this.dir, "index.db")
     try {
       this.readIndex(path)
@@ -349,7 +361,24 @@ export class Vault extends EventEmitter {
 
   /** The path as in the index, where a `\` is always part of a name. From here on it is joined with the root, as `abs` could take it for a folder. */
   canonical(rel: string): string {
+    return this.onDisk(this.clean(rel))
+  }
+
+  private clean(rel: string): string {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
+  }
+
+  /** The path with the names that its folders list. On macOS and Windows `bio/cell.md` also opens `Bio/Cell.md`. */
+  private onDisk(rel: string): string {
+    let there = rel
+    while (there && !existsSync(join(this.root, there))) there = there.slice(0, Math.max(0, there.lastIndexOf("/")))
+    if (realpathSync.native(join(this.root, there)) === join(realpathSync.native(this.root), there)) return rel
+    let path = ""
+    for (const name of there.split("/")) {
+      const names = readdirSync(join(this.root, path))
+      path += `${names.includes(name) ? name : (names.find((n) => pathKey(n) === pathKey(name)) ?? name)}/`
+    }
+    return path.slice(0, -1) + rel.slice(there.length)
   }
 
   /** Private folders of other users are left out, or an error with `ifPresent`. `elsewhere` gets the links and the notes that iCloud keeps off this device. */
@@ -357,7 +386,10 @@ export class Vault extends EventEmitter {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, e.name)
       const isOffloaded = /^\..+\.md\.icloud$/i.test(e.name)
-      if (isIgnored(e.name) && !isOffloaded) continue
+      if (isIgnored(e.name) && !isOffloaded) {
+        if (e.isFile()) removeLeftover(full)
+        continue
+      }
       if (e.isDirectory()) attempt(() => this.walk(full, attempt, out, elsewhere))
       else if (isOffloaded || e.isSymbolicLink()) elsewhere.push(relative(this.root, full).split(sep).join("/"))
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
@@ -580,7 +612,7 @@ export class Vault extends EventEmitter {
   private updateIndex(rel: string): string | undefined {
     const full = join(this.root, rel)
     const st = ifShared(() => lstatSync(full))
-    if (!st?.isFile() || this.isLinked(rel)) {
+    if (!st?.isFile() || this.isLinked(rel) || ifShared(() => this.onDisk(rel)) !== rel) {
       this.removeFile(rel)
       return undefined
     }
@@ -639,7 +671,7 @@ export class Vault extends EventEmitter {
   loadReviews(): boolean {
     // Later, an error would lose what was just read or say that nothing was written. Moved cards are scheduled again here, and if that saw the new entries, they would count twice.
     this.repaired(() => this.cards())
-    const files = readdirSync(this.dir, { withFileTypes: true }).filter((e) => e.isFile())
+    const files = (ifPresent(() => readdirSync(this.dir, { withFileTypes: true })) ?? []).filter((e) => e.isFile())
     const copies = conflictCopies(files.map((e) => `${fileName(this.dir)}/${e.name}`)).flatMap((path) => {
       const stat = statSync(join(this.root, path), { throwIfNoEntry: false })
       return stat ? [{ path, stat }] : []
@@ -731,11 +763,13 @@ export class Vault extends EventEmitter {
   async write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
     rel = this.canonical(rel)
     this.reindex(rel, () => {
-      const current = this.source(rel)
-      const hash = current === undefined ? null : sha1(current)
       const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
-      if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
-      this.put(rel, content)
+      let current: string | undefined
+      do {
+        current = this.source(rel)
+        const hash = current === undefined ? null : sha1(current)
+        if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
+      } while (!this.replace(rel, current, content))
       if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
     })
     const hash = sha1(content)
@@ -752,13 +786,18 @@ export class Vault extends EventEmitter {
     this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
   }
 
-  private put(rel: string, content: string | Uint8Array): void {
+  /** Returns false if the text is no longer `before`. Obsidian and folder syncs do not know the lock and may write until the last moment. */
+  private replace(rel: string, before: string | undefined, after: string): boolean {
+    return this.put(rel, after, () => this.source(rel) === before)
+  }
+
+  private put(rel: string, content: string | Uint8Array, isCurrent?: () => boolean): boolean {
     this.expectFolders(rel)
     this.allow(rel, content)
     const full = join(this.root, rel)
     // Fails where a link leads out of the vault or to a hidden file.
     if (ifPresent(() => lstatSync(full))?.isSymbolicLink()) this.canonical(relative(realpathSync(this.root), realpathSync(full)))
-    atomicWrite(full, content)
+    return atomicWrite(full, content, isCurrent)
   }
 
   private expectFree(rel: string): void {
@@ -771,17 +810,27 @@ export class Vault extends EventEmitter {
   }
 
   async edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
-    rel = this.canonical(rel)
+    const { hash, content } = this.editAt(() => this.canonical(rel), fn)
+    return { hash, content }
+  }
+
+  /** `find` runs under the lock, where no other program can be moving the note. `fn` runs again if the note changes before it is written. */
+  private editAt(find: () => string, fn: (source: string) => string): { path: string; hash: string; content: string } {
     let source = ""
     let content = ""
-    const { changed } = this.reindex(rel, () => {
-      source = this.source(rel) ?? ""
-      content = fn(source)
-      if (content !== source) this.put(rel, content)
+    const [{ path, changed }] = this.reindexAll(() => {
+      const rel = find()
+      let current: string | undefined
+      do {
+        current = this.source(rel)
+        source = current ?? ""
+        content = fn(source)
+      } while (content !== source && !this.replace(rel, current, content))
+      return [rel]
     })
     const hash = sha1(content)
-    if (changed || content !== source) this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
-    return { hash, content }
+    if (changed || content !== source) this.emit("event", { type: "file", path, hash } satisfies VaultEvent)
+    return { path, hash, content }
   }
 
   append(rel: string, markdown: string): Promise<{ hash: string }> {
@@ -801,6 +850,7 @@ export class Vault extends EventEmitter {
     this.allow(REVIEW_LOG, lines)
     const isNew = !before || this.unsaved.length > 0
     this.unsaved = entries
+    this.makeDir()
     appendFileSync(this.reviewsFile, lines, { flush: true })
     if (isNew) for (const folder of [this.dir, this.root]) flushFolder(folder)
     this.unsaved = []
@@ -825,18 +875,35 @@ export class Vault extends EventEmitter {
   locateBlock(blockId: string): { path: string; line: number } | undefined {
     const found = this.db.prepare("SELECT path, line FROM ids WHERE bid = ?").all(blockId) as { path: string; line: number }[]
     // The same note of several copies as in `cards`.
-    return found.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)[0]
+    return found.sort((a, b) => comparePaths(a.path, b.path) || a.line - b.line)[0]
   }
 
   async updateBlock(blockId: string, text: string): Promise<{ path: string; hash: string }> {
-    const loc = this.locateBlock(blockId)
-    if (!loc) throw new NotFoundError(`Block not found: ^${blockId}`)
-    const r = await this.edit(loc.path, (src) => {
-      const b = findBlockById(src, blockId)
-      if (!b) throw new NotFoundError(`Block not found: ^${blockId}`)
-      return replaceBlockText(src, b, text)
-    })
-    return { path: loc.path, hash: r.hash }
+    const find = () => {
+      const path = this.locateBlock(blockId)?.path
+      return path !== undefined && findBlockById(this.source(path) ?? "", blockId) ? path : undefined
+    }
+    const findMoved = () => {
+      // Another program has moved it. What else it changed is still to be reported.
+      const { seen } = this
+      this.readChanges()
+      this.seen = seen
+      return find()
+    }
+    const notFound = () => new NotFoundError(`Block not found: ^${blockId}`)
+    const { path, hash } = this.editAt(
+      () => {
+        const path = find() ?? findMoved()
+        if (path === undefined) throw notFound()
+        return path
+      },
+      (src) => {
+        const b = findBlockById(src, blockId)
+        if (!b) throw notFound()
+        return replaceBlockText(src, b, text)
+      },
+    )
+    return { path, hash }
   }
 
   async updateFrontmatter(rel: string, patch: Record<string, string | number | boolean | null>): Promise<{ hash: string }> {
@@ -875,15 +942,21 @@ export class Vault extends EventEmitter {
 
   async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
     from = this.canonical(from)
-    const target = this.canonical(noteKind(from) === "note" ? asNote(to) : to)
+    const target = this.targetOf(from, noteKind(from) === "note" ? asNote(to) : to)
     return { path: target, updated: this.move(from, target, false).updated }
   }
 
   async renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
     from = this.canonical(from)
-    to = this.canonical(to)
+    to = this.targetOf(from, to)
     if (to.startsWith(`${from}/`)) throw new Error(`Invalid path: ${to} is inside of ${from}`)
     return { moved: this.move(from, to, true).moved }
+  }
+
+  /** With the new spelling if it leads to `from` itself, as where only the case or the Unicode form of the name changes. */
+  private targetOf(from: string, to: string): string {
+    const target = this.canonical(to)
+    return target === from ? folderOf(from) + fileName(this.clean(to)) : target
   }
 
   /** The file or folder moves in one step after the links are changed, so a rename that was killed can be repeated. */
@@ -891,6 +964,7 @@ export class Vault extends EventEmitter {
     const [src, dest] = [join(this.root, from), join(this.root, target)]
     const placeOf = (path: string) => placeAfter(path, from, target)
     const expectFree = () => {
+      if (target !== from && this.onDisk(target) === from) return
       if (this.isLinked(target)) throw new Error(`Invalid path: ${target} is behind a link`)
       // An empty folder is not shown anywhere, and another one can take its place.
       if (!isFolder || ifPresent(() => readdirSync(dest))?.length !== 0) this.expectFree(target)
@@ -912,11 +986,10 @@ export class Vault extends EventEmitter {
       for (const note of notes) relinked(note)
       try {
         for (const note of notes) {
-          const { before, after } = relinked(note)
+          let version = relinked(note)
+          while (version.after !== version.before && !this.replace(note, version.before, version.after)) version = relinked(note)
           // The index does not know yet what another program has changed or deleted.
-          if (after === before) continue
-          this.put(note, after)
-          written.push({ note, before, after })
+          if (version.after !== version.before) written.push({ note, ...version })
         }
         // Programs that do not know the lock may have taken the name since.
         expectFree()
@@ -946,7 +1019,7 @@ export class Vault extends EventEmitter {
 
   private restore(note: string, before: string, after: string): void {
     try {
-      if (this.source(note) === after) atomicWrite(join(this.root, note), before)
+      atomicWrite(join(this.root, note), before, () => this.source(note) === after)
     } catch {
       // The error that stopped the rename is the one to report.
     }
@@ -1035,7 +1108,8 @@ export class Vault extends EventEmitter {
         const c = JSON.parse(r.data) as Card
         return { ...c, course: courseOf(c.path, this.courses)?.id }
       })
-      cards.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+      const places = new Map([...new Set(cards.map((c) => c.path))].sort(comparePaths).map((path, i) => [path, i]))
+      cards.sort((a, b) => places.get(a.path)! - places.get(b.path)! || a.line - b.line)
       const before = this.cardMap
       // A copied note has the same ids, the first one counts.
       this.cardMap = new Map()
@@ -1260,14 +1334,16 @@ export class Vault extends EventEmitter {
     const rows = this.db
       .prepare(`SELECT l.path, l.line, l.target, l.markdown, f.title FROM links l JOIN files f ON f.path = l.path WHERE l.path != ? ORDER BY l.path, l.line`)
       .all(rel) as { path: string; line: number; target: string; markdown: number; title: string }[]
-    const cache = new Map<string, string[]>()
+    const lines = new Map<string, string[] | undefined>()
     const resolve = this.resolver()
     return rows
       .filter((r) => resolve(r.target, r.path, r.markdown === 1)?.path === rel)
       .filter((r, i, all) => r.path !== all[i - 1]?.path || r.line !== all[i - 1].line)
-      .map((r) => {
-        if (!cache.has(r.path)) cache.set(r.path, readFileSync(join(this.root, r.path), "utf8").split(/\r?\n/))
-        return { path: r.path, title: r.title, line: Number(r.line), text: (cache.get(r.path)![Number(r.line)] ?? "").trim() }
+      .flatMap((r) => {
+        // Another program may have deleted the note a moment ago.
+        if (!lines.has(r.path)) lines.set(r.path, ifPresent(() => readFileSync(join(this.root, r.path), "utf8"))?.split(/\r?\n/))
+        const text = lines.get(r.path)
+        return text ? [{ path: r.path, title: r.title, line: Number(r.line), text: (text[Number(r.line)] ?? "").trim() }] : []
       })
   }
 

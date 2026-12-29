@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from "node:crypto"
 import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { dataDir } from "../schedule"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
-/** Who may read and write the file stays the same as for the one it replaces. */
-export function atomicWrite(abs: string, content: string | Uint8Array, replaced = abs): void {
+/**
+ * Who may read and write the file stays the same as for the one it replaces. Changes nothing and returns false if
+ * `isCurrent` does so once the content is on the disk.
+ */
+export function atomicWrite(abs: string, content: string | Uint8Array, isCurrent = () => true, replaced = abs): boolean {
   // A link stays one, and the file it leads to gets the text.
   const isLink = ifPresent(() => lstatSync(abs))?.isSymbolicLink()
   if (isLink) abs = realpathSync(abs)
@@ -23,12 +26,27 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
     } finally {
       closeSync(fd)
     }
+    if (!isCurrent()) {
+      rmSync(tmp)
+      return false
+    }
     renameSync(tmp, abs)
     // Callers only know the folder of the link.
     if (isLink) flushFolder(dirname(abs))
+    return true
   } catch (e) {
     rmSync(tmp, { force: true })
     throw e
+  }
+}
+
+/** What a program that was killed while it wrote left behind. One that still writes takes no hour. */
+export function removeLeftover(abs: string): void {
+  if (!/^\.[0-9a-f]{16}\.tmp$/.test(basename(abs))) return
+  try {
+    if (Date.now() - statSync(abs).mtimeMs > 3_600_000) unlinkSync(abs)
+  } catch {
+    // It takes up space, but does no harm.
   }
 }
 
@@ -138,7 +156,26 @@ export function ownFile(dir: string, name: string): string {
 
 /** At no time is the file in neither place. */
 export function moveFile(from: string, to: string): void {
-  atomicWrite(to, readFileSync(from), from)
+  if (statSync(from).isDirectory()) throw Object.assign(new Error(`EISDIR: ${from} is a folder`), { code: "EISDIR" })
+  // From its new place, a link could lead elsewhere.
+  if (lstatSync(from).isSymbolicLink()) return moveCopy(from, to)
+  try {
+    // Unlike a copy, this also moves what another program saves at the same time.
+    renameSync(from, to)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
+    return moveCopy(from, to)
+  }
+  try {
+    for (const path of [to, from]) flushFolder(dirname(path))
+  } catch (e) {
+    if (!existsSync(from)) renameSync(to, from)
+    throw e
+  }
+}
+
+function moveCopy(from: string, to: string): void {
+  atomicWrite(to, readFileSync(from), undefined, from)
   try {
     // The original must not be gone before the copy is on the disk.
     flushFolder(dirname(to))

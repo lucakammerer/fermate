@@ -157,7 +157,10 @@ pub fn tagged(vault: &Vault, tag: &str) -> Result<Tagged> {
         if !vault.tags_of(&file.path)?.iter().any(|tag| is_meant(tag)) {
             continue;
         }
-        let source = vault.read(&file.path)?.content;
+        // Another program may have deleted the note a moment ago.
+        let Some(source) = vault.text(&file.path)? else {
+            continue;
+        };
         let mut found = prose_lines(&source);
         found.retain(|line| masked_tags(&line.masked).any(|tag| is_meant(&tag)));
         lines.extend(
@@ -238,7 +241,7 @@ pub fn unlinked(vault: &Vault, path: &str) -> Result<Vec<NoteLine>> {
             if mentions.len() >= 50 || !done.insert(note.clone()) {
                 continue;
             }
-            let source = vault.read(&note)?.content;
+            let source = vault.text(&note)?.unwrap_or_default();
             let has_name = |line: &ProseLine| {
                 let text = nfc(&line.masked);
                 names.iter().any(|name| find_name(&text, name).is_some())

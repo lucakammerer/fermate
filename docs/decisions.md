@@ -21,9 +21,11 @@ What still holds and is not obvious from the code.
 
 ## Several programs on one folder
 
-- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
+- **One lock for all Fermate programs**, in two empty SQLite files that a folder sync has no reason to replace. Other editors do not know the lock, so a save also carries the hash of the text it is based on. If that is not on the disk any more, the user decides. Every write looks at the note once more right before it replaces it, and a note moves with a rename and not as a copy, so what another editor saves meanwhile is kept. Reviews are added under the same lock, so two programs cannot both grade a card as it was shown.
 - **The index does not use WAL**, because a folder sync that replaces the file would then lose writes. A damaged index is deleted and made again.
 - **Conflict copies of the review log are read, not merged.** Every `reviews*.jsonl` counts, each review once.
+- **A name is written as its folder lists it.** On macOS and Windows `bio/cell.md` also opens `Bio/Cell.md`, and the note would be in the index twice.
+- **A card in a note and in a copy of it** counts for the note. Copies are told by what a sync or the user adds to the name.
 - **The index belongs to one user.** It has the text of private notes, so others get their own with what they may read.
 
 ## Learning

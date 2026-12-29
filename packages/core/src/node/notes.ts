@@ -1,7 +1,8 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type BlockKind, UNSPACED, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
 import { dayKey } from "../stats"
+import { ifPresent } from "./fs"
 import { NotFoundError, type Vault } from "./vault"
 
 export interface Preview {
@@ -80,7 +81,10 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
   const lines: TaggedLine[] = []
   for (const { path, title } of vault.files()) {
     if (!vault.tagsOf(path).some(isMeant)) continue
-    const found = proseLines(vault.read(path).content).filter((l) => maskedTags(l.masked).some(isMeant))
+    // Another program may have deleted the note a moment ago.
+    const source = ifPresent(() => readFileSync(join(vault.root, path), "utf8"))
+    if (source === undefined) continue
+    const found = proseLines(source).filter((l) => maskedTags(l.masked).some(isMeant))
     if (!found.length) notes.push({ path, title })
     for (const { line, text } of found) lines.push({ path, title, line, text })
   }
@@ -108,7 +112,8 @@ export function unlinked(vault: Vault, path: string): TaggedLine[] {
   for (const [note, title] of notes) {
     if (out.length >= 50) break
     if (note === path || linked.has(note)) continue
-    const found = linkable(vault.read(note).content).filter((l) => words.some((re) => re.test(l.masked.normalize("NFC"))))
+    const source = ifPresent(() => readFileSync(join(vault.root, note), "utf8")) ?? ""
+    const found = linkable(source).filter((l) => words.some((re) => re.test(l.masked.normalize("NFC"))))
     for (const { line, text } of found) out.push({ path: note, title, line, text })
   }
   return out.slice(0, 50)
