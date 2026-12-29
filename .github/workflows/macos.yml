@@ -2,7 +2,7 @@ name: macos
 
 on:
   push:
-    branches: [work/programs]
+    branches: [work/programs-probe]
 
 permissions:
   contents: read
@@ -39,3 +39,57 @@ jobs:
         run: cargo fmt --check
       - if: always()
         run: cargo clippy --locked --all-targets -- -D warnings
+
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: always()
+        run: pnpm typecheck
+      - if: always()
+        run: pnpm lint
+      - if: always()
+        run: pnpm exec vitest run packages apps/server
+
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup toolchain install
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          cat > writes.ts <<'END'
+          import { Vault } from "./packages/core/src/node/index"
+          const v = await Vault.open("/tmp/gates")
+          const time = async (name: string, run: (i: number) => unknown) => {
+            const start = performance.now()
+            for (let i = 0; i < 200; i++) await run(i)
+            console.log(name, ((performance.now() - start) / 200).toFixed(2), "ms each")
+          }
+          await time("append", (i) => v.append(`Folder 3/Note ${i * 100 + 3}.md`, "- more"))
+          const cards = v.cards().filter((c) => c.blockId).slice(0, 200)
+          await time("grade", (i) => v.grade(cards[i].key, 3))
+          await time("sync", (i) => i < 20 && v.sync())
+          await v.close()
+          END
+          git checkout -q f5ea454
+          pnpm gates /tmp/gates --release
+          pnpm exec tsx writes.ts
+          git checkout -q $GITHUB_SHA
+          pnpm gates /tmp/gates --release
+          pnpm exec tsx writes.ts
