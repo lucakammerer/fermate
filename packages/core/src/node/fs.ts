@@ -99,13 +99,12 @@ function writeBeside(abs: string, content: string | Uint8Array, like: Stats | un
       writeFileSync(fd, content)
       const { mtimeMs } = fstatSync(fd)
       ahead = mtimeMs - Date.now()
-      if (like && mtimeMs <= like.mtimeMs) {
-        try {
-          // The one that is replaced can be from a clock that is ahead, and a folder sync keeps the newer one.
-          futimesSync(fd, mtimeMs / 1000, like.mtimeMs / 1000 + 0.001)
-        } catch {
-          // Only its owner can set the time of a file, and some file systems cannot at all.
-        }
+      try {
+        // It is whole, and who does not have it from the index sees that by its time. The clock of a disk goes in steps of
+        // up to 16 ms. A folder sync keeps the newer file, so it is not older than the one it replaces.
+        futimesSync(fd, mtimeMs / 1000, Math.max(mtimeMs - REST - 20, (like?.mtimeMs ?? 0) + 1) / 1000)
+      } catch {
+        // Only its owner can set the time of a file, and some file systems cannot at all.
       }
       fsyncSync(fd)
     } finally {

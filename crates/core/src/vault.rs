@@ -2631,13 +2631,14 @@ fn write_beside(
         file.write_all(content)?;
         let modified = file.metadata()?.modified()?;
         let ahead = milliseconds(modified) - milliseconds(SystemTime::now());
-        // The one that is replaced can be from a clock that is ahead, and a folder sync keeps the
-        // newer one. Only its owner can set the time of a file, and some file systems cannot at all.
-        if let Some(Ok(replaced)) = like.map(Metadata::modified)
-            && modified <= replaced
-        {
-            let _ = file.set_modified(replaced + Duration::from_millis(1));
-        }
+        // It is whole, and who does not have it from the index sees that by its time. The clock of a
+        // disk goes in steps of up to 16 ms. A folder sync keeps the newer file, so it is not older
+        // than the one it replaces.
+        let rested = modified - REST - Duration::from_millis(20);
+        let replaced = like.and_then(|like| like.modified().ok());
+        let next = replaced.map(|replaced| replaced + Duration::from_millis(1));
+        // Only its owner can set the time of a file, and some file systems cannot at all.
+        let _ = file.set_modified(next.map_or(rested, |next| next.max(rested)));
         file.sync_all()?;
         Ok(ahead)
     };
