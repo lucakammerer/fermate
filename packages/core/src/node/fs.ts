@@ -32,17 +32,23 @@ export function atomicWrite(abs: string, content: string | Uint8Array, replaced 
   }
 }
 
+/** What Windows and some file systems answer, which cannot flush folders. */
+const CANNOT_FLUSH = ["EACCES", "EINVAL", "EISDIR", "ENOTSUP", "EPERM"]
+
 /** Until a folder is on the disk, a power cut can take what is new in it, or bring back the file that was replaced. */
 export function flushFolder(folder: string): void {
   try {
-    const fd = openSync(folder, "r")
-    try {
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-  } catch {
-    // Windows and some file systems cannot do this.
+    // One that is gone does not need it.
+    ifPresent(() => {
+      const fd = openSync(folder, "r")
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    })
+  } catch (e) {
+    if (!CANNOT_FLUSH.includes((e as NodeJS.ErrnoException).code!)) throw e
   }
 }
 
@@ -133,9 +139,9 @@ export function ownFile(dir: string, name: string): string {
 /** At no time is the file in neither place. */
 export function moveFile(from: string, to: string): void {
   atomicWrite(to, readFileSync(from), from)
-  // The original must not be gone before the copy is on the disk.
-  flushFolder(dirname(to))
   try {
+    // The original must not be gone before the copy is on the disk.
+    flushFolder(dirname(to))
     unlinkSync(from)
   } catch (e) {
     // If the file is gone all the same, the copy is the only one.
