@@ -103,12 +103,13 @@ await Promise.all(
   await page.locator("#found [aria-selected=true]", { hasText: "Lecture 55" }).waitFor()
   await page.keyboard.press("Enter")
   await page.waitForURL(/Lecture%2055/)
-  const isSeen = () =>
-    page.locator(".tree").evaluate((list) => {
-      const [row, box] = [list.querySelector("[aria-current=page]")?.getBoundingClientRect(), list.getBoundingClientRect()]
-      return !!row && row.top >= box.top && row.bottom <= box.bottom
-    })
-  say(await until(isSeen, 3000), "the sidebar shows the note that is open, also in a long folder")
+  let places
+  const isSeen = async () => {
+    places = await page.locator(".tree").evaluate((list) => [list, list.querySelector("[aria-current=page]")].map((el) => el && [el.getBoundingClientRect().top, el.getBoundingClientRect().bottom]))
+    const [box, row] = places
+    return !!row && row[0] >= box[0] && row[1] <= box[1]
+  }
+  say(await until(isSeen, 3000), `the sidebar shows the note that is open, also in a long folder ${JSON.stringify(places)}`)
 
   await page.goto(base, { waitUntil: "networkidle" })
   await page.context().setOffline(true)

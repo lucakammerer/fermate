@@ -239,7 +239,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       const row = !isOver && list.querySelector("[aria-current=page]")?.getBoundingClientRect()
       if (!row) return
       const { top, bottom } = list.getBoundingClientRect()
-      list.scrollTop += Math.min(0, row.top - top) || Math.max(0, row.bottom - bottom)
+      list.scrollTop += Math.min(0, row.top - 8 - top) || Math.max(0, row.bottom + 8 - bottom)
     })
     return () => void (isOver = true)
   }, [shown, isEmpty])
