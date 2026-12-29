@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, "work/**", "!work/plugin-*"]
+    branches: [main, "work/**"]
   pull_request:
   workflow_dispatch:
 
