@@ -360,7 +360,7 @@ it.each([true, false])("does not count an answer that was taken back right befor
   await new Promise((r) => setTimeout(r, 0))
   api.grade = real
   // What a closing page sends can get lost.
-  if (arrived) loseNext(api, "undo")
+  vi.spyOn(api, "undo").mockRejectedValueOnce(new TypeError("Failed to fetch"))
   session.keep()
   await answersOf(api, "second", shelf).restore()
   expect(graded()).toEqual([])
