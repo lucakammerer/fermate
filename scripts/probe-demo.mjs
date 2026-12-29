@@ -93,6 +93,18 @@ for (const [name, content] of Object.entries(notes)) {
   }
 }
 
+// Many at once, as one visitor may have 60 open.
+{
+  const v = await visit()
+  await v("PUT", "file", { path: "Mine.md", content: "a\n" })
+  await timed("50 saves of a visitor at once", async () => (await Promise.all(Array.from({ length: 50 }, (_, i) => v("PUT", "file", { path: "Mine.md", content: `${notes.headings}${i}\n` }))))[49])
+  await timed("50 reads of a visitor at once", async () => (await Promise.all(Array.from({ length: 50 }, () => v("GET", "cards"))))[49])
+  const one = await visit()
+  await timed("50 reads of the sample at once", async () => (await Promise.all(Array.from({ length: 50 }, () => one("GET", "search?limit=100&q=a"))))[49])
+  const many = await Promise.all(Array.from({ length: 50 }, visit))
+  await timed("50 visitors make a copy at once", async () => (await Promise.all(many.map((v) => v("PUT", "file", { path: "Mine.md", content: "a\n" }))))[49])
+}
+
 // A copy that is as full as the limits allow.
 const full = await visit()
 let saved = 0
