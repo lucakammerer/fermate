@@ -47,6 +47,15 @@ const drop = (page, text) =>
     const { left, top, height } = line.getBoundingClientRect()
     line.dispatchEvent(new DragEvent("drop", { dataTransfer, clientX: left + 1, clientY: top + height / 2, bubbles: true, cancelable: true }))
   }, text)
+/** Presses keys one right after the other on a computer that has no time to read the note in between. */
+const pressLate = (page, ...keys) =>
+  page.locator("main .cm-content").evaluate((el, presses) => {
+    const now = Date.now
+    let late = 0
+    Date.now = () => now() + (late += 25)
+    const { KeyboardEvent } = el.ownerDocument.defaultView
+    for (const [key, keyCode] of presses) el.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true }))
+  }, keys)
 const slowUpload = (page) => page.route("**/api/upload?*", async (r) => (await sleep(1000), await r.fulfill({ json: { path: "Keys/p.png" } })))
 
 write("Keys/Goal.md", "# Goal\n")
@@ -62,18 +71,10 @@ const texts = [
   [
     "Enter in an empty bullet ends the list, also on a computer that is too slow to read the note in time",
     "- one|",
-    async (p) => {
-      await p.locator("main .cm-content").evaluate((el) => {
-        const now = Date.now
-        let late = 0
-        Date.now = () => now() + (late += 25)
-        const { KeyboardEvent } = el.ownerDocument.defaultView
-        for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }))
-      })
-      await p.keyboard.type("X")
-    },
+    async (p) => (await pressLate(p, ["Enter", 13], ["Enter", 13]), await p.keyboard.type("X")),
     "- one\nX",
   ],
+  ["Backspace takes the bullet away there too", "- one|", async (p) => (await pressLate(p, ["Enter", 13], ["Backspace", 8]), await p.keyboard.type("X")), "- one\n  X"],
   ["Enter in an empty task ends the list", "- [ ] one|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- [ ] one\nX"],
   ["Enter in an empty bullet of a list in a list goes one level up", "- one\n  - two|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- one\n  - two\n- X"],
   ["a list pasted into an empty bullet has one bullet per line", "- one\n  - |", (p) => paste(p, { text: "- a\n  - b\n- c" }), "- one\n  - a\n    - b\n  - c"],

@@ -31,7 +31,7 @@ const PHRASES = [
 ] as const
 
 /** After an edit a slow computer may not have read the note up to the cursor yet, and then a bullet there counts as text. */
-const whenRead = (run: Command): Command => (view) => (forceParsing(view, view.state.selection.main.head, 500), run(view))
+const whenRead = (run: Command): Command => (view) => (forceParsing(view, view.state.selection.main.head, 100), run(view))
 
 export function editorExtensions(opts: {
   indent: string
