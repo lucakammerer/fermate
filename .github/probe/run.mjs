@@ -12,11 +12,14 @@ const line = async () => (await modal()).replace(/\n+/g, " / ")
 
 for (const mode of ["source", "preview"])
   await step(`line endings, open as ${mode}`, async () => {
+    // Obsidian saves a note that it closes.
+    await run(`app.workspace.detachLeavesOfType("markdown")`)
+    await sleep(600)
     ob.put("CRLF.md", CRLF)
     await sleep(600)
-    await run(`app.workspace.detachLeavesOfType("markdown")`)
     await ob.open("CRLF.md", mode)
     await sleep(600)
+    const shown = readFileSync(ob.at("CRLF.md"), "utf8")
     await only("Crlf")
     await ob.review()
     await sleep(400)
@@ -26,7 +29,7 @@ for (const mode of ["source", "preview"])
     await press("3")
     await sleep(800)
     const graded = readFileSync(ob.at("CRLF.md"), "utf8")
-    return { opened: opened === CRLF ? "same" : "CHANGED", graded: graded.replace(/ \^g-\w{6}/, "") === CRLF ? "only the id" : JSON.stringify(graded), "with an id": / \^g-\w{6}\r\n/.test(graded) }
+    return { "before the review": shown === CRLF ? "same" : "CHANGED", opened: opened === CRLF ? "same" : "CHANGED", graded: graded.replace(/ \^g-\w{6}/, "") === CRLF ? "only the id" : JSON.stringify(graded), "with an id": / \^g-\w{6}\r\n/.test(graded) }
   }, ob)
 
 await step("typed into the note of the card, then graded at once", async () => {
