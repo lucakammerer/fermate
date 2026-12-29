@@ -18,8 +18,19 @@ export interface Answer {
   to: number
 }
 
-/** The server said no, and would say it again. A proxy that cannot reach it gives no reason, and too many requests at once are no such case. */
-export const isRefused = (e: unknown) => e instanceof ApiError && !!e.body.error && e.status < 500 && e.status !== 429
+/** A proxy that cannot reach the server gives no reason, and too many requests at once are no such case. */
+const isAnswered = (e: unknown): e is ApiError => e instanceof ApiError && !!e.body.error && e.status !== 429
+/** The server said no, and would say it again. */
+export const isRefused = (e: unknown) => isAnswered(e) && e.status < 500
+
+/** What a page has kept, without what is broken. */
+function read(text: string | null): Answer[] {
+  try {
+    return (JSON.parse(text ?? "") as (Answer | null)[]).filter((a): a is Answer => !!a?.id && !!a.key)
+  } catch {
+    return []
+  }
+}
 
 /**
  * Keeps every answer in the browser until the server has it, and the next page sends it again. When the whole browser is
@@ -73,15 +84,20 @@ export class Answers {
     const open = await this.pages.open()
     for (const place of kept()) {
       if (open.has(place.slice(PREFIX.length))) continue
-      for (const answer of JSON.parse(this.storage.getItem(place) ?? "[]") as Answer[]) {
+      const left: Answer[] = []
+      for (const answer of read(this.storage.getItem(place))) {
         try {
-          await (answer.rating ? this.send(answer) : this.takeBack(answer))
+          // The server would refuse a later one of the same card.
+          if (left.some(({ key }) => key === answer.key)) left.push(answer)
+          else await (answer.rating ? this.send(answer) : this.takeBack(answer))
         } catch (e) {
           // All of them wait for the next connection.
-          if (!isRefused(e)) return
+          if (!isAnswered(e)) return
+          if (!isRefused(e)) left.push(answer)
         }
       }
-      this.storage.removeItem(place)
+      if (left.length) this.storage.setItem(place, JSON.stringify(left))
+      else this.storage.removeItem(place)
     }
   }
 
