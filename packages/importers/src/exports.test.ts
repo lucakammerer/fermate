@@ -89,6 +89,8 @@ describe("reading an export", () => {
     const part = (files: Files) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, bytes(v)])))
     const path = zipped({ "Export-1-Part-1.zip": part({ "a.md": "a" }), "Export-1-Part-2.zip": part({ "b/c.png": "c" }) })
     expect([...readSource(path).keys()]).toEqual(["a.md", "b/c.png"])
+    // This folder says which of its files are pages.
+    expect([...readSource(zipped({ "pages/a.md": "a" })).keys()]).toEqual(["pages/a.md"])
     // A zip that holds itself would never end.
     const deep = part({ "x-Part-1.zip": part({ "a.md": "a" }) })
     expect([...readSource(zipped({ "Export-Part-1.zip": deep })).keys()]).toEqual(["x-Part-1.zip"])
@@ -357,6 +359,21 @@ describe("RemNote", () => {
     delete files["RemNote/files/cell.png"]
     expect(files).toEqual({ "RemNote/To do.md": "# To do\n", "RemNote/Home.md": "# Home\n\n- [[To do]]\n", "RemNote/Cell.md": "# Cell\n\n- Cell ![[cell.png]]\n- x\n" })
     expect(await linksIn("remnote", source, "RemNote/Home.md")).toEqual(["RemNote/To do.md"])
+  })
+
+  it("keeps the text of a mention whose rem is gone, and names what is missing", () => {
+    const gone = { ...ref("x"), textOfDeletedRem: ["old ", { i: "m", text: "name" }] }
+    const { files, warnings } = plan("remnote", json({ _id: "a", key: ["A"], children: ["b"] }, { _id: "b", key: [gone, { i: "p" }], parent: "a" }, { _id: "c", key: ["1"], parent: "d" }, { _id: "d", key: ["2"], parent: "c" }))
+    expect(files["RemNote/A.md"]).toBe("# A\n\n- old name\n")
+    expect(warnings).toEqual([expect.stringMatching(/^2 rems of rem\.json belong to no document/), expect.stringMatching(/^1 places of rem\.json/)])
+  })
+
+  it("reads names that name others many times", () => {
+    const many = (id: string) => ["x", ...Array.from({ length: 60 }, () => ref(id))]
+    const { files } = plan("remnote", json({ _id: "a", key: many("a"), children: ["b"] }, { _id: "b", key: ["y"], parent: "a" }))
+    const text = Object.values(files).join()
+    expect(text).toContain("- y\n")
+    expect(text.length).toBeLessThan(100_000)
   })
 
   it("names a damaged backup and imports the rest", () => {
