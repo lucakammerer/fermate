@@ -436,6 +436,18 @@ it("grades new cards while another open note cannot be saved", async () => {
   expect(notices).toEqual([])
 })
 
+it("keeps the line endings of a note that is open and was not changed", async () => {
+  const text = "# Bio\r\n\r\n- Nucleus >> DNA\r\n"
+  const { files, plugin, ratings, views } = await openReview({ "Bio.md": text })
+  const shown = text.replaceAll("\r", "")
+  views.push(editor("Bio.md", text, shown, async () => void (files["Bio.md"] = shown)))
+  plugin.openReview()
+  await reveal("Nucleus")
+  press("3")
+  await vi.waitFor(() => expect(ratings()).toHaveLength(1))
+  expect(String(files["Bio.md"]).replace(/ \^g-\w{6}/, "")).toBe(text)
+})
+
 it("gives no card the id of another one", async () => {
   const { app, files } = fakeApp({ "Bio.md": "- Nucleus >> DNA\n", "Old.md": "- a >> b ^g-000000\n" })
   const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
