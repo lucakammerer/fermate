@@ -1,0 +1,120 @@
+name: check
+
+on:
+  push:
+    branches: [work/browsers-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD: eaa6b62
+
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - &install
+        run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run apps/web/src/lib/check.test.ts
+
+  ago:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm build
+      - run: node check/ago.mjs TypeScript
+      - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: node check/ago.mjs Rust
+
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        ref: [new, old]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BROWSER: ${{ matrix.browser }}
+    steps:
+      - *checkout
+      - &ref
+        run: if [ "${{ matrix.ref }}" = old ]; then git checkout -q $OLD -- apps packages plugins pnpm-lock.yaml; fi
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
+      - run: pnpm build
+      - run: |
+          node check/browser.mjs ${{ matrix.ref }} answers &
+          node check/browser.mjs ${{ matrix.ref }} titles &
+          node check/browser.mjs ${{ matrix.ref }} demo &
+          wait
+
+  demo:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [new, old]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *ref
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm build
+      - run: node check/demo.mjs ${{ matrix.ref }}
+
+  bar:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [new, old]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *ref
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium firefox webkit
+      - run: pnpm build
+      - run: node check/bar.mjs ${{ matrix.ref }}
+      - uses: actions/upload-artifact@v6
+        with: { name: "bar-${{ matrix.ref }}", path: pictures, retention-days: 1 }
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [new, old]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *ref
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm exec tsx check/watch.mjs ${{ matrix.ref }}
