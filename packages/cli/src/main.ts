@@ -142,7 +142,7 @@ vaultOpt(program.command("import <kind> <source>"))
     }
     const make = plans[kind]
     if (!make) throw new Error(`Unknown import kind "${kind}". Use one of: ${Object.keys(plans).join(", ")}`)
-    runPlan(vault, make(), !!o.apply)
+    await runPlan(vault, make(), !!o.apply)
     await vault.close()
   })
 

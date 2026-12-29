@@ -72,6 +72,20 @@ const SQLITE_CORRUPT = 11
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
 /** SQLITE_READONLY_DBMOVED: another file is in the place of the index. */
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
+const isBusy = (e: unknown) => ((e as { errcode?: number }).errcode! & 0xff) === 5
+
+/** Takes the lock of a file once no other program has it, or gives up after a minute. SQLite would stop the whole process while it waits. */
+async function whenFree(db: DatabaseSync): Promise<void> {
+  const end = performance.now() + 60_000
+  for (let wait = 1; ; wait = Math.min(20, wait * 2)) {
+    try {
+      return db.exec("BEGIN IMMEDIATE")
+    } catch (e) {
+      if (!isBusy(e) || performance.now() > end) throw e
+    }
+    await new Promise((r) => setTimeout(r, wait))
+  }
+}
 
 /** Undefined if nothing is there, `hidden` if a folder above is private. */
 function inode(path: string, hidden?: number): number | undefined {
@@ -183,6 +197,8 @@ export class Vault extends EventEmitter {
   /** These two never have any content, so a sync has no reason to replace them. Only their locks are used. */
   private turn: DatabaseSync
   private lock: DatabaseSync
+  /** Settles once every write so far is done. */
+  private writes: Promise<unknown> = Promise.resolve()
   private watcher?: FSWatcher
   /** The version of each file that this vault knows. The index may be ahead, as other programs update it too. */
   private seen = new Map<string, string>()
@@ -227,7 +243,7 @@ export class Vault extends EventEmitter {
     const db = new DatabaseSync(path)
     // SQLite would give the lock of a read-only file to several programs at once.
     accessSync(path, constants.W_OK)
-    db.exec("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")
+    db.exec("PRAGMA journal_mode = MEMORY")
     return db
   }
 
@@ -237,9 +253,11 @@ export class Vault extends EventEmitter {
     try {
       // If this came last, changes between the reading and the watching would be missed.
       if (opts.watch) await v.startWatching()
-      v.locked(() => v.openIndex())
-      v.loadCourses()
-      v.loadReviews()
+      await v.locked(() => {
+        v.openIndex()
+        v.loadCourses()
+        v.loadReviews()
+      })
     } catch (e) {
       // A watcher keeps the program running.
       await v.close()
@@ -269,7 +287,10 @@ export class Vault extends EventEmitter {
 
   /** Takes the place of one whose text search is damaged. That is not checked when a vault opens, so it only shows in use. */
   private renewIndex(): void {
-    this.locked(() => {
+    // A read has no lock yet, and fails while another program writes instead of waiting for it.
+    const isLocked = this.lock.isTransaction
+    if (!isLocked) this.lock.exec("BEGIN IMMEDIATE")
+    try {
       const { seen } = this
       let replaced = false
       try {
@@ -281,7 +302,9 @@ export class Vault extends EventEmitter {
       if (!replaced) this.deleteIndex()
       this.openIndex()
       this.seen = seen
-    })
+    } finally {
+      if (!isLocked) this.lock.exec("ROLLBACK")
+    }
   }
 
   private repaired<T>(run: () => T): T {
@@ -415,9 +438,11 @@ export class Vault extends EventEmitter {
     return [...closed, ...elsewhere, ...found]
   }
 
-  sync(): void {
-    this.repaired(() => this.tx(() => this.readChanges()))
-    this.loadCourses()
+  sync(): Promise<void> {
+    return this.locked(() => {
+      this.repaired(() => this.tx(() => this.readChanges()))
+      this.loadCourses()
+    })
   }
 
   private readChanges(): void {
@@ -438,40 +463,47 @@ export class Vault extends EventEmitter {
     this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
   }
 
-  /** Keeps other programs from writing. Only one at a time waits for that, or a program that writes without a break would leave no gap for it. */
-  private locked<T>(fn: () => T): T {
-    this.turn.exec("BEGIN IMMEDIATE")
-    try {
-      this.lock.exec("BEGIN IMMEDIATE")
-    } finally {
-      this.turn.exec("ROLLBACK")
-    }
-    try {
-      return fn()
-    } finally {
-      this.lock.exec("ROLLBACK")
-    }
-  }
-
-  private tx<T>(fn: () => T): T {
-    return this.locked(() => {
-      for (;;) {
-        let started = false
-        try {
-          return this.transaction(() => {
-            started = true
-            return fn()
-          })
-        } catch (e) {
-          // `openIndex` makes a new one if this one is too damaged to start.
-          if (!isReplaced(e) && (started || !isDamage(e))) throw e
-          // What other programs changed is still to be reported.
-          const { seen } = this
-          this.openIndex()
-          this.seen = seen
-        }
+  /**
+   * Keeps other programs from writing while `fn` runs, after all earlier writes of this one. Only one program at a time waits
+   * for that, or one that writes without a break would leave no gap for it. Reads go on meanwhile, so `fn` has to look again
+   * at everything that it relies on.
+   */
+  private locked<T>(fn: () => T): Promise<T> {
+    const done = this.writes.then(async () => {
+      await whenFree(this.turn)
+      try {
+        await whenFree(this.lock)
+      } finally {
+        this.turn.exec("ROLLBACK")
+      }
+      try {
+        return fn()
+      } finally {
+        this.lock.exec("ROLLBACK")
       }
     })
+    this.writes = done.catch(() => {})
+    return done
+  }
+
+  /** Needs the lock, like everything that changes the index. */
+  private tx<T>(fn: () => T): T {
+    for (;;) {
+      let started = false
+      try {
+        return this.transaction(() => {
+          started = true
+          return fn()
+        })
+      } catch (e) {
+        // `openIndex` makes a new one if this one is too damaged to start.
+        if (!isReplaced(e) && (started || !isDamage(e))) throw e
+        // What other programs changed is still to be reported.
+        const { seen } = this
+        this.openIndex()
+        this.seen = seen
+      }
+    }
   }
 
   private transaction<T>(fn: () => T): T {
@@ -551,14 +583,7 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = this.repaired(() => replay(this.entries, (k) => this.optsFor(k)))
   }
 
-  private reindex(rel: string, write?: () => void): { hash?: string; changed: boolean; deleted: boolean } {
-    return this.reindexAll(() => {
-      write?.()
-      return [rel]
-    }, !write)[0]
-  }
-
-  /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
+  /** Runs `write`, which changes files and returns their paths, and updates the index. */
   private reindexAll(write: () => string[], onlyReads = false): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     let paths: string[] | undefined
     const read = () =>
@@ -593,8 +618,13 @@ export class Vault extends EventEmitter {
   }
 
   /** Like `reindexAll`, and reports what changed. */
-  changeFiles(write: () => string[]): void {
-    for (const { path, hash, changed, deleted } of this.reindexAll(write)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
+  private reindexAndReport(write: () => string[], onlyReads = false): void {
+    for (const { path, hash, changed, deleted } of this.reindexAll(write, onlyReads)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
+  }
+
+  /** No other program changes files between the reads and writes of `write`, which returns their paths. */
+  changeFiles(write: () => string[]): Promise<void> {
+    return this.locked(() => this.reindexAndReport(write))
   }
 
   /** Whether this path or a folder of it is a link. What is behind one is not in the vault. */
@@ -637,19 +667,9 @@ export class Vault extends EventEmitter {
     })
     const onFile = (p: string) => {
       const rel = relative(root, p).split(sep).join("/")
-      try {
-        if (isReviewLog(rel)) {
-          this.noticeReviews()
-          return
-        }
-        // A folder that a link replaces at once is one change, without any for its files.
-        for (const path of [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]) {
-          const { changed, hash, deleted } = this.reindex(path)
-          if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
-        }
-      } catch (e) {
-        console.error(e)
-      }
+      // A folder that a link replaces at once is one change, without any for its files.
+      const paths = () => [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]
+      this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true))).catch((e) => console.error(e))
     }
     this.watcher.on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
@@ -659,6 +679,8 @@ export class Vault extends EventEmitter {
 
   async close(): Promise<void> {
     await this.watcher?.close()
+    // What is not done yet can go on with another write.
+    for (let last: unknown; last !== this.writes; await new Promise((r) => setImmediate(r))) await (last = this.writes)
     this.db?.close()
     this.turn.close()
     this.lock.close()
@@ -760,30 +782,37 @@ export class Vault extends EventEmitter {
     return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
   }
 
-  async write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
-    rel = this.canonical(rel)
-    this.reindex(rel, () => {
-      const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
-      let current: string | undefined
-      do {
-        current = this.source(rel)
-        const hash = current === undefined ? null : sha1(current)
-        if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
-      } while (!this.replace(rel, current, content))
-      if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
+  write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
+    return this.locked(() => {
+      rel = this.canonical(rel)
+      this.reindexAll(() => {
+        const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
+        let current: string | undefined
+        do {
+          current = this.source(rel)
+          const hash = current === undefined ? null : sha1(current)
+          if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
+        } while (!this.replace(rel, current, content))
+        if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
+        return [rel]
+      })
+      const hash = sha1(content)
+      this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
+      return { hash }
     })
-    const hash = sha1(content)
-    this.emit("event", { type: "file", path: rel, hash } satisfies VaultEvent)
-    return { hash }
   }
 
-  async writeBinary(rel: string, data: Uint8Array): Promise<void> {
-    rel = this.canonical(rel)
-    this.reindex(rel, () => {
-      this.expectFree(rel)
-      this.put(rel, data)
+  /** `find` looks for a free place when no other program can take it any more. */
+  writeBinary(find: () => string, data: Uint8Array): Promise<void> {
+    return this.locked(() => {
+      const rel = this.canonical(find())
+      this.reindexAll(() => {
+        this.expectFree(rel)
+        this.put(rel, data)
+        return [rel]
+      })
+      this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
     })
-    this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
   }
 
   /** Returns false if the text is no longer `before`. Obsidian and folder syncs do not know the lock and may write until the last moment. */
@@ -810,33 +839,36 @@ export class Vault extends EventEmitter {
   }
 
   async edit(rel: string, fn: (source: string) => string): Promise<{ hash: string; content: string }> {
-    const { hash, content } = this.editAt(() => this.canonical(rel), fn)
+    const { hash, content } = await this.editAt(() => this.canonical(rel), fn)
     return { hash, content }
   }
 
   /** `find` runs under the lock, where no other program can be moving the note. `fn` runs again if the note changes before it is written. */
-  private editAt(find: () => string, fn: (source: string) => string): { path: string; hash: string; content: string } {
-    let source = ""
-    let content = ""
-    const [{ path, changed }] = this.reindexAll(() => {
-      const rel = find()
-      let current: string | undefined
-      do {
-        current = this.source(rel)
-        source = current ?? ""
-        content = fn(source)
-      } while (content !== source && !this.replace(rel, current, content))
-      return [rel]
+  private editAt(find: () => string, fn: (source: string) => string): Promise<{ path: string; hash: string; content: string }> {
+    return this.locked(() => {
+      let source = ""
+      let content = ""
+      const [{ path, changed }] = this.reindexAll(() => {
+        const rel = find()
+        let current: string | undefined
+        do {
+          current = this.source(rel)
+          source = current ?? ""
+          content = fn(source)
+        } while (content !== source && !this.replace(rel, current, content))
+        return [rel]
+      })
+      const hash = sha1(content)
+      if (changed || content !== source) this.emit("event", { type: "file", path, hash } satisfies VaultEvent)
+      return { path, hash, content }
     })
-    const hash = sha1(content)
-    if (changed || content !== source) this.emit("event", { type: "file", path, hash } satisfies VaultEvent)
-    return { path, hash, content }
   }
 
-  append(rel: string, markdown: string): Promise<{ hash: string }> {
+  /** `start` comes before it in a note that is new. */
+  append(rel: string, markdown: string, start = ""): Promise<{ hash: string }> {
     return this.edit(rel, (src) => {
       const eol = lineEnding(src)
-      const sep = !src ? "" : src.endsWith("\n") ? "" : eol
+      const sep = !src ? (existsSync(this.abs(rel)) ? "" : start) : src.endsWith("\n") ? "" : eol
       return `${src}${sep}${markdown.replace(/\r?\n/g, eol).replace(/(\r?\n)?$/, eol)}`
     })
   }
@@ -858,17 +890,17 @@ export class Vault extends EventEmitter {
   }
 
   /** No other program adds a review between the look at the log and what `run` adds to it. */
-  private withReviews<T>(run: () => T): T {
-    // This can need the lock for itself.
-    this.repaired(() => this.cards())
+  private withReviews<T>(run: (unsaved: LogEntry[]) => T): Promise<T> {
     return this.locked(() => {
+      this.repaired(() => this.cards())
       this.noticeReviews()
-      if (this.unsaved.length) {
+      const { unsaved } = this
+      if (unsaved.length) {
         const logged = new Set(this.entries.map((e) => e.id))
-        const again = this.unsaved.filter((e) => logged.has(e.id))
+        const again = unsaved.filter((e) => logged.has(e.id))
         if (again.length) this.appendEntries(again)
       }
-      return run()
+      return run(unsaved)
     })
   }
 
@@ -891,7 +923,7 @@ export class Vault extends EventEmitter {
       return find()
     }
     const notFound = () => new NotFoundError(`Block not found: ^${blockId}`)
-    const { path, hash } = this.editAt(
+    const { path, hash } = await this.editAt(
       () => {
         const path = find() ?? findMoved()
         if (path === undefined) throw notFound()
@@ -940,17 +972,21 @@ export class Vault extends EventEmitter {
     return id
   }
 
-  async rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
-    from = this.canonical(from)
-    const target = this.targetOf(from, noteKind(from) === "note" ? asNote(to) : to)
-    return { path: target, updated: this.move(from, target, false).updated }
+  rename(from: string, to: string): Promise<{ path: string; updated: string[] }> {
+    return this.locked(() => {
+      from = this.canonical(from)
+      const target = this.targetOf(from, noteKind(from) === "note" ? asNote(to) : to)
+      return { path: target, updated: this.move(from, target, false).updated }
+    })
   }
 
-  async renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
-    from = this.canonical(from)
-    to = this.targetOf(from, to)
-    if (to.startsWith(`${from}/`)) throw new Error(`Invalid path: ${to} is inside of ${from}`)
-    return { moved: this.move(from, to, true).moved }
+  renameFolder(from: string, to: string): Promise<{ moved: string[] }> {
+    return this.locked(() => {
+      from = this.canonical(from)
+      to = this.targetOf(from, to)
+      if (to.startsWith(`${from}/`)) throw new Error(`Invalid path: ${to} is inside of ${from}`)
+      return { moved: this.move(from, to, true).moved }
+    })
   }
 
   /** With the new spelling if it leads to `from` itself, as where only the case or the Unicode form of the name changes. */
@@ -971,7 +1007,7 @@ export class Vault extends EventEmitter {
     }
     let files = [from]
     const written: { note: string; before: string; after: string }[] = []
-    this.changeFiles(() => {
+    this.reindexAndReport(() => {
       if (isFolder) files = this.files().map((f) => f.path).filter((path) => path.startsWith(`${from}/`))
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
@@ -1070,23 +1106,26 @@ export class Vault extends EventEmitter {
     return { notes, relinked }
   }
 
-  async trash(rel: string): Promise<{ path: string }> {
-    rel = this.canonical(rel)
-    const src = join(this.root, rel)
-    if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
-    let dest = ""
-    this.reindex(rel, () => {
-      this.expectFolders(rel)
-      let folder = join(this.root, ".trash")
-      makeFolder(folder)
-      for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)
-      const name = fileName(rel)
-      dest = join(folder, name)
-      for (let i = 2; existsSync(dest); i++) dest = join(folder, name.replace(/(\.[^.]+)?$/, ` ${i}$1`))
-      moveFile(src, dest)
+  trash(rel: string): Promise<{ path: string }> {
+    return this.locked(() => {
+      rel = this.canonical(rel)
+      const src = join(this.root, rel)
+      if (!existsSync(src)) throw new NotFoundError(`Not found: ${rel}`)
+      let dest = ""
+      this.reindexAll(() => {
+        this.expectFolders(rel)
+        let folder = join(this.root, ".trash")
+        makeFolder(folder)
+        for (const path of foldersOf(rel)) folder = this.trashFolder(folder, path)
+        const name = fileName(rel)
+        dest = join(folder, name)
+        for (let i = 2; existsSync(dest); i++) dest = join(folder, name.replace(/(\.[^.]+)?$/, ` ${i}$1`))
+        moveFile(src, dest)
+        return [rel]
+      })
+      this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
+      return { path: relative(this.root, dest).split(sep).join("/") }
     })
-    this.emit("event", { type: "file", path: rel, deleted: true } satisfies VaultEvent)
-    return { path: relative(this.root, dest).split(sep).join("/") }
   }
 
   /** A folder in the trash for this one that the same users may use. */
@@ -1185,9 +1224,9 @@ export class Vault extends EventEmitter {
     }
     const row = card
     const now = opts.now ?? this.now()
-    // Without an id, the same answer after an error is taken for the one that failed.
-    const id = opts.id ?? this.unsaved.find((e) => !isUndo(e) && e.key === row.key && e.rating === rating)?.id
-    return this.withReviews(() => {
+    return this.withReviews((unsaved) => {
+      // Without an id, the same answer after an error is taken for the one that failed.
+      const id = opts.id ?? unsaved.find((e) => !isUndo(e) && e.key === row.key && e.rating === rating)?.id
       if (this.review(id)) return this.toDue(row, now)
       const before = this.states.get(row.key)?.card
       if (opts.reps !== undefined && opts.reps !== (before?.reps ?? 0)) throw new GradedError(row.key)
@@ -1198,7 +1237,7 @@ export class Vault extends EventEmitter {
     })
   }
 
-  importReviews(reviews: Review[]): number {
+  importReviews(reviews: Review[]): Promise<number> {
     return this.withReviews(() => {
       const known = new Set(this.entries.map((e) => e.id))
       const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
@@ -1210,7 +1249,7 @@ export class Vault extends EventEmitter {
   }
 
   /** Takes back the review with this id, or else the last one. */
-  undo(id?: string): { key: string } | undefined {
+  undo(id?: string): Promise<{ key: string } | undefined> {
     return this.withReviews(() => {
       const review = id === undefined ? lastReview(this.entries) : this.review(id)
       if (!review) return undefined

@@ -63,7 +63,7 @@ export function resolvePlan(vault: Vault, plan: ImportPlan): Step[] {
   return plan.files.map((f) => place(vault, f, planned))
 }
 
-export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
+export async function applyPlan(vault: Vault, plan: ImportPlan): Promise<ApplyResult> {
   // An invalid path stops the plan before anything is written.
   for (const f of plan.files) vault.expectFolders(vault.canonical(f.path))
   const result: ApplyResult = { written: [], renamed: [], skipped: [], reviews: 0 }
@@ -83,7 +83,7 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
   }
   for (let i = 0; i < plan.files.length; i += FILES_PER_LOCK) {
     let error: unknown
-    vault.changeFiles(() => {
+    await vault.changeFiles(() => {
       const targets: string[] = []
       try {
         write(plan.files.slice(i, i + FILES_PER_LOCK), targets)
@@ -95,6 +95,6 @@ export function applyPlan(vault: Vault, plan: ImportPlan): ApplyResult {
     })
     if (error) throw error
   }
-  result.reviews = vault.importReviews(plan.reviews)
+  result.reviews = await vault.importReviews(plan.reviews)
   return result
 }

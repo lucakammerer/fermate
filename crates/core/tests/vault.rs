@@ -320,7 +320,7 @@ fn a_path_outside_of_the_vault_or_hidden_is_refused() {
             assert!(matches!(result, Err(Error::InvalidPath(_))), "{path:?}");
         };
         refused(vault.write(path, "b", Base::Any).map(drop));
-        refused(vault.write_binary(path, b"b"));
+        refused(vault.write_binary(|_| path.to_owned(), b"b"));
         refused(vault.rename("a.md", &format!("{path}/.md")).map(drop));
         refused(vault.trash(path).map(drop));
         refused(vault.read(path).map(drop));
@@ -3520,7 +3520,7 @@ fn changes_of_other_programs_are_noticed_and_own_ones_reported_once() {
     vault.append("Mine.md", "more\n").unwrap();
     vault.rename("Old.md", "New.md").unwrap();
     vault.trash("Gone.md").unwrap();
-    vault.write_binary("cell.png", b"1").unwrap();
+    vault.write_binary(|_| "cell.png".into(), b"1").unwrap();
     drop(vault);
     std::thread::sleep(Duration::from_millis(500));
     watched.expect_events(&["+Mine.md", "+New.md", "+cell.png", "-Gone.md", "-Old.md"]);

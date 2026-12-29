@@ -95,7 +95,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const conflict = (key: string, [front, back = ""]: string[]) => report.conflicts.push({ key, front: fromAnkiHtml(front), back: fromAnkiHtml(back) })
   for (const [path, temps] of missing) await vault.ensureIds(path, temps).catch(skip)
   // The vault may have been open for a while.
-  vault.sync()
+  await vault.sync()
 
   const titleOf = (c: CardRow) => vault.courses.find((x) => x.id === c.course)?.title
   const deckFor = (c: CardRow) => {
@@ -279,10 +279,10 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     }
     state.reviews[deck] = rows.reduce((m, r) => Math.max(m, r[0]), state.reviews[deck] ?? 0)
   }
-  report.pulledReviews = vault.importReviews(reviews)
+  report.pulledReviews = await vault.importReviews(reviews)
 
   // A deleted note loses its schedule in Anki, so the card has to be gone for certain, and its reviews are in the log by now.
-  vault.sync()
+  await vault.sync()
   const current = vault.cards()
   const live = new Set(current.map((c) => c.key))
   const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL && !n.pulled)

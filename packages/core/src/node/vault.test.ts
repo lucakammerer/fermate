@@ -280,7 +280,7 @@ describe("vault", () => {
     await v.append("Mine.md", "more\n")
     await v.rename("Old.md", "New.md")
     await v.trash("Gone.md")
-    await v.writeBinary("cell.png", new Uint8Array([1]))
+    await v.writeBinary(() => "cell.png", new Uint8Array([1]))
     await new Promise((r) => setTimeout(r, 500))
     await expectEvents("+Mine.md", "-Old.md", "+New.md", "-Gone.md", "+cell.png")
 
@@ -417,7 +417,7 @@ describe("vault", () => {
     const c = await v.grade(v.cards()[0].key, 4)
     await v.grade(c.key, 1)
     expect(v.state(c.key)?.history).toHaveLength(2)
-    expect(v.undo()?.key).toBe(c.key)
+    expect((await v.undo())?.key).toBe(c.key)
     expect(v.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
     const reopened = await open(dir)
     expect(reopened.state(c.key)?.history.map((h) => h.rating)).toEqual([4])
@@ -450,8 +450,8 @@ describe("vault", () => {
     const v = await open(dir)
     await v.grade(KEY, 3, { id: "mine" })
     await v.grade(KEY, 1, { id: "later" })
-    expect(v.undo("unknown")).toBeUndefined()
-    expect([v.undo("mine")?.key, v.undo("mine")?.key]).toEqual([KEY, KEY])
+    expect(await v.undo("unknown")).toBeUndefined()
+    expect([await v.undo("mine"), await v.undo("mine")]).toEqual([{ key: KEY }, { key: KEY }])
     expect(v.state(KEY)?.history.map((h) => h.rating)).toEqual([1])
     expect(readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(3)
   })
@@ -461,7 +461,7 @@ describe("vault", () => {
     const v = await open(dir)
     const key = v.cards().find((c) => c.blockId)!.key
     const at = (d: number) => new Date(2026, 8, d, 12).toISOString()
-    for (const d of [10, 1, 5]) v.importReviews([{ id: `x${d}`, key, rating: 3, ts: at(d) }])
+    for (const d of [10, 1, 5]) await v.importReviews([{ id: `x${d}`, key, rating: 3, ts: at(d) }])
     expect(v.state(key)?.history.map((h) => new Date(h.ts).getDate())).toEqual([1, 5, 10])
   })
 
@@ -603,7 +603,7 @@ describe("vault", () => {
     append(`\r\n${line("d", 4)}`)
     v.loadReviews()
     append(line("e", 5).trimEnd())
-    expect(v.undo()).toEqual({ key: KEY })
+    expect(await v.undo()).toEqual({ key: KEY })
     expect(history()).toEqual(["a", "b", "c", "d"])
     // Another program that adds to a line breaks it.
     append(line("f", 6).trimEnd())
@@ -619,13 +619,13 @@ describe("vault", () => {
     await v.grade(KEY, 3)
     await v.grade(KEY, 3)
     other.loadReviews()
-    v.undo()
-    other.undo()
+    await v.undo()
+    await other.undo()
     expect(other.state(KEY)).toBeUndefined()
 
     const review = { id: "anki-1", key: KEY, rating: 3 as const, ts: "2026-10-05T08:00:00Z" }
-    expect(v.importReviews([review])).toBe(1)
-    expect(other.importReviews([review])).toBe(0)
+    expect(await v.importReviews([review])).toBe(1)
+    expect(await other.importReviews([review])).toBe(0)
   })
 
   it("makes a card due when the button said, also after a clock that was ahead", async () => {
@@ -714,8 +714,8 @@ describe("vault", () => {
       await v.grade(key, rating, { now })
       counted.push(now.getTime())
     }
-    const undo = (v: Vault) => {
-      v.undo()
+    const undo = async (v: Vault) => {
+      await v.undo()
       counted.pop()
     }
     await grade(a, 3)
@@ -723,13 +723,13 @@ describe("vault", () => {
     writeFileSync(join(roots[1], ".fermate/reviews.jsonl"), read(roots[0]))
     await expect.poll(() => history(b), { timeout: 4000 }).toEqual(counted)
 
-    undo(b)
+    await undo(b)
     const copies = ["reviews.sync-conflict-20261001-120000-ABCDEFG.jsonl", "reviews (conflicted copy).jsonl"]
     for (const [i, name] of copies.entries()) {
       for (const v of [a, b]) {
         await grade(v, 3)
         await grade(v, 1)
-        undo(v)
+        await undo(v)
       }
       const [kept, copy] = [read(roots[i]), read(roots[1 - i])]
       for (const [root, v] of [[roots[0], a], [roots[1], b]] as const) {
@@ -739,7 +739,7 @@ describe("vault", () => {
         expect(v.state(key)).toEqual((await open(root)).state(key))
       }
       await grade(a, 1)
-      undo(a)
+      await undo(a)
       expect(history(a)).toEqual(counted)
       expect(read(roots[0]).startsWith(kept)).toBe(true)
       expect(read(roots[0], name)).toBe(copy)
@@ -767,7 +767,7 @@ describe("vault", () => {
       ".fermate/reviews (conflicted copy).jsonl": reviewLine("phone", "2026-10-10"),
     })
     const v = await open(dir)
-    v.importReviews([{ id: "anki", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }])
+    await v.importReviews([{ id: "anki", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }])
     expect(v.state(KEY)?.history.map((h) => h.id)).toEqual(["laptop", "anki", "phone"])
     expect(v.state(KEY)).toEqual((await open(dir)).state(KEY))
   })
@@ -1258,8 +1258,8 @@ aliases: ['${"`"}', DNA]
     const plan = { ...emptyPlan(), files: [{ path: "Bio\\Cell.md", content: "new" }] }
     const target = "Bio\\Cell (imported).md"
     expect(resolvePlan(v, plan)).toMatchObject([{ action: "rename", target }])
-    expect(applyPlan(v, plan).renamed).toEqual([{ from: "Bio\\Cell.md", to: target }])
-    expect(applyPlan(v, plan).skipped).toEqual(["Bio\\Cell.md"])
+    expect((await applyPlan(v, plan)).renamed).toEqual([{ from: "Bio\\Cell.md", to: target }])
+    expect((await applyPlan(v, plan)).skipped).toEqual(["Bio\\Cell.md"])
     expect(await v.renameFolder("Bio", "Chem")).toEqual({ moved: ["Chem/x\\y.md", "Chem/z.md"] })
     const paths = [target, "Bio\\Cell.md", "Chem/x\\y.md", "Chem/z.md"]
     expect([...snapshot(dir).keys()].sort()).toEqual(paths)
@@ -1320,7 +1320,7 @@ aliases: ['${"`"}', DNA]
     const v = await open(dir)
     await expect(v.write("New/b\0.md", "")).rejects.toThrow("Invalid path")
     const files = ["c.md", "b\0.md"].map((path) => ({ path, content: "" }))
-    expect(() => applyPlan(v, { ...emptyPlan(), files })).toThrow("Invalid path")
+    await expect(applyPlan(v, { ...emptyPlan(), files })).rejects.toThrow("Invalid path")
     expect(readdirSync(dir)).toEqual([".fermate", "a.md"])
   })
 
@@ -1712,7 +1712,7 @@ aliases: ['${"`"}', DNA]
     index.close()
     writeFileSync(join(dir, "Bio.md"), CARD.replace("DNA", "RNA"))
     utimesSync(join(dir, "Bio.md"), 1_700_000_001, 1_700_000_001)
-    v.sync()
+    await v.sync()
     expect(v.cards().map((c) => c.back)).toEqual(["RNA"])
   })
 
@@ -1741,7 +1741,7 @@ aliases: ['${"`"}', DNA]
     expect(events).toEqual(["Cell.md", "Cell.md"])
     damage()
     writeFileSync(join(dir, "Heart.md"), "- Nucleus >> none\n")
-    v.sync()
+    await v.sync()
     expect(v.search("nucleus")).toHaveLength(3)
     expect(other.search("nucleus")).toHaveLength(3)
     damage()
@@ -1804,13 +1804,13 @@ aliases: ['${"`"}', DNA]
     // Now the index cannot be made again either.
     rmSync(index)
     mkdirSync(index)
-    expect(() => v.undo()).toThrow()
+    await expect(v.undo()).rejects.toThrow()
     rmSync(index, { recursive: true })
-    expect(v.undo()).toEqual({ key: KEY })
+    expect(await v.undo()).toEqual({ key: KEY })
     expect(reps(v)).toBe(2)
 
     await damage()
-    expect(v.undo()).toEqual({ key: KEY })
+    expect(await v.undo()).toEqual({ key: KEY })
     expect(reps(v)).toBe(1)
 
     await damage()
@@ -2154,13 +2154,13 @@ aliases: ['${"`"}', DNA]
       for (const folder of ["Shared", "Group"]) await expect(other.renameFolder(folder, "New")).rejects.toThrow("EACCES")
       // A note or folder can also become private while the vault is open.
       for (const path of ["Bio.md", "Later"]) chmodSync(join(dir, path), 0)
-      other.changeFiles(() => ["Bio.md", "Later/e.md"])
+      await other.changeFiles(() => ["Bio.md", "Later/e.md"])
       expect(other.cards()).toEqual([])
     } finally {
       user.mockRestore()
       for (const path of [...secrets, ...["Bio.md", "Later", "Listed"].map((path) => join(dir, path))]) chmodSync(path, 0o700)
     }
-    v.sync()
+    await v.sync()
     expect(v.cards().map((c) => c.path)).toEqual(["Bio.md", "Bio.md", "Group/Private/b.md", "Later/e.md", "Listed/c.md", "Shared/Secret.md"])
   })
 
@@ -2187,7 +2187,7 @@ aliases: ['${"`"}', DNA]
     expect(readFileSync(join(dir, "Linear Algebra/course.md"), "utf8")).toContain("- [[Eigenvalues and Eigenvectors]]\n- [[04 Determinants]]")
     expect(v.cards().some((c) => c.path === "Linear Algebra/Eigen/Eigenvalues and Eigenvectors.md")).toBe(true)
     writeFileSync(join(dir, "Notes.md"), "See [[Lineare Algebra]].\n")
-    v.sync()
+    await v.sync()
     expect(v.resolve("LA")).toBe("Linear Algebra/course.md")
     expect(v.backlinks("Linear Algebra/course.md").map((b) => b.path)).toContain("Notes.md")
     const moved = await v.renameFolder("Linear Algebra/Eigen", "Archive/Eigen")
@@ -2209,7 +2209,7 @@ aliases: ['${"`"}', DNA]
     expect(preview(v, `02 Linear Maps#^${id}`).markdown).toBe("- Three ways to compute the rank of a matrix >>1.\n  - Row echelon form and count the nonzero rows\n  - Maximal number of independent columns\n  - Largest nonzero minor")
     expect(tagged(v, "example").lines.map((l) => l.path)).toEqual(["Linear Algebra/01 Vector Spaces.md"])
     writeFileSync(join(dir, "Notes.md"), "Remember the Pipelining hazards.\n")
-    v.sync()
+    await v.sync()
     const m = unlinked(v, "Rechnerarchitektur/04 Pipelining.md")
     expect(m.map((x) => x.path)).toContain("Notes.md")
     await linkMention(v, "Notes.md", 0, "Rechnerarchitektur/04 Pipelining.md")
@@ -2433,7 +2433,7 @@ aliases: ['${"`"}', DNA]
     const v = await open(dir)
     const files = [["a.md", "1"], ["./a.md", "2"], ["a.md", "2"], ["Bio/b.md", "same"], ["new.md", "3"], ["new.md", "4"], ["c", "5"]]
     const plan = { ...emptyPlan(), files: files.map(([path, content]) => ({ path, content })) }
-    expect(() => applyPlan(v, { ...plan, files: [...plan.files, { path: "../b.md", content: "" }] })).toThrow("Invalid path")
+    await expect(applyPlan(v, { ...plan, files: [...plan.files, { path: "../b.md", content: "" }] })).rejects.toThrow("Invalid path")
     const before = snapshot(dir)
     const steps = resolvePlan(v, plan)
     expect(snapshot(dir)).toEqual(before)
@@ -2446,12 +2446,12 @@ aliases: ['${"`"}', DNA]
       ["rename", "new (imported).md"],
       ["rename", "c (imported)"],
     ])
-    expect(applyPlan(v, plan).renamed.map((r) => r.to)).toEqual(steps.filter((s) => s.action === "rename").map((s) => s.target))
+    expect((await applyPlan(v, plan)).renamed.map((r) => r.to)).toEqual(steps.filter((s) => s.action === "rename").map((s) => s.target))
     const after = snapshot(dir)
     for (const [path, content] of before) expect(after.get(path), path).toEqual(content)
     for (const [i, s] of steps.entries()) expect(after.get(s.target)?.toString(), s.target).toBe(files[i][1])
     expect(v.files().map((f) => f.path)).toEqual([...after.keys()].sort())
-    expect(applyPlan(v, plan)).toMatchObject({ written: [], renamed: [] })
+    expect(await applyPlan(v, plan)).toMatchObject({ written: [], renamed: [] })
     expect(snapshot(dir)).toEqual(after)
   })
 
@@ -2462,7 +2462,7 @@ aliases: ['${"`"}', DNA]
     for (const path of ["Linked/b.md", "Linked/new/b.md", "LICENSE/b.md"]) {
       const plan = { ...emptyPlan(), files: ["a.md", path].map((path) => ({ path, content: "x" })) }
       expect(() => resolvePlan(v, plan), path).toThrow("is a link or a file")
-      expect(() => applyPlan(v, plan), path).toThrow("is a link or a file")
+      await expect(applyPlan(v, plan), path).rejects.toThrow("is a link or a file")
     }
     expect([readdirSync(outside), v.files().map((f) => f.path), existsSync(join(dir, "a.md"))]).toEqual([[], ["LICENSE"], false])
   })
@@ -2476,7 +2476,7 @@ aliases: ['${"`"}', DNA]
       const files = Array.from({ length: 300 }, (_, i) => ({ path: i + ".md", content: name }))
       console.log("ready")
       process.stdin.once("data", async () => {
-        applyPlan(v, { files, reviews: [], warnings: [] })
+        await applyPlan(v, { files, reviews: [], warnings: [] })
         await v.close()
         process.exit()
       })`
@@ -2508,7 +2508,7 @@ aliases: ['${"`"}', DNA]
     await v.append("bio/cell.md", "- e >> f")
     await v.append("bio/new.md", "- g >> h")
     await v.append(nfd.normalize("NFC"), "- i >> j")
-    applyPlan(v, { ...emptyPlan(), files: [{ path: "BIO/plan.md", content: "- k >> l\n" }] })
+    await applyPlan(v, { ...emptyPlan(), files: [{ path: "BIO/plan.md", content: "- k >> l\n" }] })
     await expectAsOnDisk(v, dir)
   })
 

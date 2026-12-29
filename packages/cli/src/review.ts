@@ -37,7 +37,7 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       if (k === "u") {
         const last = lastReview(vault.reviewEntries())
         if (last && last.id === done.at(-1)) {
-          vault.undo()
+          await vault.undo()
           done.pop()
         } else console.log(dim("nothing to undo, the last review is not from this session"))
         continue

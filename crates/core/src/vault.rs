@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
@@ -403,6 +403,25 @@ impl Vault {
         self.schedule(None)
     }
 
+    pub(crate) fn write_lock(&self) -> Result<WriteLock> {
+        make_dir(&self.dir)?;
+        WriteLock::open(&self.dir)
+    }
+
+    /// Runs this without waiting for the lock, which the caller has to hold.
+    pub(crate) fn locked<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        /// Also resets it after a panic, as other requests of a server go on with the vault.
+        struct Held<'a>(&'a mut Vault);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                self.0.lock.is_held = false;
+            }
+        }
+        let held = Held(self);
+        held.0.lock.is_held = true;
+        run(held.0)
+    }
+
     /// Runs this while no other program writes, once the index is the file that all of them use.
     fn transaction<T>(&mut self, run: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         let _locked = self.lock.take()?;
@@ -542,9 +561,8 @@ impl Vault {
     }
 
     /// Takes the place of one whose text search is damaged. That is not checked when a vault
-    /// opens, so it only shows in use.
+    /// opens, so it only shows in use. Needs the lock.
     fn new_index(&self, damaged: &Connection) -> Result<(Connection, HashMap<String, Seen>)> {
-        let _locked = self.lock.take()?;
         // Another program may have made a new one already.
         if !matches!(begin(damaged), Ok(None)) {
             delete_index(&index_path(&self.dir)?)?;
@@ -554,6 +572,7 @@ impl Vault {
 
     /// Returns what the new index has. What of it is still to be reported is up to the caller.
     fn renew(&mut self) -> Result<HashMap<String, Seen>> {
+        let _locked = self.lock.take()?;
         let renewed = self.renewed.take();
         let (index, seen) = self.new_index(renewed.as_ref().unwrap_or(&self.db))?;
         self.db = index;
@@ -689,12 +708,13 @@ impl Vault {
 
     /// No other program adds a review between the look at the log and what `run` adds to it.
     fn with_reviews<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        // This can need the lock for itself.
+        if !self.lock.is_held {
+            // The one of the vault would stay borrowed.
+            let lock = self.write_lock()?;
+            let _locked = lock.take()?;
+            return self.locked(|vault| vault.with_reviews(run));
+        }
         self.repaired(|vault| vault.cards().map(|_| ()))?;
-        // The one of the vault would stay borrowed.
-        make_dir(&self.dir)?;
-        let lock = WriteLock::open(&self.dir)?;
-        let _locked = lock.take()?;
         self.load_reviews()?;
         let unsaved = self.log.unsaved();
         if !unsaved.is_empty() {
@@ -1120,11 +1140,17 @@ impl Vault {
         Ok(Written { path, hash })
     }
 
-    pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
-        let path = self.canonical(path)?;
-        self.change_file(&path, |vault| {
+    /// `find` looks for a free place when no other program can take it any more.
+    pub fn write_binary(
+        &mut self,
+        find: impl FnOnce(&Self) -> String,
+        content: &[u8],
+    ) -> Result<()> {
+        self.change_files(|vault| {
+            let path = vault.canonical(&find(vault))?;
             vault.expect_free(&path)?;
-            vault.put(&path, content, || Ok(true)).map(drop)
+            vault.put(&path, content, || Ok(true))?;
+            Ok(((), vec![path]))
         })
     }
 
@@ -1176,7 +1202,7 @@ impl Vault {
         self.edit_with(path, |_, source| change(source))
     }
 
-    fn edit_with(
+    pub(crate) fn edit_with(
         &mut self,
         path: &str,
         change: impl FnMut(&Self, &str) -> Result<String>,
@@ -1205,13 +1231,27 @@ impl Vault {
     }
 
     pub fn append(&mut self, path: &str, markdown: &str) -> Result<Written> {
-        self.edit(path, |source| {
+        self.append_after(path, "", markdown)
+    }
+
+    /// `start` comes before it in a note that is new.
+    pub(crate) fn append_after(
+        &mut self,
+        path: &str,
+        start: &str,
+        markdown: &str,
+    ) -> Result<Written> {
+        self.edit_with(path, |vault, source| {
             let eol = line_ending(source);
             let is_open = !source.is_empty() && !source.ends_with('\n');
             let markdown = markdown.replace("\r\n", "\n");
             let markdown = markdown.strip_suffix('\n').unwrap_or(&markdown);
             let markdown = markdown.replace('\n', eol);
-            let start = if is_open { eol } else { "" };
+            let start = match is_open {
+                true => eol,
+                false if source.is_empty() && !vault.root.join(path).exists() => start,
+                false => "",
+            };
             Ok(format!("{source}{start}{markdown}{eol}"))
         })
     }
@@ -1600,10 +1640,12 @@ impl Vault {
         })
     }
 
-    /// Reads the text search, and once more from a new index if this one is damaged.
+    /// Reads the text search, and once more from a new index if this one is damaged. Fails instead
+    /// of waiting for a program that writes, as other requests of a server wait for the vault.
     fn found<T>(&self, find: impl Fn(&Self) -> Result<T>) -> Result<T> {
         match find(self) {
             Err(Error::Index(error)) if is_damage(&error) => {
+                let _locked = self.lock.take_now()?;
                 let renewed = self.renewed.borrow();
                 let (index, _) = self.new_index(renewed.as_ref().unwrap_or(&self.db))?;
                 drop(renewed);
@@ -2064,7 +2106,12 @@ fn search_words(text: &str) -> Vec<String> {
 pub(crate) struct WriteLock {
     turn: Connection,
     lock: Connection,
+    /// Whoever uses the vault has the lock already.
+    is_held: bool,
 }
+
+/// How long to wait for another program.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 impl WriteLock {
     pub(crate) fn open(dir: &Path) -> Result<Self> {
@@ -2082,20 +2129,36 @@ impl WriteLock {
             if db.is_readonly("main")? {
                 return Err(Error::File(path, ErrorKind::PermissionDenied.into()));
             }
-            db.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
+            db.busy_timeout(PATIENCE)?;
+            db.execute_batch("PRAGMA journal_mode = MEMORY")?;
             Ok(db)
         };
         Ok(Self {
             turn: open("turn.db")?,
             lock: open("lock.db")?,
+            is_held: false,
         })
     }
 
     /// Only the one that has the turn waits for the lock, or a program that writes without a break
-    /// would leave no gap for it.
-    pub(crate) fn take(&self) -> rusqlite::Result<Transaction<'_>> {
+    /// would leave no gap for it. None if the lock is held already.
+    pub(crate) fn take(&self) -> rusqlite::Result<Option<Transaction<'_>>> {
+        if self.is_held {
+            return Ok(None);
+        }
         let _turn = Transaction::new_unchecked(&self.turn, TransactionBehavior::Immediate)?;
-        Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate)
+        Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate).map(Some)
+    }
+
+    /// Like `take`, but fails if another program has the lock.
+    pub(crate) fn take_now(&self) -> rusqlite::Result<Option<Transaction<'_>>> {
+        if self.is_held {
+            return Ok(None);
+        }
+        self.lock.busy_timeout(Duration::ZERO)?;
+        let locked = Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate);
+        self.lock.busy_timeout(PATIENCE)?;
+        locked.map(Some)
     }
 }
 
