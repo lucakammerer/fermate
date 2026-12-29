@@ -1,0 +1,57 @@
+# Only while the branch is in work.
+name: sample
+
+on:
+  push:
+    branches: [work/sample]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sample
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run packages/core/src/node/demo.test.ts apps/server/src/demo.test.ts apps/web/site
+      - if: ${{ !cancelled() }}
+        run: pnpm typecheck
+      - if: ${{ !cancelled() }}
+        run: pnpm lint
+
+  pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: |
+          cd .github/probe
+          npm pack @fontsource-variable/inter@5
+          tar xzf fontsource-variable-inter-*.tgz --strip-components=1
+          cd ../..
+          cp .github/probe/pdf.mjs scripts/pdf.mjs
+          mkdir -p .run/out
+          node scripts/pdf.mjs .github/probe/pdf.html .run/out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pdf
+          path: .run/out
+          include-hidden-files: true
