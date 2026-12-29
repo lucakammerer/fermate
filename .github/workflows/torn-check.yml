@@ -1,0 +1,105 @@
+name: torn-check
+
+on:
+  push:
+    branches: [work/torn-check]
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [before, after]
+        part: [mcp, anki]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: matrix.state == 'before'
+        run: git checkout -q eaa6b62 -- packages apps
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run packages/${{ matrix.part }}/src/torn-check.test.ts --reporter=verbose
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [before, after]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: matrix.state == 'before'
+        run: git checkout -q eaa6b62 -- crates
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: torn-check-${{ matrix.state }}-${{ hashFiles('crates/**', 'Cargo.lock') }}
+          restore-keys: torn-check-${{ matrix.state }}-
+      - run: cargo test --locked -p fermate-core --test torn_check --no-run
+      - run: cargo test --locked -p fermate-core --test torn_check -- --nocapture --test-threads=1
+      - if: always()
+        run: |
+          sudo apt-get install -y faketime >/dev/null
+          failed=0
+          for offset in -0.1 -0.3 -1 +0.1 +1; do
+            echo "clock $offset s"
+            NO_FAKE_STAT=1 FAKETIME_DONT_FAKE_MONOTONIC=1 faketime -f "$offset" cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture || failed=1
+          done
+          exit $failed
+
+  # A share that root mounted for everybody, as for a network drive or a disk of Windows.
+  mounts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [before, after]
+        kind: [cifs, ntfs3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: matrix.state == 'before'
+        run: git checkout -q eaa6b62 -- packages apps
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y samba cifs-utils ntfs-3g "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y samba cifs-utils ntfs-3g >/dev/null
+          sudo mkdir -p /mnt/check /srv/share
+          if [ "$KIND" = cifs ]; then
+            sudo chmod 777 /srv/share
+            printf '[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = root\n[global]\nmap to guest = Bad User\n' | sudo tee /etc/samba/smb.conf >/dev/null
+            sudo systemctl restart smbd
+            sudo mount -t cifs -o guest,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/check
+          else
+            truncate -s 300M disk.img
+            mkntfs -F -Q disk.img >/dev/null
+            sudo mount -t ntfs3 -o loop,uid=0,gid=0,umask=000 disk.img /mnt/check
+          fi
+          mount | grep /mnt/check
+          touch /mnt/check/x && (touch -d '1 hour ago' /mnt/check/x || echo "times cannot be set")
+        env:
+          KIND: ${{ matrix.kind }}
+      - run: TMPDIR=/mnt/check pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays" --reporter=verbose
