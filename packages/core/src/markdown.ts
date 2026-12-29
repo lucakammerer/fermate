@@ -731,6 +731,9 @@ export function basename(path: string): string {
   return name.replace(/\.md$/i, "")
 }
 
+/** For text that stands with every line or card below it, which would otherwise take a hundred times the size of the note. */
+export const shortened = (text: string, length = 200) => (text.length > length ? `${text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "")}…` : text)
+
 export function parseNote(path: string, text: string): ParsedNote {
   const blocks = parseBlocks(text)
   const fmBlock = blocks[0]?.kind === "frontmatter" ? blocks[0] : undefined
@@ -748,5 +751,5 @@ export function parseNote(path: string, text: string): ParsedNote {
   }
   const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1 && b.text.trim())
   const title = typeof frontmatter.title === "string" && frontmatter.title.trim() ? frontmatter.title : h1 ? h1.text.trim() : basename(path).normalize("NFC")
-  return { frontmatter, blocks, links, tags: [...tags], title }
+  return { frontmatter, blocks, links, tags: [...tags], title: shortened(title) }
 }
