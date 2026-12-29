@@ -33,11 +33,8 @@ import {
 import { type App, Component, type Events, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, TFile, debounce } from "obsidian"
 import { cardHighlighter, highlightRendered } from "./highlight"
 
-/** A save would then give a note from Windows the line endings of the editor and change nothing else. */
-function differsOnlyInEndings(view: MarkdownView): boolean {
-  const [before, now] = [view.data, view.getViewData()]
-  return before !== now && before?.replace(/\r\n?/g, "\n") === now.replace(/\r\n?/g, "\n")
-}
+/** Text as the editor has it. */
+const inEditor = (text?: string) => text?.replace(/\r\n?/g, "\n")
 
 export default class FermatePlugin extends Plugin {
   cards: CardRow[] = []
@@ -133,7 +130,13 @@ export default class FermatePlugin extends Plugin {
   /** Obsidian saves what is typed two seconds later. An id that is written before that can end up in the middle of it. */
   saveNotes(path?: string): Promise<void>[] {
     const views = this.app.workspace.getLeavesOfType("markdown").map(({ view }) => view).filter((view) => view instanceof MarkdownView)
-    return views.filter((view) => (path === undefined || view.file?.path === path) && !differsOnlyInEndings(view)).map((view) => view.save())
+    return views.map(async (view) => {
+      const { file } = view
+      if (!file || (path !== undefined && file.path !== path)) return
+      const saved = await this.app.vault.cachedRead(file).catch(() => undefined)
+      // Obsidian takes a note from Windows for changed and would give it other line endings.
+      if (inEditor(saved) !== inEditor(view.getViewData())) await view.save()
+    })
   }
 
   reps(key: string): number {
@@ -328,7 +331,8 @@ class ReviewModal extends Modal {
     a.createDiv({ cls: "fermate-label", text: "Answer" })
     const back = a.createDiv({ cls: "fermate-back" })
     const bar = el.createDiv({ cls: "fermate-bar" })
-    const render = (markdown: string, to: HTMLElement) => MarkdownRenderer.render(this.app, markdown, to, card.path, this.view)
+    // With `async`, as it can also throw at once.
+    const render = async (markdown: string, to: HTMLElement) => MarkdownRenderer.render(this.app, markdown, to, card.path, this.view)
     await drawn([render(card.front, front), ...(isAnswer ? [render(card.back, back)] : [])])
     if (!isAnswer) {
       bar.createEl("button", { cls: "mod-cta", text: "Show answer (Space)" }).onclick = () => this.reveal()
