@@ -11,11 +11,15 @@ const asCode = (text: string) => `\`${text.replace(/`/g, "'")}\``
 
 /** Text in which `std::vector`, `a >> b` or `{{ name }}` makes no card, because it is code. */
 export function literal(text: string): string {
-  const syntax = maskInline(text).matchAll(/[^\s\p{Cc}*]*(?:>>|<<|<>|::|;;|\{\{[^\p{Cc}]*?\}\}|\{\{)[^\s\p{Cc}*]*?(?=[.,?!:]?(?:[\s\p{Cc}*]|$))/gu)
-  const out = [...syntax].reduceRight((t, m) => {
+  const syntax = maskInline(text).matchAll(/(?<![^\s\p{Cc}*])[^\s\p{Cc}*]*(?:>>|<<|<>|::|;;|\{\{[^\p{Cc}]{0,1000}?\}\}|\{\{)[^\s\p{Cc}*]*?(?=[.,?!:]?(?:[\s\p{Cc}*]|$))/gu)
+  let out = ""
+  let at = 0
+  for (const m of syntax) {
     const end = m.index + m[0].length
-    return `${t.slice(0, m.index)}${asCode(t.slice(m.index, end))}${t.slice(end)}`
-  }, text)
+    out += text.slice(at, m.index) + asCode(text.slice(m.index, end))
+    at = end
+  }
+  out += text.slice(at)
   return findDelimiter(out) || hasCloze(out) ? asCode(text) : out
 }
 
