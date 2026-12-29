@@ -135,7 +135,9 @@ fn own_scripts(page: &str) -> String {
     let hashes: String = inline
         .map(|code| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(code))))
         .collect();
-    format!("script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'")
+    format!(
+        "script-src 'self' 'wasm-unsafe-eval'{hashes}; object-src 'none'; base-uri 'none'; form-action 'none'"
+    )
 }
 
 /// The names of the files in `assets` change with their content.

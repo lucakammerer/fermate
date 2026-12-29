@@ -98,7 +98,7 @@ export function contentOf(file: string): ReadableStream<Uint8Array> {
  */
 function onlyOwnScripts(html: string): string {
   const inline = [...html.matchAll(/<script>([^]*?)<\/script>/g)].map(([, code]) => ` 'sha256-${createHash("sha256").update(code).digest("base64")}'`)
-  return `script-src 'self' 'wasm-unsafe-eval'${inline.join("")}; object-src 'none'; base-uri 'none'`
+  return `script-src 'self' 'wasm-unsafe-eval'${inline.join("")}; object-src 'none'; base-uri 'none'; form-action 'none'`
 }
 
 type Answer = Response | Promise<Response>
