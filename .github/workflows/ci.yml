@@ -78,8 +78,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [typescript, rust]
+        include:
+          - { server: typescript, browser: chromium }
+          - { server: rust, browser: chromium }
+          - { server: typescript, browser: firefox }
+          - { server: typescript, browser: webkit }
     env:
+      BROWSER: ${{ matrix.browser }}
       FERMATE_VAULT: .run/demo-vault
       FERMATE_WEB_DIR: apps/web/dist
       PORT: 4747
@@ -91,7 +96,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      # Chromium also prints the PDF that is marked in the others.
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium ${{ matrix.browser }}
       - run: pnpm build
       - run: pnpm demo --reset --from demo-vault
       - if: matrix.server == 'rust'
