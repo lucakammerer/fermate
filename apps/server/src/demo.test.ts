@@ -22,14 +22,14 @@ const cookieOf = (page: Response) => /^fermate_demo=([^;]+)/.exec(page.headers.g
 
 type Visitor = Awaited<ReturnType<typeof visit>>
 /** Someone who opens the app. */
-async function visit(from?: string) {
-  const id = cookieOf(await ask("/demo/", {}, from))!
+async function visit(from?: string, base = "/demo") {
+  const id = cookieOf(await ask(`${base}/`, {}, from))!
   const headers = { cookie: `fermate_demo=${id}` }
   const api = (method: string, path: string, body?: unknown) =>
-    ask(`/demo/api/${path}`, { method, headers, body: body === undefined || body instanceof Uint8Array ? (body as RequestInit["body"]) : JSON.stringify(body) }, from)
+    ask(`${base}/api/${path}`, { method, headers, body: body === undefined || body instanceof Uint8Array ? (body as RequestInit["body"]) : JSON.stringify(body) }, from)
   return {
     id,
-    page: (path = "") => ask(`/demo/${path}`, { headers }, from),
+    page: (path = "") => ask(`${base}/${path}`, { headers }, from),
     api,
     status: async (method: string, path: string, body?: unknown) => (await api(method, path, body)).status,
     read: async (path: string) => (await (await api("GET", `file?path=${encodeURIComponent(path)}`)).json()) as { content: string; error?: string },
@@ -54,9 +54,11 @@ beforeEach(async () => {
     "web/sw.js": "sw()",
     "web/site/en.html": "website in English",
     "web/site/sitemap.xml": "<urlset/>",
-    "notes/Bio/course.md": "# Bio\n",
-    "notes/Bio/Cell.md": "- Nucleus >> DNA\n- Ribosome >> [[Inbox]]\n",
-    "notes/Inbox.md": "- a\n",
+    "notes/de/Bio/course.md": "# Bio\n",
+    "notes/de/Bio/Cell.md": "- Nucleus >> DNA\n- Ribosome >> [[Inbox]]\n",
+    "notes/de/Inbox.md": "- a\n",
+    "notes/en/Chemistry/course.md": "# Chemistry\n",
+    "notes/en/Tasks.md": "- b >> c\n",
     "run/copy-left/Private.md": "from the run before",
   })) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -88,7 +90,7 @@ it("has the website on / and the app on /demo/, which is not for search engines"
   expect(page.headers.get("cache-control")).toBe("private, no-cache")
   expect(page.headers.get("set-cookie")).toMatch(/^fermate_demo=[\w.-]{60,}; Max-Age=43200; Path=\/demo; HttpOnly; Secure; SameSite=Lax$/)
   const html = await page.text()
-  expect(html).toMatch(/^<html data-demo data-base="\/demo\/"><script src="\/demo\/assets\/app-1.js">/)
+  expect(html).toMatch(/^<html data-demo="de" data-base="\/demo\/"><script src="\/demo\/assets\/app-1.js">/)
   expect(html).toContain('"/api/file?path=Inbox.md":{"content":"- a\\n"')
   expect((await demo.app.request("http://localhost/demo/")).headers.get("set-cookie")).not.toContain("Secure")
   expect(await (await ask("/demo/assets/app-1.js")).text()).toBe("app()")
@@ -96,6 +98,19 @@ it("has the website on / and the app on /demo/, which is not for search engines"
   for (const path of ["/", "/en", "/head.js", "/demo/", "/demo/sw.js", "/demo/assets/gone.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("private, no-cache")
   for (const path of ["/assets/main-1.js", "/demo/assets/app-1.js"]) expect((await ask(path)).headers.get("cache-control"), path).toBe("public, max-age=31536000, immutable")
   for (const path of ["/index.html", "/api/files", "/assets/app-1.js", "/note/Inbox.md", "/site/index.html"]) expect((await ask(path)).status, path).toBe(404)
+})
+
+it("has the notes of each language at an address of its own", async () => {
+  // Nobody has asked for the others yet, so they take no memory.
+  expect(readdirSync(dir)).toEqual(["sample-2026-12-28-de"])
+  const page = await ask("/en/demo/note/Tasks.md")
+  expect([page.headers.get("set-cookie"), page.headers.get("x-robots-tag")]).toEqual([expect.stringMatching(/; Path=\/en\/demo; /), "noindex"])
+  expect(await page.text()).toMatch(/^<html data-demo="en" data-base="\/en\/demo\/"><script src="\/en\/demo\/assets\/app-1.js">[^]*"\/api\/file\?path=Tasks.md":\{"content":"- b >> c /)
+  const [german, english] = [await visit(), await visit(undefined, "/en/demo")]
+  expect([await german.files(), await english.files()]).toEqual([["Bio/Cell.md", "Bio/course.md", "Inbox.md"], ["Chemistry/course.md", "Tasks.md"]])
+  await english.write("Mine.md", "a\n")
+  expect([await german.files(), await english.files()]).toEqual([["Bio/Cell.md", "Bio/course.md", "Inbox.md"], ["Chemistry/course.md", "Mine.md", "Tasks.md"]])
+  expect(await english.status("POST", "upload?name=a.pdf", new Uint8Array(2_000_000))).toBe(200)
 })
 
 it("makes a copy with the first change and not for looking", async () => {
@@ -249,7 +264,7 @@ it("has the exams and reviews relative to today in Germany", async () => {
   await passed(MINUTE)
   expect(await exam(await visit())).toBe("2027-01-19")
   await passed(2 * MINUTE)
-  await vi.waitFor(() => expect(readdirSync(dir)).toEqual(["sample-2026-12-29"]))
+  await vi.waitFor(() => expect(readdirSync(dir)).toEqual(["sample-2026-12-29-de"]))
 })
 
 it("answers for what is off with 404", async () => {
@@ -300,7 +315,7 @@ it("shows no way out of the copy and nothing of the server", async () => {
   const { path } = await a.upload("../../../x\0y/evil.md", Buffer.from("x"))
   expect(path ?? "Attachments/").toMatch(/^Attachments\/[^/]*$/)
   expect(await a.files()).toEqual(expect.arrayContaining(["Bio/Cell.md", "Bio/course.md", "Inbox.md", "Mine.md"]))
-  expect([readdirSync(root).sort(), readFileSync(join(root, "notes/Inbox.md"), "utf8")]).toEqual([["notes", "run", "web"], "- a\n"])
+  expect([readdirSync(root).sort(), readFileSync(join(root, "notes/de/Inbox.md"), "utf8")]).toEqual([["notes", "run", "web"], "- a\n"])
 })
 
 it("runs nothing that was uploaded", async () => {
@@ -406,6 +421,7 @@ it("says that it is full when there are too many copies, and still shows the app
   const late = await visit("10.0.1.1")
   const refused = await late.api("POST", "daily")
   expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([503, "60", { error: "demo_full" }])
+  expect(await (await visit("10.0.1.2", "/en/demo")).status("POST", "daily")).toBe(503)
   expect(await late.files()).toContain("Inbox.md")
   expect((await late.page()).status).toBe(200)
   // Its database was closed for the others and is opened again.

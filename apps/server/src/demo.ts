@@ -54,7 +54,9 @@ const BUG = "The demo has a bug"
 /** Instead of a page. */
 const CLOSED = "Die Demo ist gerade ausgelastet. Versuch es in ein paar Minuten noch einmal.\n\nThe demo is busy right now. Try again in a few minutes.\n"
 const COOKIE = "fermate_demo"
-const BASE = "/demo"
+/** Where the app is, with the notes in this language. */
+const BASES = { de: "/demo", en: "/en/demo" }
+type Lang = keyof typeof BASES
 /** These run no script and lead to nothing else. Everything else that was uploaded is only saved. */
 const SHOWN = [".png", ".jpg", ".gif", ".webp", ".pdf", ".md", ".txt"].map((ending) => MIME[ending])
 const BLOCK = 4096
@@ -68,6 +70,7 @@ interface Sample {
 /** The vault of one visitor. */
 interface Copy {
   id: string
+  lang: Lang
   dir: string
   ends: number
   used: number
@@ -119,13 +122,13 @@ function sizeOf(dir: string): { bytes: number; entries: number } {
 
 export interface DemoOptions {
   webDir: string
-  /** The sample notes. */
+  /** The sample notes, in a folder for each language. */
   source: string
   /** Belongs to the demo alone and is emptied at the start and at the end. */
   dir: string
 }
 
-/** The website, and the app at /demo/ with a vault of its own for everyone who changes something in it. */
+/** The website, and next to it the app with a vault of its own for everyone who changes something in it. */
 export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<{ app: Hono; close: () => Promise<void> }> {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -149,26 +152,32 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   }
 
   let day = ""
-  let sample: Promise<Sample>
-  const makeSample = async (): Promise<Sample> => {
-    const folder = join(dir, `sample-${day}`)
+  let samples: Partial<Record<Lang, Promise<Sample>>> = {}
+  const makeSample = async (lang: Lang): Promise<Sample> => {
+    const folder = join(dir, `sample-${day}-${lang}`)
     rmSync(folder, { recursive: true, force: true })
-    cpSync(source, folder, { recursive: true, preserveTimestamps: true })
+    cpSync(join(source, lang), folder, { recursive: true, preserveTimestamps: true })
     const vault = await Vault.open(folder)
     await addDemoHistory(vault)
     return { dir: folder, vault, api: vaultApi(vault, report) }
   }
-  /** The dates in it are relative to today, so there is a new one for every day. */
-  const currentSample = (): Promise<Sample> => {
+  /** The dates in it are relative to today, so there is a new one for every day. It takes memory from the first visitor on who wants this language. */
+  const currentSample = (lang: Lang): Promise<Sample> => {
     const today = dayKey(new Date())
-    if (day === today) return sample
-    const before = day ? sample : undefined
-    day = today
-    sample = makeSample()
-    sample.catch(() => (day = ""))
-    // Requests that began before midnight may still use the old one.
-    setTimeout(() => void before?.then(async (old) => (await old.vault.close(), rmSync(old.dir, { recursive: true, force: true }))).catch(() => {}), MINUTE).unref()
-    return sample
+    if (day !== today) {
+      const before = Object.values(samples)
+      day = today
+      samples = {}
+      // Requests that began before midnight may still use the old ones.
+      setTimeout(() => {
+        for (const sample of before) sample.then(async (old) => (await old.vault.close(), rmSync(old.dir, { recursive: true, force: true }))).catch(() => {})
+      }, MINUTE).unref()
+    }
+    const now = samples
+    return (now[lang] ??= makeSample(lang).catch((e: unknown) => {
+      delete now[lang]
+      throw e
+    }))
   }
 
   /** An id shows by itself that it is from here, so nothing has to be kept for a page that was only looked at. */
@@ -233,7 +242,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
 
   const openCopy = async (copy: Copy): Promise<void> => {
     if (copy.vault) return
-    if (!existsSync(copy.dir)) cpSync((await currentSample()).dir, copy.dir, { recursive: true, preserveTimestamps: true })
+    if (!existsSync(copy.dir)) cpSync((await currentSample(copy.lang)).dir, copy.dir, { recursive: true, preserveTimestamps: true })
     copy.vault = await Vault.open(copy.dir, { allow: (path, content) => allow(copy)(path, content) })
     copy.vault.on("event", (e: object) => {
       for (const send of streams.get(copy.id) ?? []) send(e)
@@ -252,13 +261,13 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     }
   }
 
-  const startCopy = (id: string, visitor: Visitor): Copy => {
+  const startCopy = (id: string, lang: Lang, visitor: Visitor): Copy => {
     if (visitor.copies >= LIMITS.each.copiesPerHour) throw busy((visitor.copiesUntil - Date.now()) / SECOND)
     if (copies.size >= LIMITS.copies) throw full()
     visitor.copies++
     const timer = setTimeout(() => void end(copy), LIMITS.life).unref()
     // The name of the folder says nothing about the id.
-    const copy: Copy = { id, dir: join(dir, `copy-${randomBytes(12).toString("hex")}`), ends: Date.now() + LIMITS.life, used: 0, bytes: 0, entries: 0, isOver: false, queue: Promise.resolve(), timer }
+    const copy: Copy = { id, lang, dir: join(dir, `copy-${randomBytes(12).toString("hex")}`), ends: Date.now() + LIMITS.life, used: 0, bytes: 0, entries: 0, isOver: false, queue: Promise.resolve(), timer }
     copies.set(id, copy)
     return copy
   }
@@ -329,16 +338,10 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
 
   const app = plainServer()
   website(app, join(webDir, "site"))
-  app.get(BASE, (c) => c.redirect(`${BASE}/`, 307))
-  app.use(`${BASE}/*`, async (c, next) => {
-    await next()
-    // Crawlers have to come here to see that they should not keep it.
-    c.header("X-Robots-Tag", "noindex")
-  })
   app.onError((e, c) => {
     if (!(e instanceof HTTPException)) report(e)
     const answer = e instanceof HTTPException ? e.getResponse() : Response.json({ error: BUG }, { status: 500 })
-    if (c.req.path.startsWith(`${BASE}/api/`)) return answer
+    if (Object.values(BASES).some((base) => c.req.path.startsWith(`${base}/api/`))) return answer
     return c.text(CLOSED, answer.status as ContentfulStatusCode, Object.fromEntries([...answer.headers].filter(([name]) => name === "retry-after")))
   })
 
@@ -356,7 +359,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   }
 
   const bodyOf = async (c: Context, held: ReturnType<typeof hold>): Promise<Buffer<ArrayBuffer> | undefined> => {
-    const limit = c.req.path === `${BASE}/api/upload` ? LIMITS.upload : LIMITS.json
+    const limit = c.req.path.endsWith("/api/upload") ? LIMITS.upload : LIMITS.json
     if (Number(c.req.header("content-length") ?? 0) > limit) throw tooLarge()
     if (!c.req.raw.body) return
     const parts: Uint8Array[] = []
@@ -368,46 +371,6 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     }
     return Buffer.concat(parts)
   }
-
-  app.get(`${BASE}/api/events`, (c) =>
-    demo(c, async () => {
-      const id = getCookie(c, COOKIE) ?? ""
-      if (!copyOf(id) && !startsFor(id)) throw over()
-      return events(c, (send) => {
-        const others = streams.get(id) ?? new Set()
-        streams.set(id, others.add(send))
-        return () => {
-          others.delete(send)
-          if (!others.size) streams.delete(id)
-        }
-      })
-    }),
-  )
-  app.all(`${BASE}/api/*`, (c) =>
-    demo(c, async (visitor, held) => {
-      const id = getCookie(c, COOKIE) ?? ""
-      const isRead = ["GET", "HEAD"].includes(c.req.method)
-      const { api } = await currentSample()
-      const method = isRead ? "GET" : c.req.method
-      if (!api.routes.some((r) => r.method === method && r.path === c.req.path.slice(BASE.length))) throw missing()
-      if (!copyOf(id) && !startsFor(id)) throw over()
-      const url = new URL(c.req.url)
-      const headers = { "Content-Type": c.req.header("content-type") ?? "" }
-      const request = new Request(new URL(url.pathname.slice(BASE.length) + url.search, "http://demo"), { method: c.req.method, headers, body: await bodyOf(c, held) })
-      // All of this at once, so that several first calls make one copy.
-      const copy = copyOf(id) ?? (!isRead && startsFor(id) ? startCopy(id, visitor) : undefined)
-      if (!copy && !isRead) throw over()
-      const ask = (api: Hono) => worked(visitor, async () => api.request(request))
-      const answer = copy
-        ? await inCopy(copy, async (api) => {
-            const answer = await ask(api)
-            if (!isRead) Object.assign(copy, sizeOf(copy.dir))
-            return answer
-          })
-        : await ask(api)
-      return shown(answer, held)
-    }),
-  )
 
   /** An answer as the visitor may see it. */
   const shown = async (answer: Response, held: ReturnType<typeof hold>): Promise<Response> => {
@@ -426,23 +389,72 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     return new Response(answer.body, { status: answer.status, headers })
   }
 
-  appFiles(app, webDir, BASE, (c, html) =>
-    demo(c, async (visitor, held) => {
-      const id = getCookie(c, COOKIE) ?? ""
-      const copy = copyOf(id)
-      // Another tab with the same id may start the copy, but not one that is about to expire.
-      if (!copy && startsFor(id) < LIMITS.life) {
-        const secure = c.req.header("x-forwarded-proto") === "https" || new URL(c.req.url).protocol === "https:"
-        setCookie(c, COOKIE, newId(), { path: BASE, httpOnly: true, sameSite: "Lax", secure, maxAge: LIMITS.start / SECOND })
-      }
-      const fill = (api: Hono) => worked(visitor, () => withStart(html.replace("<html", "<html data-demo"), c, BASE, (url) => api.request(url)))
-      const page = copy ? await inCopy(copy, fill) : await fill((await currentSample()).api)
-      held.add(Buffer.byteLength(page))
-      return c.html(page, 200, { "Cache-Control": FRESH })
-    }),
-  )
+  for (const [lang, base] of Object.entries(BASES) as [Lang, string][]) {
+    app.get(base, (c) => c.redirect(`${base}/`, 307))
+    app.use(`${base}/*`, async (c, next) => {
+      await next()
+      // Crawlers have to come here to see that they should not keep it.
+      c.header("X-Robots-Tag", "noindex")
+    })
+    app.get(`${base}/api/events`, (c) =>
+      demo(c, async () => {
+        const id = getCookie(c, COOKIE) ?? ""
+        if (!copyOf(id) && !startsFor(id)) throw over()
+        return events(c, (send) => {
+          const others = streams.get(id) ?? new Set()
+          streams.set(id, others.add(send))
+          return () => {
+            others.delete(send)
+            if (!others.size) streams.delete(id)
+          }
+        })
+      }),
+    )
+    app.all(`${base}/api/*`, (c) =>
+      demo(c, async (visitor, held) => {
+        const id = getCookie(c, COOKIE) ?? ""
+        const isRead = ["GET", "HEAD"].includes(c.req.method)
+        const { api } = await currentSample(lang)
+        const method = isRead ? "GET" : c.req.method
+        if (!api.routes.some((r) => r.method === method && r.path === c.req.path.slice(base.length))) throw missing()
+        if (!copyOf(id) && !startsFor(id)) throw over()
+        const url = new URL(c.req.url)
+        const headers = { "Content-Type": c.req.header("content-type") ?? "" }
+        const request = new Request(new URL(url.pathname.slice(base.length) + url.search, "http://demo"), { method: c.req.method, headers, body: await bodyOf(c, held) })
+        // All of this at once, so that several first calls make one copy.
+        const copy = copyOf(id) ?? (!isRead && startsFor(id) ? startCopy(id, lang, visitor) : undefined)
+        if (!copy && !isRead) throw over()
+        const ask = (api: Hono) => worked(visitor, async () => api.request(request))
+        const answer = copy
+          ? await inCopy(copy, async (api) => {
+              const answer = await ask(api)
+              if (!isRead) Object.assign(copy, sizeOf(copy.dir))
+              return answer
+            })
+          : await ask(api)
+        return shown(answer, held)
+      }),
+    )
 
-  await currentSample()
+    appFiles(app, webDir, base, (c, html) =>
+      demo(c, async (visitor, held) => {
+        const id = getCookie(c, COOKIE) ?? ""
+        const copy = copyOf(id)
+        // Another tab with the same id may start the copy, but not one that is about to expire.
+        if (!copy && startsFor(id) < LIMITS.life) {
+          const secure = c.req.header("x-forwarded-proto") === "https" || new URL(c.req.url).protocol === "https:"
+          setCookie(c, COOKIE, newId(), { path: base, httpOnly: true, sameSite: "Lax", secure, maxAge: LIMITS.start / SECOND })
+        }
+        const fill = (api: Hono) => worked(visitor, () => withStart(html.replace("<html", `<html data-demo="${lang}"`), c, base, (url) => api.request(url)))
+        const page = copy ? await inCopy(copy, fill) : await fill((await currentSample(lang)).api)
+        held.add(Buffer.byteLength(page))
+        return c.html(page, 200, { "Cache-Control": FRESH })
+      }),
+    )
+  }
+
+  // The server does not start without notes.
+  await currentSample("de")
   const sweep = setInterval(() => {
     const now = Date.now()
     for (const [id, until] of ended) if (until <= now) ended.delete(id)
@@ -452,7 +464,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   const close = async () => {
     clearInterval(sweep)
     await Promise.all([...copies.values()].map(end))
-    await (await sample).vault.close()
+    for (const sample of Object.values(samples)) await (await sample).vault.close()
     rmSync(dir, { recursive: true, force: true })
   }
   return { app, close }

@@ -23,6 +23,14 @@
 - Wrong passwords are also counted for a whole IPv6 network. Whoever has already logged in is not locked out by others
 - An upload can have up to 100 MB, every other request up to 20 MB
 - `compose.yaml` limits the memory to 1 GB and lets no process gain privileges
+- The English website and its demo have English notes. Another language in the settings of the demo opens the demo in that language, with a copy of its own
+- Enter in an empty bullet or task ends the list, or goes one level up in a list in a list. Home stops behind the bullet, Delete at the end of a line joins the next one without its bullet, and a list pasted into an empty bullet takes its place
+- After you pick a link, the cursor is behind it. If several notes have the same name, the link says in which folder the note is
+- A picture lands where you pasted it, also if you type or open another note while it is uploaded
+- A command of the `/` menu no longer removes the same letters from a word in front of it
+- The sidebar scrolls to the note that is open
+- The study plan says when there is no connection, and does not wait for ever
+- On a phone held sideways the card no longer covers the buttons for the answer and the grades
 
 ## 0.1.0
 

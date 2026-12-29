@@ -57,4 +57,4 @@ Back up the folder. The notes and `.fermate/reviews.jsonl` are all that matters.
 
 ## The demo
 
-[compose.demo.yaml](../compose.demo.yaml) runs the website on `/` and the app with sample notes on `/demo/`. Whoever changes something gets a copy, which is deleted 60 minutes later. It needs no volume and no password. Run it only behind a proxy that writes the address of the visitor into `X-Forwarded-For`, because the limits for one address depend on it. Behind Cloudflare the address in `CF-Connecting-IP` counts.
+[compose.demo.yaml](../compose.demo.yaml) runs the website on `/` and the app with sample notes on `/demo/` in German and `/en/demo/` in English. Whoever changes something gets a copy, which is deleted 60 minutes later. It needs no volume and no password. Run it only behind a proxy that writes the address of the visitor into `X-Forwarded-For`, because the limits for one address depend on it. Behind Cloudflare the address in `CF-Connecting-IP` counts.
