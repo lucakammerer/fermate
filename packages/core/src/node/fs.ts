@@ -15,20 +15,21 @@ export const REST = 200
  * `wait` is how long the file still has to rest. A time far in the future says nothing. `ahead` is how much the clock of
  * the disk is ahead of the one here.
  */
-export function readResting(abs: string, ahead = 0): { data: Buffer; wait: number } {
+export function readResting(abs: string, ahead = 0): { data: Buffer; mtime: number; wait: number } {
   const fd = openSync(abs, "r")
   try {
     const data = readFileSync(fd)
-    const age = Date.now() + ahead - fstatSync(fd).mtimeMs
-    return { data, wait: Math.abs(age) < REST ? Math.ceil(REST - age) + 10 : 0 }
+    const { mtimeMs } = fstatSync(fd)
+    const age = Date.now() + ahead - mtimeMs
+    return { data, mtime: mtimeMs, wait: Math.abs(age) < REST ? Math.ceil(REST - age) + 10 : 0 }
   } finally {
     closeSync(fd)
   }
 }
 
 /** Throws while another program writes the file, which is `path` in the vault. */
-export function readWhole(abs: string, path: string, ahead?: number): Buffer {
-  const { data, wait } = readResting(abs, ahead)
+function readWhole(abs: string, path: string): Buffer {
+  const { data, wait } = readResting(abs)
   if (wait) throw new UnsettledError(path, data.toString(), wait)
   return data
 }
@@ -70,7 +71,7 @@ export function atomicWrite(abs: string, content: string | Uint8Array, check: (a
 }
 
 /** Changes nothing and returns false if there is a file already, also one that another program adds at the last moment. */
-export function writeNew(abs: string, content: string | Uint8Array, like?: Access): boolean {
+export function writeNew(abs: string, content: string | Uint8Array, like?: Stats): boolean {
   return writeBeside(abs, content, like, (tmp) => {
     try {
       linkSync(tmp, abs)
@@ -85,8 +86,8 @@ export function writeNew(abs: string, content: string | Uint8Array, like?: Acces
 
 const nameBeside = (abs: string) => join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
 
-/** `place` gets a file with the content that is on the disk, and how much its clock is ahead. The same users may read and write it as `like`. */
-function writeBeside(abs: string, content: string | Uint8Array, like: Access | undefined, place: (tmp: string, ahead: number) => boolean): boolean {
+/** `place` gets a file with the content that is on the disk, and how much its clock is ahead. It is newer than `like`, and the same users may read and write it. */
+function writeBeside(abs: string, content: string | Uint8Array, like: Stats | undefined, place: (tmp: string, ahead: number) => boolean): boolean {
   makeFolder(dirname(abs))
   const tmp = nameBeside(abs)
   let ahead: number
@@ -99,10 +100,11 @@ function writeBeside(abs: string, content: string | Uint8Array, like: Access | u
       const { mtimeMs } = fstatSync(fd)
       ahead = mtimeMs - Date.now()
       try {
-        // It is whole, so nobody has to wait before the next change. The clock of a disk goes in steps of up to 16 ms.
-        futimesSync(fd, mtimeMs / 1000, (mtimeMs - REST - 20) / 1000)
+        // It is whole, and who does not have it from the index sees that by its time. The clock of a disk goes in steps of
+        // up to 16 ms. A folder sync keeps the newer file, so it is not older than the one it replaces.
+        futimesSync(fd, mtimeMs / 1000, Math.max(mtimeMs - REST - 20, (like?.mtimeMs ?? 0) + 1) / 1000)
       } catch {
-        // Then they wait.
+        // Only its owner can set the time of a file, and some file systems cannot at all.
       }
       fsyncSync(fd)
     } finally {
@@ -318,11 +320,12 @@ export class UnsettledError extends ConflictError {
  * would keep all others waiting, so after a second this throws.
  */
 export function patience(): (e: unknown) => number {
-  const end = performance.now() + 1000
-  let tries = 0
+  const notes = new Map<string, { end: number; tries: number }>()
   return (e) => {
     if (!(e instanceof UnsettledError)) throw e
-    if (++tries > 2 && performance.now() > end) throw new ConflictError(e.path, e.current, e.hash)
+    const note = notes.get(e.path) ?? { end: performance.now() + 1000, tries: 0 }
+    notes.set(e.path, note)
+    if (++note.tries > 2 && performance.now() > note.end) throw new ConflictError(e.path, e.current, e.hash)
     return e.wait
   }
 }

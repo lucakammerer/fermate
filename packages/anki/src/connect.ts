@@ -287,9 +287,18 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
 
   // A deleted note loses its schedule in Anki, so the card has to be gone for certain, and its reviews are in the log by now.
   await vault.sync()
-  const current = new Map(vault.cards().map((c) => [c.key, c.path]))
-  // Another program can be about to write one that is empty or has just changed, so its cards count as those of a missing note.
-  const files = new Set(vault.files().flatMap((f) => (f.size && Math.abs(Date.now() - f.mtime) >= REST ? [f.path] : [])))
+  const cardPaths = () => new Map(vault.cards().map((c) => [c.key, c.path]))
+  let current = cardPaths()
+  const versions = new Map(vault.files().map((f) => [f.path, f.mtime]))
+  if (Object.keys(state.notes).some((key) => !current.has(key))) {
+    // Another program can be writing their note in parts, and the clock of its disk can differ, so only a second look shows whether it changes.
+    await new Promise((r) => setTimeout(r, REST))
+    await vault.sync()
+    current = cardPaths()
+  }
+  const files = new Map(vault.files().map((f) => [f.path, f]))
+  // One that is empty can be about to be written, so its cards count as those of a missing note.
+  const isWhole = (path: string) => !!files.get(path)?.size && files.get(path)!.mtime === versions.get(path)
   const renamed = new Map<string, string>()
   for (const [key, path] of current) {
     const before = state.notes[key]?.path
@@ -315,10 +324,10 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
     if (current.has(key) || n.model !== MODEL || n.pulled) continue
     const { path } = n
     const unread = leftOut.filter((place) => isNew(place) || n.unread?.includes(place))
-    const isDelayed = path && !unread.length && folders.has(dirname(path))
+    const isDelayed = path && !unread.length && (folders.has(dirname(path)) || files.has(path))
     n.unread = unread.length ? unread : undefined
     n.missing = isDelayed ? (n.missing ?? now) : undefined
-    const isDeleted = path && ((!unread.length && files.has(path)) || isTrashed(vault, key, path))
+    const isDeleted = path && ((!unread.length && isWhole(path)) || isTrashed(vault, key, path))
     if (!infos.has(n.noteId) || isDeleted || (n.missing !== undefined && now - n.missing >= DAY)) gone.push([key, n])
     else (isDelayed ? delayed : unsure).push([key, n])
   }

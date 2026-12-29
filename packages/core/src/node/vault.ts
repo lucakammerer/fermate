@@ -30,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, REST, UnsettledError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, insist, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, patience, readResting, readWhole, removeLeftover, sha1, vaultDir, writeNew } from "./fs"
+import { ConflictError, GradedError, REST, UnsettledError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, insist, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, patience, readResting, removeLeftover, sha1, vaultDir, writeNew } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -45,7 +45,7 @@ export interface SaveId {
   n: number
 }
 
-const SCHEMA = 33
+const SCHEMA = 34
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -215,6 +215,8 @@ export class Vault extends EventEmitter {
   private watcher?: FSWatcher
   /** The version of each file that this vault knows. The index may be ahead, as other programs update it too. */
   private seen = new Map<string, string>()
+  /** The hashes of the notes that this vault has written and the index does not have yet. */
+  private written = new Map<string, string>()
   private entries: LogEntry[] = []
   private states = new Map<string, CardState>()
   private reviewOffset = 0
@@ -369,7 +371,7 @@ export class Vault extends EventEmitter {
     // Deleting the file instead would take it from another program that has it open.
     for (const table of ["files", "ids", "links", "cards", "fts", "reviews"]) this.db.exec(`DROP TABLE IF EXISTS ${table}`)
     this.db.exec(`
-      CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
+      CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT, own INTEGER);
       CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
       CREATE INDEX ids_bid ON ids(bid);
       CREATE INDEX ids_path ON ids(path);
@@ -451,20 +453,20 @@ export class Vault extends EventEmitter {
     return [...closed, ...elsewhere, ...found]
   }
 
-  /** Waits for notes that another program is writing, but takes them as they are after a second. */
+  /** Waits for notes that another program is writing, but not longer than a second. */
   async sync(): Promise<void> {
     for (let tries = 5; ; tries--) {
-      const busy = tries ? new Set<string>() : undefined
+      const busy = new Set<string>()
       await this.locked(() => {
         this.repaired(() => this.tx(() => this.readChanges(busy)))
         this.loadCourses()
       })
-      if (!busy?.size) return
+      if (!busy.size || !tries) return
       await new Promise((r) => setTimeout(r, REST))
     }
   }
 
-  /** `busy` gets the notes that another program is writing. Those that the index has stay in it as they are, or their cards would be gone meanwhile. */
+  /** `busy` gets the notes that another program is writing. The index keeps what it has of them if a part is missing, or their cards would be gone meanwhile. */
   private readChanges(busy?: Set<string>): void {
     const seen = new Set<string>()
     const known = new Map(
@@ -564,12 +566,17 @@ export class Vault extends EventEmitter {
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
   }
 
+  /** Whether Fermate has written this version, which is whole at once then. Programs that share the index know that of each other. */
+  private isOwn(rel: string, mtime: number, hash: string): boolean {
+    return this.written.get(rel) === hash || !!this.db.prepare("SELECT 1 FROM files WHERE path = ? AND own AND mtime = ? AND hash = ?").get(rel, mtime, hash)
+  }
+
   /** Returns the hash of a note. `busy` is as in `readChanges`. */
   private indexFile(rel: string, mtime: number, size: number, busy?: Set<string>): string | undefined {
     const kind = noteKind(rel)
     if (kind !== "note") {
       this.removeFile(rel)
-      this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!.normalize("NFC"), mtime, size)
+      this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0)").run(rel, kind, rel.split("/").pop()!.normalize("NFC"), mtime, size)
       return
     }
     const file = ifShared(() => readResting(join(this.root, rel)))
@@ -577,18 +584,25 @@ export class Vault extends EventEmitter {
       this.removeFile(rel)
       return
     }
-    if (file.wait && busy) {
-      busy.add(rel)
-      const known = this.db.prepare("SELECT hash FROM files WHERE path = ?").get(rel) as { hash: string } | undefined
-      if (known) return known.hash
-    }
     const text = file.data.toString()
     const hash = sha1(text)
+    const own = this.isOwn(rel, file.mtime, hash)
+    const isBusy = busy && file.wait > 0 && !own
+    if (isBusy) busy.add(rel)
     // An index from another device often has other times for the same notes.
-    if (this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ? AND hash = ?").run(mtime, size, rel, hash).changes) return hash
-    this.removeFile(rel)
+    if (this.db.prepare("UPDATE files SET mtime = ?, size = ?, own = ? WHERE path = ? AND hash = ?").run(mtime, size, Number(own), rel, hash).changes) return hash
     const note = parseNote(rel, text)
-    const row = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const cards = cardsFromNote(rel, note)
+    if (isBusy) {
+      const known = this.db.prepare("SELECT hash, size FROM files WHERE path = ?").get(rel) as { hash: string; size: number } | undefined
+      const parts = new Set([...cards.map((c) => c.key), ...note.links.map((l) => l.target)])
+      const before = this.db.prepare("SELECT key AS part FROM cards WHERE path = ? UNION ALL SELECT target FROM links WHERE path = ?").all(rel, rel) as { part: string }[]
+      if (known && (file.data.length < known.size || before.some(({ part }) => !parts.has(part)))) return known.hash
+    }
+    this.removeFile(rel)
+    const row = this.db
+      .prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags), Number(own))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (? << 32 | ?, ?, ?, ?, ?)")
     const names = [...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n")
@@ -607,7 +621,7 @@ export class Vault extends EventEmitter {
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, l.target, l.line, l.embed ? 1 : 0, l.isMarkdown ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
-    for (const c of cardsFromNote(rel, note)) card.run(c.key, rel, JSON.stringify(c))
+    for (const c of cards) card.run(c.key, rel, JSON.stringify(c))
     return hash
   }
 
@@ -643,6 +657,8 @@ export class Vault extends EventEmitter {
       // `write` may have stopped halfway, so only the next try can succeed. Once it is done, an error would say that the files are not written.
       if (!paths) throw e
       versions = read()
+    } finally {
+      this.written.clear()
     }
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
@@ -701,26 +717,40 @@ export class Vault extends EventEmitter {
         if (rel === "" || DATA_DIRS.some((dir) => dir === rel) || isReviewLog(rel)) return false
         return rel.split("/").some(isIgnored)
       },
-      awaitWriteFinish: { stabilityThreshold: REST, pollInterval: 20 },
     })
-    const waiting = new Set<string>()
-    const onFile = (p: string) => {
-      const rel = relative(root, p).split(sep).join("/")
+    const look = (rel: string) => {
       // A folder that a link replaces at once is one change, without any for its files.
       const paths = () => [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]
       const busy = new Set<string>()
-      const readLater = () => {
-        for (const path of busy) {
-          if (waiting.has(path)) continue
-          waiting.add(path)
-          setTimeout(() => {
-            waiting.delete(path)
-            if (this.db.isOpen) onFile(join(root, path))
-          }, REST).unref()
-        }
-      }
-      this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true, busy))).then(readLater).catch((e) => console.error(e))
+      return this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true, busy)))
+        .then(() => busy.forEach(lookLater))
+        .catch((e) => console.error(e))
     }
+    /** When each change was reported. */
+    const changes = new Map<string, number>()
+    let first = 0
+    let timer: NodeJS.Timeout | undefined
+    // Programs write a file in parts, so this waits for a pause, but not longer than a second.
+    const lookLater = (rel: string) => {
+      const now = performance.now()
+      if (!changes.size) first = now
+      changes.set(rel, now)
+      clearTimeout(timer)
+      timer = setTimeout(lookAtAll, Math.min(REST, first + 1000 - now)).unref()
+    }
+    const lookAtAll = async () => {
+      const [reported, now] = [[...changes], performance.now()]
+      changes.clear()
+      for (const [rel, time] of reported) {
+        if (this.watcher!.closed) return
+        await look(rel)
+        // chokidar leaves out what follows a change within 50 ms.
+        if (now - time < 50) lookLater(rel)
+        // After a checkout there are many, and others want an answer in between.
+        await new Promise((r) => setImmediate(r))
+      }
+    }
+    const onFile = (p: string) => lookLater(relative(root, p).split(sep).join("/"))
     this.watcher.on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
     // The index is opened next and has all earlier changes.
@@ -829,8 +859,11 @@ export class Vault extends EventEmitter {
 
   /** The text of a note that is about to be changed. Throws while another program writes it. */
   private source(rel: string, full = join(this.root, rel), ahead?: number): string | undefined {
-    const data = ifPresent(() => readWhole(full, rel, ahead))
-    return data && decodeNote(rel, data)
+    const file = ifPresent(() => readResting(full, ahead))
+    if (!file) return
+    const text = file.data.toString()
+    if (file.wait && !this.isOwn(rel, file.mtime, sha1(text))) throw new UnsettledError(rel, text, file.wait)
+    return decodeNote(rel, file.data)
   }
 
   write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
@@ -882,6 +915,7 @@ export class Vault extends EventEmitter {
     if (ifPresent(() => lstatSync(full))?.isSymbolicLink()) this.canonical(relative(realpathSync(this.root), realpathSync(full)))
     if (before !== undefined) atomicWrite(full, after, this.expectText(rel, before))
     else if (!writeNew(full, after)) throw new UnsettledError(rel, undefined, 0)
+    if (typeof after === "string") this.written.set(rel, sha1(after))
   }
 
   private expectFree(rel: string): void {
