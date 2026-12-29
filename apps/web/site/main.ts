@@ -20,6 +20,8 @@ const goOn = () => {
   if (!left || !shown) return
   const { href, top } = JSON.parse(left) as { href: string; top: number }
   sessionStorage.removeItem("fermate.left")
+  // It was open in the other language.
+  if (!href.startsWith(shown.document.documentElement.dataset.base!)) return
   shown.history.replaceState(shown.history.state, "", href)
   shown.dispatchEvent(new PopStateEvent("popstate", { state: { website: top } }))
 }

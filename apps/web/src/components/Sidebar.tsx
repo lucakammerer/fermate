@@ -3,6 +3,7 @@ import { BookOpenText, Calendar, ChevronLeft, ChevronRight, Columns2, Ellipsis, 
 import { type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "wouter"
 import { useActions } from "../lib/actions"
+import { base } from "../lib/base"
 import { endDemo, isDemo, isFramed } from "../lib/demo"
 import { type Menu, openMenu, openSettings } from "../lib/dialog"
 import { byExam } from "../lib/exam"
@@ -17,12 +18,13 @@ import { keyWords } from "./Shortcuts"
 import { Thumb } from "./Thumb"
 import { Cards } from "./icons"
 
+const TREE = `fermate.tree${base}`
 const DRAGGED = "text/fermate-path"
 
 /** Folds that the user has set, by path. The others open with the note that is shown. */
 function useFolds() {
-  const [set, setSet] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem("fermate.tree") ?? "{}"))
-  useEffect(() => keep("fermate.tree", JSON.stringify(set)), [set])
+  const [set, setSet] = useState<Record<string, boolean>>(() => JSON.parse(localStorage.getItem(TREE) ?? "{}"))
+  useEffect(() => keep(TREE, JSON.stringify(set)), [set])
   return { set, fold: (path: string, open: boolean) => setSet((f) => ({ ...f, [path]: open })) }
 }
 
@@ -229,6 +231,23 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const shared = { set, fold, shown }
   const rest = files.filter((f) => !courses.some((c) => f.path === c.path || (c.id && f.path.startsWith(`${c.id}/`))))
 
+  // What is open can be seen in a long list too, once the folders have opened.
+  const side = useRef<HTMLDivElement>(null)
+  const isEmpty = !files.length
+  useEffect(() => {
+    const list = side.current!.querySelector(".tree")!
+    let isOver = false
+    void Promise.allSettled(list.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => {
+      const { top, bottom } = list.getBoundingClientRect()
+      const rows = [...list.querySelectorAll("[aria-current=page]")].map((el) => el.getBoundingClientRect())
+      // A pinned note has a second row, and one of them is enough.
+      const row = rows.at(-1)
+      if (isOver || !row || rows.some((r) => r.top >= top && r.bottom <= bottom)) return
+      list.scrollTop += Math.min(0, row.top - 8 - top) || Math.max(0, row.bottom + 8 - bottom)
+    })
+    return () => void (isOver = true)
+  }, [shown, isEmpty])
+
   const page = (href: string, Icon: LucideIcon | null, title: string, count = 0, on = location === href) => {
     return (
       <Row key={href} id={href} on={on}>
@@ -245,7 +264,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <aside className="side" aria-label={t("menu")}>
-      <div className="side-in">
+      <div ref={side} className="side-in">
         <Link href="/" className="brand">
           <Mark />
           {APP_NAME}

@@ -37,7 +37,7 @@ The first screen is the photo from Today, by day in the morning and with the dar
 - Words stand on the sky, where the photo is light and calm. The title is at most 58, weight 600.
 - The bar has no ground of its own until the title goes below it.
 - One block shows what the app does: a list, and next to it one stage in `--frame`, the frame of the app, without a gradient. All scenes fill the same frame on it. On a phone each scene is below its point.
-- A scene shows something the app does, with its look. Its words come from `demo/`, its numbers from the core, and `site.test.ts` checks both.
+- A scene shows something the app does, with its look. Its words come from the notes in `demo/` in the language of the page, its numbers from the core, and `site.test.ts` checks both.
 - Every scene makes sense as a still picture. It plays once when it comes into view, or fills the window, and then stays as it is; its point in the list plays it again. It ends for good as soon as a visitor does something in it. Scrolling over it does not count.
 - Without a script the page shows no demo and nothing that would be dead. Printed, all scenes are finished and the photo is gone.
 - The end of the page also says what does not work yet, with the list from the README.

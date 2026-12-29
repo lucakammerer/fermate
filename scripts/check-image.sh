@@ -96,6 +96,8 @@ visit one -o "$dir/page" "$url/demo/"
 check "the page knows its place" "$(grep -o 'data-base="[^"]*"' "$dir/page")" 'data-base="/demo/"'
 check "the cookie is for the server only" "$(grep -c '^#HttpOnly_' "$dir/one")" 1
 check "sample notes" "$(visit one "$url/demo/api/files" | grep -c Eigenwerte)" 1
+visit english -o /dev/null "$url/en/demo/"
+check "sample notes in English" "$(visit english "$url/en/demo/api/files" | grep -c Eigenvalues)" 1
 visit one -o /dev/null -H 'Content-Type: application/json' -d '{"path":"Mine.md","content":"mine\n"}' "$url/demo/api/file"
 visit two -o /dev/null "$url/demo/"
 check "a visitor sees the own note" "$(visit one "$url/demo/api/files" | grep -c 'Mine.md')" 1
