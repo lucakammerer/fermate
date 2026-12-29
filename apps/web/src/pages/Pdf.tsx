@@ -161,6 +161,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     if (pages && wanted && !nav.places.has(nav.state.at)) go(Number(wanted))
   }, [pages, wanted, go])
 
+  const tools = useRef<HTMLDivElement>(null)
   /** Whether the last text was marked with the keyboard, which then gets the focus back. */
   const byKey = useRef(false)
   const read = useCallback(() => {
@@ -168,7 +169,11 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     if (asCard) return
     const s = window.getSelection()
     const text = s?.toString().replace(/\s+/g, " ").trim() ?? ""
-    if (!s || !text || !host.current?.contains(s.anchorNode)) return setMarked(null)
+    if (!s || !text || !host.current?.contains(s.anchorNode)) {
+      // In WebKit nothing is marked any more once a button for it has the focus.
+      if (!tools.current?.contains(document.activeElement)) setMarked(null)
+      return
+    }
     const range = s.getRangeAt(0)
     const page = range.startContainer.parentElement?.closest<HTMLElement>("[data-page]")
     const r = range.getBoundingClientRect()
@@ -194,7 +199,6 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     }
   }, [read])
 
-  const tools = useRef<HTMLDivElement>(null)
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === "Enter" && marked) tools.current?.querySelector("button")?.focus()
