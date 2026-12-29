@@ -1,0 +1,44 @@
+name: repairs
+
+on:
+  push:
+    branches: [work/programs]
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm exec vitest run packages/core/src/node
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install
+      - run: cargo fmt --check
+      - if: always()
+        run: cargo test --locked -p fermate-core --test vault
+      - if: always()
+        run: cargo test --locked -p fermate-cli --test reference in_a_terminal
+      - if: always()
+        run: cargo clippy --locked --all-targets -- -D warnings
