@@ -952,9 +952,13 @@ export class Vault extends EventEmitter {
     return this.edit(rel, (src) => setFrontmatter(src, patch))
   }
 
-  async ensureIds(rel: string, tempIds: string[]): Promise<Map<string, string>> {
+  ensureIds(rel: string, tempIds: string[]): Promise<Map<string, string>> {
+    return this.locked(() => this.ensureIdsLocked(rel, tempIds))
+  }
+
+  private ensureIdsLocked(rel: string, tempIds: string[]): Map<string, string> {
     let map = new Map<string, string>()
-    await this.edit(rel, (src) => {
+    this.editLocked(() => this.canonical(rel), (src) => {
       let r: ReturnType<typeof assignIds>
       do r = assignIds(rel, src, tempIds)
       while ([...r.ids.values()].some((id) => this.locateBlock(id)))
@@ -1240,18 +1244,18 @@ export class Vault extends EventEmitter {
    * An answer that is sent again with the same `id` counts once. With `reps`, the number of reviews the
    * card had when it was shown, it only counts if the card was not graded since.
    */
-  async grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date; id?: string; reps?: number } = {}): Promise<DueCard> {
-    let card = this.cardByKey(key)
-    if (!card) throw new NotFoundError(`Card not found: ${key}`)
-    if (!card.blockId) {
-      const { path, tempId } = card
-      await this.ensureIds(path, [tempId])
-      card = this.cardByKey(key)
-      if (!card?.blockId) throw new ConflictError(path, "", "")
-    }
-    const row = card
+  grade(key: string, rating: Grade4, opts: { ms?: number; src?: string; now?: Date; id?: string; reps?: number } = {}): Promise<DueCard> {
     const now = opts.now ?? this.now()
     return this.withReviews((unsaved) => {
+      let card = this.cardByKey(key)
+      if (!card) throw new NotFoundError(`Card not found: ${key}`)
+      if (!card.blockId) {
+        const { path, tempId } = card
+        this.ensureIdsLocked(path, [tempId])
+        card = this.cardByKey(key)
+        if (!card?.blockId) throw new ConflictError(path, "", "")
+      }
+      const row = card
       // Without an id, the same answer after an error is taken for the one that failed.
       const id = opts.id ?? unsaved.find((e) => !isUndo(e) && e.key === row.key && e.rating === rating)?.id
       if (this.review(id)) return this.toDue(row, now)
