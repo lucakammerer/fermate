@@ -1,0 +1,57 @@
+import { PDF, browser, check, note, run, setUp, sleep, until } from "./lib.mjs"
+
+const bar = (tab) => tab.locator(".marking").count()
+
+await run({
+  async "marking with the mouse"(web) {
+    const it = await setUp(web, { files: { "P.pdf": PDF, "N.md": "- n\n" } })
+    for (const where of ["[data-pane=side] .cm-content", "aside.side", "header.topbar"]) {
+      const tab = await it.open("P.pdf", "N.md")
+      await tab.locator("main .textLayer span").first().waitFor()
+      await sleep(500)
+      const r = await tab.locator("main .textLayer span").nth(3).boundingBox()
+      await tab.mouse.move(r.x - 1, r.y + r.height / 2)
+      await tab.mouse.down()
+      await tab.mouse.move(r.x + r.width + 1, r.y + r.height / 2, { steps: 5 })
+      await tab.mouse.up()
+      await tab.locator(".marking").waitFor()
+      await tab.locator(where).click({ position: { x: 4, y: 6 } })
+      const gone = await until(async () => !(await bar(tab)), 1500)
+      const state = await tab.evaluate(() => ({ marked: window.getSelection().toString().slice(0, 30), focus: document.activeElement.className.slice(0, 40) }))
+      check(gone, `the buttons go away with a click on ${where} ${JSON.stringify(state)}`)
+      await tab.close()
+    }
+    await it.end()
+  },
+  async "marking with a finger"(web) {
+    const it = await setUp(web, { files: { "P.pdf": PDF } })
+    const context = await browser.newContext({ locale: "en-US", serviceWorkers: "block", viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true })
+    const tab = await context.newPage()
+    await tab.goto(it.url("P.pdf"))
+    await tab.locator("main .textLayer span").first().waitFor()
+    await sleep(500)
+    note("coarse pointer", await tab.evaluate(() => matchMedia("(pointer: coarse)").matches))
+    const mark = () => tab.locator("main .textLayer span").nth(3).evaluate((el) => window.getSelection().setBaseAndExtent(el.firstChild, 0, el.firstChild, el.textContent.length))
+    const unmark = () => tab.evaluate(() => window.getSelection().removeAllRanges())
+    await mark()
+    check(await until(async () => (await bar(tab)) === 1), "the buttons come for text that is marked with a finger")
+    await unmark()
+    check(await until(async () => !(await bar(tab)), 2000), "and go when it is not marked any more")
+    await mark()
+    await tab.locator(".marking").waitFor()
+    await tab.locator(".marking button").nth(1).tap()
+    await tab.locator("dialog[open] textarea").first().waitFor()
+    await tab.locator("dialog[open] button", { hasText: "Cancel" }).tap()
+    await sleep(600)
+    await unmark()
+    await tab.locator("main.view").evaluate((el) => void (el.scrollTop += 60))
+    check(await until(async () => !(await bar(tab)), 2000), "and go after a card that was cancelled")
+    await mark()
+    await tab.locator(".marking").waitFor()
+    await tab.locator(".marking button").first().tap()
+    check(await until(async () => /P\.pdf/.test(it.read("P highlights.md"))), "a tap keeps the text")
+    check(await until(async () => !(await bar(tab)), 2000), "and the buttons go")
+    await context.close()
+    await it.end()
+  },
+})

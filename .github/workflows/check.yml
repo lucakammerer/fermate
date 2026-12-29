@@ -21,17 +21,17 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Both versions of the app
+      - name: Both versions of the app, and one without each repair
         run: |
           mkdir web
-          for ref in plugin steady; do
-            commit=origin/work/plugin
-            if [ $ref = steady ]; then commit=e3a5c80; fi
+          for ref in plugin steady lost flush came tools backspace; do
+            commit=e3a5c80
+            if [ $ref = plugin ]; then commit=origin/work/plugin; fi
             git checkout -q $commit -- apps packages
-            pnpm build
+            case $ref in plugin|steady) ;; *) node .github/check/mutate.mjs $ref ;; esac
+            pnpm build > build.log 2>&1 || { tail -40 build.log; exit 1; }
             cp -r apps/web/dist web/$ref
           done
-          if diff -rq web/plugin web/steady > /dev/null; then exit 1; fi
           tar czf build.tgz web packages/cli/dist
       - uses: actions/upload-artifact@v4
         with:
@@ -53,17 +53,15 @@ jobs:
   check:
     needs: [build, rust]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [come, start, keys, pdf]
-        browser: [chromium, webkit]
-        server: [typescript]
         include:
-          - { part: start, browser: chromium, server: rust }
-          - { part: start, browser: webkit, server: rust }
-          - { part: come, browser: chromium, server: rust }
+          - { part: long, browser: chromium, server: typescript }
+          - { part: long, browser: webkit, server: rust }
+          - { part: touch, browser: chromium, server: typescript }
+          - { part: touch, browser: webkit, server: typescript }
     env:
       BROWSER: ${{ matrix.browser }}
       SERVER: ${{ matrix.server }}
@@ -81,3 +79,64 @@ jobs:
           merge-multiple: true
       - run: tar xzf build.tgz && tar xzf rust.tgz
       - run: node .github/check/${{ matrix.part }}.mjs
+
+  # The tests of the branch without each repair, and the tests from before with the app of the branch.
+  tests:
+    needs: [build, rust]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { web: lost, browser: chromium, server: rust, tests: new }
+          - { web: lost, browser: webkit, server: rust, tests: new }
+          - { web: flush, browser: chromium, server: typescript, tests: new }
+          - { web: came, browser: chromium, server: typescript, tests: new }
+          - { web: tools, browser: webkit, server: typescript, tests: new }
+          - { web: backspace, browser: chromium, server: typescript, tests: new }
+          - { web: steady, browser: chromium, server: typescript, tests: old }
+          - { web: steady, browser: webkit, server: typescript, tests: old }
+          - { web: steady, browser: chromium, server: rust, tests: old }
+          - { web: steady, browser: webkit, server: typescript, tests: new }
+    env:
+      BROWSER: ${{ matrix.browser }}
+      SERVER: ${{ matrix.server }}
+      FERMATE_VAULT: .run/demo-vault
+      FERMATE_WEB_DIR: apps/web/dist
+      PORT: 4747
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium ${{ matrix.browser }}
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: |
+          tar xzf build.tgz && tar xzf rust.tgz
+          cp -r web/${{ matrix.web }} apps/web/dist
+          pnpm demo --reset --from demo-vault
+      - if: matrix.tests == 'old'
+        run: git checkout -q origin/work/plugin -- scripts
+      - name: e2e and keys
+        run: |
+          if [ "$SERVER" = rust ]; then target/debug/fermate-server & else node packages/cli/dist/fermate.js serve & fi
+          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
+          bad=0
+          pnpm e2e .run/demo-vault || { echo "RESULT e2e failed"; bad=1; }
+          node scripts/e2e-keys.mjs .run/demo-vault || { echo "RESULT keys failed"; bad=1; }
+          exit $bad
+      - name: save, three times
+        if: always()
+        run: |
+          name=TypeScript; if [ "$SERVER" = rust ]; then name=Rust; fi
+          bad=0
+          for i in 1 2 3; do node scripts/e2e-save.mjs $name && echo "RESULT save $i passed" || { echo "RESULT save $i failed"; bad=1; }; done
+          exit $bad
