@@ -21,8 +21,8 @@ export interface Answer {
 export const isRefused = (e: unknown) => e instanceof ApiError && !!e.body.error && e.status < 500 && e.status !== 429
 
 /**
- * Keeps every answer in the browser until the server has it. What a closing page sends can get lost, in Firefox and Safari
- * on its way through the service worker, so the next page sends it again. The server counts each one once.
+ * Keeps every answer in the browser until the server has it, and the next page sends it again. When the whole browser is
+ * closed, what a slow server has not taken yet is lost. The server counts each one once.
  */
 export class Answers {
   /** The last one for each card. */
