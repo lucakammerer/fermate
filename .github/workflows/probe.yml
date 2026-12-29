@@ -32,6 +32,9 @@ jobs:
       - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: pnpm build
       - run: node scripts/e2e-save.mjs TypeScript
+      - if: always() && matrix.browser == 'webkit'
+        run: |
+          for i in 1 2 3 4 5; do node scripts/e2e-save.mjs TypeScript 2>&1 | grep -a "FAIL\|gets lost" || true; done
 
   unit:
     runs-on: ubuntu-latest
@@ -77,6 +80,8 @@ jobs:
           curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
           sed -i 's/if (!ok) throw new Error(`FAIL ${msg}`)/if (!ok) return console.log(`FAIL ${msg}`)/' scripts/e2e.mjs
           pnpm e2e .run/demo-vault
+      - if: always()
+        run: node scripts/probe-date.mjs
 
   demo:
     runs-on: ubuntu-latest
@@ -109,3 +114,26 @@ jobs:
       - run: node scripts/e2e-save.mjs Rust
       - if: always()
         run: cargo test --locked -p fermate-server
+
+  bar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm build
+      - run: pnpm demo --reset --from demo-vault
+      - run: |
+          node packages/cli/dist/fermate.js serve --vault .run/demo-vault --port 4747 &
+          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
+          node scripts/probe-bar.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: bar
+          path: .run/bar
