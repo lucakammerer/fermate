@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs"
+import { chmodSync, closeSync, cpSync, futimesSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -279,6 +279,34 @@ it.each([-300, 300])("deletes nothing in Anki between two parts of a note, on a 
   setTimeout(() => (writeSync(file, CARD), closeSync(file)), 120)
   expect(await sync(vault)).toMatchObject({ added: 0, deleted: 0 })
   expect(mock.notes.size).toBe(2)
+})
+
+it("deletes nothing in Anki between two parts of a note that keeps its time until it is closed", async () => {
+  const { dir, mock, open, sync } = await synced({ "a.md": `- c >> d ^g-bbbbbb\n${CARD}` })
+  const vault = await open()
+  const file = openSync(join(dir, "a.md"), "w")
+  const write = (text: string) => (writeSync(file, text), futimesSync(file, 1_700_000_000, 1_700_000_000))
+  write("- c >> d ^g-bbbbbb\n")
+  setTimeout(() => (write("- e"), setTimeout(() => (write(` >> f\n${CARD}`), closeSync(file)), 150)), 120)
+  expect(await sync(vault)).toMatchObject({ deleted: 0 })
+  expect(mock.notes.size).toBeGreaterThan(1)
+})
+
+it("counts no day for a note that is only half there each time", async () => {
+  const { dir, open, sync } = await synced({ "a.md": `- c >> d ^g-bbbbbb\n${CARD}` })
+  const now = Date.now
+  for (const days of [0, 2]) {
+    const vault = await open(days)
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 1000)
+    const file = openSync(join(dir, "a.md"), "w")
+    writeSync(file, "- c >> d ^g-bbbbbb\n")
+    const parts = ["- e", " >> f\n"].map((part, i) => new Promise<void>((r) => setTimeout(() => (writeSync(file, part), r()), 130 * (i + 1))))
+    expect(await sync(vault)).toMatchObject({ deleted: 0 })
+    await Promise.all(parts)
+    writeSync(file, CARD)
+    closeSync(file)
+    clock.mockRestore()
+  }
 })
 
 it.each(["b.md", "Bio/b.md"])("deletes the cards of an empty note only if it is still empty after a day, next to %s", async (other) => {

@@ -1504,6 +1504,8 @@ mod disk {
         pub static RENAME_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static LINK_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static TIME_ERROR: Cell<c_int> = const { Cell::new(0) };
+        /// For reading a temporary file, as one is the second name of a note.
+        pub static OPEN_ERROR: Cell<c_int> = const { Cell::new(0) };
         static ON_FLUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
         static ON_RENAME: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
     }
@@ -1577,6 +1579,24 @@ mod disk {
             let none = std::ptr::null::<c_char>();
             // SAFETY: Callers of the one in libc promise the same.
             return unsafe { libc::syscall(libc::SYS_utimensat, file, none, times, 0) as c_int };
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn open64(path: *const c_char, flags: c_int, mode: libc::mode_t) -> c_int {
+        // SAFETY: Callers of the one in libc promise the same.
+        let is_temporary = unsafe { CStr::from_ptr(path) }
+            .to_bytes()
+            .ends_with(b".tmp");
+        let error = OPEN_ERROR.get();
+        if error == 0 || !is_temporary || flags & libc::O_ACCMODE != libc::O_RDONLY {
+            // SAFETY: As above.
+            let call = unsafe { libc::syscall(libc::SYS_openat, AT_FDCWD, path, flags, mode) };
+            return call as c_int;
         }
         // SAFETY: The place belongs to this thread.
         unsafe { *libc::__errno_location() = error };
@@ -4533,6 +4553,114 @@ fn a_note_is_renamed_while_others_that_link_to_it_arrive_one_after_the_other() {
     let vault = vault.into_inner().unwrap();
     for name in &names {
         assert_eq!(content(&vault, name), "[[Zelle]] newer\n");
+    }
+}
+
+#[test]
+fn a_rename_is_given_up_while_notes_that_link_to_it_never_stop_arriving() {
+    let names: Vec<String> = (0..150).map(|i| format!("{i}.md")).collect();
+    let mut notes = vec![("Cell.md", "")];
+    notes.extend(names.iter().map(|name| (name.as_str(), "[[Cell]]\n")));
+    let (dir, vault) = vault_with(&notes);
+    let vault = Mutex::new(vault);
+    std::thread::scope(|scope| {
+        let (sender, begun) = mpsc::channel();
+        let (dir, names) = (&dir, &names);
+        scope.spawn(move || {
+            for name in names {
+                std::fs::write(dir.path().join(name), "[[Cell]] newer\n").unwrap();
+                let _ = sender.send(());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        begun.recv().unwrap();
+        let start = Instant::now();
+        let renamed = watch::change(&vault, |vault| vault.rename("Cell.md", "Zelle.md"));
+        assert!(matches!(renamed, Err(Error::Conflict { .. })));
+        assert!(start.elapsed() < Duration::from_secs(12));
+    });
+    let vault = vault.into_inner().unwrap();
+    for name in &names {
+        assert_eq!(content(&vault, name), "[[Cell]] newer\n");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_vault_answers_soon_if_notes_begin_to_arrive_once_a_rename_has_changed_the_first_link() {
+    let names: Vec<String> = (100..500).map(|i| format!("{i}.md")).collect();
+    let mut notes = vec![("Cell.md", "")];
+    notes.extend(names.iter().map(|name| (name.as_str(), "[[Cell]]\n")));
+    let (dir, vault) = vault_with(&notes);
+    let vault = Mutex::new(vault);
+    std::thread::scope(|scope| {
+        let (sender, begun) = mpsc::channel();
+        let (dir, names, vault) = (&dir, &names, &vault);
+        scope.spawn(move || {
+            begun.recv().unwrap();
+            for (i, name) in names.iter().enumerate().skip(1) {
+                std::fs::write(dir.path().join(name), "[[Cell]] newer\n").unwrap();
+                if i > 150 {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            }
+        });
+        let rename = scope.spawn(move || {
+            let mut is_first = true;
+            let first = move || {
+                if std::mem::take(&mut is_first) {
+                    sender.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            };
+            let run = || watch::change(vault, |vault| vault.rename("Cell.md", "Zelle.md"));
+            disk::with_rename(first, run)
+        });
+        let mut silent = Duration::ZERO;
+        while !rename.is_finished() {
+            let start = Instant::now();
+            drop(vault.lock().unwrap());
+            silent = silent.max(start.elapsed());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let renamed = rename.join().unwrap();
+        assert!(matches!(renamed, Err(Error::Conflict { .. })));
+        assert!(silent < Duration::from_secs(4), "{silent:?}");
+    });
+    let vault = vault.into_inner().unwrap();
+    assert_eq!(content(&vault, &names[0]), "[[Cell]]\n");
+    for name in &names[1..] {
+        assert_eq!(content(&vault, name), "[[Cell]] newer\n");
+    }
+}
+
+/// SMB under Linux does this while another program has the file open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_whose_second_name_cannot_be_opened_is_changed_unless_another_program_goes_on_writing() {
+    use std::io::Write;
+    for writes in [false, true] {
+        let (dir, mut vault) = vault_with(&[("a.md", "old\n")]);
+        let note = std::fs::File::options()
+            .append(true)
+            .open(dir.path().join("a.md"));
+        let mut note = Some(note.unwrap());
+        let save = move || {
+            let Some(mut note) = note.take_if(|_| writes) else {
+                return;
+            };
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                note.write_all(b"typed\n").unwrap();
+            });
+        };
+        disk::OPEN_ERROR.set(libc::EINVAL);
+        let changed = disk::with_rename(save, || vault.append("a.md", "mine"));
+        disk::OPEN_ERROR.set(0);
+        assert_eq!(changed.is_err(), writes);
+        let expected = if writes { "old\ntyped\n" } else { "old\nmine\n" };
+        assert_eq!(content(&vault, "a.md"), expected);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
 

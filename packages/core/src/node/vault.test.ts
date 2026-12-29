@@ -2886,6 +2886,96 @@ aliases: ['${"`"}', DNA]
     expect(names.map((name) => v.read(name).content)).toEqual(names.map(() => "[[Zelle]] newer\n"))
   })
 
+  it("gives up a rename while notes that link to it never stop arriving", async () => {
+    const names = Array.from({ length: 150 }, (_, i) => `${i}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      for (let i = 0; i < 150; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        await new Promise((r) => setTimeout(r, 100))
+      }`,
+      dir,
+    )
+    const begin = performance.now()
+    await expect(v.rename("Cell.md", "Zelle.md")).rejects.toThrow("Conflict")
+    expect(performance.now() - begin).toBeLessThan(12_000)
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map(() => "[[Cell]] newer\n"))
+  }, 30_000)
+
+  it("answers soon if notes begin to arrive once a rename has changed the first link", async () => {
+    const names = Array.from({ length: 400 }, (_, i) => `${i + 100}.md`)
+    const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((name) => [name, "[[Cell]]\n"])) })
+    const v = await open(dir)
+    const copy = await start(
+      `running()
+      while (!fs.existsSync(".go")) {}
+      for (let i = 101; i < 500; i++) {
+        fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
+        if (i > 250) await new Promise((r) => setTimeout(r, 40))
+      }`,
+      dir,
+    )
+    let [last, silent] = [performance.now(), 0]
+    const beat = setInterval(() => {
+      silent = Math.max(silent, performance.now() - last)
+      last = performance.now()
+    }, 10)
+    const { renameSync: rename } = fs
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (!existsSync(join(dir, ".go"))) {
+        writeFileSync(join(dir, ".go"), "")
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40)
+      }
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      await expect(v.rename("Cell.md", "Zelle.md")).rejects.toThrow("Conflict")
+      await new Promise((r) => setTimeout(r, 50))
+    } finally {
+      clearInterval(beat)
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(silent).toBeLessThan(4000)
+    await copy.out()
+    expect(names.map((name) => v.read(name).content)).toEqual(names.map((name) => (name === "100.md" ? "[[Cell]]\n" : "[[Cell]] newer\n")))
+  }, 30_000)
+
+  it.each([false, true])("changes a note whose second name cannot be opened, unless another program goes on writing: %s", async (writes) => {
+    const dir = vaultWith({ "a.md": "old\n" })
+    const v = await open(dir)
+    const editor = await start(
+      `const file = fs.openSync("a.md", "a")
+      running()
+      while (!fs.existsSync(".go")) await new Promise((r) => setTimeout(r, 5))
+      await new Promise((r) => setTimeout(r, 60))
+      if (${writes}) fs.writeSync(file, "typed\\n")`,
+      dir,
+    )
+    const { openSync } = fs
+    // SMB under Linux does this while another program has the file open.
+    const spy = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (!String(path).endsWith(".tmp") || flags !== "r") return openSync(path, flags, mode)
+      writeFileSync(join(dir, ".go"), "")
+      throw Object.assign(diskError("EINVAL"), { syscall: "open" })
+    })
+    syncBuiltinESMExports()
+    try {
+      const append = v.append("a.md", "mine")
+      await (writes ? expect(append).rejects.toThrow("EINVAL") : append)
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+    await editor.out()
+    expect(v.read("a.md").content).toBe(writes ? "old\ntyped\n" : "old\nmine\n")
+    expect(readdirSync(dir).sort()).toEqual([".fermate", ".go", "a.md"])
+  })
+
   it("gives up on a note that another program never stops changing, and leaves it to that one", async () => {
     const dir = vaultWith({ "Cell.md": "", "a.md": "[[Cell]]\n", "b.md": "[[Cell]]\n" })
     const v = await open(dir)
