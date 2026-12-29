@@ -1,17 +1,17 @@
 import type { VaultEvent } from "@fermate/core"
 import { useEffect, useRef } from "react"
-import { forgetAhead } from "./api"
+import { cameWithData, forgetAhead } from "./api"
 import { base } from "./base"
 import { demoIsOver } from "./demo"
 
-/** Comes whenever the connection opens, also the first time: anything can have changed, as the events before that are lost. */
+/** After a reconnect, and after the start of a page that came with its data, anything can have changed, as the events in between are lost. */
 export type LiveEvent = VaultEvent | { type: "reconnect" }
 type Listener = (e: LiveEvent) => void
 /** Whether there can be a file now that was not there before. */
 export const mayBring = (e: LiveEvent, path: string): boolean => e.type === "reconnect" || (e.type === "file" && e.path === path && !e.deleted)
 const listeners = new Set<Listener>()
 let source: EventSource | undefined
-let lost = true
+let lost = cameWithData
 
 const emit: Listener = (e) => {
   forgetAhead()
