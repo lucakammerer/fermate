@@ -14,7 +14,7 @@ use subtle::ConstantTimeEq;
 
 /// After so many wrong logins an address has to wait for the rest of the minute.
 const MAX_WRONG: u32 = 10;
-/// Of all behind one proxy or in one IPv6 network.
+/// Of a whole IPv6 network.
 const MAX_WRONG_TOGETHER: u32 = 100;
 const WAIT_MS: i64 = 60_000;
 
@@ -30,9 +30,9 @@ pub enum Guard {
     Localhost,
 }
 
-/// A computer that is taken for a proxy could make up addresses, and an IPv6 network has many, so
-/// they have a limit too. It does not count for who has already logged in from the same address, as
-/// others could lock them out.
+/// An IPv6 network has many addresses, so it has a limit too. It does not count for who has already
+/// logged in from the same address, as others could lock them out. All behind a proxy have none
+/// together, as anyone could then lock out everyone.
 #[derive(Default)]
 pub struct Logins {
     /// How many wrong ones came from an address, and until when they count.
@@ -68,9 +68,6 @@ impl Guard {
                 if !logins.known.contains(&own) {
                     let network = format!("{proxy} {}/48", network(&visitor, 3));
                     limits.push((network, MAX_WRONG_TOGETHER));
-                    if !proxy.is_empty() {
-                        limits.push((proxy, MAX_WRONG_TOGETHER));
-                    }
                 }
                 let stops = limits.iter().filter_map(|(from, most)| {
                     let (count, until) = logins.wrong.get(from)?;

@@ -135,14 +135,11 @@ it("stops many guesses that come at once", async () => {
   expect(await answers.at(-1)!.text()).toBe("Too many wrong logins")
 })
 
-it.each<[string, (i: number) => string, (i: number) => string]>([
-  ["a computer in the same network that makes up addresses", () => "192.168.1.23", (i) => `203.0.113.${i}`],
-  ["a network with many IPv6 addresses", (i) => `2001:db8:5:${i.toString(16)}::1`, () => ""],
-])("stops %s", async (_, peer, visitor) => {
+it("stops a network with many IPv6 addresses", async () => {
   let last = 0
   for (let i = 0; i < 100; i++) {
-    const headers = { authorization: `Basic ${btoa(`fermate:${i}`)}`, "x-forwarded-for": visitor(i) }
-    const incoming = { socket: { remoteAddress: peer(i) } }
+    const headers = { authorization: `Basic ${btoa(`fermate:${i}`)}` }
+    const incoming = { socket: { remoteAddress: `2001:db8:5:${i.toString(16)}::1` } }
     for (let n = 0; n < 10; n++) last = (await app.request("http://fermate.example/api/files", { headers }, { incoming })).status
   }
   expect(last).toBe(429)
