@@ -3,9 +3,9 @@
 ## Unreleased
 
 - A review, a note and the name of a new file are on the disk before they are shown as saved, so a power cut no longer takes the last ones. An error of the disk is reported, and the review is written again when it is sent again
-- An answer that was still on its way to a slow server when the browser was closed is no longer lost. The browser keeps it and sends it the next time, and it counts once, for the time when you gave it
+- An answer that was still on its way to a slow server when the browser was closed is no longer lost. The browser keeps it and sends it the next time, and it counts once, for the time when you gave it. If you took it back, it does not count
 - When you study a note right after a change to it, you see its cards as they are now, and the change no longer shows up as a conflict
-- In Firefox a file gets the new name also if you reload or close the page right after typing its title
+- In Firefox and on a slow connection a file gets the new name also if you reload or close the page right after typing its title
 - When the connection breaks in the middle of an answer, the app tries again. It went blank before
 - On the smallest phones the bar above a note says which course it is in
 - Two programs that grade a card at once no longer both count

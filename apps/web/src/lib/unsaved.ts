@@ -43,6 +43,9 @@ export function leaveTitle(left: LeftTitle): void {
     // Without room only the name of the file stays as it was. The text has its title.
   }
 }
+/** The name that a file is getting, until it has it. Its note may be gone from the screen, and a reload breaks the request off before the page goes. */
+export const renaming: { title?: LeftTitle } = {}
+window.addEventListener("pagehide", () => renaming.title && leaveTitle(renaming.title))
 export function takeTitle(): LeftTitle | null {
   const left = JSON.parse(storage.getItem(TITLE) ?? "null") as LeftTitle | null
   storage.removeItem(TITLE)

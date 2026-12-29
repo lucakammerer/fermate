@@ -1,12 +1,13 @@
 import type { Course } from "@fermate/core"
 import type { Place } from "../editor/preview"
+import { isRefused } from "./answers"
 import { api } from "./api"
 import { ask, askPlace, say, tell } from "./dialog"
 import { yaml } from "./drafts"
 import { useI18n } from "./i18n"
 import { base } from "./base"
 import { nav, withSide } from "./nav"
-import { drafts } from "./unsaved"
+import { drafts, renaming } from "./unsaved"
 import { coursePath, folderOf, nameOf, notePath, titleOf, useVault } from "./vault"
 
 let fresh: string | undefined
@@ -38,8 +39,8 @@ export function useActions() {
     return options.length > 1 ? { label: t("place"), value, options } : undefined
   }
 
-  const moveTo = async (path: string, to: string) => {
-    const r = await drafts.rename(path, to).catch(failed)
+  const moveTo = async (path: string, to: string, onError = failed) => {
+    const r = await drafts.rename(path, to).catch(onError)
     if (r) follow((p) => (p === path ? r.path : p))
     return r?.path
   }
@@ -79,10 +80,18 @@ export function useActions() {
       const course = courses.find((c) => c.id && c.path === path)
       const from = course?.id ?? path
       const file = nameOf(from)
+      renaming.title = undefined
       if (!file.includes(old)) return
       const to = [folderOf(from), file.replace(old, () => name.replace(/[\\/]/g, "-").replace(/^\.+/, ""))].filter(Boolean).join("/")
-      if (!course) return void (await moveTo(path, to))
-      if (await drafts.renameFolder(from, to).catch(failed)) follow((p) => (p.startsWith(`${from}/`) ? to + p.slice(from.length) : p))
+      const left = (renaming.title = { path, from: old, now: name })
+      let isDone = false
+      const onError = (e: Error) => ((isDone = isRefused(e)), failed(e))
+      if (!course) isDone = !!(await moveTo(path, to, onError)) || isDone
+      else if (await drafts.renameFolder(from, to).catch(onError)) {
+        isDone = true
+        follow((p) => (p.startsWith(`${from}/`) ? to + p.slice(from.length) : p))
+      }
+      if (isDone && renaming.title === left) renaming.title = undefined
     },
     /** The name on the screen is the title in the note. The file and the title both get the new one. */
     async rename(path: string) {
