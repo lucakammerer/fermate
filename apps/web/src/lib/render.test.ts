@@ -21,6 +21,9 @@ it("shows the usual HTML of a note", () => {
   for (const html of [
     '<details open><summary>More</summary>H<sub>2</sub>O, x<sup>2</sup></details>',
     "<kbd>Ctrl</kbd>",
+    "<strike>a</strike> <big>a</big> <tt>a</tt>",
+    '<time datetime="2026-10-01">a</time>',
+    "<section>a</section>",
     "<br>",
     '<img src="https://example.org/a.png?a=1&amp;b=2" alt="A &quot;cell&quot;" width="200">',
     '<img src="data:image/png;base64,AA==">',

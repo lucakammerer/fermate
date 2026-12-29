@@ -731,8 +731,25 @@ export function basename(path: string): string {
   return name.replace(/\.md$/i, "")
 }
 
-/** For text that stands with every line or card below it, which would otherwise take a hundred times the size of the note. */
-export const shortened = (text: string, length = 200) => (text.length > length ? `${text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "")}…` : text)
+/** For text that stands with every line or card below it, which would otherwise take a hundred times the size of the note. What would lose its end, like a formula, code or bold text, is left out. */
+export function shortened(text: string, length = 200): string {
+  if (text.length <= length) return text
+  const masked = maskInline(text)
+  let end = length
+  while (masked[end] === MASK && masked[end - 1] === MASK) end--
+  const isText = (at: number) => /\S/.test(masked[at] ?? "")
+  const open = new Map<string, number>()
+  for (const { 0: sign, index } of masked.matchAll(/\*+|_+|~~+|==+/g)) {
+    const after = index + sign.length
+    const start = open.get(sign)
+    if (start !== undefined && isText(index - 1)) {
+      open.delete(sign)
+      // Of a text that is bold as a whole, something has to be left.
+      if (start > 0 && start < length && after > length) end = Math.min(end, start)
+    } else if (isText(after) && !(sign[0] === "_" && isText(index - 1))) open.set(sign, index)
+  }
+  return `${text.slice(0, end).replace(/[\uD800-\uDBFF]$/, "")}…`
+}
 
 export function parseNote(path: string, text: string): ParsedNote {
   const blocks = parseBlocks(text)

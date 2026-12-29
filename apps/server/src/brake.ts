@@ -6,7 +6,7 @@ import type { Context, MiddlewareHandler } from "hono"
 import { auth } from "hono/utils/basic-auth"
 
 const MAX_WRONG = 10
-/** Of all behind one proxy or in one IPv6 network. */
+/** Of a whole IPv6 network. */
 const MAX_WRONG_TOGETHER = 100
 const WAIT_MS = 60_000
 
@@ -55,7 +55,7 @@ const isSame = (a: string, b: string) => timingSafeEqual(createHash("sha256").up
 
 /**
  * Asks for the password, or on `/mcp` for the token if there is one. After ten wrong logins an address has to wait for the rest of the minute.
- * A computer that is taken for a proxy could make up addresses, and an IPv6 network has many, so they have a limit too. It does not count for who has already logged in from the same address, as others could lock them out.
+ * An IPv6 network has many addresses, so it has a limit too. It does not count for who has already logged in from the same address, as others could lock them out. All behind a proxy have none together, as anyone could then lock out everyone.
  */
 export function guard(password?: string, token?: string): MiddlewareHandler {
   const wrong = new Map<string, { count: number; until: number }>()
@@ -69,10 +69,7 @@ export function guard(password?: string, token?: string): MiddlewareHandler {
     const { proxy, visitor } = origin(c)
     const own = `${proxy} ${visitor}`
     const limits = new Map<string, number>()
-    if (!known.has(own)) {
-      if (proxy) limits.set(proxy, MAX_WRONG_TOGETHER)
-      limits.set(`${proxy} ${visitor.split(":").slice(0, 3).join(":")}`, MAX_WRONG_TOGETHER)
-    }
+    if (!known.has(own)) limits.set(`${proxy} ${visitor.split(":").slice(0, 3).join(":")}`, MAX_WRONG_TOGETHER)
     limits.set(own, MAX_WRONG)
     const until = Math.max(...[...limits].map(([from, most]) => ((wrong.get(from)?.count ?? 0) < most ? 0 : wrong.get(from)!.until)))
     if (until) return c.text("Too many wrong logins", 429, { "Retry-After": String(Math.ceil((until - now) / 1000)) })
