@@ -77,9 +77,9 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  edges:
+  keys:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     env:
       CHROME_PATH: /usr/bin/google-chrome
     steps:
@@ -92,15 +92,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @fermate/web build && pnpm --filter @fermate/cli build
       - run: |
-          mkdir -p .run/out
           pnpm demo --reset --from demo-vault
           node packages/cli/dist/fermate.js serve --vault .run/demo-vault --port 4747 &
           curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-          node .github/probe/edges.mjs .run/demo-vault .run/out
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+          node scripts/e2e-keys.mjs .run/demo-vault
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
-          name: edges
-          path: .run/out
-          include-hidden-files: true
-          retention-days: 7
+          load: true
+          platforms: linux/amd64
+          tags: fermate:amd64
+          cache-from: type=gha
+      - run: scripts/check-image.sh fermate:amd64
