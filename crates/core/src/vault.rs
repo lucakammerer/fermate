@@ -2624,10 +2624,10 @@ fn atomic_write(
 
 /// Whether nobody adds to a file that cannot be read.
 fn is_resting(path: &Path) -> Result<bool> {
-    let size = || Ok(fs::metadata(path).map_err(file_error(path))?.len());
-    let before = size()?;
+    let size = || fs::metadata(path).map(|file| file.len());
+    let before = size().map_err(file_error(path))?;
     std::thread::sleep(REST);
-    Ok(size()? == before)
+    Ok(size().map_err(file_error(path))? == before)
 }
 
 /// Changes nothing and returns false if there is a file already, also one that another program adds

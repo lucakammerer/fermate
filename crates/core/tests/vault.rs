@@ -1587,7 +1587,11 @@ mod disk {
 
     /// Takes the place of the one in libc.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn open64(path: *const c_char, flags: c_int, mode: libc::mode_t) -> c_int {
+    pub unsafe extern "C" fn open64(
+        path: *const c_char,
+        flags: c_int,
+        mode: libc::mode_t,
+    ) -> c_int {
         // SAFETY: Callers of the one in libc promise the same.
         let is_temporary = unsafe { CStr::from_ptr(path) }
             .to_bytes()
@@ -4658,8 +4662,8 @@ fn a_note_whose_second_name_cannot_be_opened_is_changed_unless_another_program_g
         let changed = disk::with_rename(save, || vault.append("a.md", "mine"));
         disk::OPEN_ERROR.set(0);
         assert_eq!(changed.is_err(), writes);
-        let expected = if writes { "old\ntyped\n" } else { "old\nmine\n" };
-        assert_eq!(content(&vault, "a.md"), expected);
+        let added = if writes { "typed" } else { "mine" };
+        assert_eq!(content(&vault, "a.md"), format!("old\n{added}\n"));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
