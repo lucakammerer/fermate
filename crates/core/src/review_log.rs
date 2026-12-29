@@ -154,7 +154,9 @@ impl ReviewLog {
         let lines = self.unsaved.split_inclusive('\n');
         let is_logged = |line: &&str| {
             let entries = parse_log(&[line]);
-            entries.iter().any(|entry| logged.contains(&identity(entry)))
+            entries
+                .iter()
+                .any(|entry| logged.contains(&identity(entry)))
         };
         lines.filter(is_logged).collect()
     }
