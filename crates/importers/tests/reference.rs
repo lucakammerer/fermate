@@ -355,6 +355,8 @@ fn generated_text(rng: &mut Rng) -> String {
         "\u{85}",
         "\u{2028}",
         "\r",
+        "\u{e000}0\u{e002}",
+        "\u{e001}0\u{e002}",
         "#card",
         " #card",
         " #card ",

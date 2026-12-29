@@ -17,13 +17,16 @@ export function frontmatter(props: [string, string][]): string {
 
 /** Hides code from `fn`, a block behind \uE000 and inline code behind \uE001, each up to \uE002. */
 export function outsideCode(text: string, fn: (text: string) => string): string {
-  const code: string[] = []
-  const hide = (mark: string) => (m: string) => `${mark}${code.push(m) - 1}\uE002`
+  const blocks: string[] = []
+  const inline: string[] = []
+  const hide = (mark: string, code: string[]) => (m: string) => `${mark}${code.push(m) - 1}\uE002`
   const hidden = text
-    .replace(/(?<=^[ \t]*(?:[-*+>][ \t]+)*)(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n(?:(?![ \t]*\1)[^\n]*\n)*(?:[ \t]*\1[`~]*|[^\n]*$(?![\s\S]))/gm, hide("\uE000"))
-    .replace(/(?<!`)(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, hide("\uE001"))
-  const show = (s: string): string => s.replace(/[\uE000\uE001](\d+)\uE002/g, (_m, i: string) => show(code[Number(i)]))
-  return show(fn(hidden))
+    .replace(/(?<=^[ \t]*(?:[-*+>][ \t]+)*)(`{3,}(?=[^`\n]*\n)|~{3,}(?!~))[^\n]*\n(?:(?![ \t]*\1)[^\n]*\n)*(?:[ \t]*\1[`~]*|[^\n]*$(?![\s\S]))/gm, hide("\uE000", blocks))
+    .replace(/(?<!`)(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g, hide("\uE001", inline))
+  // Without code behind it, the mark is a letter of the text.
+  const show = (s: string, marks: RegExp, code: string[]) => s.replace(marks, (m, i: string) => code[Number(i)] ?? m)
+  // Inline code can have a block in it.
+  return show(show(fn(hidden), /\uE001(\d+)\uE002/g, inline), /\uE000(\d+)\uE002/g, blocks)
 }
 
 const LINK = /(!?)\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\(((?=[^)\s])[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)/g

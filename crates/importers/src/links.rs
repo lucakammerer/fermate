@@ -39,19 +39,26 @@ pub fn frontmatter(properties: &[(String, String)]) -> String {
 
 /// Hides the code of a note from `edit`.
 pub fn outside_code(text: &str, edit: impl FnOnce(&str) -> String) -> String {
-    let mut code = Vec::new();
-    let hidden = hide(text, BLOCK, &mut code, next_block);
-    let hidden = hide(&hidden, INLINE, &mut code, next_inline);
-    let edited = edit(&hidden);
+    let mut blocks = Vec::new();
+    let hidden = hide(text, BLOCK, &mut blocks, next_block);
+    let mut inline = Vec::new();
+    let hidden = hide(&hidden, INLINE, &mut inline, next_inline);
+    // Inline code can have a block in it.
+    let shown = show(&edit(&hidden), INLINE, &inline);
+    show(&shown, BLOCK, &blocks)
+}
+
+/// Without code behind it, the mark is a letter of the text.
+fn show(text: &str, mark: char, code: &[&str]) -> String {
     let mut shown = String::new();
-    let mut rest = &*edited;
-    while let Some(at) = rest.find([BLOCK, INLINE]) {
-        let mark = &rest[at + BLOCK.len_utf8()..];
-        let hidden = mark.split_once(END).and_then(|(i, after)| {
-            let i: usize = i.parse().ok()?;
+    let mut rest = text;
+    while let Some(at) = rest.find(mark) {
+        let number = &rest[at + mark.len_utf8()..];
+        let hidden = number.split_once(END).and_then(|(i, after)| {
+            let i: usize = i.parse().ok().filter(|_| !i.starts_with('+'))?;
             Some((*code.get(i)?, after))
         });
-        let (code, after) = hidden.unwrap_or((&rest[at..rest.len() - mark.len()], mark));
+        let (code, after) = hidden.unwrap_or((&rest[at..rest.len() - number.len()], number));
         shown += &rest[..at];
         shown += code;
         rest = after;
