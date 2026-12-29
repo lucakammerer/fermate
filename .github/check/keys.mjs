@@ -9,36 +9,18 @@ const { run, press, modal, logged } = ob
 const only = (word) => run(`plugin.queueOld ??= plugin.queue; plugin.queue = function (c) { return plugin.queueOld.call(this, c).filter((x) => x.front.startsWith("${word}") && !plugin.states.has(x.key)) }; await plugin.refresh()`)
 const state = async () => ((await modal()) ? /Easy/.test(await modal()) ? "answer" : /Show answer/.test(await modal()) ? "question" : "other" : "closed")
 
-await run(`plugin.registerMarkdownPostProcessor((el) => {
-  if (!window.how || !el.textContent.includes("Plain")) return
-  if (window.how === "fails") throw new Error("broken plugin")
-  return new Promise((r) => window.how === "takes 3 s" && setTimeout(r, 3000))
-})`)
-for (const how of ["fails", "never ends", "takes 3 s"])
-  await step(`another plugin that draws text ${how}`, async () => {
-    await only("Plain")
-    await run(`window.how = "${how}"; app.commands.executeCommandById("fermate:review")`)
-    await sleep(1500)
-    const out = {}
-    const look = async (when) => (out[when] = (await modal()).replace(/\n+/g, " / "))
-    await look("opened")
-    const before = logged().length
+const ODD = { image: "![](https://example.com/none.png)", frame: "<iframe src='https://example.com'></iframe>", missing: "![[Nowhere]]", pdf: "![[Broken.pdf]]", canvas: "![[Board.canvas]]", audio: "![[Sound.mp3]]", formula: "$\\frac{$", itself: "![[Odd]]", query: "`= this.file.name`" }
+ob.put("Odd.md", Object.entries(ODD).map(([name, back]) => `- Odd ${name} >> ${back}\n`).join(""))
+for (const f of ["Broken.pdf", "Board.canvas", "Sound.mp3"]) ob.put(f, "broken")
+await sleep(1500)
+for (const name of Object.keys(ODD))
+  await step(`a card with ${name}`, async () => {
+    await only(`Odd ${name}`)
+    await ob.review()
+    const s = Date.now()
     await press(" ")
-    await sleep(1500)
-    await look("Space, 1.5 s")
-    await press("3")
-    await sleep(1500)
-    await look("3, 1.5 s")
-    await sleep(5000)
-    await look("5 s later")
-    await ob.close()
-    await run(`app.commands.executeCommandById("fermate:review")`)
-    await sleep(1500)
-    await press(" ")
-    await sleep(1500)
-    await look("opened again, Space")
-    await run(`window.how = ""`)
-    return { counted: logged().length - before, notices: await ob.notices(), ...out }
+    const ms = await until("the answer", async () => (await state()) === "answer" && Date.now() - s, 8000)
+    return `${ms} ms until the answer`
   }, ob)
 void until
 ob.kill()
