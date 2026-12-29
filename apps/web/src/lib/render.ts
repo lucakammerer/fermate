@@ -16,7 +16,7 @@ export const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i
 const picture = (target: string, alt: string) => `<img src="${base}/api/embed?target=${encodeURIComponent(target)}" alt="${escapeHtml(alt)}">`
 
 const TAGS = new Set(
-  "a abbr audio b blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure font h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q rp rt ruby s samp small source span strong sub summary sup table tbody td tfoot th thead tr u ul var video wbr".split(" "),
+  "a abbr audio b big blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure font h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q rp rt ruby s samp section small source span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var video wbr".split(" "),
 )
 const ATTRIBUTES = new Set("align alt cite class color colspan controls datetime dir height href lang loop muted open poster reversed rowspan scope span src start title type valign value width".split(" "))
 /** Browsers read an address without the blanks in it and with its entities. */
