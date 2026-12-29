@@ -71,12 +71,14 @@ function req<T>(method: string, url: string, body?: unknown, init?: RequestInit)
     ahead.delete(url)
     if (entry.until > Date.now()) return entry.answer as Promise<T>
   }
-  return ask(url, {
+  const answer = ask(url, {
     ...init,
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   }) as Promise<T>
+  // What was asked for meanwhile can be from before it.
+  return method === "GET" ? answer : answer.finally(forgetAhead)
 }
 
 /** For requests that others wait for, so that one without an answer does not hold up the rest for ever. */
