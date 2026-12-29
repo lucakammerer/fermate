@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: probe-${{ github.ref }}
+  group: probes-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,9 +32,6 @@ jobs:
       - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: pnpm build
       - run: node scripts/e2e-save.mjs TypeScript
-      - if: always() && matrix.browser == 'webkit'
-        run: |
-          for i in 1 2 3 4 5; do node scripts/e2e-save.mjs TypeScript 2>&1 | grep -a "FAIL\|gets lost" || true; done
 
   unit:
     runs-on: ubuntu-latest
@@ -105,24 +102,6 @@ jobs:
           curl -sSfo scripts/probe-demo.mjs https://raw.githubusercontent.com/lucakammerer/fermate/${{ github.sha }}/scripts/probe-demo.mjs
           node scripts/probe-demo.mjs
 
-  rust:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: pnpm build
-      - run: rustup toolchain install && cargo build --locked -p fermate-server
-      - run: node scripts/e2e-save.mjs Rust
-      - if: always()
-        run: cargo test --locked -p fermate-server
-
   bar:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -145,28 +124,3 @@ jobs:
         with:
           name: bar
           path: .run/bar
-
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [typescript, rust]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - if: matrix.language == 'typescript'
-        run: |
-          for i in 1 2 3 4 5 6 7 8 9 10; do pnpm vitest run packages/core/src/node/vault.test.ts packages/cli packages/server apps/server || failed=1; done
-          [ -z "$failed" ]
-      - if: matrix.language == 'rust'
-        run: |
-          rustup toolchain install
-          for i in 1 2 3 4; do cargo test --locked --no-fail-fast -p fermate-core --test vault || failed=1; done
-          [ -z "$failed" ]
