@@ -6,6 +6,8 @@
   --page: light-dark(#fff, #202223);
   --frame: light-dark(#efeeec, #181716);
   --wash: light-dark(#f6f3ef, #1b1a19);
+  /* The mist of the photo, below the scenes and over the hills. */
+  --fog: light-dark(#f2e9dc, #37312e);
   /* On the photo. */
   --haze: light-dark(#4b4139, #e4ddd7);
   /* The photo is multiplied with these. */
@@ -40,6 +42,7 @@
 body {
   font: 17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
@@ -95,36 +98,32 @@ h2 {
   position: sticky;
   z-index: 2;
   top: 0;
+  font-size: 15px;
   background: color-mix(in srgb, var(--page) 72%, transparent);
   backdrop-filter: blur(22px) saturate(1.4);
-  font-size: 15px;
+  transition: background-color 0.25s;
 }
-@supports (animation-timeline: scroll()) {
-  .top {
-    animation: clear linear both;
-    animation-timeline: scroll();
-    animation-range: 0 160px;
-  }
+/* On the sky it has no ground of its own. */
+.js .top:has(+ main > .land):not(.over) {
+  background: transparent;
+  backdrop-filter: none;
 }
-@keyframes clear {
-  from {
-    background: transparent;
-  }
-}
+
 .top div,
 .top nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
 }
 .top a {
   display: flex;
   align-items: center;
-  height: 52px;
+  min-height: 52px;
   text-decoration: none;
 }
 .top nav {
-  gap: 28px;
+  gap: 0 28px;
 }
 .top nav a:hover {
   text-decoration: underline;
@@ -147,11 +146,20 @@ h2 {
 .hills {
   position: absolute;
   z-index: -1;
-  inset: 0;
+  inset: 0 0 auto;
+  /* On a wide window the page goes on below the photo, which would become too soft. */
+  height: max(1240px, 54.4vw);
+  max-height: 100%;
   overflow: hidden;
   isolation: isolate;
   background: linear-gradient(var(--dusk) 6%, var(--glow) 46%, var(--dusk) 90%);
   mask-image: linear-gradient(#000 40%, rgb(0 0 0 / 0.84) 52%, rgb(0 0 0 / 0.52) 64%, rgb(0 0 0 / 0.23) 76%, rgb(0 0 0 / 0.07) 87%, transparent 96%);
+}
+.hills::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 36%, var(--fog) 80%);
 }
 .hills picture {
   display: block;
@@ -198,8 +206,8 @@ h1 {
 .btn {
   display: inline-flex;
   align-items: center;
-  height: 48px;
-  padding: 0 20px;
+  min-height: 48px;
+  padding: 8px 20px;
   border-radius: 14px;
   font-size: 16px;
   font-weight: 600;
@@ -224,7 +232,9 @@ h1 {
   transition-duration: 0.08s;
 }
 
+/* From 1440 on the window grows with the page, so that the app in it stays three quarters of its size. */
 .valley {
+  --shown: min(100% - 56px, max(1080px, 75%));
   position: relative;
   margin-top: 72px;
 }
@@ -241,7 +251,7 @@ h1 {
 .window {
   position: relative;
   container-type: inline-size;
-  width: min(1080px, 100% - 56px);
+  width: var(--shown);
   aspect-ratio: var(--vw, 16) / var(--vh, 10);
   margin: 0 auto;
   overflow: hidden;
@@ -267,29 +277,34 @@ h1 {
   position: absolute;
   inset: 0;
   display: grid;
-  place-content: center;
-  padding: 28px;
+  place-content: start center;
+  padding: 72px 28px 28px;
   text-align: center;
   text-wrap: balance;
   color: var(--mute);
 }
 .caption {
   display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  width: min(1080px, 100% - 56px);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 20px;
+  width: var(--shown);
   margin: 10px auto 0;
   font-size: 14px;
-  line-height: 44px;
   color: var(--haze);
+}
+.caption span {
+  flex: 1 1 12em;
 }
 .window:has(iframe[hidden]) + .caption {
   display: none;
 }
 .caption a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   font-weight: 600;
   text-decoration: none;
-  white-space: nowrap;
   color: var(--ink);
 }
 .caption a:hover {
@@ -320,15 +335,14 @@ h1 {
 
 /* What the app does: a list, and next to it a stage for the scene that belongs to the open point. Without a script, and on a phone, every point is open with its scene below. */
 .features {
-  position: relative;
   padding-top: 72px;
   padding-bottom: 72px;
 }
 .features > h2 {
-  margin-bottom: 40px;
-}
-.features > ul > li {
-  position: relative;
+  margin-bottom: 44px;
+  font-size: clamp(32px, 3.4vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
 }
 .features h3 {
   font-size: 19px;
@@ -339,21 +353,20 @@ h1 {
   color: var(--mute);
   text-wrap: pretty;
 }
+/* All scenes fill the same frame. */
 .scene {
+  --pad: clamp(28px, 3.6vw, 48px);
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 440px);
-  align-content: center;
-  justify-content: center;
-  font-size: 15px;
-  line-height: 1.45;
-}
-.features::after,
-.scene {
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--pad);
   border-radius: 20px;
+  font-size: 16px;
+  line-height: 1.45;
+  background: var(--fog);
 }
 .sheet {
-  padding: 22px 20px;
+  padding: 24px 22px;
   border-radius: 14px;
   background: var(--page);
   box-shadow: var(--shadow-card);
@@ -378,7 +391,7 @@ h1 {
   content: "";
   position: absolute;
   left: 10px;
-  top: 15px;
+  top: calc(0.725em + 3.5px);
   width: 5px;
   height: 5px;
   border-radius: 9px;
@@ -394,9 +407,13 @@ h1 {
   opacity: 1;
   transform: scale(1.25);
 }
+#line {
+  grid-template-rows: 1fr auto;
+  gap: 16px;
+}
 /* As high as with a line of two rows, so that nothing moves while somebody writes. */
 #line .sheet:first-child {
-  min-height: 200px;
+  min-height: 206px;
 }
 #try {
   min-height: 34px;
@@ -410,9 +427,7 @@ h1 {
   display: grid;
   align-content: center;
   gap: 6px;
-  width: 78%;
-  min-height: 124px;
-  margin: 18px auto 0;
+  min-height: 156px;
   text-align: center;
   text-wrap: balance;
   overflow-wrap: anywhere;
@@ -428,13 +443,17 @@ h1 {
   transform: none;
 }
 #cards dt {
-  font-size: 17px;
+  font-size: 19px;
   font-weight: 600;
 }
 #cards dd {
   margin: 0;
 }
 
+#plan .sheet {
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
 .exam {
   display: flex;
   flex-wrap: wrap;
@@ -454,14 +473,12 @@ h1 {
 }
 .days {
   display: flex;
-  align-items: flex-end;
   gap: 3px;
-  height: 132px;
+  min-height: 132px;
 }
 .days i {
   flex: 1;
   min-width: 0;
-  height: 100%;
   border-radius: 3px;
   background: var(--accent);
   transform: scaleY(0.02);
@@ -473,7 +490,7 @@ h1 {
 }
 .ends {
   position: relative;
-  height: 20px;
+  min-height: 1.5em;
   margin-top: 7px;
   font-size: 13px;
 }
@@ -523,12 +540,19 @@ input::-moz-range-thumb {
   font-size: 13px;
 }
 
+#learn {
+  grid-template-rows: 1fr auto;
+}
+/* In the margin, so that the card stands where the other scenes begin. */
 .done {
+  position: absolute;
+  inset: 0 var(--pad) auto;
   display: flex;
   align-items: center;
   gap: 14px;
-  margin-bottom: 20px;
+  height: var(--pad);
   font-size: 13px;
+  line-height: 1;
   color: var(--haze);
 }
 .bar {
@@ -551,7 +575,7 @@ input::-moz-range-thumb {
   position: relative;
   isolation: isolate;
   display: grid;
-  margin-bottom: 44px;
+  margin-bottom: 42px;
 }
 /* The cards below. */
 .pile::before,
@@ -574,9 +598,9 @@ input::-moz-range-thumb {
 .pile article {
   grid-area: 1 / 1;
   display: grid;
-  align-content: center;
+  grid-template-rows: auto 1fr 1fr;
   min-height: 236px;
-  padding: 40px 30px;
+  padding: 20px 30px;
   border-radius: 18px;
   text-align: center;
   text-wrap: balance;
@@ -594,45 +618,55 @@ input::-moz-range-thumb {
   transform: translateX(46%) rotate(4deg);
 }
 .pile small {
-  position: absolute;
-  top: 18px;
-  inset-inline: 20px;
   font-size: 13px;
   color: var(--mute);
 }
 .pile h4 {
-  font-size: 23px;
+  align-self: end;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.02em;
   transition: transform 0.46s var(--spring);
 }
 .pile p {
-  margin-top: 16px;
-  padding-top: 16px;
+  align-self: start;
+  margin-top: 18px;
+  padding-top: 18px;
   border-top: 1px solid var(--line);
   font-size: 17px;
-  transition: transform 0.42s var(--smooth), opacity 0.25s;
+  transition: transform 0.42s var(--smooth), opacity 0.25s, visibility 0.25s;
 }
 .asks .pile h4 {
   transform: translateY(36px);
 }
 .asks .pile p {
+  visibility: hidden;
   opacity: 0;
   transform: translateY(16px);
 }
+/* Both stand in the same place, and the higher one keeps it. */
+.act {
+  display: grid;
+}
+.act > * {
+  grid-area: 1 / 1;
+}
+.act > [hidden] {
+  display: grid !important;
+  visibility: hidden;
+}
 .act > .btn {
   justify-content: center;
-  width: 100%;
-  height: 58px;
 }
 .rate {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(4.2em, 1fr));
   gap: 8px;
 }
 .rate button {
-  height: 58px;
+  min-height: 58px;
+  padding: 8px 2px;
   border-radius: 13px;
   text-align: center;
   font-size: 15px;
@@ -657,30 +691,26 @@ input::-moz-range-thumb {
   color: var(--mute);
 }
 
-/* A PDF stays white, also in the dark. */
+/* A PDF stays white, also in the dark. The dialog lies on it, below its text. */
+#pdf {
+  grid-template-rows: auto auto 1fr;
+}
 .page {
-  padding: 28px 34px 56px;
+  grid-area: 1 / 1 / 4 / 2;
+  display: grid;
+  grid-template-rows: subgrid;
+  padding: 28px 32px;
   border-radius: 6px;
   color: #1d1d1f;
   background: #fff;
   box-shadow: var(--shadow-card);
 }
 .page b {
-  font-size: 18px;
+  font-size: 19px;
 }
 .page p {
   margin-top: 8px;
   line-height: 1.6;
-}
-.page p + b {
-  display: block;
-  margin-top: 22px;
-}
-.page li {
-  display: flex;
-  justify-content: space-between;
-  max-width: 180px;
-  margin-top: 5px;
 }
 .page mark {
   color: inherit;
@@ -688,35 +718,32 @@ input::-moz-range-thumb {
   transition: background-size 0.8s var(--smooth);
 }
 .marking {
-  position: absolute;
-  z-index: 1;
-  top: 36%;
-  left: 50%;
+  grid-area: 3 / 1;
+  place-self: start center;
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
-  width: max-content;
+  margin-top: 8px;
   padding: 4px;
   border-radius: 12px;
   background: var(--page);
   box-shadow: var(--shadow-card);
-  translate: -50%;
   transition: transform 0.4s var(--spring), opacity 0.15s;
 }
 .marking span {
   padding: 7px 11px;
   border-radius: 8px;
-  white-space: nowrap;
 }
 .marking .down {
   background: var(--press);
 }
 .form {
-  position: relative;
+  grid-area: 3 / 1;
+  align-self: end;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
-  width: 86%;
-  margin: -140px 0 0 auto;
+  margin: 24px 20px 20px;
   transform-origin: 50% 0;
   transition: transform 0.5s var(--spring), opacity 0.2s;
 }
@@ -737,13 +764,14 @@ input::-moz-range-thumb {
 }
 .acts {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
 }
 .acts .btn {
-  height: 38px;
-  padding: 0 14px;
+  min-height: 38px;
+  padding: 4px 14px;
   border-radius: 10px;
   font-size: 14px;
 }
@@ -756,26 +784,20 @@ input::-moz-range-thumb {
   transform: translateY(8px) scale(0.96);
 }
 
-#folder {
-  grid-template-columns: minmax(0, 520px);
-}
 #folder .sheet {
   display: grid;
-  grid-template-columns: 178px minmax(0, 1fr);
+  grid-template-columns: 210px minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
 }
 .tree {
-  padding: 12px 10px;
+  padding: 14px 10px;
   background: var(--wash);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .tree li {
-  overflow: hidden;
   padding: 6px 10px 6px 24px;
   border-radius: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .tree .dir {
   padding-left: 10px;
@@ -790,7 +812,7 @@ pre {
   line-height: 1.7;
 }
 #excerpt {
-  padding: 18px 20px;
+  padding: 20px 22px;
   white-space: pre-wrap;
 }
 #excerpt i {
@@ -825,17 +847,22 @@ pre {
   font-size: 16px;
 }
 .command {
-  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: end;
   margin-top: 24px;
-  padding: 20px 22px;
+  padding: 20px 8px 8px 22px;
   border-radius: 14px;
   background: var(--wash);
 }
+.command pre {
+  flex: 1 1 auto;
+  max-width: 100%;
+  padding: 0 14px 12px 0;
+}
 .command button {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  height: 44px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: 10px;
   font-size: 14px;
@@ -867,7 +894,9 @@ footer div {
   display: flex;
   flex-wrap: wrap;
   gap: 0 24px;
-  line-height: 44px;
+}
+footer :is(a, span) {
+  padding: 11.5px 0;
 }
 footer span {
   margin-right: auto;
@@ -904,35 +933,23 @@ footer a:hover {
   .hills img {
     object-position: 100%;
   }
-  .features > ul {
-    width: 34%;
-  }
-  /* Without a script. */
-  :root:not(.js) .features > ul {
-    width: auto;
-  }
-  .js .features {
-    min-height: 720px;
-  }
-  .js .features::after,
-  .js .scene {
-    position: absolute;
-    inset: 72px 28px 72px auto;
-    width: calc(60% - 28px);
-  }
-  .js .features::after {
-    content: "";
-    z-index: -1;
-    background: color-mix(in srgb, var(--dusk), var(--glow)) url("./far.webp") 50% 100% / cover;
-    background-blend-mode: multiply;
+  .js .features > ul {
+    display: grid;
+    grid-template-columns: 34% 60%;
+    grid-template-rows: repeat(10, auto) 1fr;
+    justify-content: space-between;
   }
   .js .features > ul > li {
-    position: static;
+    display: contents;
+  }
+  .js .scene {
+    grid-area: 1 / 2 / -1;
+    min-height: 600px;
   }
   .js .features li:not(.on) > .scene {
     display: none;
   }
-  .scene {
+  .scene > * {
     animation: come 0.45s var(--smooth);
   }
   .features h3 button {
@@ -940,6 +957,7 @@ footer a:hover {
     width: 100%;
     min-height: 48px;
     padding: 11px 0;
+    font-weight: 400;
     color: var(--mute);
     transition: color 0.2s;
   }
@@ -958,6 +976,9 @@ footer a:hover {
   }
   .on h3 button::before {
     transform: none;
+  }
+  .on h3 button {
+    font-weight: 600;
   }
   .features h3 button:hover,
   .on h3 button {
@@ -997,7 +1018,7 @@ footer a:hover {
     padding-inline: 20px;
   }
   .top nav {
-    gap: 22px;
+    gap: 0 22px;
   }
   .big-only {
     display: none !important;
@@ -1013,18 +1034,8 @@ footer a:hover {
     height: 1100px;
   }
   .valley {
+    --shown: calc(100% - 32px);
     margin-top: 92px;
-  }
-  .window,
-  .caption {
-    width: calc(100% - 32px);
-  }
-  .caption {
-    align-items: center;
-    line-height: 1.4;
-  }
-  .caption a {
-    line-height: 44px;
   }
   .features {
     padding-top: 48px;
@@ -1034,7 +1045,7 @@ footer a:hover {
     font-size: 27px;
   }
   .features > h2 {
-    margin-bottom: 28px;
+    margin-bottom: 32px;
   }
   .features > ul > li {
     padding-bottom: 56px;
@@ -1043,16 +1054,20 @@ footer a:hover {
     margin-top: 6px;
   }
   .scene {
+    --pad: 16px;
     margin-top: 22px;
-    padding: 28px 16px;
-    background: color-mix(in srgb, var(--dusk), var(--glow)) url("./far.webp") 50% 100% / cover;
-    background-blend-mode: multiply;
+  }
+  #learn {
+    padding-top: 44px;
+  }
+  .done {
+    height: 44px;
   }
   #line .sheet:first-child {
     min-height: 222px;
   }
   .pile article {
-    padding: 48px 22px 34px;
+    padding-inline: 22px;
   }
   .rate {
     gap: 6px;
@@ -1064,10 +1079,10 @@ footer a:hover {
     font-size: 11.5px;
   }
   .page {
-    padding: 24px 22px 60px;
+    padding: 24px 22px;
   }
   .form {
-    width: 94%;
+    margin-inline: 12px;
   }
   #folder .sheet {
     grid-template-columns: minmax(0, 1fr);
@@ -1076,9 +1091,6 @@ footer a:hover {
     grid-template-columns: minmax(0, 1fr);
     padding-top: 40px;
     padding-bottom: 72px;
-  }
-  .command {
-    padding-bottom: 60px;
   }
   footer {
     padding-bottom: 200px;
@@ -1093,9 +1105,6 @@ footer a:hover {
 
 /* The words below the grades need the room. */
 @media (max-width: 359px) {
-  .act {
-    min-height: 122px;
-  }
   .rate {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1138,10 +1147,96 @@ footer a:hover {
   * {
     transition-duration: 0.01s !important;
   }
-  .scene {
+  .scene > * {
     animation: none;
   }
   .window {
     view-transition-name: none;
+  }
+}
+
+/* Without a script there is no demo and nothing to play with. */
+:root:not(.js) :is(.valley, [data-open], .says span, #cards, #plan, .done, .act, .command button) {
+  display: none;
+}
+:root:not(.js) .land {
+  padding-bottom: 260px;
+}
+:root:not(.js) .features li + li {
+  margin-top: 56px;
+}
+:root:not(.js) .features li {
+  max-width: 620px;
+}
+:root:not(.js) .scene {
+  margin-top: 22px;
+}
+
+@media (forced-colors: active) {
+  .hills,
+  footer::after {
+    display: none;
+  }
+  .window,
+  .scene,
+  .sheet,
+  .page,
+  .btn,
+  .rate button,
+  .marking,
+  .input,
+  .command {
+    border: 1px solid;
+  }
+  .days i,
+  .bar,
+  .bar i,
+  .line::before,
+  .features h3 button::before,
+  input[type="range"] {
+    forced-color-adjust: none;
+    --accent: Highlight;
+    --press: GrayText;
+    --mute: CanvasText;
+  }
+  input::-webkit-slider-thumb {
+    background: Highlight;
+  }
+  input::-moz-range-thumb {
+    background: Highlight;
+  }
+  .page mark {
+    color: MarkText;
+    background: Mark;
+  }
+}
+
+@media print {
+  :root:root {
+    color-scheme: light;
+  }
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .top {
+    position: static;
+  }
+  .hills,
+  footer::after,
+  .top nav,
+  .go,
+  .valley,
+  .command button,
+  input[type="range"] {
+    display: none;
+  }
+  .land,
+  footer {
+    padding-bottom: 0;
+  }
+  .scene {
+    break-inside: avoid;
+    print-color-adjust: exact;
   }
 }

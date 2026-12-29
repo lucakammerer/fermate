@@ -31,15 +31,18 @@ The sign is a fermata, `#191713` on `#f4b92f`, flat and in these two colours onl
 
 ## Website
 
-The first screen is the photo from Today, by day in the morning and with the dark theme at dusk. The window with the demo stands in it, and below the window the photo ends in fog. There is no second picture and no second accent.
+The first screen is the photo from Today, by day in the morning and with the dark theme at dusk. The window with the demo stands in it, and below the window the photo ends in fog. There is no second picture and no second accent: the photo is the head and the foot of the page and stands nowhere else.
 
+- The window is 1080 wide, and three quarters of the page where that is more. The app in it is laid out as in the full window, so on every big screen it has three quarters of its size. The words stay in their column.
 - Words stand on the sky, where the photo is light and calm. The title is at most 58, weight 600.
-- One block shows what the app does: a list, and next to it one stage. On a phone each scene is below its point.
+- The bar has no ground of its own until the title goes below it.
+- One block shows what the app does: a list, and next to it one stage in `--fog`, the colour of the mist, without a gradient. All scenes fill the same frame on it. On a phone each scene is below its point.
 - A scene shows something the app does, with its look. Its words come from `demo/`, its numbers from the core, and `site.test.ts` checks both.
-- Every scene makes sense as a still picture. It plays once when it comes into view and ends as soon as a visitor does something in it.
+- Every scene makes sense as a still picture. It plays once when it comes into view, or fills the window, and then stays as it is; its point in the list plays it again. It ends for good as soon as a visitor does something in it. Scrolling over it does not count.
+- Without a script the page shows no demo and nothing that would be dead. Printed, all scenes are finished and the photo is gone.
 - The end of the page also says what does not work yet, with the list from the README.
 
-`hills.webp`, `hills-tall.webp` for phones and `far.webp` for the stage are cut from `apps/web/src/photo.jpg`, lighter and less brown, with a smooth sky and without birds and masts.
+`hills.webp` and `hills-tall.webp` for phones are cut from `apps/web/src/photo.jpg`, lighter and less brown, with warm shadows, a smooth sky and without birds and masts.
 
 ## Motion
 
@@ -67,6 +70,6 @@ Short, plain, informal in German. A button says what it does.
 | Kurs, Prüfung | Course, exam | Deck, deadline |
 | Notiz, Karte | Note, card | Document, flashcard, item |
 | fällig, neu | due, new | overdue |
-| Nochmal, Schwer, Gut, Einfach | Again, Hard, Good, Easy | |
+| Nochmal, Schwer, Gut, Leicht | Again, Hard, Good, Easy | |
 | Suchen, Einstellungen | Search, Settings | Command palette, Preferences |
 | Speichern, Abbrechen, Rückgängig | Save, Cancel, Undo | OK |

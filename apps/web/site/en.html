@@ -82,7 +82,7 @@
           <a class="btn skip" href="#features">Skip the demo</a>
           <div class="window">
             <iframe src="/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
-            <p hidden>Too many people are trying the demo right now. Try again in a few minutes.</p>
+            <p hidden>The demo cannot be reached right now or is full. Try again in a few minutes.</p>
           </div>
           <div class="caption">
             <span>This is the real app with sample notes in German. Click into it.</span>
@@ -96,19 +96,19 @@
         <ul>
           <li class="on">
             <h3>A line becomes a card</h3>
-            <div class="says"><p>With <code>&gt;&gt;</code> between question and answer the line becomes a card and still stays in the note. Write in the lower line to try it.</p></div>
+            <div class="says"><p>With <code>&gt;&gt;</code> between question and answer the line becomes a card and still stays in the note. <span>Write in the lower line to try it.</span></p></div>
             <div class="scene" id="line">
               <div class="sheet">
                 <p class="title">Vector Spaces</p>
                 <div class="line card">Spanning set &gt;&gt; Every vector is a linear combination of it</div>
-                <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
+                <div class="line card" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
               </div>
               <dl class="sheet" id="cards"></dl>
             </div>
           </li>
           <li>
-            <h3>The plan ends on the day of the exam</h3>
-            <div class="says"><p>%VITE_APP_NAME% puts all reviews before the date and spreads new cards so that you get through in time. On the last day you go through everything once more.</p></div>
+            <h3>The plan ends before the exam</h3>
+            <div class="says"><p>%VITE_APP_NAME% puts all reviews before the date and spreads new cards so that you get through in time. On the day before the exam you go through everything once more.</p></div>
             <div class="scene" id="plan">
               <div class="sheet">
                 <div class="exam"><b></b><span></span></div>
@@ -147,12 +147,6 @@
               <div class="page">
                 <b>Why this works</b>
                 <p>Programs do not access memory at random. Whoever has just used an address needs it again soon. <mark>Whoever goes through an array needs the address next to it right away.</mark> That is why a cache always loads whole blocks.</p>
-                <b>Wait for each level, about</b>
-                <ul>
-                  <li>L1 <span>4 cycles</span></li>
-                  <li>L2 <span>14 cycles</span></li>
-                  <li>L3 <span>50 cycles</span></li>
-                </ul>
               </div>
               <div class="marking"><span>Keep as a note</span><span>Make card</span></div>
               <div class="sheet form">
@@ -167,7 +161,7 @@
           </li>
           <li>
             <h3>Notes are Markdown files</h3>
-            <div class="says"><p>They are in a folder that you own, and Obsidian or any other editor can open them. A card gets an id at the end of its line when you first study it, apart from that %VITE_APP_NAME% changes only what you edit.</p></div>
+            <div class="says"><p>They are in a folder that you own, and Obsidian or any other editor can open them. A card gets an id at the end of its line when you first study or sync it, and links follow when you rename a note. Apart from that only what you edit changes.</p></div>
             <div class="scene" id="folder">
               <div class="sheet">
                 <ul class="tree">
@@ -179,7 +173,13 @@
                   <li>Vector Spaces.md</li>
                   <li class="dir">Computer Architecture</li>
                 </ul>
-                <pre id="excerpt">- Eigenvalue &gt;&gt; factor by which A stretches v
+                <pre id="excerpt"># Eigenvalues
+
+An eigenvector keeps its direction under $A$.
+
+![[Eigenvector.svg]]
+
+- Eigenvalue &gt;&gt; factor by which A stretches v
   - A v = λ v with v ≠ 0
 - On the diagonal of a diagonal matrix
 - See [[Vector Spaces]]</pre>

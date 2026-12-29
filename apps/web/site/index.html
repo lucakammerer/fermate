@@ -70,7 +70,7 @@
           </picture>
         </div>
         <section class="wide lead">
-          <h1>Mitschreiben und für die Prüfung lernen</h1>
+          <h1>Mit&shy;schreiben und für die Prüfung lernen</h1>
           <p>Eine Notiz-App mit eingebauten Karteikarten, geplant bis zum Prüfungstermin.</p>
           <div class="go">
             <a class="btn" data-open href="/demo/">Demo öffnen</a>
@@ -82,7 +82,7 @@
           <a class="btn skip" href="#funktionen">Demo überspringen</a>
           <div class="window">
             <iframe src="/demo/" title="%VITE_APP_NAME%, Demo zum Ausprobieren"></iframe>
-            <p hidden>Gerade probieren zu viele Leute die Demo aus. Versuch es in ein paar Minuten noch einmal.</p>
+            <p hidden>Die Demo ist gerade nicht erreichbar oder voll. Versuch es in ein paar Minuten noch einmal.</p>
           </div>
           <div class="caption">
             <span>Das ist die echte App mit Beispieldaten. Klick hinein.</span>
@@ -96,19 +96,19 @@
         <ul>
           <li class="on">
             <h3>Eine Zeile wird zur Karte</h3>
-            <div class="says"><p>Mit <code>&gt;&gt;</code> zwischen Frage und Antwort wird die Zeile zur Karte und bleibt trotzdem in der Notiz. Schreib in die untere Zeile, um es auszuprobieren.</p></div>
+            <div class="says"><p>Mit <code>&gt;&gt;</code> zwischen Frage und Antwort wird die Zeile zur Karte und bleibt trotzdem in der Notiz. <span>Schreib in die untere Zeile, um es auszuprobieren.</span></p></div>
             <div class="scene" id="line">
               <div class="sheet">
                 <p class="title">Vektorräume</p>
                 <div class="line card">Erzeugendensystem &gt;&gt; Jeder Vektor ist eine Linearkombination daraus</div>
-                <div class="line" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Zeile zum Ausprobieren">Basis &gt;&gt; linear unabhängiges Erzeugendensystem</div>
+                <div class="line card" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Zeile zum Ausprobieren">Basis &gt;&gt; linear unabhängiges Erzeugendensystem</div>
               </div>
               <dl class="sheet" id="cards"></dl>
             </div>
           </li>
           <li>
-            <h3>Der Plan endet am Prüfungstag</h3>
-            <div class="says"><p>%VITE_APP_NAME% legt alle Wiederholungen vor den Termin und verteilt neue Karten so, dass du rechtzeitig durch bist. Am letzten Tag gehst du alles noch einmal durch.</p></div>
+            <h3>Der Plan endet vor der Prüfung</h3>
+            <div class="says"><p>%VITE_APP_NAME% legt alle Wiederholungen vor den Termin und verteilt neue Karten so, dass du rechtzeitig durch bist. Am Tag vor der Prüfung gehst du alles noch einmal durch.</p></div>
             <div class="scene" id="plan">
               <div class="sheet">
                 <div class="exam"><b></b><span></span></div>
@@ -147,12 +147,6 @@
               <div class="page">
                 <b>Warum das funktioniert</b>
                 <p>Programme greifen nicht zufällig auf den Speicher zu. Wer eine Adresse gerade gebraucht hat, braucht sie bald wieder. <mark>Wer ein Feld durchläuft, braucht gleich die Adresse daneben.</mark> Darum lädt ein Cache immer ganze Blöcke.</p>
-                <b>Wartezeit je Stufe, ungefähr</b>
-                <ul>
-                  <li>L1 <span>4 Takte</span></li>
-                  <li>L2 <span>14 Takte</span></li>
-                  <li>L3 <span>50 Takte</span></li>
-                </ul>
               </div>
               <div class="marking"><span>Als Notiz behalten</span><span>Karte erstellen</span></div>
               <div class="sheet form">
@@ -167,7 +161,7 @@
           </li>
           <li>
             <h3>Notizen sind Markdown-Dateien</h3>
-            <div class="says"><p>Sie liegen in einem Ordner, der dir gehört, und Obsidian oder jeder andere Editor kann sie öffnen. Beim ersten Lernen bekommt eine Karte eine Kennung ans Zeilenende, sonst ändert %VITE_APP_NAME% nur, was du bearbeitest.</p></div>
+            <div class="says"><p>Sie liegen in einem Ordner, der dir gehört, und Obsidian oder jeder andere Editor kann sie öffnen. Beim ersten Lernen oder Abgleich bekommt eine Karte eine Kennung ans Zeilenende, beim Umbenennen folgen die Links. Sonst ändert sich nur, was du bearbeitest.</p></div>
             <div class="scene" id="folder">
               <div class="sheet">
                 <ul class="tree">
@@ -179,7 +173,13 @@
                   <li>Vektorräume.md</li>
                   <li class="dir">Rechnerarchitektur</li>
                 </ul>
-                <pre id="excerpt">- Eigenwert &gt;&gt; Faktor λ, um den A den Eigenvektor streckt
+                <pre id="excerpt"># Eigenwerte
+
+Ein Eigenvektor behält unter $A$ seine Richtung.
+
+![[Eigenvektor.svg]]
+
+- Eigenwert &gt;&gt; Faktor λ, um den A den Eigenvektor streckt
   - A v = λ v mit v ≠ 0
 - Bei Diagonalmatrizen auf der Diagonale
 - Siehe [[Vektorräume]]</pre>
