@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
-import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findDelimiter, hasCloze, startOfDay } from "@fermate/core"
-import { type Vault, atomicWrite, ownFile, sha1 } from "@fermate/core/node"
+import { dirname, join } from "node:path"
+import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findBlockById, findDelimiter, hasCloze, replaceBlockText, startOfDay } from "@fermate/core"
+import { ConflictError, NotFoundError, type Vault, atomicWrite, ifShared, ownFile, sha1 } from "@fermate/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
 /** The note type and the root deck. A collection from when Fermate was called Gyrus keeps the old name. */
@@ -33,6 +34,8 @@ interface NoteState {
   model: string
   due?: string
   pulled?: boolean
+  /** The note in the vault, unless its folder may lack others. */
+  path?: string
 }
 
 interface SyncState {
@@ -91,6 +94,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   }
   const conflict = (key: string, [front, back = ""]: string[]) => report.conflicts.push({ key, front: fromAnkiHtml(front), back: fromAnkiHtml(back) })
   for (const [path, temps] of missing) await vault.ensureIds(path, temps).catch(skip)
+  // The vault may have been open for a while.
+  vault.sync()
 
   const titleOf = (c: CardRow) => vault.courses.find((x) => x.id === c.course)?.title
   const deckFor = (c: CardRow) => {
@@ -118,6 +123,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   const infos = new Map<number, NoteInfo>()
   if (mappedIds.length) for (const n of await anki.call<(NoteInfo | Record<string, never>)[]>("notesInfo", { notes: mappedIds })) if ("noteId" in n) infos.set(n.noteId, n as NoteInfo)
 
+  /** Cards with an edit in Anki whose notes another program changes right now. The next sync has both texts. */
+  const waiting = new Set<string>()
   for (const [key, ns] of Object.entries(state.notes)) {
     const info = infos.get(ns.noteId)
     const card = vault.cardByKey(key)
@@ -128,7 +135,12 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       conflict(key, [front, back])
       continue
     }
-    const block = readBlock(vault, card)
+    const note = readNote(vault, card.path)
+    if (!note) {
+      waiting.add(key)
+      continue
+    }
+    const block = blockAt(note.content, card.line)
     const delim = findDelimiter(block)
     const simple = card.variant === "f" && (card.kind === "basic" || card.kind === "concept") && delim && delim.delim.length === 2 && ns.model === MODEL && block.slice(delim.index + 2).trim() !== ""
     if (!simple || !delim) {
@@ -136,7 +148,12 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
       Object.assign(ns, { front, back })
       continue
     }
-    const edited = await vault.updateBlock(card.blockId!, `${fromAnkiHtml(front).replace(/\n/g, " ")} ${delim.delim} ${fromAnkiHtml(back).replace(/\n/g, " ")}`).catch(skip)
+    const text = `${fromAnkiHtml(front).replace(/\n/g, " ")} ${delim.delim} ${fromAnkiHtml(back).replace(/\n/g, " ")}`
+    const source = replaceBlockText(note.content, findBlockById(note.content, card.blockId!)!, text)
+    const edited = await vault.write(card.path, source, note.hash).catch((e) => {
+      if (e instanceof ConflictError) waiting.add(key)
+      else skip(e)
+    })
     if (!edited) continue
     const fresh = vault.cardByKey(key)
     if (fresh) Object.assign(ns, { front, back, hash: render(fresh).hash })
@@ -144,22 +161,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   }
 
   const cards = vault.cards().filter((c) => c.blockId)
-  const live = new Set(cards.map((c) => c.key))
   const need = new Set<string>([root, ...cards.map(deckFor)])
   for (const d of need) if (!decks.includes(d)) await anki.call("createDeck", { deck: d })
-
-  const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL && !n.pulled)
-  // A deleted note loses its schedule in Anki, so the card has to be gone for certain.
-  const leftOut = vault.leftOut()
-  const atRisk = stale.filter(([, n]) => infos.has(n.noteId))
-  const unsure = atRisk.length ? leftOut.filter((path) => !state.leftOut?.includes(path)) : []
-  if (unsure.length) report.skipped.push(`${atRisk.length} notes not deleted in Anki, as their cards may be in what could not be read: ${unsure.slice(0, 3).join(", ")}`)
-  else state.leftOut = leftOut.length ? leftOut : undefined
-  if (stale.length && !unsure.length) {
-    await anki.call("deleteNotes", { notes: stale.map(([, n]) => n.noteId) })
-    for (const [k] of stale) delete state.notes[k]
-    report.deleted += stale.length
-  }
 
   // `anki.json` can be gone. A note from Anki is then found by its id in the vault and a card from Fermate by its key.
   const inboxId = (noteId: number) => {
@@ -210,6 +213,7 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
 
   const toAdd: { card: CardRow; r: ReturnType<typeof render> }[] = []
   for (const card of cards) {
+    if (waiting.has(card.key)) continue
     const r = render(card)
     const ns = state.notes[card.key]
     const info = ns && infos.get(ns.noteId)
@@ -277,6 +281,33 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   }
   report.pulledReviews = vault.importReviews(reviews)
 
+  // A deleted note loses its schedule in Anki, so the card has to be gone for certain, and its reviews are in the log by now.
+  vault.sync()
+  const current = vault.cards()
+  const live = new Set(current.map((c) => c.key))
+  const stale = Object.entries(state.notes).filter(([k, n]) => !live.has(k) && n.model === MODEL && !n.pulled)
+  const atRisk = stale.filter(([, n]) => infos.has(n.noteId))
+  const leftOut = vault.leftOut()
+  const unsure = leftOut.filter((path) => !state.leftOut?.includes(path))
+  const files = new Set(vault.files().map((f) => f.path))
+  /** Folders that still have a note from the last sync. Any other one may not be mounted, or not be complete yet. */
+  const folders = new Set(Object.values(state.notes).flatMap(({ path }) => (path && files.has(path) ? [dirname(path)] : [])))
+  const isTrashed = (key: string, path: string) => ifShared(() => readFileSync(join(vault.root, ".trash", path), "utf8"))?.includes(`^${key.split(":")[0]}`)
+  const kept = new Map(unsure.length ? atRisk : atRisk.filter(([key, { path }]) => !path || !(folders.has(dirname(path)) || isTrashed(key, path))))
+  if (kept.size) {
+    const places = unsure.length ? unsure : [...new Set([...kept].map(([key, { path }]) => path ?? key))]
+    report.skipped.push(`${kept.size} notes stay in Anki, as their cards may be in what could not be read: ${places.slice(0, 3).join(", ")}. If they are gone for good, delete them in Anki.`)
+  } else state.leftOut = leftOut.length ? leftOut : undefined
+  const gone = stale.filter(([key]) => !kept.has(key))
+  if (gone.length) {
+    await anki.call("deleteNotes", { notes: gone.map(([, n]) => n.noteId) })
+    for (const [key] of gone) delete state.notes[key]
+    report.deleted = gone.length
+  }
+  // A note that is new in a folder that is not mounted does not show that the others are gone.
+  const incomplete = new Set([...kept.values()].map(({ path }) => path && dirname(path)))
+  for (const { key, path } of current) if (state.notes[key]) state.notes[key].path = incomplete.has(dirname(path)) ? undefined : path
+
   const today = startOfDay(vault.now()).getTime()
   const groups = new Map<number, number[]>()
   const cardIds = async (noteId: number) => infos.get(noteId)?.cards ?? (await anki.call<NoteInfo[]>("notesInfo", { notes: [noteId] }))[0]?.cards ?? []
@@ -296,7 +327,17 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   return report
 }
 
-function readBlock(vault: Vault, card: CardRow): string {
-  const line = vault.read(card.path).content.split(/\r?\n/)[card.line] ?? ""
+/** Undefined if another program has changed the note since it was read into the index. */
+function readNote(vault: Vault, path: string): { content: string; hash: string } | undefined {
+  try {
+    const note = vault.read(path)
+    return vault.files().some((f) => f.path === path && f.hash === note.hash) ? note : undefined
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) throw e
+  }
+}
+
+function blockAt(source: string, at: number): string {
+  const line = source.split(/\r?\n/)[at] ?? ""
   return line.replace(/^\s*([-*+]|\d+[.)])\s+/, "").replace(/\s\^[\w-]+\s*$/, "")
 }

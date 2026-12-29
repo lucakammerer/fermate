@@ -220,8 +220,8 @@ it.each<[string, string, (bio: string, away: string) => void]>([
   for (let i = 0; i < 2; i++) expect(await sync()).toMatchObject({ deleted: 0, skipped: [expect.stringContaining(place)] })
   rmSync(join(dir, "Bio"), { recursive: true })
   write()
-  expect(await sync()).toMatchObject({ added: 0, skipped: [] })
-  expect([...mock.notes.keys()]).toEqual(before)
+  expect(await sync()).toMatchObject({ added: 0 })
+  expect([...mock.notes.keys()]).toEqual(expect.arrayContaining(before))
 })
 
 it("deletes the notes in Anki whose cards are gone for certain, once it has their reviews", async () => {

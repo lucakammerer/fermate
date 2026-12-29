@@ -350,12 +350,14 @@ export class Vault extends EventEmitter {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
 
-  /** Private folders of other users are left out, or an error with `ifPresent`. */
-  private walk(dir = this.root, attempt = ifShared, out: string[] = []): string[] {
+  /** Private folders of other users are left out, or an error with `ifPresent`. `elsewhere` gets the links and the notes that iCloud keeps off this device. */
+  private walk(dir = this.root, attempt = ifShared, out: string[] = [], elsewhere: string[] = []): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (isIgnored(e.name)) continue
       const full = join(dir, e.name)
-      if (e.isDirectory()) attempt(() => this.walk(full, attempt, out))
+      const isOffloaded = /^\..+\.md\.icloud$/i.test(e.name)
+      if (isIgnored(e.name) && !isOffloaded) continue
+      if (e.isDirectory()) attempt(() => this.walk(full, attempt, out, elsewhere))
+      else if (isOffloaded || e.isSymbolicLink()) elsewhere.push(relative(this.root, full).split(sep).join("/"))
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
     }
     return out
@@ -372,10 +374,11 @@ export class Vault extends EventEmitter {
         closed.push(relative(this.root, (e as NodeJS.ErrnoException).path!).split(sep).join("/"))
       }
     }
-    const notes = this.walk(this.root, orClosed).filter((rel) => noteKind(rel) === "note" && !known.has(rel))
+    const elsewhere: string[] = []
+    const notes = this.walk(this.root, orClosed, [], elsewhere).filter((rel) => noteKind(rel) === "note" && !known.has(rel))
     // Node lists files whose names are not valid UTF-8, but does not find them.
     const found = notes.filter((rel) => orClosed(() => statSync(join(this.root, rel))))
-    return [...closed, ...found]
+    return [...closed, ...elsewhere, ...found]
   }
 
   sync(): void {
