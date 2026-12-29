@@ -48,6 +48,8 @@ const MAX_UPLOAD: usize = 100_000_000;
 /// Pages that are open at once. Each one gets every event, and one that is refused asks again
 /// later.
 const MAX_PAGES: usize = 200;
+/// Nobody keeps an answer for so long. Then a clock was set in between.
+const TOO_LATE: f64 = 365.0 * 86_400_000.0;
 
 type Clients = Arc<Mutex<Vec<mpsc::UnboundedSender<Event>>>>;
 
@@ -371,7 +373,7 @@ struct Grade {
     id: Option<String>,
     reps: Option<u32>,
     /// How long ago the answer was given.
-    ago: Option<i64>,
+    ago: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -621,7 +623,13 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
     let Some(rating) = rating else {
         return failed(StatusCode::BAD_REQUEST, "rating must be 1-4");
     };
-    let now = (api.now)().saturating_sub(review.ago.unwrap_or(0).max(0));
+    let ago = match &review.ago {
+        None => 0.0,
+        Some(Value::Number(ago)) => ago.as_f64().unwrap_or_default(),
+        Some(_) => return failed(StatusCode::BAD_REQUEST, "ago must be a number"),
+    };
+    let late = (0.0..TOO_LATE).contains(&ago);
+    let now = (api.now)().saturating_sub(if late { ago as i64 } else { 0 });
     let ms = review.ms.and_then(|ms| u64::try_from(ms).ok());
     let grade = move |vault: &mut Vault| {
         let shown = Shown {
