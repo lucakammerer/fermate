@@ -9,6 +9,7 @@
 - When the connection breaks in the middle of an answer, the app tries again. It went blank before
 - On the smallest phones the bar above a note says which course it is in
 - Two programs that grade a card at once no longer both count
+- On macOS, a note that another program moves or adds right after Fermate has started no longer keeps its old place until the next start
 - In the demo, many requests of one visitor at once no longer keep the others waiting for seconds
 - The Anki sync no longer deletes cards whose notes could not be read, are in a folder that is not mounted, behind a link or only in iCloud. It names them, and you can delete them in Anki. If only the note is missing, its cards are deleted there after a day, as a folder sync may still bring it. Reviews are taken from Anki before a card is deleted there
 - The Anki sync no longer overwrites what another program writes to a card meanwhile
