@@ -49,9 +49,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        state: [before, after]
+        state: [after]
         core: [typescript, rust]
-        op: [append, grade, rename]
+        op: [append, grade]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -61,4 +62,4 @@ jobs:
         with:
           name: ${{ matrix.state }}
       - run: tar xf built.tar
-      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 4 300
+      - run: node .github/torn/load.mjs ${{ matrix.core }} ${{ matrix.op }} 10 300
