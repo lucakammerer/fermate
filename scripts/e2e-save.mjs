@@ -39,8 +39,8 @@ const browser = await playwright[engine].launch({ executablePath })
 const failures = []
 // Each part has a server that ends with this program.
 process.setMaxListeners(0)
-// What a service worker could not load is a line in the console of WebKit, which Playwright reports like an error of the page. One that nobody caught is an "Unhandled Promise Rejection" there.
-const notLoaded = /^(FetchEvent\.respondWith received an error: TypeError: Load failed|Cannot load http: \S+\/assets\/\S+)$/
+// What a service worker could not load is a line in the console of WebKit, which Playwright reports like an error of the page, sometimes without the address. One that nobody caught is an "Unhandled Promise Rejection" there.
+const notLoaded = /^(FetchEvent\.respondWith received an error: TypeError: Load failed|Cannot load http: \S+\/assets\/\S+|: Cannot load \.)$/
 const keepErrors = (tab, name) =>
   tab.on("pageerror", (e) => {
     const text = `${e.name}: ${e.message}`
