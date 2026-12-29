@@ -2948,7 +2948,9 @@ fn an_edit_is_kept_during_which_a_sync_replaces_the_index_and_another_program_re
         // deletes it.
         let reader = Connection::open(&index).unwrap();
         let count = "SELECT count(*) FROM files";
-        reader.query_row(count, [], |row| row.get::<_, i64>(0)).unwrap();
+        reader
+            .query_row(count, [], |row| row.get::<_, i64>(0))
+            .unwrap();
         assert!(!journal.exists());
         Ok(format!("{source}- a >> b\n"))
     };

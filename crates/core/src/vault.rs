@@ -14,7 +14,9 @@ use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior,
-    ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
+    ffi::{SQLITE_IOERR_DELETE_NOENT, SQLITE_READONLY_DBMOVED},
+    params, params_from_iter,
+    types::Type,
 };
 use serde::{
     Deserialize, Serialize, Serializer,
@@ -460,7 +462,7 @@ impl Vault {
             };
         };
         let result = run(self)?;
-        index.commit()?;
+        commit(index)?;
         Ok(result)
     }
 
@@ -2331,7 +2333,7 @@ fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<St
     expect_readable(&index)?;
     expect_none(&index, FIND_MIXED)?;
     let seen = read_changes(&index, root)?;
-    index.commit()?;
+    commit(index)?;
     Ok(Some((db, seen)))
 }
 
@@ -2387,6 +2389,18 @@ fn begin(db: &Connection) -> rusqlite::Result<Option<Transaction<'_>>> {
             Ok(None)
         }
         result => result.map(|()| Some(index)),
+    }
+}
+
+/// After a sync has replaced the index, SQLite takes the journal for one of the new file, so a
+/// program that reads this one deletes it. The changes are in the index by then, only the journal is
+/// gone before the commit could delete it.
+fn commit(index: Transaction) -> rusqlite::Result<()> {
+    match index.commit() {
+        Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_IOERR_DELETE_NOENT) => {
+            Ok(())
+        }
+        result => result,
     }
 }
 

@@ -72,6 +72,11 @@ const SQLITE_CORRUPT = 11
 const isDamage = (e: unknown) => [1, SQLITE_CORRUPT, 19, 26].includes((e as { errcode?: number }).errcode! & 0xff)
 /** SQLITE_READONLY_DBMOVED: another file is in the place of the index. */
 const isReplaced = (e: unknown) => (e as { errcode?: number }).errcode === 1032
+/**
+ * SQLITE_IOERR_DELETE_NOENT: the changes are in the index, only the journal was gone before the commit could delete it. After a sync
+ * has replaced the index, SQLite takes the journal for one of the new file, so a program that reads this one deletes it.
+ */
+const isCommitted = (e: unknown) => (e as { errcode?: number }).errcode === 5898
 const isBusy = (e: unknown) => ((e as { errcode?: number }).errcode! & 0xff) === 5
 
 /** Takes the lock of a file once no other program has it, or gives up after a minute. SQLite would stop the whole process while it waits. */
@@ -520,7 +525,11 @@ export class Vault extends EventEmitter {
       // Changes nothing, but SQLite looks at the first change whether the index was replaced, and `fn` must not run twice.
       this.db.exec("PRAGMA application_id = 0")
       const result = fn()
-      this.db.exec("COMMIT")
+      try {
+        this.db.exec("COMMIT")
+      } catch (e) {
+        if (!isCommitted(e)) throw e
+      }
       return result
     } catch (e) {
       try {
