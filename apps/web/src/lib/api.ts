@@ -58,8 +58,8 @@ export const forgetAhead = (): void => ahead.clear()
 
 async function ask(url: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(base + url, init)
+  if (res.ok) return res.json()
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  if (res.ok) return data
   if (data.error === "demo_over" || data.error === "demo_full") demoIsOver(data.error)
   throw new ApiError(res.status, data)
 }
