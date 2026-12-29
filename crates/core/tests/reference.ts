@@ -64,7 +64,7 @@ const dueCard = ({ state, due, reps, intervals }: core.DueCard) => [state, due ?
 /** What a vault says about its cards. */
 function schedule(vault: Vault, now: Date) {
   const folders = [undefined, "", "Bio", "Bio/Äpfel"]
-  const paths = [undefined, "Cell.md", "Bio/"]
+  const paths = [undefined, "", "Cell.md", "Bio/"]
   return {
     cards: vault.cards().map((card) => dueCard(vault.toDue(card, now))),
     undo: core.lastReview([...vault.reviewEntries()])?.id ?? null,

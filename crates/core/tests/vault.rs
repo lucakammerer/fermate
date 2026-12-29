@@ -4895,3 +4895,132 @@ fn what_a_killed_program_left_behind_is_deleted_but_not_what_another_one_is_writ
     let left: Vec<PathBuf> = left.collect();
     assert_eq!(left, [FOREIGN, WRITTEN].map(|path| dir.path().join(path)));
 }
+
+#[test]
+fn a_folder_that_does_not_exist_is_not_made_a_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let opened = Vault::open(dir.path().join("Volt"), TimeZone::UTC);
+    assert!(matches!(opened, Err(Error::File(..))));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_change_is_noticed_by_the_time_or_the_size_of_the_file() {
+    let (dir, mut vault) = vault_with(&[("a.md", "- a >> b\n")]);
+    let path = dir.path().join("a.md");
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    // The same size later, and then another one at the same time.
+    for note in ["- a >> c\n", "- a >> long\n"] {
+        std::fs::write(&path, note).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(before + Duration::from_secs(1)).unwrap();
+        vault.sync().unwrap();
+        let back = &vault.cards().unwrap()[0].card.back;
+        assert_eq!(note, format!("- a >> {back}\n"));
+    }
+}
+
+#[test]
+fn an_old_index_is_updated_in_place_as_another_program_may_have_it_open() {
+    let (dir, _) = vault_with(&[("vault/Bio.md", CARD)]);
+    let root = dir.path().join("vault");
+    std::fs::create_dir(root.join(".fermate")).unwrap();
+    let other = Connection::open(root.join(".fermate/index.db")).unwrap();
+    let old = "PRAGMA journal_mode = WAL; CREATE TABLE cards (old TEXT); PRAGMA user_version = 8";
+    other.execute_batch(old).unwrap();
+    open(&root);
+    let key = other.query_row("SELECT key FROM cards", [], |row| row.get::<_, String>(0));
+    assert_eq!(key.unwrap(), KEY);
+}
+
+#[test]
+fn many_changed_notes_are_read_about_as_fast_as_new_ones() {
+    let note = "- a\n".repeat(20);
+    let paths: Vec<String> = (0..5000).map(|i| format!("{i}.md")).collect();
+    let (dir, mut vault) = vault_with::<&str>(&[]);
+    let mut read = |note: &str| {
+        for path in &paths {
+            std::fs::write(dir.path().join(path), note).unwrap();
+        }
+        let start = Instant::now();
+        vault.sync().unwrap();
+        start.elapsed()
+    };
+    let new = read(&note);
+    let changed = read(&(note.clone() + "- b\n"));
+    assert!(changed < new * 4, "{new:?}, then {changed:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_of_the_file_system_are_not_followed() {
+    let (dir, mut vault) = vault_with(&[("Bio/Cell.md", CARD)]);
+    std::os::unix::fs::symlink("Cell.md", dir.path().join("Bio/Link.md")).unwrap();
+    std::os::unix::fs::symlink(".", dir.path().join("Bio/Loop")).unwrap();
+    vault.sync().unwrap();
+    assert_eq!(paths(&vault), ["Bio/Cell.md"]);
+}
+
+/// Unlike a new link, a rename of the file system would replace a note that has taken the new name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_that_takes_the_new_name_while_the_links_change_is_kept() {
+    let notes = [
+        ("a.md", "[[Cell]]\n"),
+        ("b.md", "[[Cell]]\n"),
+        ("Cell.md", CARD),
+    ];
+    let (dir, mut vault) = vault_with(&notes);
+    let mut expected = snapshot(dir.path());
+    let theirs = dir.path().join("Zelle.md");
+    let (first, new) = (dir.path().join("a.md"), theirs.clone());
+    let take = move || {
+        if std::fs::read(&first).unwrap() == b"[[Zelle]]\n" && !new.exists() {
+            std::fs::write(&new, "theirs\n").unwrap();
+        }
+    };
+    let renamed = disk::with_flush(take, || vault.rename("Cell.md", "Zelle.md"));
+    assert!(matches!(renamed, Err(Error::InvalidPath(_))), "{renamed:?}");
+    expected.insert(theirs, b"theirs\n".to_vec());
+    assert_eq!(snapshot(dir.path()), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_conflict_copy_that_may_not_be_read_stops_opening_and_grading() {
+    use std::os::unix::fs::PermissionsExt;
+    let review = review_line("a", "2026-10-01T08:00:00Z");
+    let (dir, mut vault) = vault_with(&[("Bio.md", CARD), (LOG, &review)]);
+    let copy = dir.path().join(".fermate/reviews (conflicted copy).jsonl");
+    std::fs::write(&copy, review_line("b", "2026-10-02T08:00:00Z")).unwrap();
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0)).unwrap();
+    let graded = vault.grade(KEY, Rating::Good, 0, None, "").map(drop);
+    let opened = Vault::open(dir.path(), TimeZone::UTC).map(drop);
+    for result in [graded, opened] {
+        assert!(
+            matches!(&result, Err(Error::File(path, _)) if *path == copy),
+            "{result:?}"
+        );
+    }
+    let log = std::fs::read_to_string(dir.path().join(LOG)).unwrap();
+    assert_eq!(log, review);
+}
+
+#[cfg(unix)]
+#[test]
+fn changes_are_noticed_in_a_vault_that_is_opened_through_a_link() {
+    let (dir, _) = vault_with(&[("vault/Bio/Cell.md", "")]);
+    let [link, folder] = ["link", "vault"].map(|name| dir.path().join(name));
+    std::fs::create_dir(folder.join(".fermate")).unwrap();
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let (vault, _watcher) = watch::open(link, TimeZone::UTC, |_| {}).unwrap();
+    let review = review_line("a", "2026-10-01T08:00:00Z");
+    std::fs::write(folder.join(LOG), review).unwrap();
+    std::fs::write(folder.join("Bio/Cell.md"), CARD).unwrap();
+    let start = Instant::now();
+    let is_noticed = |vault: &Vault| card_paths(vault).len() + history(vault, KEY).len() == 2;
+    while !is_noticed(&vault.lock().unwrap()) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

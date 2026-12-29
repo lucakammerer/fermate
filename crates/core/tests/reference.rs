@@ -1674,7 +1674,7 @@ fn reference_due(card: &DueCard) -> Vec<Value> {
 /// Like `schedule` in `reference.ts`.
 fn vault_schedule(vault: &Vault, now: i64) -> Value {
     let folders = [None, Some(""), Some("Bio"), Some("Bio/Äpfel")];
-    let paths = [None, Some("Cell.md"), Some("Bio/")];
+    let paths = [None, Some(""), Some("Cell.md"), Some("Bio/")];
     let cards = vault.cards().unwrap().iter();
     let queue = |course, path| -> Value {
         let queue = vault.due(now, course, path, 30).unwrap().into_iter();
