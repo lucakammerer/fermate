@@ -71,6 +71,34 @@ async function open(dir: string, watch = false) {
   return v
 }
 
+/** A program of its own that has said that it runs. `out` is what it says after that. */
+async function start(script: string, dir: string) {
+  const imports = `import fs from "node:fs"
+    import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+    process.chdir(process.argv[1])
+    const running = () => console.log("running")
+    `
+  const program = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", imports + script, dir], { stdio: ["ignore", "pipe", "inherit"] })
+  const out: string[] = []
+  program.stdout.on("data", (text) => out.push(String(text)))
+  const exit = once(program, "close")
+  await once(program.stdout, "data")
+  return {
+    out: async () => {
+      expect(await exit).toEqual([0, null])
+      return out.join("").replace("running", "").trim()
+    },
+  }
+}
+
+/** The files as the folders list them, which is also what a vault that is opened now has. */
+async function expectAsOnDisk(v: Vault, dir: string) {
+  const state = (vault: Vault) => [vault.files().map((f) => f.path), vault.cards().map((c) => [c.path, c.front])]
+  const paths = [...snapshot(dir).keys()].sort()
+  await vi.waitFor(() => expect(v.files().map((f) => f.path).sort()).toEqual(paths), 4000)
+  expect(state(v)).toEqual(state(await open(dir)))
+}
+
 afterEach(async () => {
   vi.unstubAllEnvs()
   for (const v of vaults.splice(0)) await v.close()
@@ -2396,6 +2424,165 @@ aliases: ['${"`"}', DNA]
     const contents = Array.from({ length: 300 }, (_, i) => [`${i}.md`, `${i} (imported).md`].map((path) => files.get(path)?.toString()).sort())
     expect(contents).toEqual(Array.from({ length: 300 }, () => ["a", "b"]))
   }, 60_000)
+
+  it("changes only the case or the Unicode form of a name, which is the same file on macOS and Windows", async () => {
+    const [nfd, nfc] = ["NFD", "NFC"].map((form) => `Bio/Zellkörper.md`.normalize(form))
+    const dir = vaultWith({ "bio/cell.md": CARD, [nfd.replace("Bio", "bio")]: "- a >> b\n", "links.md": "[[bio/cell]]\n" })
+    const v = await open(dir)
+    expect((await v.rename("bio/cell.md", "bio/Cell")).path).toBe("bio/Cell.md")
+    expect((await v.renameFolder("bio", "Bio")).moved).toEqual(["Bio/Cell.md", nfd])
+    expect((await v.rename(nfd, nfc)).path).toBe(nfc)
+    expect([...snapshot(dir).keys()].sort()).toEqual(["Bio/Cell.md", nfc, "links.md"])
+    expect(v.backlinks("Bio/Cell.md")).toHaveLength(1)
+    await expectAsOnDisk(v, dir)
+  })
+
+  it("has every note once when it is written under a name in another case or Unicode form", async () => {
+    const nfd = "Zellkörper.md".normalize("NFD")
+    const dir = vaultWith({ "Bio/Cell.md": "- a >> b\n", [nfd]: "- c >> d\n" })
+    const v = await open(dir)
+    await v.append("bio/cell.md", "- e >> f")
+    await v.append("bio/new.md", "- g >> h")
+    await v.append(nfd.normalize("NFC"), "- i >> j")
+    applyPlan(v, { ...emptyPlan(), files: [{ path: "BIO/plan.md", content: "- k >> l\n" }] })
+    await expectAsOnDisk(v, dir)
+  })
+
+  it("notices when another program changes the case of a name", async () => {
+    const dir = vaultWith({ "cell.md": CARD, "bio/deep/a.md": "- a >> b\n" })
+    const v = await open(dir, true)
+    renameSync(join(dir, "cell.md"), join(dir, "Cell.md"))
+    await expectAsOnDisk(v, dir)
+    renameSync(join(dir, "bio"), join(dir, "Bio"))
+    await expectAsOnDisk(v, dir)
+  })
+
+  it("keeps what an editor saves while the note is renamed or put in the trash", async () => {
+    const dir = vaultWith({})
+    const v = await open(dir)
+    for (const move of [() => v.rename("a.md", "b.md"), () => v.trash("a.md")]) {
+      writeFileSync(join(dir, "a.md"), "0       ")
+      const editor = await start(
+        `let saves = 0
+        running()
+        while (fs.existsSync("a.md")) {
+          try {
+            const file = fs.openSync("a.md", "r+")
+            fs.writeSync(file, String(saves + 1), 0)
+            fs.closeSync(file)
+            saves++
+          } catch {}
+        }
+        console.log(saves)`,
+        dir,
+      )
+      const { path } = await move()
+      expect(readFileSync(join(dir, path), "utf8").trim()).toBe(await editor.out())
+    }
+  }, 20_000)
+
+  it("keeps what an editor saves while an edit writes the note", async () => {
+    const dir = vaultWith({ "a.md": "start\n" })
+    const v = await open(dir)
+    let runs = 0
+    await v.edit("a.md", (source) => {
+      if (runs++ === 0) writeFileSync(join(dir, "a.md"), `${source}typed\n`)
+      return `${source}added\n`
+    })
+    expect(v.read("a.md").content).toBe("start\ntyped\nadded\n")
+    expect(readdirSync(dir).sort()).toEqual([".fermate", "a.md"])
+  })
+
+  it("copies a file to another file system", async () => {
+    const dir = vaultWith({ "Cell.md": CARD })
+    const v = await open(dir)
+    const { renameSync: rename } = fs
+    fs.renameSync = (from, to) => {
+      if (String(from).endsWith("Cell.md")) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" })
+      rename(from, to)
+    }
+    syncBuiltinESMExports()
+    try {
+      await v.rename("Cell.md", "Bio/Zelle.md")
+    } finally {
+      fs.renameSync = rename
+      syncBuiltinESMExports()
+    }
+    expect([...snapshot(dir)].map(([path, content]) => [path, content.toString()])).toEqual([["Bio/Zelle.md", CARD]])
+  })
+
+  it("changes a block while other programs move it", async () => {
+    const dir = vaultWith({ "a.md": "- one ^b-1\n", "c.md": "- two ^b-2\n" })
+    const v = await open(dir)
+    const mover = await start(
+      `const v = await Vault.open(".")
+      running()
+      for (let i = 0; i < 50; i++) {
+        await v.rename("a.md", "b.md")
+        await v.rename("b.md", "a.md")
+      }
+      await v.close()
+      fs.writeFileSync("done", "")`,
+      dir,
+    )
+    let updates = 0
+    while (!fs.existsSync(join(dir, "done"))) {
+      await v.updateBlock("b-1", `new ${++updates}`)
+      await new Promise((r) => setTimeout(r, 1))
+    }
+    await mover.out()
+    expect(v.read("a.md").content).toBe(`- new ${updates} ^b-1\n`)
+
+    writeFileSync(join(dir, "c.md"), "")
+    writeFileSync(join(dir, "d.md"), "- two ^b-2\n")
+    expect((await v.updateBlock("b-2", "new")).path).toBe("d.md")
+    expect(v.read("d.md").content).toBe("- new ^b-2\n")
+    await expect(v.updateBlock("b-3", "new")).rejects.toThrow("Block not found")
+  }, 30_000)
+
+  it("lists links, tags and mentions while another program deletes notes", async () => {
+    const note = "[[Cell]] #bio\n\nThe cell.\n"
+    const dir = vaultWith({ "Cell.md": CARD, "a.md": note, "b.md": note, "c.md": "a cell\n", "d.md": "a cell\n" })
+    const v = await open(dir)
+    for (const path of ["a.md", "c.md"]) rmSync(join(dir, path))
+    expect(v.backlinks("Cell.md").map((b) => b.path)).toEqual(["b.md"])
+    expect(tagged(v, "bio").lines.map((l) => l.path)).toEqual(["b.md"])
+    expect(unlinked(v, "Cell.md").map((l) => l.path)).toEqual(["d.md"])
+  })
+
+  it("keeps working when something like git clean deletes the folder of the index", async () => {
+    const dir = vaultWith({ "a.md": CARD, "b.md": "- a >> b\n" })
+    const v = await open(dir)
+    rmSync(join(dir, ".fermate"), { recursive: true })
+    await v.append("a.md", "- new >> card")
+    rmSync(join(dir, ".fermate"), { recursive: true })
+    await v.grade(KEY, 3)
+    const other = await open(dir)
+    for (const vault of [v, other]) {
+      expect(vault.cards()).toHaveLength(3)
+      expect(vault.state(KEY)?.history).toHaveLength(1)
+    }
+    rmSync(dir, { recursive: true })
+    await expect(v.append("a.md", "x")).rejects.toThrow()
+    expect(fs.existsSync(dir)).toBe(false)
+  })
+
+  it("takes a card from the note and not from the copy that a sync or the user made", async () => {
+    const old = "- Nucleus >> old ^g-aaaaaa\n"
+    const copies = ["Bio 2/Cell.md", "Bio copy/Cell.md", "Bio/Cell 2.md", "Bio/Cell (conflicted copy 2026-12-01).md", "Bio/Cell-PC.md", "Bio/Cell.sync-conflict-20261201-101010-ABCDEFG.md"]
+    const dir = vaultWith({ "Bio/Cell.md": CARD, ...Object.fromEntries(copies.map((path) => [path, old])) })
+    const v = await open(dir)
+    expect(v.cards().map((c) => [c.path, c.back])).toEqual([["Bio/Cell.md", "DNA"]])
+    expect((await v.updateBlock("g-aaaaaa", "Nucleus >> RNA")).path).toBe("Bio/Cell.md")
+  })
+
+  it("deletes what a killed program left behind, but not what another one is writing", async () => {
+    const [left, written, foreign] = [".0123456789abcdef.tmp", ".fedcba9876543210.tmp", ".backup.tmp"]
+    const dir = vaultWith({ [`Bio/${left}`]: "half", [`Bio/${written}`]: "half", [`Bio/${foreign}`]: "mine" })
+    for (const name of [left, foreign]) utimesSync(join(dir, "Bio", name), new Date(0), new Date(0))
+    await open(dir)
+    expect(readdirSync(join(dir, "Bio")).sort()).toEqual([foreign, written])
+  })
 
   it("exam mode keeps every due date before the exam", async () => {
     const dir = copyDemo()
