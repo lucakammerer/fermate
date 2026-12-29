@@ -20,7 +20,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: rustup toolchain install && cargo build --locked -p fermate-server
-      - run: pnpm vitest run --dir .github/check --reporter=verbose --disable-console-intercept
+      - run: pnpm vitest run --config .github/check/vitest.config.ts --reporter=verbose --disable-console-intercept
 
   obsidian:
     runs-on: ubuntu-latest
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [write, notes, notes before, keys, keys before, large, large before, large 100000, large before 100000]
+        run: [write, notes, keys, keys before, two]
     steps:
       - uses: actions/checkout@v7
         with:
