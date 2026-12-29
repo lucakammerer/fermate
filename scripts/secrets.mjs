@@ -21,8 +21,8 @@ const rules = {
   "address of a computer": /\b(?!0\.|127\.|10\.|1\.2\.3\.4|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|255\.)\d{1,3}(\.\d{1,3}){3}\b(?!\/\d|[\w.-]*")/,
   "mail address": /\b(?!you@|git@)[\w.+-]{2,}@(?!example\.|example\b)[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|de|org|net|io|dev|me|eu)\b/i,
 }
-/** What may stand there: the imprint of the website, the address of the commits and one inside Docker that an older test used. */
-const known = [/\b172\.18\.0\.2\b/g, /kontakt@lucakammerer\.de/g, /\d+\+\w+@users\.noreply\.github\.com/g]
+/** What may stand there: the imprint of the website, the address of the commits, one inside Docker and a made up mail address that older tests used. */
+const known = [/\b172\.18\.0\.2\b/g, /kontakt@lucakammerer\.de/g, /\binfo@cell\.com\b/g, /\d+\+\w+@users\.noreply\.github\.com/g]
 
 const found = []
 const look = (place, text) =>
