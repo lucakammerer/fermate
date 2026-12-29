@@ -1,0 +1,21 @@
+name: setup
+description: The branch in programs and what it is compared with in site, both with their packages.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: c3655ca5eb1192ef335f2d8ecfacbd3c99f3fd34
+        path: site
+    - uses: pnpm/action-setup@v6
+      with:
+        package_json_file: programs/package.json
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: pnpm
+        cache-dependency-path: programs/pnpm-lock.yaml
+    - shell: bash
+      run: |
+        (cd programs && pnpm install --frozen-lockfile --prefer-offline)
+        (cd site && pnpm install --frozen-lockfile --prefer-offline)
