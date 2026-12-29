@@ -1055,7 +1055,8 @@ impl Vault {
             let real = |path: &Path| fs::canonicalize(path).map_err(file_error(path));
             let (root, target) = (real(&self.root)?, real(&full)?);
             let target = target.strip_prefix(root).ok().and_then(Path::to_str);
-            let outside = || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
+            let outside =
+                || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
             self.canonical(target.ok_or_else(outside)?)?;
         }
         atomic_write(&full, content)
