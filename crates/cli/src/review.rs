@@ -50,9 +50,10 @@ fn review_cards(vault: &mut Vault, course: Option<&str>, out: &mut impl Write) -
             'q' => break,
             'u' => {
                 let last = last_review(vault.review_entries());
-                if last.is_some_and(|last| reviewed.last() == Some(&last.id)) {
-                    vault.undo(now())?;
-                    reviewed.pop();
+                let own = reviewed.pop_if(|own| last.is_some_and(|last| last.id == *own));
+                if let Some(id) = own {
+                    // By its id, as another program may have added a review that is not read yet.
+                    vault.undo_review(&id, now())?;
                 } else {
                     let text = "nothing to undo, the last review is not from this session";
                     show(&dim(text))?;

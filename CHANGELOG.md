@@ -11,6 +11,12 @@
 - Two programs that grade a card at once no longer both count
 - On macOS, a note that another program moves or adds right after Fermate has started no longer keeps its old place until the next start
 - In the demo, many requests of one visitor at once no longer keep the others waiting for seconds
+- Linking a mention no longer changes headings, footnotes, references or addresses
+- Links to headings with punctuation and to `Note#Heading#Subheading` lead to the heading
+- Hits of the search in code and links are shown right
+- Imports from Notion, Logseq, RemNote and Anki keep text, links, images and cards that were lost or changed, and name what they cannot convert
+- A second import no longer hides the cards of a note that you changed since the first. Cards from Anki keep their reviews, also if an earlier version imported them. Their file is then added as `(imported)`, and you can delete the older one
+- When a note changes while its card is shown, the review no longer goes to another card with the same text, apart from rare cases
 - The Anki sync no longer deletes cards whose notes could not be read, are in a folder that is not mounted, behind a link or only in iCloud. It names them, and you can delete them in Anki. If only the note is missing, its cards are deleted there after a day, as a folder sync may still bring it. Reviews are taken from Anki before a card is deleted there
 - The Anki sync no longer overwrites what another program writes to a card meanwhile
 - Agents can pass the `reps` of a card to `grade_card`, so that a repeated call counts once

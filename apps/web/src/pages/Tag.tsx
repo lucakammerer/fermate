@@ -45,7 +45,7 @@ export function Tag({ tag }: { tag: string }) {
         </Link>
       </Empty>
     )
-  const lines = data.lines.map((l) => ({ ...l, html: renderInline(cardLine(l.text.replace(/^[-*+]\s+(\[.\]\s+)?/, "").replace(/\s+\^[A-Za-z0-9-]+$/, ""))) }))
+  const lines = data.lines.map((l) => ({ ...l, html: renderInline(cardLine(l.text.replace(/^[-*+]\s+(\[.\]\s+)?/, ""))) }))
   return (
     <div className="in">
       {bar}

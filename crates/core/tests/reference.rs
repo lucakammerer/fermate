@@ -838,7 +838,7 @@ fn card_notes() -> impl Iterator<Item = (&'static str, String)> {
 }
 
 fn cards(path: &str, note: &str) -> Vec<Card> {
-    cards_from_note(path, &parse_note(path, note), note)
+    cards_from_note(path, &parse_note(path, note))
 }
 
 #[test]
@@ -942,7 +942,7 @@ fn long_notes_match_and_take_a_time_that_grows_with_their_length() {
     let calls = long_notes().into_iter().flat_map(|note| {
         let start = Instant::now();
         let parsed = parse_note("a.md", &note);
-        let cards = cards_from_note("a.md", &parsed, &note);
+        let cards = cards_from_note("a.md", &parsed);
         let temp_ids: Vec<String> = cards.iter().map(|card| card.temp_id.clone()).collect();
         assign_ids("a.md", &note, &temp_ids);
         let took = start.elapsed();
@@ -1508,6 +1508,11 @@ fn generated_vault_note(rng: &mut fastrand::Rng) -> Vec<u8> {
         "The cell, `cell` and DNA.",
         "[a cell](Cell.md) #cell ^cell",
         "[cell `a` #C cell\t^g-a ^cell",
+        "[a [cell](x (1).pdf \"cell\") cell] cell, C# basics cell\u{2028}",
+        "cell](x) !cell [cell]: cell) a@cell.md\u{a0}cell ^cell\t",
+        "> [!cell] The [a] Cell \\[cell] ](cell",
+        "cell [[a cell",
+        "## C#: a cell/DNA",
         "| cell | Größe #b |",
         "  - deep apfel ^g-c",
         "\t\t- Zebra (#A) ^g-b",
@@ -1636,6 +1641,9 @@ const PREVIEWS: &[&str] = &[
     "C#^none",
     "C# basics",
     "C# basics#Cell",
+    "Cell#c a cell dna",
+    "Cell#Cell#äpfel",
+    "Cell#C#: a?",
     "Cell.pdf",
     "Nowhere",
 ];
@@ -1953,7 +1961,7 @@ fn run_step(dir: &Path, vault: &mut Vault, step: &Value) -> Result<Value, Error>
             let written = vault.create(path, text(2))?;
             with_path(vault, &written)
         }
-        "writeBinary" => json!(vault.write_binary(path, text(2).as_bytes())?),
+        "writeBinary" => json!(vault.write_binary(|_| path.to_owned(), text(2).as_bytes())?),
         "append" => {
             let written = vault.append(path, text(2))?;
             is_current(vault, &written)

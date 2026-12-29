@@ -20,6 +20,11 @@ describe("card syntax", () => {
     expect(performance.now() - start).toBeLessThan(1500)
   })
 
+  it("reads a note with a large image in its text", () => {
+    const image = `![](data:image/png;base64,${"A".repeat(12_000_000)})`
+    expect(cards(`- ${image} >> b`)).toEqual([["f", "basic", image, "b"]])
+  })
+
   const row = (piece: string) => piece.repeat(100_000 / piece.length)
   it.each([
     ["brackets", row("[")],

@@ -56,6 +56,11 @@ describe("the vault of a command", () => {
   })
 })
 
+it("shows how many cards an import of Markdown has", () => {
+  writeFileSync(join(dir, "a.md"), "- a >> b\n- c >> d\n")
+  expect(fermate(dir, ["import", "markdown", join(dir, "a.md"), "--vault", dir]).output).toContain("1 files, 2 cards, 0 reviews")
+})
+
 it("doctor reports the links that lead nowhere and only those", async () => {
   writeFileSync(join(dir, "Cell.md"), "# Cell\n")
   writeFileSync(

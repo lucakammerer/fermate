@@ -3,17 +3,20 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use jiff::tz::TimeZone;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Params, Row, Transaction, TransactionBehavior,
-    ffi::SQLITE_READONLY_DBMOVED, params, params_from_iter, types::Type,
+    ffi::{SQLITE_IOERR_DELETE_NOENT, SQLITE_READONLY_DBMOVED},
+    params, params_from_iter,
+    types::Type,
 };
 use serde::{
     Deserialize, Serialize, Serializer,
@@ -49,7 +52,7 @@ use crate::stats::{
 use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 31;
+const SCHEMA: i64 = 33;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -117,6 +120,26 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
     move |error| Error::File(path.to_owned(), error)
+}
+
+/// For another try after another program has changed the file. The first tries are free, but a
+/// program that never stops would keep all others waiting, so after a second this fails.
+fn patience(path: &str) -> impl FnMut(Option<&str>) -> Result<()> + use<> {
+    let path = path.to_owned();
+    let end = Instant::now() + Duration::from_secs(1);
+    let mut tries = 0;
+    move |current| {
+        tries += 1;
+        if tries < 3 || Instant::now() < end {
+            return Ok(());
+        }
+        Err(Error::Conflict {
+            path: path.clone(),
+            current: current.unwrap_or_default().to_owned(),
+            hash: current.map(hash).unwrap_or_default(),
+            arrived: false,
+        })
+    }
 }
 
 /// None if the file is gone, as other programs can delete it at any time.
@@ -324,6 +347,8 @@ struct Seen {
 
 pub struct Vault {
     root: PathBuf,
+    /// Of the index, the log and the locks.
+    dir: PathBuf,
     /// Decides when the day of an exam and today start and end.
     tz: TimeZone,
     db: Connection,
@@ -335,7 +360,7 @@ pub struct Vault {
     listener: Box<dyn Fn(Event) + Send>,
     collator: CollatorBorrowed<'static>,
     /// The ids that temporary ones were replaced with.
-    assigned: HashMap<String, String>,
+    assigned: RefCell<HashMap<String, String>>,
     pub courses: Vec<Course>,
     /// Read again when they are asked for after a change.
     cards: OnceCell<Vec<CardRow>>,
@@ -348,17 +373,11 @@ impl Vault {
     pub fn open(root: impl Into<PathBuf>, tz: TimeZone) -> Result<Self> {
         let root = root.into();
         let dir = vault_dir(&root);
-        // Not `create_dir_all`, which would make a vault of any mistyped path.
-        match fs::create_dir(&dir) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
-                return Err(Error::File(root, error));
-            }
-            _ => {}
-        }
+        make_dir(&dir)?;
         let collator = Collator::try_new(Default::default(), CollatorOptions::default());
         let lock = WriteLock::open(&dir)?;
         let locked = lock.take()?;
-        let (db, seen) = open_index(&root)?;
+        let (db, seen) = open_index(&root, &dir)?;
         drop(locked);
         let mut vault = Self {
             db,
@@ -369,10 +388,11 @@ impl Vault {
             root,
             tz,
             collator: collator.expect("the crate contains its data"),
-            assigned: HashMap::new(),
+            assigned: RefCell::default(),
             courses: Vec::new(),
             cards: OnceCell::new(),
-            log: ReviewLog::new(dir),
+            log: ReviewLog::new(dir.clone()),
+            dir,
             states: HashMap::new(),
         };
         vault.load_courses()?;
@@ -405,6 +425,25 @@ impl Vault {
         self.schedule(None)
     }
 
+    pub(crate) fn write_lock(&self) -> Result<WriteLock> {
+        make_dir(&self.dir)?;
+        WriteLock::open(&self.dir)
+    }
+
+    /// Runs this without waiting for the lock, which the caller has to hold.
+    pub(crate) fn locked<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        /// Also resets it after a panic, as other requests of a server go on with the vault.
+        struct Held<'a>(&'a mut Vault);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                self.0.lock.is_held = false;
+            }
+        }
+        let held = Held(self);
+        held.0.lock.is_held = true;
+        run(held.0)
+    }
+
     /// Runs this while no other program writes, once the index is the file that all of them use.
     fn transaction<T>(&mut self, run: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         let _locked = self.lock.take()?;
@@ -419,11 +458,11 @@ impl Vault {
             // What other programs changed is still to be reported, so `seen` stays.
             self.db = match self.renewed.take() {
                 Some(index) => index,
-                None => open_index(&self.root)?.0,
+                None => open_index(&self.root, &self.dir)?.0,
             };
         };
         let result = run(self)?;
-        index.commit()?;
+        commit(index)?;
         Ok(result)
     }
 
@@ -529,6 +568,9 @@ impl Vault {
             let full = self.root.join(path);
             let metadata = if_shared(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
             match metadata.filter(|metadata| metadata.is_file() && !self.is_linked(path)) {
+                Some(_) if if_shared(self.on_disk(path))?.as_ref() != Some(path) => {
+                    remove_file(&self.db, path)?;
+                }
                 Some(metadata) => {
                     let mtime = milliseconds(metadata.modified().map_err(file_error(&full))?);
                     index_file(&self.db, &self.root, path, mtime, metadata.len())?;
@@ -541,18 +583,18 @@ impl Vault {
     }
 
     /// Takes the place of one whose text search is damaged. That is not checked when a vault
-    /// opens, so it only shows in use.
+    /// opens, so it only shows in use. Needs the lock.
     fn new_index(&self, damaged: &Connection) -> Result<(Connection, HashMap<String, Seen>)> {
-        let _locked = self.lock.take()?;
         // Another program may have made a new one already.
         if !matches!(begin(damaged), Ok(None)) {
-            delete_index(&index_path(&self.root)?)?;
+            delete_index(&index_path(&self.dir)?)?;
         }
-        open_index(&self.root)
+        open_index(&self.root, &self.dir)
     }
 
     /// Returns what the new index has. What of it is still to be reported is up to the caller.
     fn renew(&mut self) -> Result<HashMap<String, Seen>> {
+        let _locked = self.lock.take()?;
         let renewed = self.renewed.take();
         let (index, seen) = self.new_index(renewed.as_ref().unwrap_or(&self.db))?;
         self.db = index;
@@ -680,6 +722,7 @@ impl Vault {
         // Later, an error would say that nothing was written.
         self.repaired(|vault| vault.cards().map(|_| ()))?;
         self.load_reviews()?;
+        make_dir(&self.dir)?;
         self.log.append(lines)?;
         self.load_reviews()?;
         Ok(())
@@ -687,11 +730,13 @@ impl Vault {
 
     /// No other program adds a review between the look at the log and what `run` adds to it.
     fn with_reviews<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        // This can need the lock for itself.
+        if !self.lock.is_held {
+            // The one of the vault would stay borrowed.
+            let lock = self.write_lock()?;
+            let _locked = lock.take()?;
+            return self.locked(|vault| vault.with_reviews(run));
+        }
         self.repaired(|vault| vault.cards().map(|_| ()))?;
-        // The one of the vault would stay borrowed.
-        let lock = WriteLock::open(&vault_dir(&self.root))?;
-        let _locked = lock.take()?;
         self.load_reviews()?;
         let unsaved = self.log.unsaved();
         if !unsaved.is_empty() {
@@ -720,7 +765,8 @@ impl Vault {
         };
         // The text may have changed since this vault gave the id, and another program may have
         // given it.
-        let id = self.assigned.get(temp_id);
+        let assigned = self.assigned.borrow();
+        let id = assigned.get(temp_id);
         let new_key = id.map(|id| format!("{id}:{variant}"));
         let given = new_key.and_then(|key| cards.iter().find(|row| row.card.key == key));
         Ok(given.or_else(|| {
@@ -918,10 +964,20 @@ impl Vault {
             let course = course_of(&card.path, &self.courses).map(|course| course.id.clone());
             Ok(CardRow { card, course })
         })?;
-        cards.sort_by(|a, b| {
-            let paths = self.collator.compare(&a.card.path, &b.card.path);
-            paths.then(a.card.line.cmp(&b.card.line))
-        });
+        let mut paths: Vec<String> = cards.iter().map(|row| row.card.path.clone()).collect();
+        paths.dedup();
+        paths.sort_by(|a, b| self.compare_paths(a, b));
+        let places = paths.into_iter().enumerate();
+        let places: HashMap<String, usize> = places.map(|(place, path)| (path, place)).collect();
+        cards.sort_by_key(|row| (places[&row.card.path], row.card.line));
+        // A temporary id that another card has now no longer stands for the one that had it.
+        let mut assigned = self.assigned.borrow_mut();
+        for card in cards.iter().map(|row| &row.card) {
+            let is_other = |id| Some(id) != card.block_id.as_ref();
+            if assigned.get(&card.temp_id).is_some_and(is_other) {
+                assigned.remove(&card.temp_id);
+            }
+        }
         // A copied note has the same ids, the first one counts.
         let mut seen = HashSet::new();
         cards.retain(|row| seen.insert(row.card.key.clone()));
@@ -957,8 +1013,23 @@ impl Vault {
         })
     }
 
+    /// Puts a note before copies like `Note 2` or `Note (conflicted copy)`, also if they are of its
+    /// folder.
+    fn compare_paths(&self, a: &str, b: &str) -> Ordering {
+        let [x, y] = [a, b].map(|path| {
+            let path = strip_extension(path, "md").unwrap_or(path);
+            path.replace('/', "\t")
+        });
+        let names = self.collator.compare(&x, &y);
+        names.then_with(|| self.collator.compare(a, b))
+    }
+
     /// The path as in the index. Ignored files and those outside of the vault have none.
     pub(crate) fn canonical(&self, path: &str) -> Result<String> {
+        self.on_disk(&self.clean(path)?)
+    }
+
+    fn clean(&self, path: &str) -> Result<String> {
         // Bad zip files leave names with a backslash outside of Windows. There it separates folders
         // only if no file or folder of the path has it in its name.
         let file = path.trim_start_matches('/');
@@ -983,6 +1054,39 @@ impl Vault {
         Ok(names.join("/"))
     }
 
+    /// The path with the names that its folders list. On macOS and Windows `bio/cell.md` also opens
+    /// `Bio/Cell.md`.
+    fn on_disk(&self, path: &str) -> Result<String> {
+        let mut there = path;
+        while !there.is_empty() && !self.root.join(there).exists() {
+            there = there.rfind('/').map_or("", |end| &there[..end]);
+        }
+        let real = |path: &Path| fs::canonicalize(path).map_err(file_error(path));
+        if real(&self.root.join(there))? == real(&self.root)?.join(there) {
+            return Ok(path.to_owned());
+        }
+        let mut found = String::new();
+        for name in there.split('/') {
+            let dir = self.root.join(&found);
+            let entries = fs::read_dir(&dir).map_err(file_error(&dir))?;
+            let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+            let names: Vec<String> = names.collect();
+            let is_same = |other: &&String| path_key(other) == path_key(name);
+            let is_listed = names.iter().any(|other| other == name);
+            let other = names.iter().find(is_same).filter(|_| !is_listed);
+            if !found.is_empty() {
+                found.push('/');
+            }
+            found.push_str(other.map_or(name, String::as_str));
+        }
+        Ok(found + &path[there.len()..])
+    }
+
+    /// None if the note is gone, as other programs can delete it at any time.
+    pub(crate) fn text(&self, path: &str) -> Result<Option<String>> {
+        if_present(read_text(&self.root.join(path)))
+    }
+
     /// With U+FFFD in place of bytes that are not valid UTF-8.
     pub fn read(&self, path: &str) -> Result<Content> {
         let bytes = self.read_raw(path).map_err(|error| match error {
@@ -995,7 +1099,7 @@ impl Vault {
     }
 
     pub fn read_raw(&self, path: &str) -> Result<Vec<u8>> {
-        self.bytes(&self.canonical(path)?)
+        self.bytes(&self.clean(path)?)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>> {
@@ -1030,13 +1134,6 @@ impl Vault {
     ) -> Result<Written> {
         let path = self.canonical(path)?;
         self.change_file(&path, |vault| {
-            let current = vault.source(&path)?;
-            let current_hash = current.as_deref().map(hash);
-            let is_base = match base {
-                Base::Any => true,
-                Base::New => current.is_none(),
-                Base::Hash(hash) => current_hash.as_deref() == Some(hash),
-            };
             let arrived = match save {
                 Some(SaveId { page, n }) => vault
                     .db
@@ -1044,15 +1141,28 @@ impl Vault {
                     .exists(params![page, n])?,
                 None => false,
             };
-            if arrived || !is_base {
-                return Err(Error::Conflict {
-                    path: path.clone(),
-                    current: current.unwrap_or_default(),
-                    hash: current_hash.unwrap_or_default(),
-                    arrived,
-                });
+            let mut again = patience(&path);
+            loop {
+                let current = vault.source(&path)?;
+                let current_hash = current.as_deref().map(hash);
+                let is_base = match base {
+                    Base::Any => true,
+                    Base::New => current.is_none(),
+                    Base::Hash(hash) => current_hash.as_deref() == Some(hash),
+                };
+                if arrived || !is_base {
+                    return Err(Error::Conflict {
+                        path: path.clone(),
+                        current: current.unwrap_or_default(),
+                        hash: current_hash.unwrap_or_default(),
+                        arrived,
+                    });
+                }
+                if vault.replace(&path, current.as_deref(), content.as_bytes())? {
+                    break;
+                }
+                again(current.as_deref())?;
             }
-            vault.put(&path, content.as_bytes())?;
             if let Some(SaveId { page, n }) = save {
                 let sql = "REPLACE INTO saves VALUES (?, ?)";
                 vault.db.execute(sql, params![page, n])?;
@@ -1063,15 +1173,26 @@ impl Vault {
         Ok(Written { path, hash })
     }
 
-    pub fn write_binary(&mut self, path: &str, content: &[u8]) -> Result<()> {
-        let path = self.canonical(path)?;
-        self.change_file(&path, |vault| {
-            vault.expect_free(&path)?;
-            vault.put(&path, content)
+    /// `find` looks for a free place when no other program can take it any more.
+    pub fn write_binary(
+        &mut self,
+        mut find: impl FnMut(&Self) -> String,
+        content: &[u8],
+    ) -> Result<()> {
+        self.change_files(|vault| {
+            loop {
+                let path = vault.canonical(&find(vault))?;
+                vault.expect_free(&path)?;
+                if vault.replace(&path, None, content)? {
+                    return Ok(((), vec![path]));
+                }
+            }
         })
     }
 
-    fn put(&self, path: &str, content: &[u8]) -> Result<()> {
+    /// Returns false if the text is no longer `before`, or if there is a file by now. Obsidian and
+    /// folder syncs do not know the lock and may write until the last moment.
+    fn replace(&self, path: &str, before: Option<&str>, after: &[u8]) -> Result<bool> {
         self.expect_folders(path)?;
         let full = self.root.join(path);
         if full.is_symlink() {
@@ -1082,7 +1203,10 @@ impl Vault {
                 || Error::InvalidPath(format!("{path}, because it leads out of the vault"));
             self.canonical(target.ok_or_else(outside)?)?;
         }
-        atomic_write(&full, content)
+        if before.is_none() {
+            return write_new(&full, after, None);
+        }
+        atomic_write(&full, after, || Ok(self.source(path)?.as_deref() == before))
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1097,47 +1221,90 @@ impl Vault {
     }
 
     /// Writes only if `change` returns another text. A note that does not exist yet is empty.
+    /// `change` runs again if the note changes before it is written.
     pub fn edit(
         &mut self,
         path: &str,
-        change: impl FnOnce(&str) -> Result<String>,
+        mut change: impl FnMut(&str) -> Result<String>,
     ) -> Result<Written> {
         self.edit_with(path, |_, source| change(source))
     }
 
-    fn edit_with(
+    pub(crate) fn edit_with(
         &mut self,
         path: &str,
-        change: impl FnOnce(&Self, &str) -> Result<String>,
+        change: impl FnMut(&Self, &str) -> Result<String>,
     ) -> Result<Written> {
-        let path = self.canonical(path)?;
-        let hash = self.change_file(&path, |vault| {
-            let source = vault.source(&path)?.unwrap_or_default();
-            let content = change(vault, &source)?;
-            if content != source {
-                vault.put(&path, content.as_bytes())?;
+        self.edit_at(|vault| vault.canonical(path), change)
+    }
+
+    /// `find` runs under the lock, where no other program can be moving the note.
+    fn edit_at(
+        &mut self,
+        find: impl FnOnce(&Self) -> Result<String>,
+        mut change: impl FnMut(&Self, &str) -> Result<String>,
+    ) -> Result<Written> {
+        self.change_files(|vault| {
+            let path = find(vault)?;
+            let mut again = patience(&path);
+            loop {
+                let source = vault.source(&path)?;
+                let text = source.as_deref().unwrap_or_default();
+                let content = change(vault, text)?;
+                let is_same = content == text;
+                if is_same || vault.replace(&path, source.as_deref(), content.as_bytes())? {
+                    let (hash, paths) = (hash(&content), vec![path.clone()]);
+                    return Ok((Written { path, hash }, paths));
+                }
+                again(source.as_deref())?;
             }
-            Ok(hash(&content))
-        })?;
-        Ok(Written { path, hash })
+        })
     }
 
     pub fn append(&mut self, path: &str, markdown: &str) -> Result<Written> {
-        self.edit(path, |source| {
+        self.append_after(path, "", markdown)
+    }
+
+    /// `start` comes before it in a note that is new.
+    pub(crate) fn append_after(
+        &mut self,
+        path: &str,
+        start: &str,
+        markdown: &str,
+    ) -> Result<Written> {
+        self.edit_with(path, |vault, source| {
             let eol = line_ending(source);
             let is_open = !source.is_empty() && !source.ends_with('\n');
             let markdown = markdown.replace("\r\n", "\n");
             let markdown = markdown.strip_suffix('\n').unwrap_or(&markdown);
             let markdown = markdown.replace('\n', eol);
-            let start = if is_open { eol } else { "" };
+            let start = match is_open {
+                true => eol,
+                false if source.is_empty() && !vault.root.join(path).exists() => start,
+                false => "",
+            };
             Ok(format!("{source}{start}{markdown}{eol}"))
         })
     }
 
     pub fn update_block(&mut self, id: &str, text: &str) -> Result<Written> {
         let not_found = || Error::NotFound(format!("^{id}"));
-        let place = self.locate_block(id)?.ok_or_else(not_found)?;
-        self.edit(&place.path, |source| {
+        let find = |vault: &Self| -> Result<Option<String>> {
+            let Some(BlockPlace { path, .. }) = vault.locate_block(id)? else {
+                return Ok(None);
+            };
+            let source = vault.source(&path)?.unwrap_or_default();
+            Ok(find_block_by_id(&source, id).map(|_| path))
+        };
+        let find_moved = |vault: &Self| {
+            if let Some(path) = find(vault)? {
+                return Ok(path);
+            }
+            // Another program has moved it. What else it changed is still to be reported.
+            read_changes(&vault.db, &vault.root)?;
+            find(vault)?.ok_or_else(not_found)
+        };
+        self.edit_at(find_moved, |_, source| {
             let block = find_block_by_id(source, id).ok_or_else(not_found)?;
             Ok(replace_block_text(source, &block, text))
         })
@@ -1169,9 +1336,10 @@ impl Vault {
                 }
             }
         })?;
-        self.assigned.extend(ids.clone());
+        let assigned = self.assigned.get_mut();
+        assigned.extend(ids.clone());
         for temp_id in temp_ids {
-            if let Some(id) = self.assigned.get(temp_id) {
+            if let Some(id) = assigned.get(temp_id) {
                 ids.insert(temp_id.clone(), id.clone());
             }
         }
@@ -1205,8 +1373,8 @@ impl Vault {
     pub fn rename(&mut self, from: &str, to: &str) -> Result<Renamed> {
         let from = self.canonical(from)?;
         let to = match FileKind::of(&from) {
-            FileKind::Note => self.canonical(&as_note(to))?,
-            _ => self.canonical(to)?,
+            FileKind::Note => self.target_of(&from, &as_note(to))?,
+            _ => self.target_of(&from, to)?,
         };
         let (_, updated) = self.move_and_relink(&from, &to, false)?;
         Ok(Renamed { path: to, updated })
@@ -1214,11 +1382,23 @@ impl Vault {
 
     /// Like `rename` for all files in a folder at once. Returns their new paths.
     pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
-        let (from, to) = (self.canonical(from)?, self.canonical(to)?);
+        let from = self.canonical(from)?;
+        let to = self.target_of(&from, to)?;
         if to.starts_with(&format!("{from}/")) {
             return Err(Error::InvalidPath(format!("{to} is inside of {from}")));
         }
         Ok(self.move_and_relink(&from, &to, true)?.0)
+    }
+
+    /// With the new spelling if it leads to `from` itself, as where only the case or the Unicode
+    /// form of the name changes.
+    fn target_of(&self, from: &str, to: &str) -> Result<String> {
+        let to = self.clean(to)?;
+        let target = self.on_disk(&to)?;
+        if target == from {
+            return Ok(format!("{}{}", folder_of(from), basename_of(&to)));
+        }
+        Ok(target)
     }
 
     /// The file or folder moves in one step after the links are changed, so a rename that was
@@ -1232,6 +1412,9 @@ impl Vault {
         self.change_files(|vault| {
             let (full, new) = (vault.root.join(from), vault.root.join(to));
             let expect_free = || {
+                if to != from && vault.on_disk(to)? == from {
+                    return Ok(());
+                }
                 if vault.is_linked(to) {
                     return Err(Error::InvalidPath(format!("{to} is behind a link")));
                 }
@@ -1277,10 +1460,8 @@ impl Vault {
                 from,
                 to,
             };
-            let relinked = |note: &str| -> Result<(String, String)> {
-                let before = vault.source(note)?.unwrap_or_default();
-                let after = links.relinked(note, &before)?;
-                Ok((before, after))
+            let relinked = |note: &str| -> Result<Relinked> {
+                links.relinked(note, vault.source(note)?.unwrap_or_default())
             };
             const LINKS: &str = "SELECT path, target, markdown FROM links";
             let notes = vault.rows(LINKS, [], |row| {
@@ -1295,13 +1476,19 @@ impl Vault {
 
             let mut written = Vec::new();
             let result = notes.iter().try_for_each(|note| {
-                let (before, after) = relinked(note)?;
-                // The index does not know yet what another program has changed or deleted.
-                if after != before {
-                    vault.put(note, after.as_bytes())?;
-                    written.push((note, before, after));
+                let mut again = patience(note);
+                loop {
+                    let links = relinked(note)?;
+                    // The index does not know yet what another program has changed or deleted.
+                    if links.after == links.before {
+                        return Ok(());
+                    }
+                    if vault.replace(note, Some(&links.before), links.after.as_bytes())? {
+                        written.push((note, links));
+                        return Ok(());
+                    }
+                    again(Some(&links.before))?;
                 }
-                Ok(())
             });
             let result = result.and_then(|()| {
                 // Programs that do not know the lock may have taken the name since.
@@ -1319,10 +1506,9 @@ impl Vault {
             });
             if let Err(error) = result {
                 if full.exists() {
-                    for (note, before, after) in written {
-                        if vault.source(note).is_ok_and(|text| text == Some(after)) {
-                            let _ = atomic_write(&vault.root.join(note), before.as_bytes());
-                        }
+                    for (note, links) in &written {
+                        // The error that stopped the rename is the one to report.
+                        let _ = vault.restore(note, links);
                     }
                 }
                 return Err(error);
@@ -1334,6 +1520,25 @@ impl Vault {
             let paths = others.chain(files).chain(moved.clone()).collect();
             Ok(((moved, updated), paths))
         })
+    }
+
+    fn restore(&self, note: &str, links: &Relinked) -> Result<()> {
+        let mut again = patience(note);
+        while let Some(source) = self.source(note)? {
+            let restored = if source == links.after {
+                links.before.clone()
+            } else {
+                // Another program has saved something else in it since.
+                relink(&source, |target, _| links.back.get(target).cloned())
+            };
+            let is_current = || Ok(self.source(note)?.as_ref() == Some(&source));
+            let full = self.root.join(note);
+            if restored == source || atomic_write(&full, restored.as_bytes(), is_current)? {
+                break;
+            }
+            again(None)?;
+        }
+        Ok(())
     }
 
     /// Who could not list a folder that the file or folder comes from cannot list the new ones
@@ -1361,18 +1566,60 @@ impl Vault {
 
     /// At no time is the file in neither place.
     fn move_file(&self, from: &str, to: &str) -> Result<()> {
-        let (full, copy) = (self.root.join(from), self.root.join(to));
-        write_in_place_of(&full, &copy, &self.bytes(from)?)?;
-        // The original must not be gone before the copy is on the disk.
-        let flushed = flush_folder(copy.parent().unwrap_or(&copy));
-        let removed = flushed.and_then(|()| fs::remove_file(&full));
-        removed.map_err(|error| {
-            // If the file is gone all the same, the copy is the only one.
-            if full.exists() {
-                let _ = fs::remove_file(copy);
+        let (full, new) = (self.root.join(from), self.root.join(to));
+        if full.is_dir() {
+            return Err(Error::File(full, ErrorKind::IsADirectory.into()));
+        }
+        // From its new place, a link could lead elsewhere.
+        if full.is_symlink() {
+            return self.move_copy(from, to);
+        }
+        // Unlike a copy, this also moves what another program saves at the same time.
+        match fs::rename(&full, &new) {
+            Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+                return self.move_copy(from, to);
+            }
+            result => result.map_err(file_error(&full))?,
+        }
+        let folders = [&new, &full].map(|path| path.parent().unwrap_or(path));
+        let flushed = folders.into_iter().try_for_each(flush_folder);
+        flushed.map_err(|error| {
+            if !full.exists() {
+                let _ = fs::rename(&new, &full);
             }
             Error::File(full, error)
         })
+    }
+
+    fn move_copy(&self, from: &str, to: &str) -> Result<()> {
+        let (full, copy) = (self.root.join(from), self.root.join(to));
+        let mut again = patience(from);
+        loop {
+            let content = self.bytes(from)?;
+            let access = fs::metadata(&full).map_err(file_error(&full))?;
+            if !write_new(&copy, &content, Some(&access))? {
+                return Err(Error::InvalidPath(format!("{to} already exists")));
+            }
+            // The original must not be gone before the copy is on the disk.
+            let flushed = flush_folder(copy.parent().unwrap_or(&copy));
+            let moved = flushed.map_err(file_error(&full)).and_then(|()| {
+                // What another program has saved meanwhile is not in the copy.
+                let is_current = self.bytes(from)? == content;
+                if is_current {
+                    fs::remove_file(&full).map_err(file_error(&full))?;
+                }
+                Ok(is_current)
+            });
+            if matches!(moved, Ok(true)) {
+                return Ok(());
+            }
+            // If the file is gone all the same, the copy is the only one.
+            if full.exists() {
+                let _ = fs::remove_file(&copy);
+            }
+            moved?;
+            again(None)?;
+        }
     }
 
     /// Returns the path in the trash.
@@ -1433,7 +1680,7 @@ impl Vault {
             })
         })?;
         Ok(places.into_iter().min_by(|a, b| {
-            let paths = self.collator.compare(&a.path, &b.path);
+            let paths = self.compare_paths(&a.path, &b.path);
             paths.then(a.line.cmp(&b.line))
         }))
     }
@@ -1459,10 +1706,12 @@ impl Vault {
         })
     }
 
-    /// Reads the text search, and once more from a new index if this one is damaged.
+    /// Reads the text search, and once more from a new index if this one is damaged. Fails instead
+    /// of waiting for a program that writes, as other requests of a server wait for the vault.
     fn found<T>(&self, find: impl Fn(&Self) -> Result<T>) -> Result<T> {
         match find(self) {
             Err(Error::Index(error)) if is_damage(&error) => {
+                let _locked = self.lock.take_now()?;
                 let renewed = self.renewed.borrow();
                 let (index, _) = self.new_index(renewed.as_ref().unwrap_or(&self.db))?;
                 drop(renewed);
@@ -1565,7 +1814,7 @@ impl Vault {
             Ok((row.get::<_, String>(0)?, row.get(4)?, link))
         })?;
         let mut backlinks: Vec<NoteLine> = Vec::new();
-        let mut note = String::new();
+        let mut note = (String::new(), None);
         for (target, is_markdown, mut link) in links {
             let lead = targets.resolve(&target, is_markdown, Some(&link.path));
             if lead.is_none_or(|(file, _)| file != path) {
@@ -1575,10 +1824,14 @@ impl Vault {
             if last.is_some_and(|last| last.path == link.path && last.line == link.line) {
                 continue;
             }
-            if last.is_none_or(|last| last.path != link.path) {
-                note = read_text(&self.root.join(&link.path))?;
+            if note.0 != link.path {
+                note = (link.path.clone(), self.text(&link.path)?);
             }
-            let line = note.split('\n').nth(link.line);
+            // Another program may have deleted the note a moment ago.
+            let Some(text) = &note.1 else {
+                continue;
+            };
+            let line = text.split('\n').nth(link.line);
             link.text = trim(line.unwrap_or_default()).to_owned();
             backlinks.push(link);
         }
@@ -1724,6 +1977,14 @@ impl Targets {
     }
 }
 
+/// A note whose links are changed for a rename.
+struct Relinked {
+    before: String,
+    after: String,
+    /// The names and anchors that the new links have to get again if the rename fails.
+    back: HashMap<String, (String, String)>,
+}
+
 /// What links have to become when the file or folder `from` moves to `to`.
 struct LinksAfter<'a> {
     before: Targets,
@@ -1775,10 +2036,11 @@ impl LinksAfter<'_> {
         old != new && !new.is_empty() && file.starts_with(new) && was_exact
     }
 
-    fn relinked(&self, note: &str, source: &str) -> Result<String> {
+    fn relinked(&self, note: &str, before: String) -> Result<Relinked> {
         let place = &*self.moved(note);
-        let mut leads = Vec::new();
-        let relinked = relink(source, |target, is_markdown| {
+        let (mut targets, mut leads) = (Vec::new(), Vec::new());
+        let after = relink(&before, |target, is_markdown| {
+            targets.push(target.to_owned());
             let lead = self.lead(target, is_markdown, note);
             leads.push(lead.map(|(file, anchor)| (file.into_owned(), anchor.to_owned())));
             let (lead, anchor) = self.lost(target, is_markdown, note)?;
@@ -1805,7 +2067,15 @@ impl LinksAfter<'_> {
             Some((name.unwrap_or(&path).to_string(), anchor.to_owned()))
         });
         let mut now = Vec::new();
-        relink(&relinked, |target, is_markdown| {
+        let mut back = HashMap::new();
+        relink(&after, |target, is_markdown| {
+            let i = now.len();
+            if let Some(Some((_, anchor))) = leads.get(i)
+                && targets[i] != target
+                && let Some(name) = targets[i].strip_suffix(anchor)
+            {
+                back.insert(target.to_owned(), (name.to_owned(), anchor.clone()));
+            }
             let lead = self.after.resolve(target, is_markdown, Some(place));
             now.push(lead.map(|(file, anchor)| (file.to_owned(), anchor.to_owned())));
             None
@@ -1816,7 +2086,11 @@ impl LinksAfter<'_> {
             let error = format!("{} would break a link in {note}", self.to);
             return Err(Error::InvalidPath(error));
         }
-        Ok(relinked)
+        Ok(Relinked {
+            before,
+            after,
+            back,
+        })
     }
 }
 
@@ -1919,7 +2193,12 @@ fn search_words(text: &str) -> Vec<String> {
 pub(crate) struct WriteLock {
     turn: Connection,
     lock: Connection,
+    /// Whoever uses the vault has the lock already.
+    is_held: bool,
 }
+
+/// How long to wait for another program.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 impl WriteLock {
     pub(crate) fn open(dir: &Path) -> Result<Self> {
@@ -1937,29 +2216,58 @@ impl WriteLock {
             if db.is_readonly("main")? {
                 return Err(Error::File(path, ErrorKind::PermissionDenied.into()));
             }
-            db.execute_batch("PRAGMA busy_timeout = 60000; PRAGMA journal_mode = MEMORY")?;
+            db.busy_timeout(PATIENCE)?;
+            db.execute_batch("PRAGMA journal_mode = MEMORY")?;
             Ok(db)
         };
         Ok(Self {
             turn: open("turn.db")?,
             lock: open("lock.db")?,
+            is_held: false,
         })
     }
 
     /// Only the one that has the turn waits for the lock, or a program that writes without a break
-    /// would leave no gap for it.
-    pub(crate) fn take(&self) -> rusqlite::Result<Transaction<'_>> {
+    /// would leave no gap for it. None if the lock is held already.
+    pub(crate) fn take(&self) -> rusqlite::Result<Option<Transaction<'_>>> {
+        if self.is_held {
+            return Ok(None);
+        }
         let _turn = Transaction::new_unchecked(&self.turn, TransactionBehavior::Immediate)?;
-        Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate)
+        Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate).map(Some)
+    }
+
+    /// Like `take`, but fails if another program has the lock.
+    pub(crate) fn take_now(&self) -> rusqlite::Result<Option<Transaction<'_>>> {
+        if self.is_held {
+            return Ok(None);
+        }
+        self.lock.busy_timeout(Duration::ZERO)?;
+        let locked = Transaction::new_unchecked(&self.lock, TransactionBehavior::Immediate);
+        self.lock.busy_timeout(PATIENCE)?;
+        locked.map(Some)
+    }
+}
+
+/// Something like `git clean` can delete the folder at any time.
+fn make_dir(dir: &Path) -> Result<()> {
+    // Not `create_dir_all`, which would make a vault of any mistyped path.
+    match fs::create_dir(dir) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+            let root = dir.parent().unwrap_or(dir);
+            Err(Error::File(root.to_owned(), error))
+        }
+        _ => Ok(()),
     }
 }
 
 /// Also reads the files that changed since the last time. Without the lock, a damaged index could
 /// be replaced by another program right before it is deleted here.
-fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
+fn open_index(root: &Path, dir: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
+    make_dir(dir)?;
     let mut is_rebuilt = false;
     loop {
-        let path = index_path(root)?;
+        let path = index_path(dir)?;
         match read_index(&path, root) {
             Ok(Some(index)) => return Ok(index),
             Ok(None) => {}
@@ -1972,9 +2280,8 @@ fn open_index(root: &Path) -> Result<(Connection, HashMap<String, Seen>)> {
     }
 }
 
-fn index_path(root: &Path) -> Result<PathBuf> {
-    let dir = vault_dir(root);
-    own_file(&dir, "index.db").map_err(file_error(&dir))
+fn index_path(dir: &Path) -> Result<PathBuf> {
+    own_file(dir, "index.db").map_err(file_error(dir))
 }
 
 fn delete_index(path: &Path) -> Result<()> {
@@ -2036,7 +2343,7 @@ fn read_index(path: &Path, root: &Path) -> Result<Option<(Connection, HashMap<St
     expect_readable(&index)?;
     expect_none(&index, FIND_MIXED)?;
     let seen = read_changes(&index, root)?;
-    index.commit()?;
+    commit(index)?;
     Ok(Some((db, seen)))
 }
 
@@ -2095,6 +2402,18 @@ fn begin(db: &Connection) -> rusqlite::Result<Option<Transaction<'_>>> {
     }
 }
 
+/// After a sync has replaced the index, SQLite takes the journal for one of the new file, so a
+/// program that reads this one deletes it. The changes are in the index by then, only the journal is
+/// gone before the commit could delete it.
+fn commit(index: Transaction) -> rusqlite::Result<()> {
+    match index.commit() {
+        Err(error) if error.sqlite_extended_error_code() == Some(SQLITE_IOERR_DELETE_NOENT) => {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 pub(crate) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
@@ -2118,14 +2437,13 @@ fn is_course(path: &str) -> bool {
     path == "course.md" || path.ends_with("/course.md")
 }
 
-/// Replaces the file only when all of the content is on the disk.
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
-    write_in_place_of(path, path, content)
-}
-
-/// Who may read and write the file stays the same as for the replaced one.
-fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()> {
-    let old = if_present(fs::metadata(replaced).map_err(file_error(replaced)))?;
+/// Replaces the file only when all of the content is on the disk. Who may read and write it stays
+/// the same. Changes nothing and returns false if `is_current` does so by then.
+fn atomic_write(
+    path: &Path,
+    content: &[u8],
+    is_current: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
     // A link stays one, and the file it leads to gets the text.
     let is_link = path.is_symlink();
     let file = if is_link {
@@ -2134,24 +2452,71 @@ fn write_in_place_of(replaced: &Path, path: &Path, content: &[u8]) -> Result<()>
         path.to_owned()
     };
     let path = file.as_path();
+    let old = if_present(fs::metadata(path).map_err(file_error(path)))?;
+    let is_written = write_beside(path, content, old.as_ref(), |temporary| {
+        let is_current = is_current()?;
+        if is_current {
+            fs::rename(temporary, path).map_err(file_error(path))?;
+        }
+        Ok(is_current)
+    })?;
+    if is_link && is_written {
+        // Callers only know the folder of the link.
+        let dir = path.parent().unwrap_or(path);
+        flush_folder(dir).map_err(file_error(dir))?;
+    }
+    Ok(is_written)
+}
+
+/// Changes nothing and returns false if there is a file already, also one that another program adds
+/// at the last moment.
+pub(crate) fn write_new(path: &Path, content: &[u8], like: Option<&Metadata>) -> Result<bool> {
+    write_beside(path, content, like, |temporary| {
+        let is_linked = fs::hard_link(temporary, path).is_ok();
+        // Some file systems have no hard links.
+        if !is_linked && fs::symlink_metadata(path).is_err() {
+            fs::rename(temporary, path).map_err(file_error(path))?;
+            return Ok(true);
+        }
+        Ok(is_linked)
+    })
+}
+
+/// `place` gets a file with the content that is on the disk. The same users may read and write it
+/// as `like`.
+fn write_beside(
+    path: &Path,
+    content: &[u8],
+    like: Option<&Metadata>,
+    place: impl FnOnce(&Path) -> Result<bool>,
+) -> Result<bool> {
     let dir = path.parent().unwrap_or(path);
     let temporary = dir.join(format!(".{:016x}.tmp", fastrand::u64(..)));
     let write = || {
         create_folder(dir)?;
-        let mut file = create_like(&temporary, old.as_ref())?;
+        let mut file = create_like(&temporary, like)?;
         file.write_all(content)?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
+        file.sync_all()
     };
-    write().map_err(|error| {
-        let _ = fs::remove_file(&temporary);
-        Error::File(path.to_owned(), error)
-    })?;
-    if is_link {
-        // Callers only know the folder of the link.
-        flush_folder(dir).map_err(file_error(dir))?;
+    let written = write().map_err(file_error(path));
+    let placed = written.and_then(|()| place(&temporary));
+    let _ = fs::remove_file(&temporary);
+    placed
+}
+
+/// Deletes what a program that was killed while it wrote left behind. One that still writes takes
+/// no hour. If this fails the file takes up space, but does no harm.
+fn remove_leftover(entry: &fs::DirEntry, name: &str) {
+    let number = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp"));
+    let is_hex = |n: &str| n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let is_ours = number.is_some_and(|n| n.len() == 16 && is_hex(n));
+    let age = || {
+        let file = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+        file.modified().ok()?.elapsed().ok()
+    };
+    if is_ours && age().is_some_and(|age| age.as_secs() > 3600) {
+        let _ = fs::remove_file(entry.path());
     }
-    Ok(())
 }
 
 /// Until a folder is on the disk, a power cut can take what is new in it, or bring back the file
@@ -2193,6 +2558,7 @@ fn walk(
             continue;
         };
         if is_ignored(&name) {
+            remove_leftover(&entry, &name);
             continue;
         }
         let (full, path) = (entry.path(), format!("{prefix}{name}"));
@@ -2319,7 +2685,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         ])?;
     }
     let mut insert_card = index.prepare_cached("INSERT INTO cards VALUES (?1, ?2, ?3)")?;
-    for card in cards_from_note(path, &note, &source) {
+    for card in cards_from_note(path, &note) {
         insert_card.execute(params![card.key, path, json!(card).to_string()])?;
     }
     Ok(())

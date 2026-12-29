@@ -1,6 +1,6 @@
 import { findDelimiter, parseBlocks } from "@fermate/core"
 import katex from "katex"
-import { Marked } from "marked"
+import { Marked, type MarkedExtension } from "marked"
 import { base } from "./base"
 
 const math = (tex: string, display: boolean) => {
@@ -38,7 +38,7 @@ const clean = (html: string): string =>
     return `<${name}${attributes.map(([, key, value]) => attribute(key.toLowerCase(), value)).join("")}>`
   })
 
-const marked = new Marked({
+const options: MarkedExtension = {
   gfm: true,
   breaks: true,
   renderer: {
@@ -120,7 +120,11 @@ const marked = new Marked({
       renderer: (t) => t.image ? picture(t.target, t.target) : `<a class="link" data-wikilink="${escapeHtml(t.target)}" href="#">${escapeHtml(t.label)}</a>`,
     },
   ],
-})
+}
+
+const marked = new Marked(options)
+/** In one line of a note, HTML is text. */
+const snippets = new Marked(options, { renderer: { html: ({ text }) => escapeHtml(text) } })
 
 const decode = (s: string) => {
   try {
@@ -170,21 +174,20 @@ export function renderNote(md: string): string {
   return renderMarkdown(lines.join("\n"))
 }
 
+/** For Markdown, the marks around a hit are letters, so they change nothing around them. */
 function renderSnippet(s: string): string {
-  return renderInline(
-    s
-      .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
-      .replace(/\[\[\[/g, "\u0002")
-      .replace(/\]\]\]/g, "\u0003")
-      .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
-      .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
-      .replace(/\[\[|\]\]/g, "")
-      .replace(/[<>&](?![<>])/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)
-      .split("\u0002")
-      .join("<b>")
-      .split("\u0003")
-      .join("</b>"),
-  )
+  const md = s
+    .replace(/!(?=\[\[(?:\[{3}|[^[]))/g, "")
+    .replace(/\[\[\[(?!\[)/g, "\uE002")
+    .replace(/\]\]\]/g, "\uE003")
+    .replace(/\{\{(?:c\d+::)?|\}\}/g, "")
+    .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\[\[|\]\]/g, "")
+  return snippets
+    .parseInline(md, { async: false })
+    .replace(/<[^>]*>/g, (tag) => tag.replace(/[\uE002\uE003]|%EE%80%8[23]/g, ""))
+    .replaceAll("\uE002", "<b>")
+    .replaceAll("\uE003", "</b>")
 }
 
 const FORMULA = /(?<!\\)(\$\$?)(?=\S)((?:\\.|[^$\\])+)(?<!\s)\1/g
