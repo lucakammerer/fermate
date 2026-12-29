@@ -1,5 +1,5 @@
 import { emitKeypressEvents } from "node:readline"
-import { type DueCard, type Grade4, type Review, isUndo, lastReview } from "@fermate/core"
+import { type DueCard, type Grade4, type Review, isUndo } from "@fermate/core"
 import type { Vault } from "@fermate/core/node"
 
 const plain = (s: string) => s.replace(/<mark class="cloze">([\s\S]*?)<\/mark>/g, "\x1b[38;5;202m$1\x1b[0m")
@@ -35,11 +35,10 @@ export async function reviewTerminal(vault: Vault, course?: string): Promise<num
       let k = await key()
       if (k === "q") break
       if (k === "u") {
-        const last = lastReview(vault.reviewEntries())
-        if (last && last.id === done.at(-1)) {
-          await vault.undo()
-          done.pop()
-        } else console.log(dim("nothing to undo, the last review is not from this session"))
+        // Not simply the last one, which can be of another program.
+        const last = done.pop()
+        if (last) await vault.undo(last)
+        else console.log(dim("nothing to undo, the last review is not from this session"))
         continue
       }
       console.log(`\n${plain(card.back)}\n`)
