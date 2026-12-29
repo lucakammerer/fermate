@@ -15,14 +15,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: rustup toolchain install && cargo build --locked -p fermate-server
-      - run: |
-          mv apps/web/dist dist-new
-          git fetch --depth 1 origin 7544b2650e9f3e599eb8d8a77c1b524b2ed804ac
-          git checkout FETCH_HEAD -- apps/web/src
-          pnpm build
-          mv apps/web/dist dist-old
-          mv dist-new apps/web/dist
-      - run: tar -czf dist.tgz dist-old apps/web/dist packages/*/dist target/debug/fermate-server
+      - run: tar -czf dist.tgz apps/web/dist packages/*/dist target/debug/fermate-server
       - uses: actions/upload-artifact@v6
         with: { name: dist, path: dist.tgz }
   look:
@@ -33,12 +26,16 @@ jobs:
       fail-fast: false
       max-parallel: 14
       matrix:
-        browser: [webkit]
+        browser: [webkit, chromium]
         server: [TypeScript]
-        part: [1, 2, 3, 4]
-        script: [save]
-        times: [8]
-        load: [as-is, no-watch, old-app]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        script: [e2e, save, keys]
+        times: [5]
+        include:
+          - { browser: chromium, server: Rust, part: 1, script: save, times: 25 }
+          - { browser: chromium, server: Rust, part: 2, script: save, times: 25 }
+          - { browser: webkit, server: Rust, part: 1, script: save, times: 25 }
+          - { browser: webkit, server: Rust, part: 2, script: save, times: 25 }
     env: { BROWSER: "${{ matrix.browser }}", TIMES: "${{ matrix.times }}", SCRIPT: "${{ matrix.script }}", SERVER: "${{ matrix.server }}", LOAD: "${{ matrix.load }}" }
     steps:
       - uses: actions/checkout@v7
