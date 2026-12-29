@@ -1,4 +1,6 @@
 bad=0
+[ "$SCRIPT" = save ] && node .github/probe/cannot.mjs "$LOAD"
+if [ "$LOAD" = old-app ]; then mv apps/web/dist dist-new; mv dist-old apps/web/dist; fi
 [ "$SCRIPT" = leave ] && node .github/probe/leave.mjs && for i in $(seq ${LOAD:-0}); do node --input-type=module -e "for (;;) if (Date.now() % 1000 < 5) await new Promise((r) => setTimeout(r, 5))" & done
 [ "$SCRIPT" = keys ] && sed -i 's|import { chromium } from "playwright-core"|import playwright from "playwright-core"|; s|await chromium.launch(.*|await playwright[process.env.BROWSER].launch()|; s|newContext({ viewport: { width: 1280|newContext({ serviceWorkers: process.env.BROWSER === "webkit" ? "block" : "allow", viewport: { width: 1280|' scripts/e2e-keys.mjs && grep -n "launch()" scripts/e2e-keys.mjs
 export FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747
