@@ -2,6 +2,8 @@ import type { DueCard } from "@fermate/core"
 import { ApiError, type api } from "./api"
 import type { Pages } from "./pages"
 
+type Api = Pick<typeof api, "grade">
+
 const PREFIX = "fermate.answers."
 
 /** What one card was graded with, once. */
@@ -27,7 +29,7 @@ export class Answers {
   private readonly own = new Map<string, Answer>()
 
   constructor(
-    private readonly api: Pick<typeof api, "grade">,
+    private readonly api: Api,
     private readonly storage: Storage,
     private readonly pages: Pick<Pages, "id" | "open">,
   ) {}

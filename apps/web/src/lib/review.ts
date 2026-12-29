@@ -2,6 +2,8 @@ import { type DueCard, type Grade4, dayKey, newId } from "@fermate/core"
 import { type Answer, type Answers, isRefused } from "./answers"
 import { ApiError, type api } from "./api"
 
+type Api = Pick<typeof api, "due" | "undo">
+
 /** An answer whose card has left the screen before the server has said that it counts. */
 interface Pending {
   card: DueCard
@@ -56,7 +58,7 @@ export class ReviewSession {
   private revealedAt = 0
 
   constructor(
-    private api: Pick<typeof api, "due" | "undo">,
+    private api: Api,
     private answers: Answers,
     private course?: string,
     private path?: string,
