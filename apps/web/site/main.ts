@@ -41,6 +41,15 @@ addEventListener("pagereveal", (e) => {
 addEventListener("pageshow", goOn)
 if (frame.contentDocument?.readyState === "complete" && frame.contentWindow?.location.href !== "about:blank") loaded()
 else frame.classList.add("loading")
+// No answer at all. If one still comes, `loaded` shows it.
+setTimeout(() => {
+  if (!frame.classList.contains("loading")) return
+  frame.hidden = true
+  shown.querySelector("p")!.hidden = false
+}, 10_000)
+
+// The bar gets its ground when the title goes below it.
+new IntersectionObserver(([{ boundingClientRect, rootBounds }]) => $(".top").classList.toggle("over", boundingClientRect.top < rootBounds!.top), { rootMargin: "-52px 0px 0px", threshold: [0, 1] }).observe($("h1"))
 
 /** Resolves when the window is in the middle of the screen, or after half a second. */
 function intoView() {

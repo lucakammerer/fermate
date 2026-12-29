@@ -19,6 +19,9 @@ try {
 }
 
 if (frame) {
+  // The scenes can load after somebody already did something in them.
+  addEventListener("input", (e) => (e.target.dataset.own = ""), true)
+
   let width = 0
   // The frame is as big as the app would be in this window. On a phone the height changes with every scroll, that one is left alone.
   const fit = () => {

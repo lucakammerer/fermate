@@ -16,30 +16,44 @@ interface Scene {
   run: (wait: Wait) => Promise<void>
 }
 
-/** Runs a scene once whenever it comes into view. What the visitor does in it ends that for good, and `taken` puts it in order before. */
+/** What starts a scene once more, by its id. */
+const again: Record<string, () => void> = {}
+
+/** Runs a scene once when most of it is in view, or it fills most of the window. What the visitor does in it ends that for good, and `taken` puts it in order before. */
 function play(el: HTMLElement, { first, last, run }: Scene, taken?: () => void) {
   let turn = 0
+  let isTaken = false
+  const start = () => {
+    if (isTaken) return
+    seen.disconnect()
+    const mine = ++turn
+    if (still.matches) return last()
+    first()
+    void run((ms) => new Promise((go) => setTimeout(() => mine === turn && go(), ms)))
+  }
   const seen = new IntersectionObserver(
-    ([{ intersectionRatio }]) => {
-      if (still.matches) return last()
-      if (intersectionRatio > 0 && intersectionRatio < 0.6) return
-      const mine = ++turn
-      first()
-      if (intersectionRatio) void run((ms) => new Promise((go) => setTimeout(() => mine === turn && go(), ms)))
+    (entries) => {
+      const { intersectionRect, boundingClientRect, rootBounds } = entries.at(-1)!
+      if (intersectionRect.height > 0.6 * Math.min(boundingClientRect.height, rootBounds!.height)) start()
     },
-    { threshold: [0, 0.6] },
+    { threshold: Array.from({ length: 21 }, (_, i) => i / 20) },
   )
   const take = () => {
-    el.removeEventListener("pointerdown", take, true)
-    el.removeEventListener("focusin", take, true)
+    if (isTaken) return
+    isTaken = true
     seen.disconnect()
     turn++
     taken!()
   }
-  if (taken) {
-    el.addEventListener("pointerdown", take, true)
-    el.addEventListener("focusin", take, true)
-  }
+  if (taken) for (const does of ["click", "input", "focusin"]) el.addEventListener(does, take, true)
+  addEventListener("beforeprint", () => {
+    if (isTaken) return
+    seen.disconnect()
+    turn++
+    last()
+  })
+  again[el.id] = start
+  if (taken && (el.querySelector("[data-own]") || el.contains(document.activeElement))) return take()
   if (still.matches) last()
   else first()
   seen.observe(el)
@@ -74,7 +88,8 @@ function showCards() {
   )
 }
 const write = (text: string) => {
-  line.textContent = text
+  // The same node, so that the caret stays.
+  line.firstChild!.textContent = text
   showCards()
 }
 line.addEventListener("input", showCards)
@@ -90,7 +105,8 @@ play(
     },
   },
   () => {
-    write(written)
+    if (line.dataset.own === undefined) write(written)
+    else showCards()
     cards.ariaLive = "polite"
   },
 )
@@ -133,7 +149,7 @@ play(
       }
     },
   },
-  () => {},
+  showPlan,
 )
 
 /* Studying: the intervals come from the scheduler of the app. */
@@ -240,7 +256,7 @@ const folder = $("#folder")
 const id = document.createElement("i")
 id.textContent = ` ^${newBlockId()}`
 const text = $("#excerpt").firstChild as Text
-text.splitText(text.data.indexOf("\n")).before(id)
+text.splitText(text.data.indexOf("\n", text.data.indexOf(">>"))).before(id)
 play(folder, {
   first: () => folder.classList.add("before"),
   last: () => folder.classList.remove("before"),
@@ -267,11 +283,15 @@ function buttons() {
     const button = title.querySelector("button")
     if (!wide.matches) button?.replaceWith(...button.childNodes)
     else if (!button) {
+      const scene = li.querySelector(".scene")!.id
       const made = document.createElement("button")
       made.type = "button"
       made.append(...title.childNodes)
-      made.addEventListener("click", () => open(li))
-      made.setAttribute("aria-controls", li.querySelector(".scene")!.id)
+      made.addEventListener("click", () => {
+        open(li)
+        again[scene]()
+      })
+      made.setAttribute("aria-controls", scene)
       made.ariaExpanded = `${li.classList.contains("on")}`
       title.append(made)
     }
