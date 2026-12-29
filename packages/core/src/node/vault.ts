@@ -156,6 +156,7 @@ class Watcher extends FSWatcher {
     if (!this._watched.has(path)) return
     this.inodes.set(path, inode(path))
     this.list(path)
+    if (process.platform === "darwin") this.checkLater()
   }
 
   private list(folder: string): void {
@@ -172,7 +173,7 @@ class Watcher extends FSWatcher {
 
   /**
    * If a folder was new or changed shortly before, macOS reports only a change, as it does for new permissions. It also
-   * loses events while watches begin and end, so all folders are compared, and only once nothing more comes in.
+   * loses events while watches begin and end, so all folders are compared and listed, and only once nothing more comes in.
    */
   private checkLater(): void {
     clearTimeout(this.check)
@@ -187,6 +188,7 @@ class Watcher extends FSWatcher {
         found = true
       }
       if (found) this.checkLater()
+      else if (process.platform === "darwin") for (const folder of this.inodes.keys()) if (this._watched.has(folder)) this.list(folder)
     }, 200)
   }
 

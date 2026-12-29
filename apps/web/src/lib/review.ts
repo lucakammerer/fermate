@@ -1,16 +1,8 @@
 import { type DueCard, type Grade4, dayKey, newId } from "@fermate/core"
+import { type Answer, type Answers, isRefused } from "./answers"
 import { ApiError, type api } from "./api"
 
-type Api = Pick<typeof api, "due" | "grade" | "undo">
-
-/** What one card was graded with, once. */
-interface Answer {
-  id: string
-  key: string
-  rating: number
-  from: number
-  to: number
-}
+type Api = Pick<typeof api, "due" | "undo">
 
 /** An answer whose card has left the screen before the server has said that it counts. */
 interface Pending {
@@ -53,9 +45,6 @@ const sideOf = (rating: number) => (rating > 2 ? 1 : -1)
 
 const DOUBLE_TAP = 400
 
-/** The server said no, and would say it again. Too many requests at once are no such case. */
-const isRefused = (e: unknown) => e instanceof ApiError && e.status < 500 && e.status !== 429
-
 /**
  * One visit to the review page. A card that is shown and answered is one line in the log. The next card is there at once,
  * and the answers go to the server one after the other. One that does not get there brings its card back.
@@ -67,9 +56,12 @@ export class ReviewSession {
   private loads = 0
   private shownAt = 0
   private revealedAt = 0
+  /** The ids of the answers that are being taken back. */
+  private undone = new Set<string>()
 
   constructor(
     private api: Api,
+    private answers: Answers,
     private course?: string,
     private path?: string,
     /** The cards that are known already. The page shows the first one at once. */
@@ -113,8 +105,10 @@ export class ReviewSession {
     const { queue, revealed, unsure, done, pending } = this.state
     const card = queue?.[0]
     if (!card || !revealed) return
-    const answer = unsure?.rating === rating ? unsure : { id: newId(), key: card.key, rating, from: this.shownAt, to: Date.now() }
+    const answer = unsure?.rating === rating ? unsure : { id: newId(), key: card.key, reps: card.reps, rating, from: this.shownAt, to: Date.now() }
     const own = { card, answer }
+    if (unsure && unsure !== answer) this.answers.keep({ ...unsure, rating: 0 })
+    this.answers.keep(answer)
     this.set({ unsure: undefined, error: "", done: [...done, answer], pending: [...pending, own] })
     this.put(queue.slice(1), false, sideOf(rating))
     return this.run(async () => {
@@ -122,9 +116,9 @@ export class ReviewSession {
       if (!this.state.pending.includes(own)) return
       let doubt = unsure && { ...unsure, rating: 0 }
       try {
-        if (unsure && unsure !== answer) await this.api.undo(unsure.id)
+        if (unsure && unsure !== answer) await this.answers.takeBack(unsure)
         doubt = answer
-        const { key } = await this.send(card, answer)
+        const { key } = await this.answers.send(answer)
         // The first answer gives a new card its id, and it comes back with that.
         this.set({ done: this.state.done.map((a) => (a === answer ? { ...a, key } : a)) })
       } catch (e) {
@@ -146,38 +140,41 @@ export class ReviewSession {
   }
 
   undo = () => {
-    const { busy, unsure, done } = this.state
-    if (!busy && !unsure && !done.length) return
+    const { unsure, done } = this.state
+    const answer = [...done, ...(unsure ? [unsure] : [])].findLast((a) => !this.undone.has(a.id))
+    if (!answer) return
+    const { id } = answer
+    this.undone.add(id)
+    // Its turn may come too late. Then the next page takes it back.
+    this.answers.keep({ ...answer, rating: 0 })
     this.set({ error: "" })
     return this.run(async () => {
-      const { unsure, done } = this.state
-      const answer = unsure ?? done.at(-1)
-      if (!answer) return
-      const { card } = await this.takeBack(answer)
-      this.set({ unsure: undefined, error: "", done: done.filter((x) => x !== answer) })
-      const queue = (await this.due()) ?? this.state.queue ?? []
-      if (!card) return this.show(queue)
-      this.put([card, ...queue.filter((c) => c.key !== card.key)], true, 0, sideOf(answer.rating))
+      try {
+        const { unsure, done } = this.state
+        // The server refused it, or one before it got lost. Its card is back or gone already.
+        if (unsure ? unsure.id !== id : !done.some((a) => a.id === id)) return
+        // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.
+        if (unsure) this.set({ unsure: { ...unsure, rating: 0 } })
+        const { card } = await this.answers.takeBack(answer)
+        this.set({ unsure: undefined, error: "", done: this.state.done.filter((a) => a.id !== id) })
+        const queue = (await this.due()) ?? this.state.queue ?? []
+        if (!card) return this.show(queue)
+        this.put([card, ...queue.filter((c) => c.key !== card.key)], true, 0, sideOf(answer.rating))
+      } finally {
+        this.undone.delete(id)
+      }
     })
   }
 
   /** For a page that is closed or hidden: nobody may be left to send what waits in line. The server counts each answer once. */
   keep = () => {
-    for (const { card, answer } of this.state.pending) this.send(card, answer).catch(() => {})
+    for (const { answer } of this.state.pending) if (!this.undone.has(answer.id)) this.answers.send(answer).catch(() => {})
+    // Each can get there before its answer, so the next page does it once more.
+    for (const id of this.undone) this.api.undo(id).catch(() => {})
   }
 
   /** When all that was answered is on the server, or will not get there. */
   settled = () => this.chain
-
-  private send({ key, reps }: DueCard, { rating, from, to, id }: Answer) {
-    return this.api.grade({ key, rating, ms: to - from, id, reps })
-  }
-
-  private takeBack(answer: Answer) {
-    // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.
-    if (this.state.unsure) this.set({ unsure: { ...answer, rating: 0 } })
-    return this.api.undo(answer.id)
-  }
 
   private due() {
     return this.api.due(this.course, this.path).catch(() => undefined)

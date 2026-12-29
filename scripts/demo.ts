@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { Vault, addDemoHistory } from "../packages/core/src/node/index"
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { from: { type: "string", default: "demo" }, reset: { type: "boolean" } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { from: { type: "string", default: "demo/de" }, reset: { type: "boolean" } } })
 const target = resolve(positionals[0] ?? ".run/demo-vault")
 if (values.reset) rmSync(target, { recursive: true, force: true })
 if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} is not empty`)

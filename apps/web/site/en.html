@@ -56,7 +56,7 @@
           <a class="big-only" href="#features">Features</a>
           <a class="big-only" href="#install">Install</a>
           <a class="big-only" href="https://github.com/lucakammerer/fermate">GitHub</a>
-          <a data-open href="/demo/">Demo</a>
+          <a data-open href="/en/demo/">Demo</a>
           <a href="/" lang="de" hreflang="de">Deutsch</a>
         </nav>
       </div>
@@ -73,7 +73,7 @@
           <h1>Take notes and study for the exam</h1>
           <p>A notes app with built-in flashcards, planned up to the date of the exam.</p>
           <div class="go">
-            <a class="btn" data-open href="/demo/">Open the demo</a>
+            <a class="btn" data-open href="/en/demo/">Open the demo</a>
             <a class="more" href="#install">Host it yourself</a>
           </div>
         </section>
@@ -81,12 +81,12 @@
         <section class="valley" aria-label="Demo">
           <a class="btn skip" href="#features">Skip the demo</a>
           <div class="window">
-            <iframe src="/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
+            <iframe src="/en/demo/" title="%VITE_APP_NAME%, demo to try out"></iframe>
             <p hidden>The demo cannot be reached right now or is full. Try again in a few minutes.</p>
           </div>
           <div class="caption">
-            <span>This is the real app with sample notes in German. Click into it.</span>
-            <a data-open href="/demo/">Open full screen</a>
+            <span>This is the real app with sample data. Click into it.</span>
+            <a data-open href="/en/demo/">Open full screen</a>
           </div>
         </section>
       </div>
@@ -100,7 +100,7 @@
             <div class="scene" id="line">
               <div class="sheet">
                 <p class="title">Vector Spaces</p>
-                <div class="line card">Spanning set &gt;&gt; Every vector is a linear combination of it</div>
+                <div class="line card">Spanning set &gt;&gt; Every vector is a linear combination of its vectors</div>
                 <div class="line card" id="try" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Line to try it out">Basis &gt;&gt; linearly independent spanning set</div>
               </div>
               <dl class="sheet" id="cards"></dl>
@@ -146,7 +146,7 @@
             <div class="scene" id="pdf" role="img" aria-label="A sentence is marked in a PDF. Next to it, it is the answer of a new card.">
               <div class="page">
                 <b>Why this works</b>
-                <p>Programs do not access memory at random. Whoever has just used an address needs it again soon. <mark>Whoever goes through an array needs the address next to it right away.</mark> That is why a cache always loads whole blocks.</p>
+                <p>Programs do not access memory at random. An address that was just used is often needed again soon. <mark>A loop over an array needs the next address right away.</mark> That is why a cache always loads whole blocks.</p>
               </div>
               <div class="marking"><span>Keep as a note</span><span>Make card</span></div>
               <div class="sheet form">
@@ -154,7 +154,7 @@
                 <span>Question</span>
                 <div class="input" data-text>Spatial locality</div>
                 <span>Answer</span>
-                <div class="input">Whoever goes through an array needs the address next to it right away.</div>
+                <div class="input">A loop over an array needs the next address right away.</div>
                 <div class="acts"><span class="btn quiet">Cancel</span><span class="btn">Save</span></div>
               </div>
             </div>
@@ -165,21 +165,21 @@
             <div class="scene" id="folder">
               <div class="sheet">
                 <ul class="tree">
+                  <li class="dir">Computer Architecture</li>
                   <li class="dir">Linear Algebra</li>
                   <li>course.md</li>
-                  <li>Eigenvector.svg</li>
                   <li class="on">Eigenvalues.md</li>
+                  <li>Eigenvector.svg</li>
                   <li>Linear Maps.md</li>
                   <li>Vector Spaces.md</li>
-                  <li class="dir">Computer Architecture</li>
                 </ul>
                 <pre id="excerpt"># Eigenvalues
 
-An eigenvector keeps its direction under $A$.
+An eigenvector stays on the same line under $A$.
 
 ![[Eigenvector.svg]]
 
-- Eigenvalue &gt;&gt; factor by which A stretches v
+- Eigenvalue &gt;&gt; factor λ by which A scales the eigenvector
   - A v = λ v with v ≠ 0
 - On the diagonal of a diagonal matrix
 - See [[Vector Spaces]]</pre>

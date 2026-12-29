@@ -38,9 +38,9 @@
 ## Two ways to run
 
 - `fermate serve`, and the image by default: the app on `/` with one vault. Beyond this computer only with a password.
-- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. All visitors read the same sample made from `demo/`. The first change makes a copy, bound to a cookie and deleted 60 minutes later, with limits on size, number and the requests of one address. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
+- The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/` with German notes and on `/en/demo/` with English ones. All visitors read the same sample made from the folder of the language in `demo/`; it is made when somebody asks for it for the first time on a day. The first change makes a copy, bound to a cookie for this address and deleted 60 minutes later, with limits on size, number and the requests of one address. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
 
-**Limits of the demo.** They are in `LIMITS` in `apps/server/src/demo.ts` and chosen for a container with 512 MB. At most 200 copies exist, 20 of them with an open database. The others wait on the disk, 1 GB for all and 20 MB for each. They are in the temporary folder, which must not be a tmpfs, as that counts for the memory of the container. A note is refused if its index or the cards of the copy could take more than 3 MB, however small the note is. The website checks for `data-demo` on the page in its frame and shows its own text when the demo is full.
+**Limits of the demo.** They are in `LIMITS` in `apps/server/src/demo.ts` and chosen for a container with 512 MB. They count for both languages together. At most 200 copies exist, 20 of them with an open database. The others wait on the disk, 1 GB for all and 20 MB for each. They are in the temporary folder, which must not be a tmpfs, as that counts for the memory of the container. A note is refused if its index or the cards of the copy could take more than 3 MB, however small the note is. The website checks for `data-demo` on the page in its frame and shows its own text when the demo is full.
 
 ## Data flow
 
@@ -54,7 +54,7 @@
 
 **Typing.** `apps/web/src/lib/drafts.ts` owns the text of every open note, the editors only show it. It has one queue for saves, renames and looks at the disk, so a note never conflicts with its own save. After a rename the note is read again, as its own links can have changed. Text that is not saved outlives its editor: it is sent again until there is an answer, a page that closes puts it into `localStorage`, and the next page goes on with it once the first one is gone. Every save has a number, and the server remembers the last one of each note of a page. So a save that arrived is not made again when only its answer was lost, whatever another program wrote since. A note that moves takes its text along, found by the hash of its last saved version when another program moved it.
 
-**Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review under the same lock and flushes the log to the disk before it answers. Undo appends a tombstone.
+**Reviewing.** `dueQueue` returns overdue cards by due date, then new cards (per course limit, raised by exam mode), then cards due later today. Grading a card without an id first inserts `^g-xxxxxx` into its line, then appends the review under the same lock and flushes the log to the disk before it answers. Undo appends a tombstone. The browser keeps an answer in `localStorage` until the server has it, and one that was taken back until the server knows that. The next page sends those of a page that is gone. An answer has an id, so it counts once, and says how long ago it was given.
 
 ## Invariants
 
@@ -68,4 +68,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` takes the picture of the README.
+Browser checks need a running server and Chromium, or another one with `BROWSER=firefox` or `BROWSER=webkit`, and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault, `scripts/e2e-save.mjs` loses connections, tabs and the browser, and `scripts/e2e-keys.mjs` goes through what keys do in lists, links and pictures. `pnpm screenshots` takes the pictures of the README and the website.

@@ -33,7 +33,7 @@ it("serves MCP over HTTP and maps write conflicts to 409", async () => {
 
 it("grades a card as it was shown and undoes the review it is asked to", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-review-"))
-  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n")
+  writeFileSync(join(dir, "Bio.md"), "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> RNA ^g-bbbbbb\n- Golgi >> Vesicles ^g-cccccc\n")
   const vault = await Vault.open(dir)
   try {
     const app = createApp({ vault })
@@ -55,6 +55,12 @@ it("grades a card as it was shown and undoes the review it is asked to", async (
     await post("/api/undo")
     expect(ids()).toHaveLength(5)
     expect((await post("/api/undo")).body).toMatchObject({ card: { key: "g-bbbbbb:f", reps: 0 } })
+    // Given an hour before it could be sent.
+    await grade("g-bbbbbb:f", { id: "r4", reps: 0, ago: 3_600_000 })
+    expect(Date.now() - Date.parse(vault.reviewEntries().at(-1)!.ts)).toBeGreaterThan(3_500_000)
+    // The clock was set since then.
+    for (const [i, ago] of [60 * 365 * 86_400_000, 1e15, 1e300].entries()) expect(await grade("g-cccccc:f", { ago })).toMatchObject({ status: 200, body: { reps: i + 1 } })
+    expect((await grade("g-cccccc:f", { ago: "3600000" })).status).toBe(400)
   } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })

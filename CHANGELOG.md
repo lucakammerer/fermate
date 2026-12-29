@@ -3,7 +3,14 @@
 ## Unreleased
 
 - A review, a note and the name of a new file are on the disk before they are shown as saved, so a power cut no longer takes the last ones. An error of the disk is reported, and the review is written again when it is sent again
+- An answer that was still on its way to a slow server when the browser was closed is no longer lost. The browser keeps it and sends it the next time, and it counts once, for the time when you gave it. If you took it back, it does not count
+- When you study a note right after a change to it, you see its cards as they are now, and the change no longer shows up as a conflict
+- In Firefox and on a slow connection a file gets the new name also if you reload or close the page right after typing its title
+- When the connection breaks in the middle of an answer, the app tries again. It went blank before
+- On the smallest phones the bar above a note says which course it is in
 - Two programs that grade a card at once no longer both count
+- On macOS, a note that another program moves or adds right after Fermate has started no longer keeps its old place until the next start
+- In the demo, many requests of one visitor at once no longer keep the others waiting for seconds
 - Linking a mention no longer changes headings, footnotes, references or addresses
 - Links to headings with punctuation and to `Note#Heading#Subheading` lead to the heading
 - Hits of the search in code and links are shown right
@@ -28,6 +35,14 @@
 - Obsidian plugin: cards come in the same order as in the app, a copied note counts once, and reviews of other programs are noticed on Linux too
 - Obsidian plugin: only lines that are cards are marked, also when you scroll into code or a card has a picture
 - `compose.yaml` limits the memory to 1 GB and lets no process gain privileges
+- The English website and its demo have English notes. Another language in the settings of the demo opens the demo in that language, with a copy of its own
+- Enter in an empty bullet or task ends the list, or goes one level up in a list in a list. Home stops behind the bullet, Delete at the end of a line joins the next one without its bullet, and a list pasted into an empty bullet takes its place
+- After you pick a link, the cursor is behind it. If several notes have the same name, the link says in which folder the note is
+- A picture lands where you pasted it, also if you type or open another note while it is uploaded
+- A command of the `/` menu no longer removes the same letters from a word in front of it
+- The sidebar scrolls to the note that is open
+- The study plan says when there is no connection, and does not wait for ever
+- On a phone held sideways the card no longer covers the buttons for the answer and the grades
 
 ## 0.1.0
 

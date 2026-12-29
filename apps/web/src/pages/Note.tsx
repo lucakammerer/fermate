@@ -21,7 +21,7 @@ import { detectIndent } from "../editor/outliner"
 import { type Place, badgeFor, setBadges } from "../editor/preview"
 import { runTo } from "../editor/run"
 import { editorExtensions } from "../editor/setup"
-import { fromOutside, setText } from "../editor/sync"
+import { fromOutside, placeIn, setText } from "../editor/sync"
 import { takeFresh, useActions } from "../lib/actions"
 import { ApiError, type Mention, api, known } from "../lib/api"
 import { base } from "../lib/base"
@@ -203,15 +203,26 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
             editorExtensions({
               indent: detectIndent(content),
               placeholder: t("emptyNote"),
-              env: { path, t: t as (k: string) => string },
+              env: {
+                path,
+                t: t as (k: string) => string,
+                insertLater: (last, at, words) =>
+                  void drafts.load(d.path).then((now) => {
+                    const place = placeIn(last, at, now.text)
+                    drafts.change(now, now.text.slice(0, place) + words + now.text.slice(place))
+                  }, tell),
+              },
               onUp: toTitle,
               onLink: (...link) => void openRef.current(...link).catch(tell),
-              names: () => [
-                ...filesRef.current
-                  .filter((f) => f.kind !== "asset")
-                  .map((f) => ({ label: f.kind === "note" ? f.path.split("/").pop()!.replace(/\.md$/i, "") : f.path.split("/").pop()!, detail: f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "" })),
-                ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}` })),
-              ],
+              names: () => {
+                const linked = filesRef.current.filter((f) => f.kind !== "asset").map((f) => ({ label: nameOf(f.path), path: f.path }))
+                const seen = new Set<string>()
+                const shared = new Set(linked.map((f) => f.label.toLowerCase()).filter((name) => seen.has(name) || !seen.add(name)))
+                return [
+                  ...linked.map(({ label, path }) => ({ label, detail: folderOf(path), target: shared.has(label.toLowerCase()) ? path.replace(/\.md$/i, "") : label })),
+                  ...Object.entries(aliasesRef.current).map(([a, p]) => ({ label: a, detail: `→ ${p.replace(/\.md$/i, "")}`, target: a })),
+                ]
+              },
             }),
             EditorView.updateListener.of((u) => {
               if (u.docChanged && !u.transactions.some((tr) => tr.annotation(fromOutside))) drafts.change(owner.current!, u.state.doc.toString(), show)
@@ -378,9 +389,9 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         {!side && (
           <>
             {cards && (
-              <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel}>
+              <button className="btn bare" onClick={togglePanel} aria-pressed={showsPanel} aria-label={t("nCards", { n: cards.length })}>
                 <Cards className="icon" />
-                {t("nCards", { n: cards.length })}
+                {phone ? cards.length : t("nCards", { n: cards.length })}
               </button>
             )}
             <button className="btn bare" onClick={menu} aria-label={t("more")} aria-haspopup="menu">

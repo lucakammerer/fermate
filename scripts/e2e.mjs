@@ -1,25 +1,29 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { createServer as createWebsite } from "node:http"
 import { connect, createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { setTimeout } from "node:timers"
 import { URL } from "node:url"
-import { chromium } from "playwright-core"
+import playwright from "playwright-core"
 
 const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
 const vault = process.argv[2]
 if (!vault) throw new Error("usage: node scripts/e2e.mjs <vault dir>")
-const { homedir } = await import("node:os")
-const { readdirSync } = await import("node:fs")
-const cache = join(homedir(), ".cache/ms-playwright")
-const installed = () => join(cache, readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().pop(), "chrome-headless-shell-linux64/chrome-headless-shell")
+const engine = process.env.BROWSER || "chromium"
+const launch = (name) => playwright[name].launch({ executablePath: name === "chromium" ? process.env.CHROME_PATH : undefined })
 // With FERMATE_PASSWORD the browser logs in.
 const httpCredentials = process.env.FERMATE_PASSWORD ? { username: "fermate", password: process.env.FERMATE_PASSWORD } : undefined
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? installed() })
+// In WebKit Playwright cannot hold back a request that a service worker has seen.
+const VISITOR = { httpCredentials, serviceWorkers: engine === "webkit" ? "block" : "allow" }
+const browser = await launch(engine)
+// Playwright cannot make Firefox a phone, but give it the size and the finger of one.
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: engine !== "firefox" }
 // High enough for the editor to draw a whole note.
-const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
+const page = await browser.newPage({ ...VISITOR, viewport: { width: 1280, height: 1200 } })
 const errors = []
-page.on("pageerror", (e) => errors.push(e.message))
+/** WebKit also reports requests that a page takes back when it is left. */
+const keepError = ({ message }) => (engine === "webkit" && message.endsWith("due to access control checks.")) || errors.push(message)
+page.on("pageerror", keepError)
 const check = (ok, msg) => {
   if (!ok) throw new Error(`FAIL ${msg}`)
   console.log(`ok   ${msg}`)
@@ -106,7 +110,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await pause()
   check(lost.logged().length === 1 && (await question(page)) === "question 1", "grading again after a lost answer counts once")
 
-  const other = await browser.newPage({ httpCredentials })
+  const other = await browser.newPage(VISITOR)
   const twice = await deck("twice")
   await other.goto(twice.url, { waitUntil: "networkidle" })
   await give(page, "3")
@@ -209,7 +213,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await page.waitForSelector("main .sheet")
   check(true, "a link on a card opens its note, and back leads to the review")
 
-  const touch = await browser.newPage({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const touch = await browser.newPage({ ...VISITOR, ...PHONE })
   const tap = await deck("tap", touch)
   const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
   await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
@@ -365,11 +369,12 @@ check(!(await page.locator(".cm-content").innerText()).includes("^g-"), "ids are
 
 {
   // A paper with two columns whose lines are not level.
-  const paper = await browser.newPage()
+  const printer = engine === "chromium" ? browser : await launch("chromium")
+  const paper = await printer.newPage()
   const column = (name, left, top) => `<div style="position:absolute;width:260px;left:${left}px;top:${top}px">${Array.from({ length: 9 }, (_, i) => `<div>${name}${i + 1} alpha beta gamma end${name}${i + 1}</div>`).join("")}</div>`
   await paper.setContent(`<body style="font:16px/19.2px Times">${column("L", 40, 60)}${column("R", 340, 69.6)}`)
   writeFileSync(join(vault, "Columns.pdf"), await paper.pdf({ width: "680px", height: "400px" }))
-  await paper.close()
+  await (printer === browser ? paper : printer).close()
   await page.goto(`${base}/pdf/Columns.pdf`, { waitUntil: "networkidle" })
   const wrong = []
   for (const name of ["L3", "R3"]) {
@@ -538,8 +543,8 @@ const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
   await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
-  const tab = await (context ?? (await browser.newContext({ httpCredentials }))).newPage()
-  tab.on("pageerror", (e) => errors.push(e.message))
+  const tab = await (context ?? (await browser.newContext(VISITOR))).newPage()
+  tab.on("pageerror", keepError)
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
   await tab.keyboard.press("ControlOrMeta+End")
@@ -745,7 +750,11 @@ check(!existsSync(join(vault, "C.md")), "clicking a link to a name with a # make
 await page.goto(`${base}/courses?course=Linear%20Algebra&exam`, { waitUntil: "networkidle" })
 const courseFile = () => read("Linear Algebra/course.md")
 check(await page.evaluate(() => document.activeElement?.type === "date"), "the settings of a course start at its exam")
-await page.keyboard.type("03022031", { delay: 60 })
+// The WebKit of Playwright does not go to the month and the year by itself, also in a plain field.
+for (const [i, part] of (engine === "webkit" ? ["03", "02", "2031"] : ["03022031"]).entries()) {
+  if (i) await page.keyboard.press("ArrowRight")
+  await page.keyboard.type(part, { delay: 60 })
+}
 await page.keyboard.press("Tab")
 check(await until(() => /exam: .?2031-0[23]-0[23]/.test(courseFile())), "the date of an exam can be typed")
 await page.locator("main select").selectOption("95")
@@ -849,7 +858,7 @@ check(read("Daily/Renamed day.md").includes("# Renamed day"), "a new title renam
 
 const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
-const other = await browser.newPage({ httpCredentials })
+const other = await browser.newPage(VISITOR)
 await other.goto(`http://127.0.0.1:${website.address().port}`)
 const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".fermate")).join("\n")
 const [filesBefore, reviewsBefore] = [files(), reviews()]
@@ -878,10 +887,11 @@ const stop = () => {
   proxy.close()
   for (const c of connections) c.destroy()
 }
-const visitor = await browser.newContext({ httpCredentials })
+const visitor = await browser.newContext(VISITOR)
 const visit = async (path) => {
   const tab = await visitor.newPage()
-  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
+  // Once its events connect, a page saves at once what is typed by then, and the rest after that.
+  await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.waitForSelector(".cm-content")
   return tab
 }
@@ -989,13 +999,15 @@ for (const stops of [false, true]) {
       await answer(tab, to)
     }
     await typeInto(tab, "- typed meanwhile")
-    const place = stops ? `${folder}/${name}.md` : kind === "note" ? `${to}.md` : `${to}/${name}.md`
+    // A title that was typed is given to the file by the next page.
+    const place = kind === "note" ? `${to}.md` : stops ? `${folder}/${name}.md` : `${to}/${name}.md`
     if (stops) {
       await tab.waitForTimeout(1500)
       await closeTab(tab)
       await start(port)
-      tab = await visit(place)
-    } else await tab.waitForURL(`**/${place.split("/").map(encodeURIComponent).join("/")}`)
+      tab = await visit(`${folder}/${name}.md`)
+    }
+    await tab.waitForURL(`**/${place.split("/").map(encodeURIComponent).join("/")}`)
     check(await until(() => existsSync(join(vault, place)) && read(place) === "- a\n- typed meanwhile"), `what is typed while a ${kind} is renamed is saved${when && ", at the latest when the note is opened again"}`)
     check((await conflicts(tab)) === 0, "and has no conflict")
     await tab.close()
@@ -1025,9 +1037,9 @@ stop()
 
 // Somebody with a phone and a finger, from the first note to the study plan.
 {
-  const phone = await browser.newContext({ httpCredentials, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const phone = await browser.newContext({ ...VISITOR, ...PHONE })
   const tab = await phone.newPage()
-  tab.on("pageerror", (e) => errors.push(e.message))
+  tab.on("pageerror", keepError)
   const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))
   const small = () => tab.evaluate(() =>
     [...document.querySelectorAll(".topbar .btn, .dock > *, main .btn, main .entry, main .rate button, dialog[open] button, dialog[open] a")]
@@ -1086,6 +1098,10 @@ stop()
   await fits("the search")
   await tab.goto(`${base}/note/Linear%20Algebra/02%20Linear%20Maps.md`, { waitUntil: "networkidle" })
   await fits("a note with a table")
+  await tab.setViewportSize({ width: 320, height: 640 })
+  const above = await tab.locator(".topbar .path a:visible").evaluate((a) => a.getBoundingClientRect().width)
+  check(above >= 60, `the smallest phone says which course a note is in (${above} px)`)
+  await tab.setViewportSize(PHONE.viewport)
   await tab.locator(".topbar button[aria-label='More']").tap()
   await fits("its menu")
   await tab.keyboard.press("Escape")
@@ -1097,8 +1113,8 @@ stop()
 
 // Nothing is there yet: every page says what to do first, with one main button.
 {
-  const nothing = await browser.newPage({ httpCredentials, serviceWorkers: "block" })
-  nothing.on("pageerror", (e) => errors.push(e.message))
+  const nothing = await browser.newPage({ ...VISITOR, serviceWorkers: "block" })
+  nothing.on("pageerror", keepError)
   const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
   for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
   // The page comes with its first data.
@@ -1122,17 +1138,24 @@ for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear
 
 // The first picture is the finished page: nothing moves and no word is added after it. The Rust server does not put the data into the page yet.
 if (await page.locator("#start").count()) {
-  const start = await browser.newContext({ httpCredentials, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
-  await start.addInitScript(() => {
+  const start = await browser.newContext({ ...VISITOR, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
+  await start.addInitScript((isFirefox) => {
     window.moved = 0
     new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
-    window.requestAnimationFrame(() => (window.first = document.body.innerText))
-  })
+    // In its first frame Firefox leaves the path out of `innerText`, although it is in the page.
+    window.words = () => (isFirefox ? document.getElementById("root")?.textContent : document.body.innerText)
+    const look = () => {
+      window.first = window.words()
+      // It also does not know `blocking="render"` and shows the empty ground before the app is there.
+      if (isFirefox && !window.first) window.requestAnimationFrame(look)
+    }
+    window.requestAnimationFrame(look)
+  }, engine === "firefox")
   for (const path of ["/", "/review", "/plan", "/courses?course=Linear%20Algebra", "/notes", "/note/Inbox.md", "/search?q=cache"]) {
     const tab = await start.newPage()
     await tab.goto(base + path, { waitUntil: "networkidle" })
     await tab.waitForTimeout(500)
-    const { moved, first, last } = await tab.evaluate(() => ({ moved: window.moved, first: window.first, last: document.body.innerText }))
+    const { moved, first, last } = await tab.evaluate(() => ({ moved: window.moved, first: window.first, last: window.words() }))
     check(moved < 0.002 && first === last, `the first picture of ${path} is complete ${moved || ""} ${first === last ? "" : JSON.stringify([first, last])}`)
     await tab.close()
   }
@@ -1142,7 +1165,7 @@ if (await page.locator("#start").count()) {
 // The website, whose scenes arrive after somebody has begun to write. Its files come from the disk, as this server only has the app.
 const written = Promise.withResolvers()
 const site = await browser.newPage({ viewport: { width: 1280, height: 340 }, locale: "de-DE" })
-site.on("pageerror", (e) => errors.push(e.message))
+site.on("pageerror", keepError)
 await site.route("http://localhost/**", async (route) => {
   const { pathname } = new URL(route.request().url())
   if (pathname === "/demo/") return route.fulfill({ body: "" })
@@ -1162,7 +1185,7 @@ await site.close()
 
 // A note can come from somebody else.
 {
-  const other = await browser.newPage({ httpCredentials })
+  const other = await browser.newPage(VISITOR)
   writeFileSync(join(vault, "Target.md"), "mine\n")
   writeFileSync(join(vault, "Foreign table.md"), "| a |\n| --- |\n| <meta http-equiv=\"refresh\" content=\"0;url=/plan\"> |\n")
   writeFileSync(join(vault, "Foreign card.md"), `- <form method="post" action="/api/append" enctype="text/plain"><button name='{"path":"Target.md","markdown":"' value='theirs"}'>Open</button></form> >> answer\n`)

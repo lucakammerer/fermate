@@ -37,6 +37,7 @@ What still holds and is not obvious from the code.
 ## Learning
 
 - **The schedule is a replay** of the review log through FSRS. Undo is a new line in the log. Several programs can append at once.
+- **A browser knows a vault only by its address.** If another one is served there later, an answer that did not get to the first one counts in the second if that has the same card, and is dropped otherwise. The path of a folder would not tell them apart, as it is the same in every container.
 - **Exam mode** ends every interval on the day before the exam at the latest, and raises the new cards of a day so that all are in two days before it. It never lowers them, so an exam far away does not slow you down. In the last 36 hours nothing is moved, otherwise the last review would come back forever.
 - **Readiness** is the mean chance to know a card on the day of the exam. A new card counts as zero.
 
