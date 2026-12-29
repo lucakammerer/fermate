@@ -30,9 +30,12 @@ const servers = {
 }
 const only = process.argv[2]
 const engine = process.env.BROWSER || "chromium"
+// In WebKit Playwright cannot hold back a request that a service worker has seen.
+const HELD = engine === "webkit" ? "block" : "allow"
 const executablePath = engine === "chromium" ? process.env.CHROME_PATH : undefined
 const browser = await playwright[engine].launch({ executablePath })
-const errors = []
+/** Every part is done before they are told. */
+const failures = []
 
 const listen = (server, port) => new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server.address().port)))
 const freePort = async () => {
@@ -46,11 +49,17 @@ const until = async (ok, ms = 15_000) => {
   return false
 }
 
-for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n === only)) {
-  const check = (ok, msg) => {
-    if (!ok) throw new Error(`FAIL ${name}: ${msg}`)
-    console.log(`ok   ${name}: ${msg}`)
-  }
+const type = async (tab, text) => {
+  await tab.locator(editor).click()
+  await tab.keyboard.press("ControlOrMeta+End")
+  await tab.keyboard.type(text)
+}
+const close = (tab) => Promise.all([tab.waitForEvent("close"), tab.close({ runBeforeUnload: true })])
+const shown = async (tab) => (await tab.locator(lines).allInnerTexts()).join("\n").trim()
+const conflicts = (tab) => tab.locator(conflict).count()
+
+/** A vault with its own server behind a connection that can be slow or gone. */
+async function setUp(name, command, serviceWorkers = "allow") {
   const vault = mkdtempSync(join(tmpdir(), "fermate-e2e-"))
   const read = (path) => readFileSync(join(vault, path), "utf8")
   const write = async (path, text) => {
@@ -72,10 +81,10 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
 
   // Like many proxies this one is a little slow and gives up a request when the browser does. Without it, the server is gone.
   const connections = new Set()
-  let lag = 100
+  const net = { lag: 100 }
   const proxy = createServer((client) => {
     const upstream = connect(target, "127.0.0.1")
-    client.on("data", (data) => setTimeout(() => upstream.write(data), lag))
+    client.on("data", (data) => setTimeout(() => upstream.write(data), net.lag))
     upstream.pipe(client)
     for (const [from, to] of [[client, upstream], [upstream, client]]) {
       connections.add(from)
@@ -90,170 +99,186 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   }
 
   await startServer()
-  let visitor = await browser.newContext({ locale: "en-US" })
+  const visitor = await browser.newContext({ locale: "en-US", serviceWorkers })
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
   const visit = async (path) => {
     const tab = await visitor.newPage()
-    tab.on("pageerror", (e) => errors.push(`${name}: ${e.message}`))
+    tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(urlOf(path), { waitUntil: "networkidle" })
     await tab.waitForSelector(editor)
     return tab
   }
-  const type = async (tab, text) => {
-    await tab.locator(editor).click()
-    await tab.keyboard.press("ControlOrMeta+End")
-    await tab.keyboard.type(text)
-  }
-  const close = (tab) => Promise.all([tab.waitForEvent("close"), tab.close({ runBeforeUnload: true })])
-  const shown = async (tab) => (await tab.locator(lines).allInnerTexts()).join("\n").trim()
-  const conflicts = (tab) => tab.locator(conflict).count()
   const noted = async (path, text = "- a\n") => (await write(path, text), path)
-
-  {
-    const path = await noted("Cards.md", [0, 1, 2].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
-    const log = join(vault, ".fermate/reviews.jsonl")
-    const ratings = () => (existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line).rating) : [])
-    const profile = mkdtempSync(join(tmpdir(), "fermate-profile-"))
-    const startBrowser = async () => {
-      const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
-      const tab = await context.newPage()
-      tab.on("pageerror", (e) => errors.push(`${name}: ${e.message}`))
-      return tab
-    }
-    let tab = await startBrowser()
-    await tab.goto(urlOf("Other.md"))
-    // From then on every request of the app goes through the service worker.
-    await tab.waitForFunction(() => window.navigator.serviceWorker.controller)
-    await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
-    lag = 1500
-    for (const [i, key] of ["3", "1", "4"].entries()) {
-      await tab.locator("main .sheet:not([inert]) h1", { hasText: `question ${i}` }).waitFor()
-      await tab.keyboard.press("Space")
-      await tab.locator("main .sheet:not([inert]) .ans").waitFor()
-      await tab.keyboard.press(key)
-    }
-    await tab.context().close()
-    const arrived = ratings().length
-    lag = 100
-    tab = await startBrowser()
-    await tab.goto(urlOf("Other.md"))
-    await until(() => ratings().length >= 3, 5000)
-    await sleep(1500)
-    check(ratings().sort().join() === "1,3,4", `three answers count once each, also if the browser is closed while the server is slow (${arrived} at once, then ${ratings()})`)
-    await tab.context().close()
-    rmSync(profile, { recursive: true, force: true })
-  }
-
-  const ways = {
-    "closing the tab": close,
-    "a reload": (tab) => tab.reload(),
-    "another address": (tab) => tab.goto(urlOf("Other.md")),
-    "a link": (tab) => tab.locator(linkTo("Other.md")).click(),
-    "the search": (tab) => openBySearch(tab, "Other"),
-    "the way back": (tab) => tab.goBack(),
-  }
-  for (const [way, leave] of Object.entries(ways)) {
-    const path = await noted(`Left by ${way}.md`)
-    const tab = await visit("Other.md")
-    await tab.locator(linkTo(path)).click()
-    await tab.locator(lines, { hasText: /^a$/ }).waitFor()
-    await type(tab, "- mine")
-    await leave(tab)
-    check(await until(() => read(path) === "- a\n- mine"), `the last key before ${way} is saved`)
-    if (!tab.isClosed()) await tab.close()
-    const again = await visit(path)
-    check((await shown(again)) === "a\nmine" && !(await conflicts(again)), "and there when the note is opened again")
-    await again.close()
-  }
-
-  for (const closed of [false, true]) {
-    const path = await noted(`Gone ${closed}.md`)
-    let tab = await visit(path)
-    disconnect()
-    await type(tab, "- mine")
-    if (closed) await close(tab)
-    else {
-      await tab.locator(linkTo("Other.md")).click()
-      await tab.locator(notSaved, { hasText: "Gone" }).waitFor()
-    }
-    await sleep(1500)
-    await connectAgain()
-    if (closed) tab = await visit("Other.md")
-    check(await until(() => read(path) === "- a\n- mine"), `what was typed without a server is saved when it is back${closed ? ", also if the tab was closed" : ""}`)
-    check(await until(async () => !(await tab.locator(notSaved).count())), "and nothing says any more that it is not saved")
-    await tab.close()
-  }
-
-  for (const closed of [false, true]) {
-    for (const mine of [true, false]) {
-      const path = await noted(`Changed ${closed} ${mine}.md`)
-      let tab = await visit(path)
-      disconnect()
-      await type(tab, "- mine")
-      if (closed) await close(tab)
-      await write(path, "- a\n- theirs\n")
-      await connectAgain()
-      if (closed) tab = await visit(path)
-      await tab.locator(conflict).waitFor()
-      check(read(path) === "- a\n- theirs\n" && (await shown(tab)) === "a\nmine", `a newer note is not overwritten${closed ? " after the tab was closed" : ""}, and what was typed stays there`)
-      await tab.locator(mine ? keepMine : takeTheirs).click()
-      const [text, seen] = mine ? ["- a\n- mine", "a\nmine"] : ["- a\n- theirs\n", "a\ntheirs"]
-      check((await until(() => read(path) === text)) && (await until(async () => (await shown(tab)) === seen)) && !(await conflicts(tab)), mine ? "until the user keeps it" : "until the user takes the other one")
-      await tab.close()
-    }
-  }
-
-  // In WebKit Playwright cannot hold back a request that a service worker has seen.
-  if (engine === "webkit") {
+  const end = async () => {
     await visitor.close()
-    visitor = await browser.newContext({ locale: "en-US", serviceWorkers: "block" })
+    disconnect()
+    await stopServer()
+    rmSync(vault, { recursive: true, force: true })
   }
-  {
-    const path = await noted("Lost answer.md")
-    const tab = await visit(path)
-    await tab.route("**/api/file", async (route) => {
-      await route.fetch()
-      check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
-      writeFileSync(join(vault, path), "- a\n")
-      await route.abort()
-    }, { times: 1 })
-    await type(tab, "- mine")
-    await tab.locator(lines, { hasText: "mine" }).waitFor({ state: "detached" })
-    await sleep(1000)
-    check(!(await conflicts(tab)) && read(path) === "- a\n", "and is not made again when another program takes it back")
-    await type(tab, "- mine")
-    check(await until(() => read(path) === "- a\n- mine"), "but the same text can be typed again")
-    await tab.close()
-  }
+  return { vault, port, target, net, read, write, noted, urlOf, visit, startServer, stopServer, connectAgain, disconnect, end }
+}
 
-  for (const [change, theirs] of [["adds a line", "- a\n- mine\n- theirs\n"], ["takes out what was typed", "- a\n"]]) {
-    for (const arrives of [true, false]) {
-      const path = await noted(`Program ${change} ${arrives}.md`)
-      let tab = await visit(path)
-      if (!arrives) await tab.route("**/api/file", (route) => route.abort())
+for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n === only)) {
+  const check = (ok, msg) => {
+    if (!ok) throw new Error(msg)
+    console.log(`ok   ${name}: ${msg}`)
+  }
+  const running = []
+  const start = async (serviceWorkers) => {
+    const it = await setUp(name, command, serviceWorkers)
+    running.push(it)
+    return it
+  }
+  const parts = {
+    async "answers of a browser that is closed"() {
+      const { vault, port, net, read, noted, urlOf } = await start()
+      const path = await noted("Cards.md", [0, 1, 2].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
+      const log = join(vault, ".fermate/reviews.jsonl")
+      const ratings = () => (existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line).rating) : [])
+      const profile = mkdtempSync(join(tmpdir(), "fermate-profile-"))
+      const startBrowser = async () => {
+        const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
+        const tab = await context.newPage()
+        tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
+        return tab
+      }
+      let tab = await startBrowser()
+      await tab.goto(urlOf("Other.md"))
+      // From then on every request of the app goes through the service worker.
+      await tab.waitForFunction(() => window.navigator.serviceWorker.controller)
+      await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
+      net.lag = 1500
+      for (const [i, key] of ["3", "1", "4"].entries()) {
+        await tab.locator("main .sheet:not([inert]) h1", { hasText: `question ${i}` }).waitFor()
+        await tab.keyboard.press("Space")
+        await tab.locator("main .sheet:not([inert]) .ans").waitFor()
+        await tab.keyboard.press(key)
+      }
+      await tab.context().close()
+      const arrived = ratings().length
+      net.lag = 100
+      tab = await startBrowser()
+      await tab.goto(urlOf("Other.md"))
+      await until(() => ratings().length >= 3, 5000)
+      await sleep(1500)
+      check(ratings().sort().join() === "1,3,4", `three answers count once each, also if the browser is closed while the server is slow (${arrived} at once, then ${ratings()})`)
+      await tab.context().close()
+      rmSync(profile, { recursive: true, force: true })
+    },
+    async "the last key before a note is left"() {
+      const { read, noted, urlOf, visit } = await start()
+      const ways = {
+        "closing the tab": close,
+        "a reload": (tab) => tab.reload(),
+        "another address": (tab) => tab.goto(urlOf("Other.md")),
+        "a link": (tab) => tab.locator(linkTo("Other.md")).click(),
+        "the search": (tab) => openBySearch(tab, "Other"),
+        "the way back": (tab) => tab.goBack(),
+      }
+      for (const [way, leave] of Object.entries(ways)) {
+        const path = await noted(`Left by ${way}.md`)
+        const tab = await visit("Other.md")
+        await tab.locator(linkTo(path)).click()
+        await tab.locator(lines, { hasText: /^a$/ }).waitFor()
+        await type(tab, "- mine")
+        await leave(tab)
+        check(await until(() => read(path) === "- a\n- mine"), `the last key before ${way} is saved`)
+        if (!tab.isClosed()) await tab.close()
+        const again = await visit(path)
+        check((await shown(again)) === "a\nmine" && !(await conflicts(again)), "and there when the note is opened again")
+        await again.close()
+      }
+    },
+    async "text typed without a server"() {
+      const { read, noted, visit, connectAgain, disconnect } = await start()
+      for (const closed of [false, true]) {
+        const path = await noted(`Gone ${closed}.md`)
+        let tab = await visit(path)
+        disconnect()
+        await type(tab, "- mine")
+        if (closed) await close(tab)
+        else {
+          await tab.locator(linkTo("Other.md")).click()
+          await tab.locator(notSaved, { hasText: "Gone" }).waitFor()
+        }
+        await sleep(1500)
+        await connectAgain()
+        if (closed) tab = await visit("Other.md")
+        check(await until(() => read(path) === "- a\n- mine"), `what was typed without a server is saved when it is back${closed ? ", also if the tab was closed" : ""}`)
+        check(await until(async () => !(await tab.locator(notSaved).count())), "and nothing says any more that it is not saved")
+        await tab.close()
+      }
+    },
+    async "a newer note"() {
+      const { read, write, noted, visit, connectAgain, disconnect } = await start()
+      for (const closed of [false, true]) {
+        for (const mine of [true, false]) {
+          const path = await noted(`Changed ${closed} ${mine}.md`)
+          let tab = await visit(path)
+          disconnect()
+          await type(tab, "- mine")
+          if (closed) await close(tab)
+          await write(path, "- a\n- theirs\n")
+          await connectAgain()
+          if (closed) tab = await visit(path)
+          await tab.locator(conflict).waitFor()
+          check(read(path) === "- a\n- theirs\n" && (await shown(tab)) === "a\nmine", `a newer note is not overwritten${closed ? " after the tab was closed" : ""}, and what was typed stays there`)
+          await tab.locator(mine ? keepMine : takeTheirs).click()
+          const [text, seen] = mine ? ["- a\n- mine", "a\nmine"] : ["- a\n- theirs\n", "a\ntheirs"]
+          check((await until(() => read(path) === text)) && (await until(async () => (await shown(tab)) === seen)) && !(await conflicts(tab)), mine ? "until the user keeps it" : "until the user takes the other one")
+          await tab.close()
+        }
+      }
+    },
+    async "a save whose answer gets lost"() {
+      const { vault, read, noted, visit } = await start(HELD)
+      const path = await noted("Lost answer.md")
+      const tab = await visit(path)
+      await tab.route("**/api/file", async (route) => {
+        await route.fetch()
+        check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
+        writeFileSync(join(vault, path), "- a\n")
+        await route.abort()
+      }, { times: 1 })
       await type(tab, "- mine")
-      await close(tab)
-      if (arrives) check(await until(() => read(path) === "- a\n- mine"), "a save arrives whose tab closes before the answer")
-      // The note is on the disk a moment before the server remembers the save.
-      await fetch(`http://127.0.0.1:${target}/api/files`)
-      const now = arrives ? theirs : "- theirs\n"
-      await write(path, now)
-      await stopServer()
-      await startServer()
-      tab = await visit(path)
+      await tab.locator(lines, { hasText: "mine" }).waitFor({ state: "detached" })
       await sleep(1000)
-      const seen = await shown(tab)
-      if (arrives) check(!(await conflicts(tab)) && seen === now.replaceAll("- ", "").trim() && read(path) === now, `and is not made again after another program ${change} and the server starts again`)
-      else check((await conflicts(tab)) === 1 && seen === "a\nmine" && read(path) === now, "what did not arrive is offered after the server starts again")
+      check(!(await conflicts(tab)) && read(path) === "- a\n", "and is not made again when another program takes it back")
+      await type(tab, "- mine")
+      check(await until(() => read(path) === "- a\n- mine"), "but the same text can be typed again")
       await tab.close()
-    }
+    },
+    async "another program after a save"() {
+      const { target, read, write, noted, visit, startServer, stopServer } = await start(HELD)
+      for (const [change, theirs] of [["adds a line", "- a\n- mine\n- theirs\n"], ["takes out what was typed", "- a\n"]]) {
+        for (const arrives of [true, false]) {
+          const path = await noted(`Program ${change} ${arrives}.md`)
+          let tab = await visit(path)
+          if (!arrives) await tab.route("**/api/file", (route) => route.abort())
+          await type(tab, "- mine")
+          await close(tab)
+          if (arrives) check(await until(() => read(path) === "- a\n- mine"), "a save arrives whose tab closes before the answer")
+          // The note is on the disk a moment before the server remembers the save.
+          await fetch(`http://127.0.0.1:${target}/api/files`)
+          const now = arrives ? theirs : "- theirs\n"
+          await write(path, now)
+          await stopServer()
+          await startServer()
+          tab = await visit(path)
+          await sleep(1000)
+          const seen = await shown(tab)
+          if (arrives) check(!(await conflicts(tab)) && seen === now.replaceAll("- ", "").trim() && read(path) === now, `and is not made again after another program ${change} and the server starts again`)
+          else check((await conflicts(tab)) === 1 && seen === "a\nmine" && read(path) === now, "what did not arrive is offered after the server starts again")
+          await tab.close()
+        }
+      }
+    },
   }
-
-  await visitor.close()
-  disconnect()
-  await stopServer()
-  rmSync(vault, { recursive: true })
+  // Each has its own server, so they do not wait for each other.
+  const done = await Promise.allSettled(Object.values(parts).map((part) => part()))
+  done.forEach(({ reason }, i) => reason && failures.push(`${name}: ${Object.keys(parts)[i]}: ${reason.message}`))
+  await Promise.all(running.map((it) => it.end()))
 }
 await browser.close()
-if (errors.length) throw new Error(`FAIL page errors: ${errors.join("; ")}`)
+if (failures.length) throw new Error(`FAIL ${failures.join("\n")}`)
