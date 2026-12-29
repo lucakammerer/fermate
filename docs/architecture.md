@@ -68,4 +68,4 @@
 
 `pnpm test` runs Vitest over every package. The tests target failure modes that matter: lossless parsing and minimal splices, concurrent block updates and stale-hash conflicts, parallel grades, watcher pickup of external edits and log appends, undo, exam clamping, all MCP tools through the SDK client over memory and HTTP, a two-way Anki sync against a mock AnkiConnect that must be a no-op the second time, `.apkg` round trips, every importer and the Obsidian plugin against a mocked Obsidian API.
 
-Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault. `pnpm screenshots` takes the picture of the README.
+Browser checks need a running server and Chromium and are scripts: `pnpm e2e <vault>` goes through writing, reviews, undo, saving, edits of other programs, search, courses, a phone by touch and an empty vault, `scripts/e2e-keys.mjs` through what keys do in lists, links and pictures. `pnpm screenshots` takes the picture of the README.

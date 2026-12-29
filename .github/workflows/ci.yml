@@ -101,6 +101,7 @@ jobs:
           if [ "$SERVER" = rust ]; then target/debug/fermate-server & else node packages/cli/dist/fermate.js serve & fi
           curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
           pnpm e2e .run/demo-vault
+          node scripts/e2e-keys.mjs .run/demo-vault
         env:
           SERVER: ${{ matrix.server }}
       - if: matrix.server == 'typescript'

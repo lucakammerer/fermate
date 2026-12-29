@@ -1,0 +1,131 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
+import { chromium } from "playwright-core"
+
+// Whether keys, lists, links and pictures do in a note what one expects, against the server of `pnpm e2e`:
+// CHROME_PATH=<chromium> node scripts/e2e-keys.mjs <vault dir>
+
+const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
+const vault = process.argv[2]
+if (!vault) throw new Error("usage: node scripts/e2e-keys.mjs <vault dir>")
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? chromium.executablePath() })
+const write = (path, text) => {
+  mkdirSync(dirname(join(vault, path)), { recursive: true })
+  writeFileSync(join(vault, path), text)
+}
+const read = (path) => readFileSync(join(vault, path), "utf8").split("\n").slice(2).join("\n")
+const until = async (ok, ms = 6000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ok()) return true
+  return false
+}
+const href = (path) => `${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`
+
+/** The editor takes no key for the menu in the first 75 ms. */
+const menu = async (page) => {
+  await page.waitForSelector(".cm-tooltip-autocomplete li")
+  await sleep(150)
+}
+const paste = (page, { text, file }) =>
+  page.locator("main .cm-content").evaluate(
+    (el, [words, name]) => {
+      const { ClipboardEvent, DataTransfer, File } = el.ownerDocument.defaultView
+      const clipboardData = new DataTransfer()
+      if (words) clipboardData.setData("text/plain", words)
+      if (name) clipboardData.items.add(new File(["x"], name, { type: "image/png" }))
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+    },
+    [text, file],
+  )
+
+write("Keys/Goal.md", "# Goal\n")
+write("Keys/A/Same.md", "# Same\n")
+write("Keys/B/Same.md", "# Same\n")
+for (let i = 1; i <= 60; i++) write(`Keys/Long/Lecture ${i}.md`, `# Lecture ${i}\n`)
+
+/** What it is about, the text with the cursor at `|`, what is done and the text after it. */
+const texts = [
+  ["the key Home stays behind the bullet", "- one\n- two|", async (p) => (await p.keyboard.press("Home"), await p.keyboard.type("X")), "- one\n- Xtwo"],
+  ["the key Delete at the end of an item takes the bullet of the next one along", "- one|\n- [ ] two", (p) => p.keyboard.press("Delete"), "- onetwo"],
+  ["Enter in an empty bullet ends the list", "- one|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- one\nX"],
+  ["Enter in an empty task ends the list", "- [ ] one|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- [ ] one\nX"],
+  ["Enter in an empty bullet of a list in a list goes one level up", "- one\n  - two|", async (p) => (await p.keyboard.press("Enter"), await p.keyboard.press("Enter"), await p.keyboard.type("X")), "- one\n  - two\n- X"],
+  ["a list pasted into an empty bullet has one bullet per line", "- one\n  - |", (p) => paste(p, { text: "- a\n  - b\n- c" }), "- one\n  - a\n    - b\n  - c"],
+  ["a command of the menu removes only its own words", "go 90 km/h then |", async (p) => (await p.keyboard.type("/h"), await menu(p), await p.keyboard.press("Enter"), await p.keyboard.type("!")), "# go 90 km/h then !"],
+  ["after a link was picked the cursor is behind it", "See | it", async (p) => (await p.keyboard.type("[[Goal"), await menu(p), await p.keyboard.press("Enter"), await p.keyboard.type(" for")), "See [[Goal]] for it"],
+  ["a link to one of two notes with the same name leads to that one", "See |", async (p) => (await p.keyboard.type("[[Same"), await menu(p), await p.locator(".cm-tooltip-autocomplete li", { hasText: "Keys/B" }).click()), "See [[Keys/B/Same]]"],
+  [
+    "a picture lands where it was pasted, also if somebody types meanwhile",
+    "one| two",
+    async (p) => {
+      await p.route("**/api/upload?*", async (r) => (await sleep(1000), await r.fulfill({ json: { path: "Keys/p.png" } })))
+      await paste(p, { file: "p.png" })
+      await p.keyboard.press("Home")
+      await p.keyboard.type("ABC ")
+      await until(() => read(p.path).includes("p.png"))
+      await p.keyboard.type("D ")
+    },
+    "ABC D one![[p.png]] two",
+  ],
+]
+const failed = []
+const say = (ok, what) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`)
+  if (!ok) failed.push(what)
+}
+
+await Promise.all(
+  texts.map(async ([what, text, act, after], i) => {
+    const path = `Keys/Text ${i}.md`
+    const below = text.slice(text.indexOf("|") + 1).split("\n")
+    write(path, `# Text ${i}\n\n${text.replace("|", "")}`)
+    await sleep(600)
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+    page.path = path
+    await page.goto(href(path), { waitUntil: "networkidle" })
+    await page.locator("main .cm-content").click()
+    await page.keyboard.press("ControlOrMeta+End")
+    for (let n = 1; n < below.length; n++) await page.keyboard.press("ArrowUp")
+    await page.keyboard.press("End")
+    for (let n = 0; n < below[0].length; n++) await page.keyboard.press("ArrowLeft")
+    await Promise.resolve(act(page)).catch((e) => console.log(e.message))
+    const ok = await until(() => read(path) === after)
+    say(ok, ok ? what : `${what}: ${JSON.stringify(read(path))} instead of ${JSON.stringify(after)}`)
+    await page.close()
+  }),
+)
+
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 700 } })
+  await page.goto(base, { waitUntil: "networkidle" })
+  await page.keyboard.press("ControlOrMeta+k")
+  await page.keyboard.type("Lecture 55")
+  await page.locator("#found [aria-selected=true]", { hasText: "Lecture 55" }).waitFor()
+  await page.keyboard.press("Enter")
+  await page.waitForURL(/Lecture%2055/)
+  const isSeen = () =>
+    page.locator(".tree").evaluate((list) => {
+      const [row, box] = [list.querySelector("[aria-current=page]")?.getBoundingClientRect(), list.getBoundingClientRect()]
+      return !!row && row.top >= box.top && row.bottom <= box.bottom
+    })
+  say(await until(isSeen, 3000), "the sidebar shows the note that is open, also in a long folder")
+
+  await page.goto(base, { waitUntil: "networkidle" })
+  await page.context().setOffline(true)
+  await page.locator("main a", { hasText: "Study plan" }).click()
+  say(await until(() => page.locator("main button", { hasText: "Try again" }).isVisible(), 3000), "the study plan says that there is no connection")
+  await page.close()
+
+  const phone = await (await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true })).newPage()
+  phone.setDefaultTimeout(4000)
+  await phone.goto(`${base}/review`, { waitUntil: "networkidle" })
+  const tapped = await phone
+    .locator("button", { hasText: "Show answer" })
+    .tap()
+    .then(() => phone.locator("button", { hasText: "Good" }).tap({ trial: true }))
+    .then(() => true, () => false)
+  say(tapped, "on a phone held sideways the card leaves room for its buttons")
+}
+
+await browser.close()
+if (failed.length) throw new Error(`${failed.length} failed`)
