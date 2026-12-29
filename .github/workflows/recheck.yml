@@ -8,9 +8,14 @@ permissions:
   contents: read
 
 jobs:
-  cifs-before:
+  # The same tests on main show what is new.
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [main, branch]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,10 +25,73 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: cp recheck/disk.ts /tmp/ && git checkout -q 0976530 && mkdir -p recheck && cp /tmp/disk.ts recheck/ && pnpm install --frozen-lockfile
-      - run: sudo apt-get update -q && sudo apt-get install -yq samba cifs-utils > /dev/null
+      - if: matrix.code == 'main'
+        run: |
+          git checkout -q origin/main
+          git checkout -q origin/work/recheck -- packages/anki/src/recheck.test.ts apps/web/src/lib/recheck.test.ts apps/server/src/web.test.ts
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run recheck.test.ts
+      - if: always()
+        run: pnpm exec vitest run apps/server/src/web.test.ts -t "lets nobody lock out"
+
+  cifs:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [main, branch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: matrix.code == 'main'
+        run: git checkout -q origin/main && git checkout -q origin/work/recheck -- recheck
+      - run: pnpm install --frozen-lockfile
+      - run: sudo apt-get update -q > /dev/null && sudo apt-get install -yq samba cifs-utils > /dev/null
       - run: |
           mkdir -p ~/disks/src ~/disks/cifs; sudo chmod 755 "$HOME"
           printf '[global]\nmap to guest = Bad User\n[t]\npath = %s\nguest ok = yes\nread only = no\nforce user = %s\n' "$HOME/disks/src" "$USER" | sudo tee /etc/samba/smb.conf; sudo systemctl restart smbd
           sudo mount -t cifs //127.0.0.1/t ~/disks/cifs -o guest,uid=$(id -u),gid=$(id -g)
           pnpm exec tsx recheck/disk.ts ~/disks/cifs
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm --filter @fermate/web build
+      - run: node recheck/site.mjs
+
+  docker-on-mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fermate/cli exec esbuild "$PWD/recheck/disk.ts" --bundle --platform=node --format=esm --outfile="$PWD/out/disk.mjs" --banner:js="import { createRequire } from 'node:module'; const require = createRequire(import.meta.url)"
+      - run: brew install -q colima docker > /dev/null
+      - run: |
+          mkdir shared
+          perl -e 'alarm 300; exec @ARGV' colima start --vm-type vz --mount-type virtiofs --mount "$PWD:w" --memory 2 || { tail -30 ~/.colima/_lima/colima/{ha.stderr,serial*}.log; exit 1; }
+          docker run --rm -v "$PWD/out:/out" -v "$PWD/shared:/vault" node:24-alpine sh -c 'grep " /vault " /proc/mounts; node /out/disk.mjs /vault'
