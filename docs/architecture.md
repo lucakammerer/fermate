@@ -40,7 +40,7 @@
 - `fermate serve`, and the image by default: the app on `/` with one vault. Beyond this computer only with a password.
 - The image with `FERMATE_DEMO=1`: the website on `/`, the app on `/demo/`. All visitors read the same sample made from `demo/`. The first change makes a copy, bound to a cookie and deleted 60 minutes later, with limits on size, number and the requests of one address. MCP, card suggestions and Anki are off. This mode never opens a configured vault.
 
-**Limits of the demo.** They are in `LIMITS` in `apps/server/src/demo.ts` and chosen for a container with 512 MB. At most 200 copies exist, 20 of them with an open database. The others wait on the disk, 1 GB for all and 20 MB for each. They are in the temporary folder, which must not be a tmpfs, as that counts for the memory of the container. The website checks for `data-demo` on the page in its frame and shows its own text when the demo is full.
+**Limits of the demo.** They are in `LIMITS` in `apps/server/src/demo.ts` and chosen for a container with 512 MB. At most 200 copies exist, 20 of them with an open database. The others wait on the disk, 1 GB for all and 20 MB for each. They are in the temporary folder, which must not be a tmpfs, as that counts for the memory of the container. A note is refused if its index or the cards of the copy could take more than 3 MB, however small the note is. The website checks for `data-demo` on the page in its frame and shows its own text when the demo is full.
 
 ## Data flow
 

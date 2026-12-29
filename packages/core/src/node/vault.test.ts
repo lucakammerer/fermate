@@ -2232,6 +2232,16 @@ aliases: ['${"`"}', DNA]
     expect(v.search("DNA helix", 2)).toHaveLength(2)
   })
 
+  it("keeps the index small under a long heading", async () => {
+    const dir = vaultWith({
+      "Heading.md": `# ${"Cell ".repeat(8000)}\n${"- a ;; b\n".repeat(1000)}`,
+      "Clozes.md": "{{word}} ".repeat(5000),
+    })
+    const cards = (await open(dir)).cards()
+    expect(cards.filter((c) => c.path === "Heading.md")).toHaveLength(1000)
+    expect(statSync(join(dir, ".fermate/index.db")).size).toBeLessThan(6_000_000)
+  })
+
   it("does not find block ids", async () => {
     const v = await open(vaultWith({ "a.md": "- cell ^block-a\n\n| b |\n\n^block-b\n\n```\n^block-c\n```\n" }))
     expect(v.search("block").map((h) => h.line)).toEqual([6])

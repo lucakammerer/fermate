@@ -35,7 +35,7 @@ use crate::frontmatter::to_js_string;
 use crate::fsrs::{Rating, State};
 use crate::markdown::{
     BlockKind, basename, is_letter_or_number, is_mark, is_unspaced, nfc, parse_blocks, parse_note,
-    relink, strip_extension, trim, trim_end,
+    relink, shortened, strip_extension, trim, trim_end,
 };
 use crate::review_log::{self, Change, ReviewLog, is_review_log};
 use crate::schedule::{
@@ -49,7 +49,7 @@ use crate::stats::{
 use crate::vault_dir;
 
 /// The same number as in the TypeScript core.
-const SCHEMA: i64 = 30;
+const SCHEMA: i64 = 31;
 const TABLES: &str = "
     CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, title TEXT, mtime REAL, size INTEGER, hash TEXT, fm TEXT, tags TEXT);
     CREATE TABLE ids (bid TEXT, path TEXT, line INTEGER);
@@ -2285,7 +2285,9 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
     names.extend(note_aliases(&note.frontmatter));
     let mut seen = HashSet::new();
     names.retain(|name| seen.insert(name.clone()));
-    let names = for_search(&names.join("\n"));
+    let names = names.join("\n");
+    let above = for_search(&shortened(&names, 500));
+    let names = for_search(&names);
     let mut texts: Vec<(usize, &str, Option<&str>)> = Vec::new();
     for block in &note.blocks {
         if let Some(id) = &block.id {
@@ -2303,7 +2305,7 @@ fn index_file(index: &Connection, root: &Path, path: &str, mtime: f64, size: u64
         texts.push((0, "", None));
     }
     for (i, (line, text, id)) in texts.into_iter().enumerate() {
-        let (title, context) = if i == 0 { (&*names, "") } else { ("", &*names) };
+        let (title, context) = if i == 0 { (&*names, "") } else { ("", &*above) };
         insert_text.execute(params![file, line, title, context, for_search(text), id])?;
     }
     let mut insert_link = index.prepare_cached("INSERT INTO links VALUES (?1, ?2, ?3, ?4, ?5)")?;

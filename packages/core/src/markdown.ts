@@ -40,7 +40,8 @@ const MATH_OPEN = (line: string) => /^\s*\$\$/.test(line) && !/^\s*\$\$.+?\$\$\s
 /** Also with an id after it, so that writing one changes no formula. */
 const MATH_END = /\$\$(\s*[ \t]\^[A-Za-z0-9-]+)?\s*$/
 /** What no formula has: cards and ids. Double braces after a command, `^`, `_` or another brace are LaTeX, and short ids exponents. */
-const CARD = />>|<<|<>|::|;;|\{\{(?<![\\^_}][A-Za-z]*\{\{)[^]*?\}\}/
+const DELIMITER = />>|<<|<>|::|;;/
+const CLOZE_START = /\{\{(?<![\\^_}][A-Za-z]*\{\{)/
 const LONG_ID = /[ \t]\^[A-Za-z0-9-]{4,}[ \t]*$/
 /** Starts at the first of several blanks, as trying it at each of them takes seconds for a long row. */
 const BLOCK_ID = /(?<![ \t])[ \t]+\^([A-Za-z0-9-]+)[ \t]*$/
@@ -72,12 +73,13 @@ function frontmatterLines(lines: string[]): number {
   return 0
 }
 
-/** The line after the code of a fence, which ends at the latest with the list item it is in. */
-function fenceEnd(lines: string[], from: number, fence: string, marker = ""): number {
+/** The line after the code of a fence, which ends at the latest with the list item it is in. `below` is the next fence like it, whose end is known. */
+function fenceEnd(lines: string[], from: number, fence: string, marker = "", below?: { line: number; end: number }): number {
   const close = new RegExp(`^[ \\t]*${fence[0]}{${fence.length},}[ \\t]*$`)
   const indent = marker ? indentWidth(marker) : -1
   const column = indentWidth(marker.replace(/[^\t]/g, " "))
   for (let i = from + 1; i < lines.length; i++) {
+    if (below && i > below.line) return below.end
     const l = stripEol(lines[i])
     if (l.trim() !== "" && indentWidth(l) <= indent) return i
     if (indentWidth(l) < column + 4 && close.test(l)) return i + 1
@@ -86,7 +88,8 @@ function fenceEnd(lines: string[], from: number, fence: string, marker = ""): nu
 }
 
 const hasLongId = (text: string) => LONG_ID.test(text) && LONG_ID.test(maskInline(text))
-const hasCard = (text: string) => CARD.test(text) && CARD.test(maskInline(text))
+const looksLikeCard = (text: string) => DELIMITER.test(text) || text.includes("}}", (CLOZE_START.exec(text)?.index ?? Infinity) + 2)
+const hasCard = (text: string) => looksLikeCard(text) && looksLikeCard(maskInline(text))
 const isTextOnly = (text: string) => hasLongId(text) || hasCard(text)
 
 /** Whether it has only the `$$` that closes a formula and maybe an id. */
@@ -204,6 +207,7 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
   let code = lines.length
   // Whether this `$$` at the end is in a text that has an id or goes on, but not with a card.
   let closesText = false
+  const fences = new Map<string, { line: number; end: number }>()
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
     const at = line.indexOf("$$")
@@ -264,9 +268,12 @@ function findFormulas(lines: string[]): { inText: Map<number, Formula>[]; own: F
     }
     const fence = /```|~~~/.test(line) && FENCE.exec(line.slice(marker?.length))
     // The id of code in a list item is on the line of the fence and stays visible.
-    const codeEnd = fence && fenceEnd(lines, i, fence[1], marker)
-    if (codeEnd) cost[i] = textFrom[i + 1] - textFrom[codeEnd] + cost[codeEnd]
-    else {
+    if (fence) {
+      const key = `${marker}${fence[1]}`
+      const end = fenceEnd(lines, i, fence[1], marker, fences.get(key))
+      fences.set(key, { line: i, end })
+      cost[i] = textFrom[i + 1] - textFrom[end] + cost[end]
+    } else {
       const read = own[i] ?? inText[i]?.get(indent) ?? readIn(indent, i + 1)
       cost[i] = read.cost
       apart[i] = read.isApart ?? false
@@ -312,11 +319,13 @@ export function withoutId(source: string, b: Block): string {
 const hasLinks = (b: Block) => isProse(b) || b.kind === "frontmatter"
 
 export function parseBlocks(text: string): Block[] {
-  const raw = splitLines(text)
+  // Some programs on Windows start every file with a byte order mark.
+  const mark = text.startsWith("\uFEFF") ? 1 : 0
+  const raw = splitLines(text.slice(mark))
   const lines = raw.map(stripEol)
   const blocks: Block[] = []
   const offsets: number[] = []
-  let off = 0
+  let off = mark
   for (const l of raw) {
     offsets.push(off)
     off += l.length
@@ -330,7 +339,8 @@ export function parseBlocks(text: string): Block[] {
   }
 
   let i = frontmatterLines(lines)
-  if (i > 0) push("frontmatter", 0, i)
+  if (i > 0) push("frontmatter", 0, i, { start: 0 })
+  else if (mark) push("blank", 0, 0, { start: 0 })
 
   while (i < lines.length) {
     const line = lines[i]
@@ -447,12 +457,49 @@ export function subtreeEnd(blocks: Block[], idx: number): number {
 }
 
 const MASK = "\u0001"
-const maskWith = (s: string, re: RegExp) => s.replace(re, (m) => MASK.repeat(m.length))
+/** An opener that nothing closes would search the rest of the text again and again. So these expressions then match all that it searched, with an empty group `open`. No other opener in there is closed, only `within` can match in it. */
+const maskWith = (s: string, re: RegExp, within?: RegExp): string =>
+  s.replace(re, (m: string, ...rest: unknown[]) => {
+    if ((rest.at(-1) as { open?: string }).open !== "") return MASK.repeat(m.length)
+    return within ? maskWith(m, within) : m
+  })
 
 const MATH = /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g
 /** What follows the label of a Markdown link: the target, in `<>` or with brackets in pairs, and maybe a title. */
-const MDTARGET = /\]\([ \t]*(<[^<>\n]*>|(?![ \t<])(?:(?:\([^()\s]*\)|[^()\s])*|[^)\s]*))(?:[ \t]+(?:"[^\n]*?"|'[^\n]*?'|\([^\n]*?\)))?[ \t]*\)/g
-const maskCode = (text: string) => maskWith(maskWith(text, /<!--[\s\S]*?-->|%%[\s\S]*?%%/g), /(`+)[\s\S]*?\1/g)
+const TARGET = /\]\((?:[ \t]*(<[^<>\n]*>|(?![ \t<])(?:(?:\([^()\s]*\)|[^()\s])*|[^)\s]*))(?:[ \t]+(?:"[^\n]{0,1000}?"|'[^\n]{0,1000}?'|\([^\n]{0,1000}?\)))?[ \t]*\)|(?<open>)(?:(?!<)(?:(?!\]\([ \t<])[^)\s])+)?)/
+const TARGETS = new RegExp(TARGET, "g")
+const COMMENT = /<!--[\s\S]*?(?:-->|(?<open>$))/g
+const COMMENTS = /<!--[\s\S]*?(?:-->|(?<open>$))|%%[\s\S]*?%%/g
+const URLS = /<https?:[^>\s]*(?:>|(?<open>))|https?:\/\/[^\s)>\]]+/g
+const CLOZE = /\{\{[\s\S]*?(?:\}\}|(?<open>$))/g
+
+/** Code closes at as many backticks as it opens with, or at fewer if there are none. */
+function maskTicks(text: string): string {
+  const runs = [...text.matchAll(/`+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length, longestBelow: 0 }))
+  for (let i = runs.length - 2; i >= 0; i--) runs[i].longestBelow = Math.max(runs[i + 1].longestBelow, runs[i + 1].end - runs[i + 1].start)
+  let out = ""
+  let at = 0
+  for (let i = 0; i < runs.length; ) {
+    const start = Math.max(at, runs[i].start)
+    const length = runs[i].end - start
+    const ticks = Math.max(Math.min(length, runs[i].longestBelow), length >> 1)
+    if (!ticks) {
+      i++
+      continue
+    }
+    let close = start + ticks
+    if (close + ticks > runs[i].end) {
+      do i++
+      while (runs[i].end - runs[i].start < ticks)
+      close = runs[i].start
+    }
+    out += text.slice(at, start) + MASK.repeat(close + ticks - start)
+    at = close + ticks
+  }
+  return out + text.slice(at)
+}
+
+const maskCode = (text: string) => maskTicks(maskWith(text, COMMENTS, /%%[\s\S]*?%%/g))
 
 /** The formulas in `$$` that are closed and not empty, but none in quotes and tables. */
 export function displayMath(source: string, blocks: Block[]): { start: number; end: number }[] {
@@ -472,21 +519,24 @@ export function maskInline(text: string): string {
   if (!/[`$%<\]]|http/.test(text)) return text
   let s = maskCode(text)
   s = maskWith(s, MATH)
-  s = maskWith(s, /!?\[\[[^\]\n]*\]\]/g)
-  s = maskWith(s, MDTARGET)
-  s = maskWith(s, /<https?:[^>\s]*>|https?:\/\/[^\s)>\]]+/g)
+  s = maskWith(s, /!?\[\[[^\]\n]*(?:\]\]|(?<open>))/g)
+  s = maskWith(s, TARGETS)
+  s = maskWith(s, URLS, /https?:\/\/[^\s)>\]]+/g)
   s = maskWith(s, /<\/?[a-zA-Z][^<>\n]*>/g)
   return s
 }
 
-const UNLINKABLE = new RegExp(`\\[[^\\]${MASK}]*${MASK}|#[\\p{L}\\p{N}\\p{M}_/-]+|[ \\t]\\^[A-Za-z0-9-]+\\s*$`, "gu")
+/** The clozes in a text from `maskInline`. */
+export const clozeSpans = (masked: string) => [...masked.matchAll(CLOZE)].filter((m) => m.groups!.open === undefined)
+
+export const maskClozes = (masked: string) => maskWith(masked, CLOZE)
+
+const LABEL = new RegExp(`\\[[^\\]${MASK}]*(?:${MASK}|(?<open>))`, "g")
 
 /** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
-export const maskUnlinkable = (masked: string) => maskWith(masked, UNLINKABLE)
+export const maskUnlinkable = (masked: string) => maskWith(maskWith(masked, LABEL), /#[\p{L}\p{N}\p{M}_/-]+|[ \t]\^[A-Za-z0-9-]+\s*$/gu)
 
-/** In a table, a backslash keeps the `|` from starting a new cell. */
-const WIKILINK = /(!?)\[\[([^\]|\n]*?)(?:\\?\|[^\]\n]*)?\]\]/g
-const MDLINK = new RegExp(`(!?)\\[[^\\]\\n]*${MDTARGET.source}`, "g")
+const WIKILINK = /(!?)\[\[([^\]\n]*)(\]\])?/g
 /** Without an extension it can also be `P[X](t)` in a formula. */
 const isFile = (target: string) => /[^/]\.\w+$/.test(target) && !target.includes("://")
 const TAG = /(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}\p{M}_/-]*)/gu
@@ -504,7 +554,7 @@ interface FoundLink {
   quote?: string
 }
 
-const maskSpans = (text: string) => maskWith(maskWith(text, /(`+)[\s\S]*?\1/g), /<!--[\s\S]*?-->/g)
+const maskSpans = (text: string) => maskWith(maskTicks(text), COMMENT)
 
 /** The links in `text` where `code`, the same with a mask over some of it, has them. */
 function findLinks(text: string, code = maskSpans(text)): FoundLink[] {
@@ -516,11 +566,25 @@ function findLinks(text: string, code = maskSpans(text)): FoundLink[] {
     if (!target || target.startsWith("#")) return
     out.push({ start, end, hashes: [...source.matchAll(/#/g)].map((m) => start + m.index), target, embed, isMarkdown })
   }
-  for (const m of code.matchAll(WIKILINK)) add(m.index + m[1].length + 2, m[2], m[1] === "!", false)
-  for (const m of code.matchAll(MDLINK)) {
-    const isQuoted = m[2].startsWith("<")
-    const written = isQuoted ? m[2].slice(1, -1) : m[2]
-    if (isFile(written.split("#")[0])) add(m.index + m[0].indexOf(m[2], m[0].indexOf("](") + 2) + Number(isQuoted), written, m[1] === "!", true)
+  // In a table, a backslash keeps the `|` from starting a new cell.
+  for (const m of code.matchAll(WIKILINK)) if (m[3]) add(m.index + m[1].length + 2, m[2].replace(/\\?\|[^]*/, ""), m[1] === "!", false)
+  const label = /(!?)\[[^\]\n]*(\]\()?/g
+  const target = new RegExp(TARGET, "y")
+  // No target that starts before it is closed.
+  let open = 0
+  for (let m = label.exec(code); m; m = label.exec(code)) {
+    const at = label.lastIndex - 2
+    if (!m[2] || at < open) continue
+    target.lastIndex = at
+    const [, found] = target.exec(code)!
+    if (found === undefined) {
+      open = target.lastIndex
+      continue
+    }
+    label.lastIndex = target.lastIndex
+    const isQuoted = found.startsWith("<")
+    const written = isQuoted ? found.slice(1, -1) : found
+    if (isFile(written.split("#")[0])) add(code.indexOf(found, at + 2) + Number(isQuoted), written, m[1] === "!", true)
   }
   return out
 }
@@ -529,19 +593,28 @@ function findLinks(text: string, code = maskSpans(text)): FoundLink[] {
 function propertyLinks(raw: string): FoundLink[] {
   if (!/\[\[|\]\(/.test(raw)) return []
   const out: FoundLink[] = []
-  let unquoted = raw
+  let unquoted = ""
+  let at = 0
   for (const [start, end] of quotedTexts(raw)) {
     const { text, places } = unquote(raw.slice(start, end))
     const place = (at: number) => start + places[at]
-    out.push(...findLinks(text, text).map((l) => ({ ...l, start: place(l.start), end: place(l.end), hashes: l.hashes.map(place), quote: raw[start] })))
-    unquoted = unquoted.slice(0, start) + MASK.repeat(end - start) + unquoted.slice(end)
+    for (const l of findLinks(text, text)) out.push({ ...l, start: place(l.start), end: place(l.end), hashes: l.hashes.map(place), quote: raw[start] })
+    unquoted += raw.slice(at, start) + MASK.repeat(end - start)
+    at = end
   }
-  return [...findLinks(raw, unquoted), ...out]
+  return [...findLinks(raw, unquoted + raw.slice(at)), ...out]
 }
 
 const linksOf = (b: Block, text: string) => (b.kind === "frontmatter" ? propertyLinks(text) : findLinks(text))
-const withLine = (links: FoundLink[], text: string, line: number): Link[] =>
-  links.map(({ target, embed, isMarkdown, start }) => ({ target, embed, isMarkdown, line: line + countNl(text, start) }))
+
+function withLine(links: FoundLink[], text: string, line: number): Link[] {
+  let at = 0
+  return links.map(({ target, embed, isMarkdown, start }) => {
+    for (; at < start; at++) if (text[at] === "\n") line++
+    for (; at > start; at--) if (text[at - 1] === "\n") line--
+    return { target, embed, isMarkdown, line }
+  })
+}
 
 export const extractLinks = (text: string, line: number): Link[] => withLine(findLinks(text), text, line)
 
@@ -588,12 +661,6 @@ function safeDecode(s: string): string {
   } catch {
     return s
   }
-}
-
-function countNl(s: string, upto: number): number {
-  let n = 0
-  for (let k = 0; k < upto; k++) if (s.charCodeAt(k) === 10) n++
-  return n
 }
 
 export const extractTags = (text: string) => maskedTags(maskInline(text))
@@ -664,6 +731,26 @@ export function basename(path: string): string {
   return name.replace(/\.md$/i, "")
 }
 
+/** For text that stands with every line or card below it, which would otherwise take a hundred times the size of the note. What would lose its end, like a formula, code or bold text, is left out. */
+export function shortened(text: string, length = 200): string {
+  if (text.length <= length) return text
+  const masked = maskInline(text)
+  let end = length
+  while (masked[end] === MASK && masked[end - 1] === MASK) end--
+  const isText = (at: number) => /\S/.test(masked[at] ?? "")
+  const open = new Map<string, number>()
+  for (const { 0: sign, index } of masked.matchAll(/\*+|_+|~~+|==+/g)) {
+    const after = index + sign.length
+    const start = open.get(sign)
+    if (start !== undefined && isText(index - 1)) {
+      open.delete(sign)
+      // Of a text that is bold as a whole, something has to be left.
+      if (start > 0 && start < length && after > length) end = Math.min(end, start)
+    } else if (isText(after) && !(sign[0] === "_" && isText(index - 1))) open.set(sign, index)
+  }
+  return `${text.slice(0, end).replace(/[\uD800-\uDBFF]$/, "")}…`
+}
+
 export function parseNote(path: string, text: string): ParsedNote {
   const blocks = parseBlocks(text)
   const fmBlock = blocks[0]?.kind === "frontmatter" ? blocks[0] : undefined
@@ -676,10 +763,10 @@ export function parseNote(path: string, text: string): ParsedNote {
   }
   for (const b of blocks.filter(hasLinks)) {
     const source = text.slice(b.start, b.end)
-    links.push(...withLine(linksOf(b, source), source, b.line))
+    for (const link of withLine(linksOf(b, source), source, b.line)) links.push(link)
     for (const t of extractTags(b.text)) tags.add(t)
   }
   const h1 = blocks.find((b) => b.kind === "heading" && b.level === 1 && b.text.trim())
   const title = typeof frontmatter.title === "string" && frontmatter.title.trim() ? frontmatter.title : h1 ? h1.text.trim() : basename(path).normalize("NFC")
-  return { frontmatter, blocks, links, tags: [...tags], title }
+  return { frontmatter, blocks, links, tags: [...tags], title: shortened(title) }
 }

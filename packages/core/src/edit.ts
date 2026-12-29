@@ -21,9 +21,14 @@ export function newBlockId(): string {
   return `g-${[...bytes].map((b) => (b % 36).toString(36)).join("")}`
 }
 
-export function insertBlockId(source: string, b: Block, id: string): string {
+/** The end of the block without its line ending, or of the line with the fence if it is code in a list item. */
+function idPlace(source: string, b: Block): number {
   const text = source.slice(b.start, b.end)
-  const at = b.start + stripEol(isCodeItem(b) ? splitLines(text)[0] : text).length
+  return b.start + stripEol(isCodeItem(b) ? splitLines(text)[0] : text).length
+}
+
+export function insertBlockId(source: string, b: Block, id: string): string {
+  const at = idPlace(source, b)
   return `${source.slice(0, at)} ^${id}${source.slice(at)}`
 }
 
@@ -66,17 +71,18 @@ export function lineEnding(source: string): string {
 
 export function assignIds(path: string, source: string, tempIds: string[]): { source: string; ids: Map<string, string> } {
   const ids = new Map<string, string>()
-  let out = source
+  const wanted = new Set(tempIds)
   const blocks = parseBlocks(source)
   const temps = blockTempIds(path, source, blocks)
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i]
-    if (b.id) continue
-    const temp = temps[i]
-    if (!tempIds.includes(temp)) continue
+  let out = ""
+  let at = 0
+  blocks.forEach((b, i) => {
+    if (b.id || !wanted.has(temps[i])) return
     const id = newBlockId()
-    out = insertBlockId(out, b, id)
-    ids.set(temp, id)
-  }
-  return { source: out, ids }
+    const place = idPlace(source, b)
+    out += `${source.slice(at, place)} ^${id}`
+    at = place
+    ids.set(temps[i], id)
+  })
+  return { source: out + source.slice(at), ids }
 }

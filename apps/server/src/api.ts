@@ -9,6 +9,8 @@ import { streamSSE } from "hono/streaming"
 import { FRESH, MIME, contentOf } from "./web"
 
 const MAX_WAITING = 200
+/** Pages that are open at once. Each one gets every event, and one that is refused asks again later. */
+const MAX_PAGES = 200
 const isGrade = (r: unknown): r is Grade4 => r === 1 || r === 2 || r === 3 || r === 4
 
 /** Events for as long as the page is open. `follow` gets a function that sends one and returns another one that ends that. */
@@ -163,12 +165,13 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     await vault.append(target, head + block)
     return c.json({ path: target, blockId })
   })
-  app.get("/api/events", (c) =>
-    events(c, (send) => {
+  app.get("/api/events", (c) => {
+    if (vault.listenerCount("event") >= MAX_PAGES) return c.json({ error: "Too many open pages" }, 503)
+    return events(c, (send) => {
       vault.on("event", send as (e: VaultEvent) => void)
       return () => vault.off("event", send)
-    }),
-  )
+    })
+  })
   app.post("/api/cards", async (c) => {
     const { path: p, cards } = await c.req.json<{ path: string; cards: CardInput[] }>()
     await addCards(vault, p, cards)

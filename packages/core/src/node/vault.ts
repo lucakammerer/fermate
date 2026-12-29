@@ -6,7 +6,7 @@ import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
 import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
-import { UNSPACED, basename, parseBlocks, parseNote, relink } from "../markdown"
+import { UNSPACED, basename, parseBlocks, parseNote, relink, shortened } from "../markdown"
 import {
   type CardState,
   type Grade4,
@@ -45,7 +45,7 @@ export interface SaveId {
   n: number
 }
 
-const SCHEMA = 30
+const SCHEMA = 31
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -489,10 +489,11 @@ export class Vault extends EventEmitter {
     const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (? << 32 | ?, ?, ?, ?, ?)")
-    const names = forSearch([...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n"))
+    const names = [...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n")
+    const [title, context] = [forSearch(names), forSearch(shortened(names, 500))]
     let isFirst = true
     const addText = (line: number, body: string, id?: string) => {
-      fts.run(file.lastInsertRowid, line, isFirst ? names : "", isFirst ? "" : names, forSearch(body), id ?? null)
+      fts.run(file.lastInsertRowid, line, isFirst ? title : "", isFirst ? "" : context, forSearch(body), id ?? null)
       isFirst = false
     }
     for (const b of note.blocks) {
@@ -1333,6 +1334,7 @@ const searchWords = (text: string) =>
     .filter((word) => /[\p{L}\p{N}]/u.test(word))
 
 export function setFrontmatter(src: string, patch: Record<string, string | number | boolean | null>): string {
+  if (src.startsWith("\uFEFF")) return `\uFEFF${setFrontmatter(src.slice(1), patch)}`
   const eol = lineEnding(src)
   const lines = src.split(/(?<=\n)/)
   let end = -1

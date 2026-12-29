@@ -176,4 +176,11 @@ describe("mcp tools", () => {
     await call("create", { path: "Bio/Cards", content: Array.from({ length: 600 }, (_, n) => `- a${n} >> b\n`).join("") })
     expect((await call("quiz", { course: "Bio" })).remaining).toBe(600)
   })
+
+  it("makes cards of long rows quickly", async () => {
+    const cards = ["a", "{{ ", "a::b "].map((row) => ({ front: row.repeat(100_000 / row.length), back: "b" }))
+    const start = performance.now()
+    expect((await call("create_cards", { path: "Agent/Rows", cards })).cards).toHaveLength(3)
+    expect(performance.now() - start).toBeLessThan(15_000)
+  })
 })

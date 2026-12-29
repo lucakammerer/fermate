@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use fermate_core::cards::{Card, cards_from_note};
 use fermate_core::course::{course_from_note, schedule_opts};
@@ -291,6 +291,10 @@ fn generated_note(seed: u64) -> String {
     if rng.bool() {
         note.pop();
     }
+    // Some programs on Windows start every file with it.
+    if seed % 16 == 7 {
+        note.insert(0, '\u{feff}');
+    }
     note
 }
 
@@ -442,6 +446,16 @@ fn generated_text(seed: u64) -> String {
         "%41",
         "%+1",
         "%4",
+        "*",
+        "*",
+        "**",
+        "**",
+        "_",
+        "_",
+        "~~",
+        "~~",
+        "==",
+        "==",
     ];
     let mut rng = fastrand::Rng::with_seed(seed);
     (0..rng.usize(1..16))
@@ -684,7 +698,8 @@ fn notes_match() {
         _ => {
             let close = if seed % 10 == 1 { "..." } else { "---" };
             let yaml = generated_frontmatter(seed);
-            format!("---\n{yaml}{close}\n{}", generated_note(seed))
+            let mark = if seed % 10 == 2 { "\u{feff}" } else { "" };
+            format!("{mark}---\n{yaml}{close}\n{}", generated_note(seed))
         }
     });
     let calls = demo_notes()
@@ -828,7 +843,16 @@ fn cards(path: &str, note: &str) -> Vec<Card> {
 
 #[test]
 fn cards_match() {
-    let calls = card_notes().map(|(path, note)| {
+    // The text above the card is cut in one of the pieces.
+    let long = (0..20_000).map(|seed| {
+        let [first, second, third] = [0, 1, 2].map(|n| generated_text(3 * seed + n));
+        let words = "ä ".repeat(85);
+        (
+            "b.md",
+            format!("- {first}{words}{second}{third}\n  - a ;; b"),
+        )
+    });
+    let calls = card_notes().chain(long).map(|(path, note)| {
         let rust = json!(cards(path, &note));
         ("parseCards", json!([path, note]), rust)
     });
@@ -869,6 +893,67 @@ fn assigned_ids_match_and_keep_every_card_and_byte() {
             json!([path, note, temp_ids]),
             json!(with_temp_ids),
         )
+    });
+    assert_eq!(differences(calls), [] as [Value; 0]);
+}
+
+/// Notes that take minutes if a search starts again at each piece, or hundreds of megabytes if every
+/// card has all of the text above it.
+fn long_notes() -> Vec<String> {
+    let row = |piece: &str| piece.repeat(100_000 / piece.len());
+    let cards = "- a ;; b\n".repeat(200);
+    let mut notes = vec![
+        format!("{}b{}", "`".repeat(20_001), row(" a")),
+        format!("{}] ](a](b)c [a](<b.md> \"c\")", row("[")),
+        format!("# a{}\n{cards}", "🧠".repeat(150)),
+        format!("---\ntitle: {}\n---\n{cards}", "ä ".repeat(300)),
+        format!("- {} >> b\n  {cards}", "{{ä}} ".repeat(300)),
+        format!("- {}\n  {cards}", row("*a **b")),
+        format!("- {}\n  {cards}", row("**a** $b$ ")),
+        "{{ä}} ".repeat(5000),
+        "{{c1::ä}} {{c2::🧠}} {{b}} ".repeat(3000),
+        format!("[a](b.md \"{}\")", "🧠".repeat(500)),
+        format!("[a](b.md \"{}\")", "🧠".repeat(501)),
+    ];
+    let rows = [
+        "a `` b ` c ``` ",
+        "- a >> b\n",
+        "```a\n",
+        "[[a ",
+        "[a](b",
+        "[a](b.md \"",
+        "[a]( b.md (",
+        "{{a ",
+        "<!-- ",
+        "<!-- %% ",
+        "<http:",
+        "<http://a",
+        "\\$a ",
+        "[[a]] [b](c.md)\n",
+    ];
+    notes.extend(rows.map(row));
+    let in_formula: Vec<String> = notes.iter().map(|note| format!("$$ a\n{note}")).collect();
+    notes.extend(in_formula);
+    notes
+}
+
+#[test]
+fn long_notes_match_and_take_a_time_that_grows_with_their_length() {
+    let calls = long_notes().into_iter().flat_map(|note| {
+        let start = Instant::now();
+        let parsed = parse_note("a.md", &note);
+        let cards = cards_from_note("a.md", &parsed, &note);
+        let temp_ids: Vec<String> = cards.iter().map(|card| card.temp_id.clone()).collect();
+        assign_ids("a.md", &note, &temp_ids);
+        let took = start.elapsed();
+        let shape: String = note.chars().take(20).collect();
+        assert!(took < Duration::from_secs(40), "{shape:?} took {took:?}");
+        let links = reference_links(&parsed.links);
+        [
+            ("extractLinks", json!([note, 0]), links),
+            ("maskInline", json!([note]), json!(reference_mask(&note))),
+            ("parseCards", json!(["a.md", note]), json!(cards)),
+        ]
     });
     assert_eq!(differences(calls), [] as [Value; 0]);
 }

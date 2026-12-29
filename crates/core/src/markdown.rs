@@ -89,8 +89,60 @@ pub struct ParsedNote {
 }
 
 pub(crate) const INDENT: [char; 2] = [' ', '\t'];
+/// Some programs on Windows start every file with it.
+pub(crate) const BYTE_ORDER_MARK: char = '\u{feff}';
 /// What `.` does not match in JavaScript.
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+/// For a title or a text above a card.
+pub(crate) const MAX_ABOVE: usize = 200;
+
+/// For text that stands with every line or card below it, which would otherwise take a hundred
+/// times the size of the note. What would lose its end, like a formula, code or bold text, is left
+/// out. `length` is in UTF-16 units, as in TypeScript.
+pub(crate) fn shortened(text: &str, length: usize) -> String {
+    let mut units = 0;
+    let first_out = text.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > length
+    });
+    let Some((limit, _)) = first_out else {
+        return text.to_owned();
+    };
+    let masked = mask_inline(text);
+    let mut end = limit;
+    while end > 0 && masked.as_bytes()[end - 1..=end] == [1, 1] {
+        end -= 1;
+    }
+    let is_text = |c: Option<char>| c.is_some_and(|c| !is_space(c));
+    let mut open: HashMap<&str, usize> = HashMap::new();
+    for place in find_all(&masked, emphasis) {
+        let sign = &masked[place.clone()];
+        let is_after_text = is_text(masked[..place.start].chars().next_back());
+        if is_after_text && let Some(start) = open.remove(sign) {
+            // Of a text that is bold as a whole, something has to be left.
+            if start > 0 && start < limit && place.end > limit {
+                end = end.min(start);
+            }
+        } else if is_text(masked[place.end..].chars().next())
+            && !(sign.starts_with('_') && is_after_text)
+        {
+            open.insert(sign, place.start);
+        }
+    }
+    format!("{}…", &text[..end])
+}
+
+/// The signs around text that is bold, in italics, crossed out or marked.
+fn emphasis(s: &str) -> Option<usize> {
+    let sign = s.chars().next()?;
+    let len = s.len() - s.trim_start_matches(sign).len();
+    match sign {
+        '*' | '_' => Some(len),
+        '~' | '=' if len > 1 => Some(len),
+        _ => None,
+    }
+}
 
 pub fn parse_note(path: &str, note: &str) -> ParsedNote {
     let blocks = parse_blocks(note);
@@ -118,7 +170,7 @@ pub fn parse_note(path: &str, note: &str) -> ParsedNote {
         },
     };
     ParsedNote {
-        title,
+        title: shortened(&title, MAX_ABOVE),
         frontmatter,
         blocks,
         links,
@@ -164,9 +216,11 @@ pub fn strip_extension<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
 }
 
 pub fn parse_blocks(note: &str) -> Vec<Block> {
-    let mut offsets = vec![0];
+    let text = note.strip_prefix(BYTE_ORDER_MARK).unwrap_or(note);
+    let mark = note.len() - text.len();
+    let mut offsets = vec![mark];
     let mut lines = Vec::new();
-    for line in note.split_inclusive('\n') {
+    for line in text.split_inclusive('\n') {
         offsets.push(offsets[lines.len()] + line.len());
         lines.push(strip_eol(line));
     }
@@ -187,6 +241,16 @@ pub fn parse_blocks(note: &str) -> Vec<Block> {
         line += block.line_count;
         block.end = offsets[line];
         blocks.push(block);
+    }
+    if mark > 0 {
+        match blocks.first_mut() {
+            Some(block) if block.kind == BlockKind::Frontmatter => block.start = 0,
+            _ => {
+                let mut block = Block::new(BlockKind::Blank, 0);
+                block.end = mark;
+                blocks.insert(0, block);
+            }
+        }
     }
     split_ids(&mut blocks);
     link_parents(&mut blocks);
@@ -211,7 +275,7 @@ fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
     };
 
     if let Some(fence) = fence(first) {
-        return Block::new(BlockKind::Code, fenced_lines(lines, fence, ""));
+        return Block::new(BlockKind::Code, fenced_lines(lines, fence, "", None));
     }
     let own = formulas.own[start];
     if let Some(formula) = own.filter(|formula| formula.is_block) {
@@ -232,7 +296,7 @@ fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
         let marker = &first[..first.len() - text.len()];
         let fence_of_item = fence(text);
         let count = match fence_of_item {
-            Some(fence) => fenced_lines(lines, fence, marker),
+            Some(fence) => fenced_lines(lines, fence, marker, None),
             None => {
                 let mut count = after_formulas(0, indent);
                 while lines.get(count).is_some_and(|l| is_in_item(l, indent)) {
@@ -290,8 +354,9 @@ fn first_block(note: &[&str], start: usize, formulas: &Formulas) -> Block {
 }
 
 /// The number of lines of the code that a fence opens on the first line, at most to the end of the
-/// list item with this marker.
-fn fenced_lines(lines: &[&str], fence: &str, marker: &str) -> usize {
+/// list item with this marker. `next` is the line of the next fence like it, and the line after its
+/// code.
+fn fenced_lines(lines: &[&str], fence: &str, marker: &str, next: Option<(usize, usize)>) -> usize {
     let column = indent_width(&blank(marker)) + 4;
     let is_outside =
         |l: &str| !marker.is_empty() && !is_blank(l) && indent_width(l) <= indent_width(marker);
@@ -300,8 +365,9 @@ fn fenced_lines(lines: &[&str], fence: &str, marker: &str) -> usize {
         indent_width(l) < column
             && more.is_some_and(|more| more.chars().all(|c| fence.starts_with(c)))
     };
-    let end = (1..lines.len()).find(|&i| is_outside(lines[i]) || closes(lines[i]));
-    end.map_or(lines.len(), |i| i + usize::from(!is_outside(lines[i])))
+    let (last, end_below) = next.unwrap_or((lines.len() - 1, lines.len()));
+    let end = (1..=last).find(|&i| is_outside(lines[i]) || closes(lines[i]));
+    end.map_or(end_below, |i| i + usize::from(!is_outside(lines[i])))
 }
 
 fn starts_block(line: &str) -> bool {
@@ -321,17 +387,19 @@ fn is_text_only(text: &str) -> bool {
 /// Double braces after a command, `^`, `_` or another brace are LaTeX.
 fn has_card(text: &str) -> bool {
     let masked = mask_inline(text);
-    let is_cloze = |at: usize| {
+    let opens_cloze = |at: &usize| {
         let is_letter = |c: char| c.is_ascii_alphabetic();
         let latex = ['\\', '^', '_', '}'];
-        masked[at..].starts_with("{{")
-            && masked[at + 2..].contains("}}")
-            && !masked[..at].trim_end_matches(is_letter).ends_with(latex)
+        masked[*at..].starts_with("{{")
+            && !masked[..*at].trim_end_matches(is_letter).ends_with(latex)
     };
+    let mut places = masked.char_indices().map(|(at, _)| at);
     [">>", "<<", "<>", "::", ";;"]
         .iter()
         .any(|d| masked.contains(d))
-        || masked.char_indices().any(|(at, _)| is_cloze(at))
+        || places
+            .find(opens_cloze)
+            .is_some_and(|at| masked[at + 2..].contains("}}"))
 }
 
 /// Whether a formula starts here, unlike `$$ is the shell`, which is text.
@@ -511,6 +579,8 @@ fn find_formulas(lines: &[&str]) -> Formulas {
     let (mut empty, mut code) = (count, count);
     // Whether this `$$` at the end is in a text that has an id or goes on, but not with a card.
     let mut closes_text = false;
+    // The next fence with the same marker, and the line after its code.
+    let mut fences = HashMap::new();
     for (i, line) in lines.iter().enumerate().rev() {
         let text_cost = |line: &str| {
             if has_long_id(line) {
@@ -634,7 +704,10 @@ fn find_formulas(lines: &[&str]) -> Formulas {
         }
         (cost[i], apart[i]) = if let Some(fence) = fence(text) {
             // The id of code in a list item is on the line of the fence and stays visible.
-            let end = i + fenced_lines(&lines[i..], fence, marker);
+            let below = fences.get(&(marker, fence));
+            let below = below.map(|(line, end)| (line - i, end - i));
+            let end = i + fenced_lines(&lines[i..], fence, marker, below);
+            fences.insert((marker, fence), (i, end));
             (hide(i + 1, end), false)
         } else {
             let formula = own[i].or(in_text[i].get(&indent).copied());
@@ -907,33 +980,32 @@ pub fn indent_width(line: &str) -> usize {
 /// Overwrites comments, code, math, link targets, URLs and HTML tags with U+0001, one per byte
 /// so that offsets stay valid.
 pub fn mask_inline(text: &str) -> String {
-    let matchers = [
-        comment,
-        code_span,
-        math,
-        wikilink,
-        |s: &str| link_target(s).map(|(_, len)| len),
-        url,
-        html_tag,
-    ];
-    matchers
-        .into_iter()
-        .fold(text.to_owned(), |text, matcher| mask(&text, matcher))
+    let masked = mask(text, comment());
+    let masked = mask_ranges(&masked, code_spans(&masked));
+    let masked = mask(&masked, math());
+    let masked = mask(&masked, wikilink());
+    let mut target = link_target();
+    let masked = mask(&masked, |s| Some(target(s)?.1));
+    let masked = mask(&masked, url());
+    mask(&masked, html_tag)
 }
 
 /// The label of a link, a tag or the block id at the start of what is left of a line from
 /// `mask_inline`. Another link in them would break them.
-pub(crate) fn unlinkable(s: &str) -> Option<usize> {
-    if let Some(label) = s.strip_prefix('[') {
-        return closed(s, label, |c| matches!(c, ']' | '\u{1}'), "\u{1}");
+pub(crate) fn unlinkable() -> impl FnMut(&str) -> Option<usize> {
+    let mut end = Ahead::default();
+    move |s| {
+        if let Some(label) = s.strip_prefix('[') {
+            return end.closed(s, label, |c| matches!(c, ']' | '\u{1}'), "\u{1}");
+        }
+        if let Some(tag) = s.strip_prefix('#') {
+            let rest = tag.trim_start_matches(is_tag_char);
+            return (rest.len() < tag.len()).then(|| s.len() - rest.len());
+        }
+        let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
+        let rest = id.trim_start_matches(is_id_char);
+        (rest.len() < id.len() && is_blank(rest)).then_some(s.len())
     }
-    if let Some(tag) = s.strip_prefix('#') {
-        let rest = tag.trim_start_matches(is_tag_char);
-        return (rest.len() < tag.len()).then(|| s.len() - rest.len());
-    }
-    let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
-    let rest = id.trim_start_matches(is_id_char);
-    (rest.len() < id.len() && trim(rest).is_empty()).then_some(s.len())
 }
 
 /// `line` is the line of the note that `text` starts on.
@@ -942,11 +1014,12 @@ pub fn extract_links(text: &str, line: usize) -> Vec<Link> {
 }
 
 fn with_line(links: Vec<FoundLink>, text: &str, line: usize) -> impl Iterator<Item = Link> {
+    let ends: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
     links.into_iter().map(move |link| Link {
         target: link.target,
         embed: link.embed,
         is_markdown: link.is_markdown,
-        line: line + text[..link.place.start].matches('\n').count(),
+        line: line + ends.partition_point(|end| *end < link.place.start),
     })
 }
 
@@ -994,20 +1067,20 @@ fn property_links(raw: &str) -> Vec<FoundLink> {
 }
 
 fn mask_spans(text: &str) -> String {
-    mask(&mask(text, code_span), html_comment)
+    mask(&mask_ranges(text, code_spans(text)), html_comment())
 }
 
 /// The wikilinks and then the Markdown links to files in `text` where `code`, the same with a mask
 /// over some of it, has them.
 fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
-    let is_embed = |start: usize| code[start..].starts_with('!');
     let hashes = |place: &Range<usize>| {
         let found = text[place.clone()].match_indices('#');
         found.map(|(at, _)| place.start + at).collect()
     };
     let mut links = Vec::new();
-    for link in find_all(code, wikilink) {
-        let start = link.start + if is_embed(link.start) { 3 } else { 2 };
+    for link in find_all(code, wikilink()) {
+        let embed = code[link.start..].starts_with('!');
+        let start = link.start + if embed { 3 } else { 2 };
         let inside = &code[start..link.end - 2];
         let (name, rest) = inside.split_at(inside.find('|').unwrap_or(inside.len()));
         // In a table, a backslash keeps the `|` from starting a new cell.
@@ -1019,23 +1092,33 @@ fn find_links(text: &str, code: &str) -> Vec<FoundLink> {
                 hashes: hashes(&(start..end)),
                 place: start..end,
                 target: target.to_owned(),
-                embed: is_embed(link.start),
+                embed,
                 is_markdown: false,
                 quote: None,
             });
         }
     }
-    for link in find_all(code, |s| markdown_link(s).map(|(_, len)| len)) {
-        let found = &code[link.clone()];
-        if let Some((target, _)) = markdown_link(found)
-            && is_file(found[target.clone()].split('#').next().unwrap_or_default())
-        {
-            let place = link.start + target.start..link.start + target.end;
+    let mut target = link_target();
+    let mut at = 0;
+    while let Some(label) = code[at..].find('[').map(|start| at + start)
+        && let Some(len) = code[label..].find([']', '\n'])
+    {
+        let close = label + len;
+        at = close + 1;
+        if !code[close..].starts_with("](") {
+            continue;
+        }
+        let Some((place, len)) = target(&code[close..]) else {
+            continue;
+        };
+        at = close + len;
+        let place = close + place.start..close + place.end;
+        if is_file(code[place.clone()].split('#').next().unwrap_or_default()) {
             links.push(FoundLink {
                 target: decode_target(&text[place.clone()]),
                 hashes: hashes(&place),
                 place,
-                embed: is_embed(link.start),
+                embed: code[..label].ends_with('!'),
                 is_markdown: true,
                 quote: None,
             });
@@ -1207,8 +1290,12 @@ pub(crate) fn is_letter_or_number(c: char) -> bool {
     matches!(c.general_category_group(), Letter | Number)
 }
 
-/// The matches of `matcher`, which returns the length of the match a string starts with.
-pub(crate) fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> Vec<Range<usize>> {
+/// The matches of `matcher`, which returns the length of the match a string starts with. It sees
+/// the text from every place on, so what it gets only becomes shorter.
+pub(crate) fn find_all(
+    text: &str,
+    mut matcher: impl FnMut(&str) -> Option<usize>,
+) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
@@ -1219,44 +1306,109 @@ pub(crate) fn find_all(text: &str, matcher: impl Fn(&str) -> Option<usize>) -> V
     found
 }
 
-pub(crate) fn mask(text: &str, matcher: fn(&str) -> Option<usize>) -> String {
+pub(crate) fn mask(text: &str, matcher: impl FnMut(&str) -> Option<usize>) -> String {
+    mask_ranges(text, find_all(text, matcher))
+}
+
+fn mask_ranges(text: &str, ranges: Vec<Range<usize>>) -> String {
     let mut masked = text.to_owned();
-    for found in find_all(text, matcher) {
-        masked.replace_range(found.clone(), &"\u{1}".repeat(found.len()));
+    for range in ranges {
+        let mask = "\u{1}".repeat(range.len());
+        masked.replace_range(range, &mask);
     }
     masked
 }
 
-pub(crate) fn delimited(s: &str, open: &str, close: &str) -> Option<usize> {
-    let inside = s.strip_prefix(open)?.find(close)?;
-    Some(open.len() + inside + close.len())
+/// Remembers what a matcher found further on. Without it, every bracket that nothing closes would
+/// search the rest of the text again.
+#[derive(Default)]
+struct Ahead {
+    /// How much of the text is left where the last search ended, or nothing if it found nothing.
+    left: Option<Option<usize>>,
 }
 
-/// The length of `s` through `close`, if that is what the first `stop` in its end `rest` is.
-fn closed(s: &str, rest: &str, stop: impl Fn(char) -> bool, close: &str) -> Option<usize> {
-    let end = rest.find(stop)?;
-    let is_closed = rest[end..].starts_with(close);
-    is_closed.then(|| s.len() - rest.len() + end + close.len())
+impl Ahead {
+    fn find(&mut self, s: &str, search: impl FnOnce(&str) -> Option<usize>) -> Option<usize> {
+        let left = match self.left {
+            Some(left) if left.is_none_or(|left| left <= s.len()) => left,
+            _ => search(s).map(|at| s.len() - at),
+        };
+        self.left = Some(left);
+        left.map(|left| s.len() - left)
+    }
+
+    /// The length of `s` through `close`, if that is what the first `stop` in its end `rest` is.
+    fn closed(
+        &mut self,
+        s: &str,
+        rest: &str,
+        stop: impl Fn(char) -> bool,
+        close: &str,
+    ) -> Option<usize> {
+        let end = self.find(rest, |rest| rest.find(stop))?;
+        let is_closed = rest[end..].starts_with(close);
+        is_closed.then(|| s.len() - rest.len() + end + close.len())
+    }
 }
 
-fn html_comment(s: &str) -> Option<usize> {
-    delimited(s, "<!--", "-->")
+pub(crate) fn delimited(
+    open: &'static str,
+    close: &'static str,
+) -> impl FnMut(&str) -> Option<usize> {
+    let mut end = Ahead::default();
+    move |s| {
+        let rest = s.strip_prefix(open)?;
+        let inside = end.find(rest, |rest| rest.find(close))?;
+        Some(open.len() + inside + close.len())
+    }
 }
 
-fn comment(s: &str) -> Option<usize> {
-    html_comment(s).or_else(|| delimited(s, "%%", "%%"))
+fn html_comment() -> impl FnMut(&str) -> Option<usize> {
+    delimited("<!--", "-->")
 }
 
-/// Closes at as many backticks as it opens with, or at fewer if there are none.
-fn code_span(s: &str) -> Option<usize> {
-    let ticks = s.len() - s.trim_start_matches('`').len();
-    (1..=ticks)
-        .rev()
-        .find_map(|n| delimited(s, &s[..n], &s[..n]))
+fn comment() -> impl FnMut(&str) -> Option<usize> {
+    let (mut html, mut obsidian) = (html_comment(), delimited("%%", "%%"));
+    move |s| html(s).or_else(|| obsidian(s))
 }
 
-fn math(s: &str) -> Option<usize> {
-    delimited(s, "$$", "$$").or_else(|| inline_math(s))
+/// Each closes at as many backticks as it opens with, or at fewer if there are none.
+fn code_spans(text: &str) -> Vec<Range<usize>> {
+    let runs = find_all(text, |s| {
+        let ticks = s.len() - s.trim_start_matches('`').len();
+        (ticks > 0).then_some(ticks)
+    });
+    let mut longest_below = vec![0; runs.len()];
+    for i in (1..runs.len()).rev() {
+        longest_below[i - 1] = longest_below[i].max(runs[i].len());
+    }
+    let mut spans = Vec::new();
+    let (mut i, mut start) = (0, 0);
+    while i < runs.len() {
+        start = runs[i].start.max(start);
+        let len = runs[i].end - start;
+        let ticks = len.min(longest_below[i]).max(len / 2);
+        if ticks == 0 {
+            i += 1;
+            continue;
+        }
+        let mut close = start + ticks;
+        if close + ticks > runs[i].end {
+            i += 1;
+            while runs[i].len() < ticks {
+                i += 1;
+            }
+            close = runs[i].start;
+        }
+        spans.push(start..close + ticks);
+        start = close + ticks;
+    }
+    spans
+}
+
+fn math() -> impl FnMut(&str) -> Option<usize> {
+    let mut block = delimited("$$", "$$");
+    move |s| block(s).or_else(|| inline_math(s))
 }
 
 fn inline_math(s: &str) -> Option<usize> {
@@ -1276,27 +1428,52 @@ fn inline_math(s: &str) -> Option<usize> {
     None
 }
 
-fn wikilink(s: &str) -> Option<usize> {
-    let rest = s.strip_prefix('!').unwrap_or(s).strip_prefix("[[")?;
-    closed(s, rest, |c| matches!(c, ']' | '\n'), "]]")
+fn wikilink() -> impl FnMut(&str) -> Option<usize> {
+    let mut end = Ahead::default();
+    move |s| {
+        let rest = s.strip_prefix('!').unwrap_or(s).strip_prefix("[[")?;
+        end.closed(s, rest, |c| matches!(c, ']' | '\n'), "]]")
+    }
 }
 
 /// The target and the length of what follows the label of a Markdown link: the target, in `<>` or
 /// with brackets in pairs, and maybe a title.
-fn link_target(s: &str) -> Option<(Range<usize>, usize)> {
-    let inside = skip_blanks(s.strip_prefix("](")?);
-    let start = s.len() - inside.len();
-    let len = |rest: &str| s.len() - rest.len();
-    if let Some(quoted) = inside.strip_prefix('<') {
-        let end = quoted.find(['<', '>', '\n'])?;
-        let rest = after_title(quoted[end..].strip_prefix('>')?)?;
-        return Some((start + 1..start + 1 + end, len(rest)));
+fn link_target() -> impl FnMut(&str) -> Option<(Range<usize>, usize)> {
+    let mut plain = Ahead::default();
+    // How much is left of the text after a target that is not closed. No other one in it is.
+    let mut open = usize::MAX;
+    move |s| {
+        let inside = s.strip_prefix("](")?;
+        if s.len() > open {
+            return None;
+        }
+        let target = skip_blanks(inside);
+        let start = s.len() - target.len();
+        let len = |rest: &str| s.len() - rest.len();
+        if let Some(quoted) = target.strip_prefix('<') {
+            let end = quoted.find(['<', '>', '\n'])?;
+            let rest = after_title(quoted[end..].strip_prefix('>')?)?;
+            return Some((start + 1..start + 1 + end, len(rest)));
+        }
+        let end = plain.find(target, |s| s.find(|c| c == ')' || is_space(c)));
+        let found = [Some(len_in_pairs(target)), end].into_iter().flatten();
+        let mut found = found.filter_map(|end| {
+            let rest = after_title(&target[end..])?;
+            Some((start..start + end, len(rest)))
+        });
+        let found = found.next();
+        if found.is_none() {
+            let ends = |at: usize| {
+                let rest = &inside[at..];
+                let is_apart = |open: &str| rest.starts_with(open);
+                rest.starts_with(|c| c == ')' || is_space(c))
+                    || ["](<", "]( ", "](\t"].into_iter().any(is_apart)
+            };
+            let mut places = inside.char_indices().map(|(at, _)| at);
+            open = inside.len() - places.find(|at| ends(*at)).unwrap_or(inside.len());
+        }
+        found
     }
-    let plain = inside.find(|c| c == ')' || is_space(c))?;
-    [len_in_pairs(inside), plain].into_iter().find_map(|end| {
-        let rest = after_title(&inside[end..])?;
-        Some((start..start + end, len(rest)))
-    })
 }
 
 fn skip_blanks(s: &str) -> &str {
@@ -1317,6 +1494,8 @@ fn len_in_pairs(s: &str) -> usize {
     s.len() - rest.len()
 }
 
+const MAX_LINK_TITLE: usize = 1000;
+
 /// What follows the title, if there is one, and the bracket that closes a link.
 fn after_title(s: &str) -> Option<&str> {
     let rest = skip_blanks(s);
@@ -1328,18 +1507,20 @@ fn after_title(s: &str) -> Option<&str> {
     if rest.len() == s.len() {
         return None;
     }
-    let title = rest[1..].split('\n').next()?;
-    let mut ends = title.match_indices(close);
-    ends.find_map(|(at, _)| skip_blanks(&rest[at + 2..]).strip_prefix(')'))
-}
-
-/// The target and the length of a Markdown link.
-fn markdown_link(s: &str) -> Option<(Range<usize>, usize)> {
-    let label = s.strip_prefix('!').unwrap_or(s).strip_prefix('[')?;
-    let at = closed(s, label, |c| matches!(c, ']' | '\n'), "](")? - 2;
-    let (place, len) = link_target(&s[at..])?;
-    let start = at + place.start;
-    Some((start..at + place.end, at + len))
+    // In UTF-16 units, as in TypeScript.
+    let mut len = 0;
+    for (at, c) in rest[1..].char_indices() {
+        if c == '\n' || len > MAX_LINK_TITLE {
+            return None;
+        }
+        if c == close
+            && let Some(after) = skip_blanks(&rest[at + 2..]).strip_prefix(')')
+        {
+            return Some(after);
+        }
+        len += c.len_utf16();
+    }
+    None
 }
 
 /// Without an extension it can also be `P[X](t)` in a formula.
@@ -1355,14 +1536,17 @@ fn is_file(target: &str) -> bool {
         && !target.contains("://")
 }
 
-fn url(s: &str) -> Option<usize> {
-    if let Some(link) = s.strip_prefix('<') {
-        return closed(s, after_scheme(link)?, |c| c == '>' || is_space(c), ">");
+fn url() -> impl FnMut(&str) -> Option<usize> {
+    let mut end = Ahead::default();
+    move |s| {
+        if let Some(link) = s.strip_prefix('<') {
+            return end.closed(s, after_scheme(link)?, |c| c == '>' || is_space(c), ">");
+        }
+        let rest = after_scheme(s)?.strip_prefix("//")?;
+        let end = rest.find(|c| matches!(c, ')' | '>' | ']') || is_space(c));
+        let len = end.unwrap_or(rest.len());
+        (len > 0).then(|| s.len() - rest.len() + len)
     }
-    let rest = after_scheme(s)?.strip_prefix("//")?;
-    let end = rest.find(|c| matches!(c, ')' | '>' | ']') || is_space(c));
-    let len = end.unwrap_or(rest.len());
-    (len > 0).then(|| s.len() - rest.len() + len)
 }
 
 fn after_scheme(s: &str) -> Option<&str> {
@@ -1375,7 +1559,7 @@ fn html_tag(s: &str) -> Option<usize> {
     if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
         return None;
     }
-    closed(s, name, |c| matches!(c, '<' | '>' | '\n'), ">")
+    Ahead::default().closed(s, name, |c| matches!(c, '<' | '>' | '\n'), ">")
 }
 
 /// An anchor with a broken escape does not keep the name from being decoded.

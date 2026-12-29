@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import { join } from "node:path"
-import { cardsFromNote, dayKey, parseNote } from "@fermate/core"
+import { type Card, type ParsedNote, cardsFromNote, dayKey, parseNote } from "@fermate/core"
 import { Vault, addDemoHistory } from "@fermate/core/node"
 import type { HttpBindings } from "@hono/node-server"
 import { type Context, Hono } from "hono"
@@ -26,7 +26,7 @@ export const LIMITS = {
   open: 20,
   /** The bytes on the disk, with index and trash. */
   copy: 20 * MB,
-  /** How much the index can grow with one note. */
+  /** How much the index can grow with one note, and the text of all cards, which is in the memory. */
   index: 3 * MB,
   allCopies: 1000 * MB,
   entries: 500,
@@ -34,7 +34,7 @@ export const LIMITS = {
   note: 50 * KB,
   /** Of all notes together. Changing a name looks through all of them. */
   notes: 500 * KB,
-  /** Brackets in a note. The time to read one grows with their square. */
+  /** Brackets in a note, as each one takes time in every search for links and cards. */
   brackets: 3000,
   cards: 1000,
   log: 1 * MB,
@@ -96,6 +96,14 @@ const full = () => refusal(503, "demo_full", { "Retry-After": "60" })
 const missing = () => refusal(404, "Not found")
 const busy = (seconds: number) => refusal(429, "demo_busy", { "Retry-After": String(Math.max(1, Math.ceil(seconds))) })
 const tooLarge = () => refusal(413, "demo_limit")
+
+const sizeOfJson = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+
+/** At most what the index takes for a note. The search has each text up to three times and the words apart from it, and the names again with each line. */
+function sizeInIndex(path: string, text: string, { title, frontmatter, blocks, links }: ParsedNote, cards: Card[]): number {
+  const names = Math.min(sizeOfJson([title, path, frontmatter.aliases ?? frontmatter.alias]), 2000)
+  return sizeOfJson(frontmatter) + sizeOfJson(cards) + 5 * (Buffer.byteLength(text) + names * (blocks.length + links.length + cards.length))
+}
 
 /** What a folder takes on the disk. */
 function sizeOf(dir: string): { bytes: number; entries: number } {
@@ -213,8 +221,12 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
       const text = Buffer.from(content).toString()
       const others = copy.vault!.files().filter((f) => f.kind === "note" && f.path !== path)
       if (size > LIMITS.note || others.reduce((sum, f) => sum + f.size, size) > LIMITS.notes || text.replace(/[^[\](){}<>]+/g, "").length > LIMITS.brackets) throw tooLarge()
-      const cards = cardsFromNote(path, parseNote(path, text), text).length
-      if (cards + copy.vault!.cards().filter((c) => c.path !== path).length > LIMITS.cards) throw tooLarge()
+      const note = parseNote(path, text)
+      const cards = cardsFromNote(path, note, text)
+      const all = [...copy.vault!.cards().filter((c) => c.path !== path), ...cards]
+      const index = sizeInIndex(path, text, note, cards)
+      if (all.length > LIMITS.cards || index > LIMITS.index || sizeOfJson(all) > LIMITS.index) throw tooLarge()
+      copy.bytes += index
     }
     copy.bytes += size
   }
