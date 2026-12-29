@@ -23,6 +23,7 @@ const brief = (c: DueCard, withBack = true) => ({
   course: c.course ?? null,
   state: ["new", "learning", "review", "relearning"][c.state],
   due: c.due ?? null,
+  reps: c.reps,
 })
 
 export function createMcpServer(vault: Vault): McpServer {
@@ -137,12 +138,12 @@ export function createMcpServer(vault: Vault): McpServer {
   server.registerTool(
     "grade_card",
     {
-      description: "Record a review for a card key: again (forgot), hard, good or easy (or 1-4). Returns the next due date.",
-      inputSchema: { key: z.string().min(1), rating: z.union([z.enum(["again", "hard", "good", "easy"]), z.number().int().min(1).max(4)]) },
+      description: "Record a review for a card key: again (forgot), hard, good or easy (or 1-4). Returns the next due date. With the reps that the card had when it was shown, a call that is sent again does not count twice.",
+      inputSchema: { key: z.string().min(1), rating: z.union([z.enum(["again", "hard", "good", "easy"]), z.number().int().min(1).max(4)]), reps: z.number().int().min(0).max(100_000).optional() },
     },
-    async ({ key, rating }) => {
+    async ({ key, rating, reps }) => {
       const r = typeof rating === "number" ? (rating as Grade4) : RATINGS[rating]
-      const card = await vault.grade(key, r, { src: "mcp" })
+      const card = await vault.grade(key, r, { src: "mcp", reps })
       return json({ key: card.key, due: card.due, state: brief(card).state })
     },
   )
