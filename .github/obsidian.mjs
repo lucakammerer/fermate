@@ -158,9 +158,13 @@ async function gradeWhileTyping(name, type) {
   const typed = await run(`
     const editor = app.workspace.activeLeaf.view.editor
     ${type}
-    const card = plugin.cards.find((c) => c.path === "${path}" && c.front.includes("question"))
+    const grade = () => plugin.grade(plugin.cards.find((c) => c.path === "${path}" && c.front.includes("question")), 3, 1)
     let error
-    await plugin.grade(card, 3, 1).catch((e) => (error = e.message))
+    await grade().catch(async (e) => {
+      error = e.message
+      await plugin.refresh()
+      await grade()
+    })
     return { editor: editor.getValue(), error }`)
   await sleep(3500)
   const disk = read(path)
@@ -223,7 +227,7 @@ await check("a byte order mark survives an id", async () => {
   if (!/^\uFEFF- Mark >> kept \^g-\w{6}\r\n$/.test(text)) throw new Error(JSON.stringify(text))
 })
 await check("Fermate and the plugin work in one folder at the same time", async () => {
-  const fermate = await Vault.open(vault)
+  const fermate = await Vault.open(vault, { watch: true })
   try {
     writeFileSync(at("Both.md"), "- Zebra >> stripes\n- Zoo >> animals\n")
     await until("the cards in both", async () => (await run(`await plugin.refresh(); return plugin.cards.filter((c) => c.path === "Both.md").length`)) === 2 && fermate.cards().filter((c) => c.path === "Both.md").length === 2)
@@ -247,6 +251,31 @@ await check("Fermate and the plugin work in one folder at the same time", async 
     await press("u")
     await until("the undo in Fermate", () => "undo" in fermate.reviewEntries().at(-1))
     return { notice, both: read("Both.md") }
+  } finally {
+    await fermate.close()
+  }
+})
+await check("both grade 40 new cards of one note at once", async () => {
+  const fermate = await Vault.open(vault, { watch: true })
+  try {
+    writeFileSync(at("Race.md"), Array.from({ length: 80 }, (_, i) => `- Race ${i} >> answer ${i}\n`).join(""))
+    await until("the cards in both", async () => (await run(`await plugin.refresh(); return plugin.cards.filter((c) => c.path === "Race.md").length`)) === 80 && fermate.cards().filter((c) => c.path === "Race.md").length === 80)
+    const before = logged().length
+    const keys = fermate.cards().filter((c) => c.path === "Race.md").map((c) => c.key)
+    const refused = []
+    const own = run(`
+      const cards = plugin.cards.filter((c) => c.path === "Race.md").slice(40)
+      const refused = []
+      for (const c of cards) await plugin.grade(c, 3, 1).catch((e) => refused.push(e.message))
+      return refused`)
+    for (const key of keys.slice(0, 40)) await fermate.grade(key, 3, { src: "web" }).catch((e) => refused.push(e.message))
+    const all = { web: refused, obsidian: await own }
+    await sleep(1000)
+    const text = read("Race.md")
+    const added = logged().slice(before)
+    const orphans = added.filter((e) => !text.includes(` ^${e.key.split(":")[0]}\n`)).map((e) => e.src)
+    const bySrc = (src) => added.filter((e) => e.src === src).length
+    return { refused: all, logged: { web: bySrc("web"), obsidian: bySrc("obsidian") }, "reviews whose id is not in the note": orphans, lines: text.split("\n").length - 1, "cards with two ids": (text.match(/\^g-\w{6} \^g-/g) ?? []).length }
   } finally {
     await fermate.close()
   }
