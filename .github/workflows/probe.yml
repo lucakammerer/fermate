@@ -17,17 +17,18 @@ jobs:
       - run: tar -czf dist.tgz apps/web/dist packages/*/dist
       - uses: actions/upload-artifact@v6
         with: { name: dist, path: dist.tgz }
-      - run: node .github/probe/ports.mjs
   look:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
-        what: [pdf, save, keys]
-    env: { BROWSER: "${{ matrix.browser }}", TIMES: 50 }
+        script: [e2e]
+        part: [1]
+        times: [1]
+    env: { BROWSER: "${{ matrix.browser }}", TIMES: "${{ matrix.times }}", SCRIPT: "${{ matrix.script }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -39,12 +40,4 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: dist }
       - run: tar -xzf dist.tgz
-      - if: matrix.what == 'pdf'
-        run: node .github/probe/pdf.mjs
-      - if: matrix.what == 'save'
-        run: node scripts/e2e-save.mjs TypeScript
-      - if: matrix.what == 'keys'
-        run: |
-          mkdir -p .run/v && FERMATE_VAULT=.run/v FERMATE_WEB_DIR=apps/web/dist node packages/cli/dist/fermate.js serve &
-          curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-          node scripts/e2e-keys.mjs .run/v
+      - run: bash .github/probe/again.sh

@@ -1,0 +1,18 @@
+bad=0
+[ "$SCRIPT" = keys ] && sed -i 's|import { chromium } from "playwright-core"|import playwright from "playwright-core"|; s|await chromium.launch(.*|await playwright[process.env.BROWSER].launch()|' scripts/e2e-keys.mjs && grep -n "launch()" scripts/e2e-keys.mjs
+export FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747
+for i in $(seq $TIMES); do
+  code=0
+  if [ "$SCRIPT" = save ]; then timeout 240 node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 || code=$?
+  else
+    pnpm demo --reset --from demo-vault > /dev/null
+    node packages/cli/dist/fermate.js serve > server.txt 2>&1 & server=$!
+    curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health > /dev/null
+    if [ "$SCRIPT" = keys ]; then file=scripts/e2e-keys.mjs; else file=scripts/e2e.mjs; fi
+    timeout 900 node $file .run/demo-vault > out.txt 2>&1 || code=$?
+    kill $server; wait $server || true
+  fi
+  echo "RUN $SCRIPT $BROWSER $i exit $code, $(grep -c '^ok' out.txt) checks"
+  [ $code = 0 ] || { bad=1; grep -v "^ok" out.txt | cut -c1-600 | head -30; }
+done
+exit $bad
