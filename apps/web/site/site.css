@@ -12,7 +12,7 @@
   --haze: light-dark(#40372f, #e4ddd7);
   /* The photo is multiplied with these. */
   --dusk: light-dark(#fff, #3f3e52);
-  --glow: light-dark(#fff, #6b5f69);
+  --glow: light-dark(#fff3e4, #6b5f69);
   --hover: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.06));
   --press: light-dark(rgb(0 0 0 / 0.085), rgb(255 255 255 / 0.11));
   --accent: light-dark(#935708, #f0b765);
@@ -885,7 +885,7 @@ footer {
 footer::after {
   content: "";
   position: absolute;
-  --mist: color-mix(in srgb, var(--fog) 38%, transparent);
+  --mist: color-mix(in srgb, var(--fog) 46%, transparent);
   z-index: -1;
   inset: 0;
   background: linear-gradient(var(--mist), var(--mist)), url("./hills.webp") 50% 62% / cover, var(--glow);
@@ -1179,6 +1179,9 @@ footer a:hover {
     grid-template-rows: auto 1fr;
     gap: 6px 6%;
     margin-bottom: 56px;
+  }
+  :root:not(.js) .says {
+    grid-column: 1;
   }
   :root:not(.js) .scene {
     grid-area: 1 / 2 / 3;
