@@ -939,9 +939,11 @@ impl Vault {
     /// The path as in the index. Ignored files and those outside of the vault have none.
     pub(crate) fn canonical(&self, path: &str) -> Result<String> {
         // Bad zip files leave names with a backslash outside of Windows. There it separates folders
-        // only if there is no such file.
-        let file = self.root.join(path.trim_start_matches('/'));
-        let is_name = cfg!(not(windows)) && path.contains('\\') && file.exists();
+        // only if no file or folder of the path has it in its name.
+        let file = path.trim_start_matches('/');
+        let mut places = folders_above(file).chain([file]);
+        let is_name = cfg!(not(windows))
+            && places.any(|place| place.contains('\\') && self.root.join(place).exists());
         let slashes = if is_name {
             path.to_owned()
         } else {
@@ -1231,7 +1233,10 @@ impl Vault {
             if files.is_empty() || !full.exists() {
                 return Err(Error::NotFound(from.to_owned()));
             }
-            vault.expect_folders(from)?;
+            if vault.is_linked(from) {
+                let reason = format!("{from} is a link or behind one");
+                return Err(Error::InvalidPath(reason));
+            }
             expect_free()?;
             // The index reads them again after the move, which is too late for an error.
             let mut found = Vec::new();

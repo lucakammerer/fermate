@@ -334,8 +334,8 @@ export class Vault extends EventEmitter {
   }
 
   abs(rel: string): string {
-    // Bad zip files leave names with a backslash outside of Windows. There it separates folders only if there is no such file.
-    const isName = sep === "/" && rel.includes("\\") && existsSync(join(this.root, rel))
+    // Bad zip files leave names with a backslash outside of Windows. There it separates folders only if no file or folder of the path has it in its name.
+    const isName = sep === "/" && [...foldersOf(rel), rel].some((path) => path.includes("\\") && existsSync(join(this.root, path)))
     const clean = (isName ? rel : rel.replace(/\\/g, "/")).replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
@@ -870,7 +870,7 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-      this.expectFolders(from)
+      if (this.isLinked(from)) throw new Error(`Invalid path: ${from} is a link or behind one`)
       // What was only a file until now can become a note.
       for (const file of files) this.allow(placeOf(file), noteKind(file) === noteKind(placeOf(file)) ? "" : this.readRaw(file))
       expectFree()
