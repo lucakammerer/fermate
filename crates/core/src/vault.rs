@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -919,10 +920,12 @@ impl Vault {
             let course = course_of(&card.path, &self.courses).map(|course| course.id.clone());
             Ok(CardRow { card, course })
         })?;
-        cards.sort_by(|a, b| {
-            let paths = self.collator.compare(&a.card.path, &b.card.path);
-            paths.then(a.card.line.cmp(&b.card.line))
-        });
+        let mut paths: Vec<String> = cards.iter().map(|row| row.card.path.clone()).collect();
+        paths.dedup();
+        paths.sort_by(|a, b| self.compare_paths(a, b));
+        let places = paths.into_iter().enumerate();
+        let places: HashMap<String, usize> = places.map(|(place, path)| (path, place)).collect();
+        cards.sort_by_key(|row| (places[&row.card.path], row.card.line));
         // A temporary id that another card has now no longer stands for the one that had it.
         let mut assigned = self.assigned.borrow_mut();
         for card in cards.iter().map(|row| &row.card) {
@@ -964,6 +967,17 @@ impl Vault {
                 cards: row.get(5)?,
             })
         })
+    }
+
+    /// Puts a note before copies like `Note 2` or `Note (conflicted copy)`, also if they are of its
+    /// folder.
+    fn compare_paths(&self, a: &str, b: &str) -> Ordering {
+        let [x, y] = [a, b].map(|path| {
+            let path = strip_extension(path, "md").unwrap_or(path);
+            path.replace('/', "\t")
+        });
+        let names = self.collator.compare(&x, &y);
+        names.then_with(|| self.collator.compare(a, b))
     }
 
     /// The path as in the index. Ignored files and those outside of the vault have none.
@@ -1443,7 +1457,7 @@ impl Vault {
             })
         })?;
         Ok(places.into_iter().min_by(|a, b| {
-            let paths = self.collator.compare(&a.path, &b.path);
+            let paths = self.compare_paths(&a.path, &b.path);
             paths.then(a.line.cmp(&b.line))
         }))
     }

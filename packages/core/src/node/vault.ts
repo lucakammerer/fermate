@@ -82,6 +82,12 @@ function inode(path: string, hidden?: number): number | undefined {
   }
 }
 
+/** Puts a note before copies like "Note 2" or "Note (conflicted copy)", also if they are of its folder. */
+const comparePaths = (a: string, b: string) => {
+  const [x, y] = [a, b].map((path) => path.replace(/\.md$/i, "").replaceAll("/", "\t"))
+  return x.localeCompare(y) || a.localeCompare(b)
+}
+
 export class NotFoundError extends Error {}
 
 /** Where a link leads. */
@@ -825,7 +831,7 @@ export class Vault extends EventEmitter {
   locateBlock(blockId: string): { path: string; line: number } | undefined {
     const found = this.db.prepare("SELECT path, line FROM ids WHERE bid = ?").all(blockId) as { path: string; line: number }[]
     // The same note of several copies as in `cards`.
-    return found.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)[0]
+    return found.sort((a, b) => comparePaths(a.path, b.path) || a.line - b.line)[0]
   }
 
   async updateBlock(blockId: string, text: string): Promise<{ path: string; hash: string }> {
@@ -1035,7 +1041,8 @@ export class Vault extends EventEmitter {
         const c = JSON.parse(r.data) as Card
         return { ...c, course: courseOf(c.path, this.courses)?.id }
       })
-      cards.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+      const places = new Map([...new Set(cards.map((c) => c.path))].sort(comparePaths).map((path, i) => [path, i]))
+      cards.sort((a, b) => places.get(a.path)! - places.get(b.path)! || a.line - b.line)
       const before = this.cardMap
       // A copied note has the same ids, the first one counts.
       this.cardMap = new Map()
