@@ -1137,23 +1137,23 @@ for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear
 // The first picture is the finished page: nothing moves and no word is added after it. The Rust server does not put the data into the page yet.
 if (await page.locator("#start").count()) {
   const start = await browser.newContext({ ...VISITOR, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
-  await start.addInitScript((waits) => {
+  await start.addInitScript((isFirefox) => {
     window.moved = 0
     new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
+    // In its first frame Firefox leaves the path out of `innerText`, although it is in the page.
+    window.words = () => (isFirefox ? document.getElementById("root")?.textContent : document.body.innerText)
     const look = () => {
-      // Firefox leaves out the path the first time, although it is there.
-      void document.body.innerText
-      window.first = document.body.innerText
-      if (waits && !window.first) window.requestAnimationFrame(look)
+      window.first = window.words()
+      // It also does not know `blocking="render"` and shows the empty ground before the app is there.
+      if (isFirefox && !window.first) window.requestAnimationFrame(look)
     }
     window.requestAnimationFrame(look)
-    // Firefox does not know `blocking="render"` and shows the empty ground before the app is there.
   }, engine === "firefox")
   for (const path of ["/", "/review", "/plan", "/courses?course=Linear%20Algebra", "/notes", "/note/Inbox.md", "/search?q=cache"]) {
     const tab = await start.newPage()
     await tab.goto(base + path, { waitUntil: "networkidle" })
     await tab.waitForTimeout(500)
-    const { moved, first, last } = await tab.evaluate(() => ({ moved: window.moved, first: window.first, last: document.body.innerText }))
+    const { moved, first, last } = await tab.evaluate(() => ({ moved: window.moved, first: window.first, last: window.words() }))
     check(moved < 0.002 && first === last, `the first picture of ${path} is complete ${moved || ""} ${first === last ? "" : JSON.stringify([first, last])}`)
     await tab.close()
   }
