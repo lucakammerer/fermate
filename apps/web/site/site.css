@@ -9,7 +9,7 @@
   /* The mist of the photo, below the scenes and over the hills. */
   --fog: light-dark(#f2e9dc, #37312e);
   /* On the photo. */
-  --haze: light-dark(#4b4139, #e4ddd7);
+  --haze: light-dark(#40372f, #e4ddd7);
   /* The photo is multiplied with these. */
   --dusk: light-dark(#fff, #3f3e52);
   --glow: light-dark(#fff, #6b5f69);
@@ -21,7 +21,7 @@
   --spring: linear(0, 0.063, 0.204, 0.37, 0.531, 0.669, 0.781, 0.865, 0.925, 0.966, 0.991, 1.006, 1.013, 1.015, 1.015, 1.013, 1.01, 1.008, 1.005, 1.004, 1.002, 1.001, 1.001, 1, 1);
   --smooth: linear(0, 0.055, 0.173, 0.31, 0.442, 0.559, 0.657, 0.737, 0.801, 0.85, 0.888, 0.917, 0.939, 0.955, 0.967, 0.976, 0.983, 0.987, 0.991, 0.993, 0.995, 0.997, 0.998, 0.998, 1);
   --shadow: 0 0 0 0.5px var(--line), 0 24px 60px -10px light-dark(rgb(74 46 28 / 0.22), rgb(0 0 0 / 0.42));
-  --shadow-card: 0 0 0 0.5px var(--line), 0 10px 34px light-dark(rgb(74 46 28 / 0.13), rgb(0 0 0 / 0.28));
+  --shadow-card: 0 0 0 0.5px var(--line), 0 6px 22px light-dark(rgb(74 46 28 / 0.07), rgb(0 0 0 / 0.2));
   --radius: 14px;
   --code: ui-monospace, SFMono-Regular, Menlo, monospace;
   background: var(--page);
@@ -159,7 +159,7 @@ h2 {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(transparent 36%, var(--fog) 80%);
+  background: linear-gradient(transparent 28%, var(--fog) 72%);
 }
 .hills picture {
   display: block;
@@ -355,7 +355,7 @@ h1 {
 }
 /* All scenes fill the same frame. */
 .scene {
-  --pad: clamp(28px, 3.6vw, 48px);
+  --pad: clamp(28px, 3.2vw, 42px);
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -427,7 +427,7 @@ h1 {
   display: grid;
   align-content: center;
   gap: 6px;
-  min-height: 156px;
+  min-height: 190px;
   text-align: center;
   text-wrap: balance;
   overflow-wrap: anywhere;
@@ -742,8 +742,9 @@ input::-moz-range-thumb {
   align-self: end;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  margin: 24px 20px 20px;
+  gap: 4px;
+  margin: 20px;
+  padding: 18px 20px;
   transform-origin: 50% 0;
   transition: transform 0.5s var(--spring), opacity 0.2s;
 }
@@ -756,8 +757,8 @@ input::-moz-range-thumb {
   color: var(--mute);
 }
 .input {
-  min-height: 38px;
-  margin-bottom: 6px;
+  min-height: 40px;
+  margin-bottom: 4px;
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--wash);
@@ -786,7 +787,7 @@ input::-moz-range-thumb {
 
 #folder .sheet {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
 }
@@ -859,7 +860,7 @@ pre {
 .command pre {
   flex: 1 1 auto;
   max-width: 100%;
-  padding: 0 14px 12px 0;
+  padding-bottom: 12px;
 }
 .command button {
   min-height: 44px;
@@ -884,10 +885,11 @@ footer {
 footer::after {
   content: "";
   position: absolute;
+  --mist: color-mix(in srgb, var(--fog) 38%, transparent);
   z-index: -1;
   inset: 0;
-  background: var(--glow) url("./hills.webp") 50% 62% / cover;
-  background-blend-mode: multiply;
+  background: linear-gradient(var(--mist), var(--mist)), url("./hills.webp") 50% 62% / cover, var(--glow);
+  background-blend-mode: normal, multiply;
   mask-image: linear-gradient(transparent 20%, rgb(0 0 0 / 0.16) 38%, rgb(0 0 0 / 0.6) 64%, rgb(0 0 0 / 0.85));
 }
 footer div {
@@ -944,7 +946,7 @@ footer a:hover {
   }
   .js .scene {
     grid-area: 1 / 2 / -1;
-    min-height: 600px;
+    min-height: 570px;
   }
   .js .features li:not(.on) > .scene {
     display: none;
@@ -954,9 +956,10 @@ footer a:hover {
   }
   .features h3 button {
     position: relative;
-    width: 100%;
+    width: calc(100% + 16px);
     min-height: 48px;
-    padding: 11px 0;
+    margin-inline: -8px;
+    padding: 11px 8px;
     font-weight: 400;
     color: var(--mute);
     transition: color 0.2s;
@@ -965,7 +968,7 @@ footer a:hover {
   .features h3 button::before {
     content: "";
     position: absolute;
-    left: -16px;
+    left: -8px;
     top: 14px;
     width: 3px;
     height: 20px;
@@ -973,6 +976,10 @@ footer a:hover {
     background: var(--accent);
     transform: scaleY(0);
     transition: transform 0.4s var(--spring);
+  }
+  .features h3 button:focus-visible {
+    outline-offset: -3px;
+    border-radius: 11px;
   }
   .on h3 button::before {
     transform: none;
@@ -1064,7 +1071,7 @@ footer a:hover {
     height: 44px;
   }
   #line .sheet:first-child {
-    min-height: 222px;
+    min-height: 240px;
   }
   .pile article {
     padding-inline: 22px;
@@ -1096,7 +1103,7 @@ footer a:hover {
     padding-bottom: 200px;
   }
   footer::after {
-    background-image: url("./hills-tall.webp");
+    background-image: linear-gradient(var(--mist), var(--mist)), url("./hills-tall.webp");
   }
   footer span {
     width: 100%;
@@ -1162,20 +1169,29 @@ footer a:hover {
 :root:not(.js) .land {
   padding-bottom: 260px;
 }
-:root:not(.js) .features li + li {
-  margin-top: 56px;
+:root:not(.js) .scene > * {
+  animation: none;
 }
-:root:not(.js) .features li {
-  max-width: 620px;
-}
-:root:not(.js) .scene {
-  margin-top: 22px;
+@media (min-width: 821px) {
+  :root:not(.js) .features > ul > li {
+    display: grid;
+    grid-template-columns: 34% 60%;
+    grid-template-rows: auto 1fr;
+    gap: 6px 6%;
+    margin-bottom: 56px;
+  }
+  :root:not(.js) .scene {
+    grid-area: 1 / 2 / 3;
+  }
 }
 
 @media (forced-colors: active) {
   .hills,
   footer::after {
     display: none;
+  }
+  .top {
+    backdrop-filter: none;
   }
   .window,
   .scene,
@@ -1227,6 +1243,7 @@ footer a:hover {
   .top nav,
   .go,
   .valley,
+  .says span,
   .command button,
   input[type="range"] {
     display: none;
@@ -1235,8 +1252,10 @@ footer a:hover {
   footer {
     padding-bottom: 0;
   }
-  .scene {
+  .features > ul > li {
     break-inside: avoid;
+  }
+  .scene {
     print-color-adjust: exact;
   }
 }
