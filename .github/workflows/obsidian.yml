@@ -33,7 +33,7 @@ jobs:
           mkdir shots
           ffmpeg -loglevel error -f x11grab -framerate 10 -video_size 1280x800 -i :99 -pix_fmt yuv420p shots/review.mp4 & film=$!
           failed=0
-          node .github/obsidian.mjs "$RUNNER_TEMP/obsidian/squashfs-root" shots || failed=1
+          pnpm exec tsx .github/obsidian.mjs "$RUNNER_TEMP/obsidian/squashfs-root" shots || failed=1
           kill -INT $film
           wait $film || true
           exit $failed

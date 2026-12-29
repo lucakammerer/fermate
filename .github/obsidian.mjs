@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Vault } from "../packages/core/src/node/index.ts"
 
 const [root, shots] = process.argv.slice(2)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -117,7 +118,7 @@ await check("a grade writes the id into the note and the review into the log", a
   await sleep(500)
   await shot("03 next card")
   const id = entry.key.split(":")[0]
-  if (!read("Bio.md").includes(` ^${id}\n`)) throw new Error(`No ${id} in ${read("Bio.md")}`)
+  if (!read("Bio.md").includes(`- Nucleus >> DNA ^${id}\n`)) throw new Error(`No ${id} in ${read("Bio.md")}`)
   return { entry, line: read("Bio.md").split("\n").find((l) => l.includes(id)), modal: await modal() }
 })
 await check("Space that is held down gives no grade", async () => {
@@ -221,9 +222,41 @@ await check("a byte order mark survives an id", async () => {
   const text = read("Mark.md")
   if (!/^\uFEFF- Mark >> kept \^g-\w{6}\r\n$/.test(text)) throw new Error(JSON.stringify(text))
 })
-await check("what Obsidian does on phones to append and process", async () => {
-  const src = await run(`const src = [...document.scripts].map((s) => s.src).find((s) => /app\\.js/.test(s)); const text = await (await fetch(src)).text(); return ["appendFile", ".prototype.process=", "modified externally", ".append=function"].flatMap((w) => [...text.matchAll(new RegExp(w.replace(/[.]/g, "\\\\."), "g"))].slice(0, 6).map((m) => w + " @ " + text.slice(Math.max(0, m.index - 300), m.index + 700)))`)
-  writeFileSync(join(shots, "app.js.txt"), src.join("\n\n=====\n\n"))
+await check("Fermate and the plugin work in one folder at the same time", async () => {
+  const fermate = await Vault.open(vault)
+  try {
+    writeFileSync(at("Both.md"), "- Zebra >> stripes\n- Zoo >> animals\n")
+    await until("the cards in both", async () => (await run(`await plugin.refresh(); return plugin.cards.filter((c) => c.path === "Both.md").length`)) === 2 && fermate.cards().filter((c) => c.path === "Both.md").length === 2)
+    const queues = [await run(`return plugin.queue().map((c) => c.key)`), fermate.queue().map((c) => c.key)]
+    same(queues[0], queues[1])
+    await open()
+    await press(" ")
+    await sleep(500)
+    const shown = fermate.queue()[0]
+    const { key } = await fermate.grade(shown.key, 1, { src: "web" })
+    await press("3")
+    await sleep(1000)
+    const notice = await run(`return [...document.querySelectorAll(".notice")].map((n) => n.textContent).join()`)
+    await shot("08 graded elsewhere")
+    same(logged().filter((e) => e.key === key).map((e) => e.src), ["web"])
+    const before = logged().length
+    await press(" ")
+    await sleep(500)
+    await press("4")
+    await until("the review of the plugin in Fermate", () => fermate.reviewEntries().length === before + 1)
+    await press("u")
+    await until("the undo in Fermate", () => "undo" in fermate.reviewEntries().at(-1))
+    return { notice, both: read("Both.md") }
+  } finally {
+    await fermate.close()
+  }
+})
+await check("typing in a note with 10,000 cards", async () => {
+  writeFileSync(at("Large.md"), Array.from({ length: 10_000 }, (_, i) => `- Question ${i} >> an answer that has some more words\n`).join(""))
+  await sleep(3000)
+  await run(`await app.workspace.getLeaf().openFile(app.vault.getAbstractFileByPath("Large.md"), { state: { mode: "source" } })`)
+  await sleep(1500)
+  return run(`const e = app.workspace.activeLeaf.view.editor; const t = []; for (let i = 0; i < 20; i++) { const s = performance.now(); e.replaceRange("x", { line: 5, ch: 5 }); t.push(Math.round(performance.now() - s)) } return "ms for each key: " + t.join(" ")`)
 })
 
 console.log("LOG", JSON.stringify(logged()))
