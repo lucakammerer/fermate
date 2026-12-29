@@ -424,16 +424,17 @@ it("gives no card the id of another one", async () => {
 
 it("keeps the reviews of a log that another program starts at the same time", async () => {
   const { app, hidden } = fakeApp({ "Bio.md": TWO })
-  const { exists } = app.vault.adapter
-  app.vault.adapter.exists = async (p) => {
-    const found = await exists(p)
-    if (p === LOG && plugin.cards.length) hidden.set(LOG, hidden.get(LOG) ?? review("web", "g-bbbbbb:f"))
-    return found
-  }
   const plugin = new (FermatePlugin as unknown as new (app: unknown) => InstanceType<typeof FermatePlugin>)(app)
   plugin.status = plugin.addStatusBarItem() as never
   await plugin.refresh()
-  await plugin.grade(plugin.cards.find((c) => c.key === "g-aaaaaa:f")!, 3, 1200)
+  const { exists } = app.vault.adapter
+  app.vault.adapter.exists = async (p) => {
+    const found = await exists(p)
+    if (p === LOG && !found) hidden.set(LOG, review("web", "g-bbbbbb:f"))
+    return found
+  }
+  await plugin.log(JSON.parse(review("own", "g-aaaaaa:f")))
+  await plugin.refresh()
   expect([...plugin.states.keys()].sort()).toEqual(["g-aaaaaa:f", "g-bbbbbb:f"])
 })
 
