@@ -59,10 +59,12 @@ export async function setUp(web, { env = {}, files = {} } = {}) {
         if (net.eventsFor && line.includes("/api/events")) setTimeout(() => client.destroy(), net.eventsFor)
         setTimeout(() => up.writable && up.write(data), net.lag)
       })
-      up.pipe(client)
+      const wait = Math.random() * (net.uneven ?? 0)
+      if (wait) up.on("data", (data) => setTimeout(() => client.writable && client.write(data), wait)).on("end", () => setTimeout(() => client.end(), wait + 5))
+      else up.pipe(client)
       for (const [a, b] of [[client, up], [up, client]]) {
         sockets.add(a)
-        a.on("error", () => {}).on("close", () => (sockets.delete(a), b.destroy()))
+        a.on("error", () => {}).on("close", () => (sockets.delete(a), setTimeout(() => b.destroy(), net.uneven ? 1000 : 0)))
       }
     })
   const port = await freePort()
