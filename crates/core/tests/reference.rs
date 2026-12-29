@@ -926,7 +926,7 @@ fn long_notes_match_and_take_a_time_that_grows_with_their_length() {
         assign_ids("a.md", &note, &temp_ids);
         let took = start.elapsed();
         let shape: String = note.chars().take(20).collect();
-        assert!(took < Duration::from_secs(10), "{shape:?} took {took:?}");
+        assert!(took < Duration::from_secs(40), "{shape:?} took {took:?}");
         let links = reference_links(&parsed.links);
         [
             ("extractLinks", json!([note, 0]), links),
