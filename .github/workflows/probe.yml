@@ -17,49 +17,37 @@ jobs:
       - run: tar -czf dist.tgz apps/web/dist packages/*/dist
       - uses: actions/upload-artifact@v6
         with: { name: dist, path: dist.tgz }
-  names:
+  save:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: { browser: [chromium, firefox, webkit] }
-    env: { BROWSER: "${{ matrix.browser }}" }
-    steps: &steps
+      matrix: { part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+    env: { BROWSER: webkit }
+    steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps --only-shell chromium $BROWSER
+        timeout-minutes: 5
       - uses: actions/download-artifact@v7
         with: { name: dist }
       - run: tar -xzf dist.tgz
       - run: |
-          sed -i 's/^        }),$/        }, () => Response.error()),/' apps/web/dist/sw.js
-          grep -n "Response.error" apps/web/dist/sw.js
-          node .github/probe/names.mjs
-          tar -xzf dist.tgz
-        if: github.job == 'names'
-      - run: |
-          main=$(grep -oE 'assets/index-[^"]+\.js' apps/web/dist/index.html | head -1)
-          echo ';addEventListener("keydown",()=>{fetch("/api/health");fetch("/uncaught.svg")})' >> "apps/web/dist/$main"
-          echo "RUN with uncaught requests in $main"
-        if: github.job == 'uncaught'
-      - run: |
           bad=0
-          for i in $(seq $TIMES); do node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 && echo "RUN $i green, $(grep -c '^ok' out.txt) checks" || { bad=1; echo "RUN $i red"; grep -E "FAIL|^TypeScript:|Error" out.txt; }; done
+          for i in $(seq 10); do
+            code=0
+            DEBUG=pw:api node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 & pid=$!
+            for s in $(seq 150); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              bad=1; echo "RUN $i HANGS"; ps -eo pid,ppid,etimes,args | grep -E "fermate|WebKit|MiniBrowser|pw_run" | cut -c1-200 | sed 's/^/PS /'; ss -tlnp | sed 's/^/SS /'
+              sed 's/^/OUT /' out.txt | cut -c1-260 | tail -150; kill -9 $pid; pkill -9 -f fermate.js || true
+            else
+              wait $pid || code=$?
+              echo "RUN $i exit $code, $(grep -c '^ok' out.txt) checks"; [ $code = 0 ] || { bad=1; grep -E "FAIL|^TypeScript:|Error" out.txt; }
+            fi
+          done
           exit $bad
-        env: { TIMES: "${{ github.job == 'save' && 5 || 1 }}" }
-  save:
-    needs: build
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix: { part: [1, 2, 3, 4, 5, 6] }
-    env: { BROWSER: webkit }
-    steps: *steps
-  uncaught:
-    needs: build
-    runs-on: ubuntu-latest
-    env: { BROWSER: webkit }
-    steps: *steps
