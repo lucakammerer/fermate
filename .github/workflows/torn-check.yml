@@ -82,7 +82,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - if: matrix.state == 'before'
-        run: git checkout -q eaa6b62 -- packages apps
+        run: git checkout -q eaa6b62 -- packages apps crates
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: torn-check-${{ matrix.state }}-${{ hashFiles('crates/**', 'Cargo.lock') }}
+          restore-keys: torn-check-${{ matrix.state }}-
       - run: pnpm install --frozen-lockfile
       - run: |
           sudo apt-get update >/dev/null
@@ -102,4 +110,6 @@ jobs:
           touch /mnt/check/x && (touch -d '1 hour ago' /mnt/check/x || echo "times cannot be set")
         env:
           KIND: ${{ matrix.kind }}
-      - run: TMPDIR=/mnt/check pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays" --reporter=verbose
+      - run: TMPDIR=/mnt/check pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
+      - if: always()
+        run: TMPDIR=/mnt/check cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture

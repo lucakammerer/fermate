@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -69,4 +69,22 @@ it.each([0, 100, 300, 1000, -100, -300, -1000])("a sync deletes nothing while a 
   await written
   note(`sync during a save, disk ${ahead} ms ahead`, { deleted: report.deleted, skipped: report.skipped, left: mock.notes.size })
   expect(report.deleted).toBe(0)
+})
+
+it.each([0, 100])("edits and new notes of Anki arrive, disk %i ms ahead", async (ahead) => {
+  const { dir, mock, open, sync } = await synced({ "a.md": CARD, "b.md": OTHER })
+  const vault = await open()
+  const now = Date.now
+  if (ahead) vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
+  const [[, edited]] = [...mock.notes].filter(([, n]) => n.fields.Key === "g-aaaaaa:f")
+  edited.fields.Back = "edited"
+  mock.addNote("Basic", "Fermate", { Front: "new", Back: "card" })
+  const skipped = [(await sync(vault)).skipped, (await sync(vault)).skipped]
+  const again = await sync(await open())
+  const text = ["a.md", "Anki Inbox.md"].map((path) => readFileSync(join(dir, path), "utf8"))
+  note(`pull from Anki, disk ${ahead} ms ahead`, { skipped, again, text, back: edited.fields.Back, left: mock.notes.size })
+  expect(text[0]).toContain("edited")
+  expect(text[1]).toContain("new >> card")
+  expect(edited.fields.Back).toBe("edited")
+  expect(skipped).toEqual([[], []])
 })

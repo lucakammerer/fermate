@@ -15,9 +15,10 @@ fn vault_with(files: &[(&str, &str)]) -> (TempDir, Vault) {
         let path = dir.path().join(path);
         std::fs::write(&path, content).unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(SystemTime::now() - Duration::from_secs(60))
-            .unwrap();
+        // Some mounts let only the owner set a time.
+        let _ = file.set_modified(SystemTime::now() - Duration::from_secs(60));
     }
+    std::thread::sleep(Duration::from_millis(400));
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     (dir, vault)
 }
@@ -54,6 +55,12 @@ fn own_writes_are_in_the_index_at_once() {
 
 #[test]
 fn a_note_that_a_program_adds_to_all_the_time_still_shows_up() {
+    for pause in [120, 30] {
+        shows_up(pause);
+    }
+}
+
+fn shows_up(pause: u64) {
     let (dir, _) = vault_with(&[("a.md", "- q >> a\n")]);
     let (vault, _watcher) = watch::open(dir.path(), TimeZone::UTC, |_| {}).unwrap();
     let mut file = std::fs::File::options()
@@ -61,12 +68,12 @@ fn a_note_that_a_program_adds_to_all_the_time_still_shows_up() {
         .open(dir.path().join("a.md"))
         .unwrap();
     let mut seen = Vec::new();
-    for i in 0..40 {
+    for i in 0..4800 / pause {
         writeln!(file, "- q{i} >> a{i}").unwrap();
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(pause));
         seen.push(vault.lock().unwrap().cards().unwrap().len());
     }
-    println!("PROBE cards seen during 40 appends: {seen:?}");
+    println!("PROBE cards seen with an append every {pause} ms: {:?}", seen.iter().step_by(seen.len() / 40).collect::<Vec<_>>());
     assert!(*seen.last().unwrap() > 1);
 }
 

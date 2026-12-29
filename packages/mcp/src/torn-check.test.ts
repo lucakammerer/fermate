@@ -26,7 +26,11 @@ function vaultWith(files: Record<string, string>): string {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
     const before = Date.now() / 1000 - 60
-    utimesSync(join(dir, path), before, before)
+    try {
+      utimesSync(join(dir, path), before, before)
+    } catch {
+      // Some mounts let only the owner set a time.
+    }
   }
   return dir
 }
@@ -54,7 +58,9 @@ const OWN = { "a.md": "- q >> a\n", "b.md": "# b\n", "c.md": "# c\n" }
 const FINE = { grade: 1, added: 1, appended: 1 }
 
 it.each([0, 10, 50, 100, 200, 300, 400, 500, 5000, -100, -5000])("own writes are in the index at once with the clock of the disk %i ms ahead", async (ahead) => {
-  const v = await open(vaultWith(OWN))
+  const dir = vaultWith(OWN)
+  await sleep(400)
+  const v = await open(dir)
   if (ahead) diskAhead(ahead)
   const found = await ownWrites(v)
   note(`own writes, disk ${ahead} ms ahead`, found)
@@ -102,7 +108,7 @@ it("the time of a note never goes back", async () => {
 it("rsync -u in both directions keeps the change of Fermate", async () => {
   const [laptop, server] = [vaultWith({}), vaultWith({ "a.md": "old\n" })]
   const v = await open(server)
-  const sync = (from: string, to: string) => execFileSync("rsync", ["-rtu", "--modify-window=0", "--exclude=.*", `${from}/`, `${to}/`])
+  const sync = (from: string, to: string) => execFileSync("rsync", ["-rtu", "--modify-window=-1", "--exclude=.*", `${from}/`, `${to}/`])
   writeFileSync(join(server, "a.md"), "typed\n")
   sync(server, laptop)
   await v.append("a.md", "mine")
@@ -150,14 +156,19 @@ it("a checkout of many notes is read, and others are answered meanwhile", async 
   const out = performance.now()
   const grades: number[] = []
   let done = 0
-  while (!done && performance.now() - start < 60_000) {
+  let read = 0
+  while (!done && performance.now() - start < 40_000) {
     const before = performance.now()
     await v.grade("g-zzzzzz:f", 3)
     grades.push(Math.round(performance.now() - before))
     await sleep(50)
-    if (v.cards().filter((c) => c.front.startsWith("newer")).length === 3000) done = performance.now()
+    read = v.cards().filter((c) => c.front.startsWith("newer")).length
+    if (read === 3000) done = performance.now()
   }
-  note("checkout of 3000 notes", { git: Math.round(out - start), read: Math.round(done - out), loop: Math.round(delay.max / 1e6), slowestGrade: Math.max(...grades) })
+  const { length } = v.cards()
+  await v.sync()
+  const synced = v.cards().filter((c) => c.front.startsWith("newer")).length
+  note("checkout of 3000 notes", { seen: read, length, synced, git: Math.round(out - start), read: Math.round(done - out), loop: Math.round(delay.max / 1e6), slowestGrade: Math.max(...grades) })
   expect(done).toBeGreaterThan(0)
 }, 120_000)
 
@@ -254,4 +265,32 @@ it("a note that is a link stays one with its rights when the old file gets its p
   expect(fs.lstatSync(join(dir, "link.md")).isSymbolicLink()).toBe(true)
   expect(statSync(join(dir, "real.md")).mode & 0o777).toBe(0o640)
   expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([])
+})
+
+it.each([0, 100])("a server gets over an own write that it takes for one of another program, disk %i ms ahead", async (ahead) => {
+  const dir = vaultWith(OWN)
+  await sleep(400)
+  const v = await open(dir, true)
+  if (ahead) diskAhead(ahead)
+  const grade = () => v.grade(v.cards()[0].key, 3).then((r) => r.reps, (e) => (e as Error).message)
+  const { key } = v.cards()[0]
+  const tries = [await grade()]
+  const start = performance.now()
+  while (!v.cards()[0].blockId && performance.now() - start < 5000) await sleep(20)
+  const healed = Math.round(performance.now() - start)
+  if (tries[0] !== 1) tries.push(await v.grade(key, 3).then((r) => r.reps, (e) => (e as Error).message))
+  note(`grade in a server, disk ${ahead} ms ahead`, { tries, healed, reviews: v.reviewEntries().length })
+  expect(tries).toEqual([1])
+})
+
+it.each([0, 100])("a rename changes the link that was added right before, disk %i ms ahead", async (ahead) => {
+  const dir = vaultWith({ "a.md": "# a\n", "Cell.md": "x\n" })
+  await sleep(400)
+  const v = await open(dir, true)
+  if (ahead) diskAhead(ahead)
+  await v.append("a.md", "[[Cell]]")
+  await v.rename("Cell.md", "Zelle.md")
+  const text = readFileSync(join(dir, "a.md"), "utf8")
+  note(`link after a rename, disk ${ahead} ms ahead`, text)
+  expect(text).toBe("# a\n[[Zelle]]\n")
 })
