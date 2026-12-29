@@ -11,82 +11,22 @@ concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  OLD: eaa6b62
-
 jobs:
-  browser:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
-        ref: [new, old]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     env:
       BROWSER: ${{ matrix.browser }}
     steps:
-      - &checkout
-        uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - &ref
-        run: if [ "${{ matrix.ref }}" = old ]; then git checkout -q $OLD -- apps packages plugins pnpm-lock.yaml; fi
-      - &pnpm
-        uses: pnpm/action-setup@v6
-      - &node
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: pnpm }
-      - &install
-        run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: pnpm build
-      - run: |
-          node check/browser.mjs ${{ matrix.ref }} answers &
-          node check/browser.mjs ${{ matrix.ref }} titles &
-          node check/browser.mjs ${{ matrix.ref }} demo &
-          wait
-
-  # The checks as they were before, against the new code.
-  before:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        script: [e2e, e2e-save, e2e-save-again]
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - *install
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: pnpm build && pnpm demo --reset --from demo-vault
-      - run: |
-          cp check/old/e2e.mjs check/old/e2e-save.mjs scripts/
-          export CHROME_PATH=$(ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)
-          if [ "${{ matrix.script }}" = e2e ]; then
-            FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747 node packages/cli/dist/fermate.js serve &
-            curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
-            node scripts/e2e.mjs .run/demo-vault
-          else
-            node scripts/e2e-save.mjs TypeScript
-          fi
-
-  # How often the red step of ci on 712ddf3 is red.
-  webkit-save:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2, 3, 4, 5, 6]
-    env:
-      BROWSER: webkit
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - *install
-      - run: pnpm exec playwright-core install --with-deps --only-shell webkit
-      - run: pnpm build
-      - run: node scripts/e2e-save.mjs TypeScript
+      - run: node check/title.mjs
