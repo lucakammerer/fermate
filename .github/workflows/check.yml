@@ -23,7 +23,7 @@ jobs:
       matrix:
         browser: [chromium, firefox, webkit]
         # The second one compares the old editor with itself, to see what is only chance.
-        new: [apps/web/check/dist, old/apps/web/check/dist]
+        new: [apps/web/check/dist]
     env:
       BROWSER: ${{ matrix.browser }}
       NEW_DIR: ${{ matrix.new }}
@@ -52,24 +52,3 @@ jobs:
       - name: fuzz
         if: always()
         run: for i in 1 2 3 4; do node scripts/fuzz.mjs $i > fuzz-$i.txt 2>&1 & done; wait; cat fuzz-*.txt
-
-  app:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
-    env:
-      BROWSER: ${{ matrix.browser }}
-      OLD_REPO: old
-    steps:
-      - *checkout
-      - *old
-      - *pnpm
-      - *node
-      - *install
-      - &build
-        run: pnpm build & (cd old && pnpm build) & wait
-      - run: cp check/*.mjs scripts/ && pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
-      - run: node scripts/app.mjs

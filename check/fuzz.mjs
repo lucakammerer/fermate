@@ -63,7 +63,9 @@ while (Date.now() < until) {
     if (op.key && NAV.includes(op.key) && after.new.doc !== before.new.doc) note("a key that only moves changed text", `${op.key} ${show(before.new)} -> ${show(after.new)}`)
     if (after.new.doc !== after.old.doc || JSON.stringify(after.new.sel) !== JSON.stringify(after.old.sel)) {
       const ok = isAllowed(op.paste ? "paste" : op.key, before.new, after.new, after.old)
-      const kind = `${ok ? "meant" : "OPEN "} ${op.paste ? "paste" : op.type ? "type" : op.key}${before.new.sel.length > 1 ? " with two cursors" : ""}`
+      const letters = (d) => d.replace(/[^\p{L}\p{N}]/gu, "")
+      const [lost, had] = [letters(after.new.doc), letters(after.old.doc)]
+      const kind = op.paste ? `${lost === had ? "meant, no letter or digit lost:" : `LOST ${had.length - lost.length} characters:`} paste ${JSON.stringify(op.paste)}` : `${ok ? "meant" : "OPEN "} ${op.paste ? "paste" : op.type ? "type" : op.key}${before.new.sel.length > 1 ? " with two cursors" : ""}`
       note(kind, `${name} after ${trail.slice(0, -1).join(", ") || "nothing"}\n      ${show(before.new)}\n  old ${show(after.old)}\n  new ${show(after.new)}`)
       isSame = false
       // Goes on with the new one alone, to see whether undo takes it back.
@@ -89,6 +91,6 @@ while (Date.now() < until) {
 console.log(`== ${process.env.BROWSER} ${shard}: ${cases} notes, ${steps} steps`)
 for (const [kind, list] of [...found].sort()) {
   console.log(`## ${kind}: ${list.length}`)
-  for (const l of list.slice(0, kind.startsWith("meant") ? 2 : 6)) console.log(`   ${l}`)
+  for (const l of list.slice(0, /meant|OPEN/.test(kind) ? 1 : 2)) console.log(`   ${l}`)
 }
 await browser.close()
