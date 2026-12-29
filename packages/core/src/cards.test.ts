@@ -18,6 +18,12 @@ describe("card syntax", () => {
     expect(performance.now() - start).toBeLessThan(1500)
   })
 
+  it("reads a long row of brackets quickly", () => {
+    const start = performance.now()
+    parseCards("n.md", `${"[".repeat(100_000)}\n`)
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+
   it("collects children as multi-line and ordered list answers", () => {
     expect(cards("- Q >>>\n  - one\n  - two\n- next")).toEqual([["f", "basic", "Q", "- one\n- two"]])
     expect(cards("- Q >>1.\n\t- one\n\t- two")).toEqual([["f", "list", "Q", "1. one\n2. two"]])
