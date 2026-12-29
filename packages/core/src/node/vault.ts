@@ -722,7 +722,7 @@ export class Vault extends EventEmitter {
       // A folder that a link replaces at once is one change, without any for its files.
       const paths = () => [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]
       const busy = new Set<string>()
-      this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true, busy)))
+      return this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true, busy)))
         .then(() => busy.forEach(lookLater))
         .catch((e) => console.error(e))
     }
@@ -738,14 +738,16 @@ export class Vault extends EventEmitter {
       clearTimeout(timer)
       timer = setTimeout(lookAtAll, Math.min(REST, first + 1000 - now)).unref()
     }
-    const lookAtAll = () => {
-      if (this.watcher!.closed) return
+    const lookAtAll = async () => {
       const [reported, now] = [[...changes], performance.now()]
       changes.clear()
       for (const [rel, time] of reported) {
-        look(rel)
+        if (this.watcher!.closed) return
+        await look(rel)
         // chokidar leaves out what follows a change within 50 ms.
         if (now - time < 50) lookLater(rel)
+        // After a checkout there are many, and others want an answer in between.
+        await new Promise((r) => setImmediate(r))
       }
     }
     const onFile = (p: string) => lookLater(relative(root, p).split(sep).join("/"))
