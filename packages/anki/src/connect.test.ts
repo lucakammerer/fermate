@@ -193,8 +193,8 @@ async function synced(files: Record<string, string>) {
       writeFileSync(join(dir, path), text)
     }
   }
-  const open = async () => {
-    const vault = await Vault.open(dir)
+  const open = async (days = 0) => {
+    const vault = await Vault.open(dir, { now: () => new Date(Date.now() + days * 86_400_000) })
     cleanup.push(() => vault.close())
     return vault
   }
@@ -212,12 +212,12 @@ it.each<[string, string, (bio: string, away: string) => void]>([
   ["it has become a link", "Bio/a.md", (bio, away) => (renameSync(join(bio, "a.md"), away), symlinkSync(away, join(bio, "a.md")))],
   ["iCloud keeps it off this device", "Bio/.a.md.icloud", (bio) => renameSync(join(bio, "a.md"), join(bio, ".a.md.icloud"))],
 ])("keeps the cards of a note in Anki while %s", async (_, place, hide) => {
-  const { dir, mock, write, sync } = await synced({ "Bio/a.md": CARD, "Bio/b.md": "- c >> d ^g-bbbbbb\n", "c.md": "- e >> f ^g-cccccc\n" })
+  const { dir, mock, write, open, sync } = await synced({ "Bio/a.md": CARD, "Bio/b.md": "- c >> d ^g-bbbbbb\n", "c.md": "- e >> f ^g-cccccc\n" })
   const before = [...mock.notes.keys()]
   const away = `${dir} away`
   cleanup.push(() => rmSync(away, { recursive: true, force: true }))
   hide(join(dir, "Bio"), away)
-  for (let i = 0; i < 2; i++) expect(await sync()).toMatchObject({ deleted: 0, skipped: [expect.stringContaining(place)] })
+  for (const days of [0, 2, 4]) expect(await sync(await open(days))).toMatchObject({ deleted: 0, skipped: [expect.stringContaining(place)] })
   rmSync(join(dir, "Bio"), { recursive: true })
   write()
   expect(await sync()).toMatchObject({ added: 0 })
@@ -231,9 +231,67 @@ it("deletes the notes in Anki whose cards are gone for certain, once it has thei
   writeFileSync(join(dir, "b.md"), "- c >> d ^g-bbbbbb\n")
   const vault = await open()
   await vault.trash("Bio/a.md")
-  expect(await sync(vault)).toMatchObject({ deleted: 3, pulledReviews: 1, skipped: [] })
+  expect(await sync(vault)).toMatchObject({ deleted: 2, pulledReviews: 1, skipped: [expect.stringContaining("a.md")] })
+  expect(await sync(await open(1))).toMatchObject({ deleted: 1, skipped: [] })
   expect([...mock.notes.values()].map((n) => n.fields.Key)).toEqual(["g-bbbbbb:f"])
   expect(vault.reviewEntries()).toHaveLength(1)
+})
+
+it("deletes the cards of a missing note only if it is still missing after a day", async () => {
+  const { dir, mock, write, open, sync } = await synced({ "Bio/a.md": CARD, "Bio/b.md": "- c >> d ^g-bbbbbb\n" })
+  const before = [...mock.notes.keys()]
+  const kept = { deleted: 0, skipped: [expect.stringContaining("Bio/b.md")] }
+  // A folder sync brings one file after the other.
+  rmSync(join(dir, "Bio/b.md"))
+  expect(await sync()).toMatchObject(kept)
+  write()
+  expect(await sync(await open(2))).toMatchObject({ added: 0, deleted: 0, skipped: [] })
+  rmSync(join(dir, "Bio/b.md"))
+  expect(await sync(await open(3))).toMatchObject(kept)
+  // While the folder is not mounted, nobody knows what is in it.
+  renameSync(join(dir, "Bio"), join(dir, ".away"))
+  mkdirSync(join(dir, "Bio"))
+  expect(await sync(await open(5))).toMatchObject(kept)
+  rmSync(join(dir, "Bio"), { recursive: true })
+  renameSync(join(dir, ".away"), join(dir, "Bio"))
+  expect(await sync(await open(7))).toMatchObject(kept)
+  expect([...mock.notes.keys()]).toEqual(before)
+  expect(await sync(await open(8))).toMatchObject({ deleted: 1, skipped: [] })
+})
+
+it("deletes the cards of a note whose name was in the trash already", async () => {
+  const { open, sync } = await synced({ "Bio/a.md": CARD, ".trash/Bio/a.md": "older\n" })
+  const vault = await open()
+  await vault.trash("Bio/a.md")
+  expect(await sync(vault)).toMatchObject({ deleted: 1, skipped: [] })
+})
+
+it("finds the notes of a renamed folder in the new one", async () => {
+  const { dir, sync } = await synced({ "Bio/a.md": `${CARD}- c >> d ^g-bbbbbb\n`, "Bio/b.md": "- e >> f ^g-cccccc\n" })
+  renameSync(join(dir, "Bio"), join(dir, "Biology"))
+  writeFileSync(join(dir, "Biology/a.md"), CARD)
+  writeFileSync(join(dir, "Biology/b.md"), "")
+  expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
+})
+
+it("names the notes whose cards may be behind a new link, and goes on deleting others", async () => {
+  const { dir, sync } = await synced({ "a.md": `${CARD}- c >> d ^g-bbbbbb\n`, "b.md": "- e >> f ^g-cccccc\n- g >> h ^g-dddddd\n" })
+  symlinkSync(tmpdir(), join(dir, "linked"))
+  writeFileSync(join(dir, "a.md"), CARD)
+  const kept = [expect.stringMatching(/a\.md.*linked/)]
+  expect(await sync()).toMatchObject({ deleted: 0, skipped: kept })
+  writeFileSync(join(dir, "b.md"), "- e >> f ^g-cccccc\n")
+  expect(await sync()).toMatchObject({ deleted: 1, skipped: kept })
+  rmSync(join(dir, "linked"))
+  expect(await sync()).toMatchObject({ deleted: 1, skipped: [] })
+})
+
+it("keeps the notes in Anki of missing cards from before anki.json had their notes", async () => {
+  const { dir, open, sync } = await synced({ "a.md": CARD, "b.md": "- c >> d ^g-bbbbbb\n" })
+  const file = join(dir, ".fermate/anki.json")
+  writeFileSync(file, JSON.stringify(JSON.parse(readFileSync(file, "utf8")), (key, value) => (["path", "leftOut"].includes(key) ? undefined : value)))
+  rmSync(join(dir, "b.md"))
+  for (const days of [0, 2]) expect(await sync(await open(days))).toMatchObject({ deleted: 0, skipped: [expect.stringContaining("g-bbbbbb")] })
 })
 
 it("keeps the note in Anki of a card that another program moves after the vault was opened", async () => {
