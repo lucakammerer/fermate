@@ -74,11 +74,12 @@ vi.mock("obsidian", () => {
       notices.push(message)
     }
   }
-  const render = async (_: unknown, markdown: string, el: InstanceType<typeof El>) => {
-    await new Promise((resolve) => setTimeout(resolve, 2))
-    el.text = markdown
+  const render = (_: unknown, markdown: string, el: InstanceType<typeof El>) => {
+    if (other.plugin) el.text = markdown
     if (other.plugin === "fails") throw new Error("Another plugin")
-    if (other.plugin === "never ends") await new Promise(() => {})
+    return new Promise<void>((resolve) => {
+      if (other.plugin !== "never ends") setTimeout(() => ((el.text = markdown), resolve()), 2)
+    })
   }
   return { TFile, Plugin, Modal, Component, MarkdownView, MarkdownRenderer: { render }, Notice, debounce: (f: () => void) => f }
 })
@@ -110,8 +111,8 @@ function fakeApp(files: Record<string, string | Buffer>, hidden = new Map<string
   return { app: { vault, workspace: { onLayoutReady: (f: () => void) => f(), getLeavesOfType: () => views } }, files, hidden, vault, views }
 }
 
-/** A note in an editor, which had `data` when it was opened and has `text` by now. */
-const editor = (path: string, data: string, text: string, save: () => Promise<void>) => ({ view: Object.assign(new (MarkdownView as unknown as new () => object)(), { file: { path }, data, getViewData: () => text, save }) })
+/** An open note with this text in its editor. */
+const editor = (path: string, text: string, save: () => Promise<void>) => ({ view: Object.assign(new (MarkdownView as unknown as new () => object)(), { file: { path }, getViewData: () => text, save }) })
 
 const LOG = ".fermate/reviews.jsonl"
 const TWO = "- Nucleus >> DNA ^g-aaaaaa\n- Ribosome >> Protein ^g-bbbbbb\n"
@@ -416,7 +417,7 @@ it("saves what is typed into the open note before a card gets its id", async () 
   const { files, views } = await openReview({ "Bio.md": "- Nucleus >> DNA\n" })
   await reveal("Nucleus")
   const typed = "- Nucleus >> DNA and more\n"
-  views.push(editor("Bio.md", "- Nucleus >> DNA\n", typed, async () => void (files["Bio.md"] = typed)))
+  views.push(editor("Bio.md", typed, async () => void (files["Bio.md"] = typed)))
   press("3")
   await vi.waitFor(() => expect(notices).toHaveLength(1))
   await reveal("Nucleus")
@@ -427,7 +428,7 @@ it("saves what is typed into the open note before a card gets its id", async () 
 
 it("grades new cards while another open note cannot be saved", async () => {
   const { files, plugin, ratings, views } = await openReview({ "Locked.md": "Text\n" })
-  views.push(editor("Locked.md", "Text\n", "Text and more\n", async () => Promise.reject(new Error("EACCES"))))
+  views.push(editor("Locked.md", "Text and more\n", async () => Promise.reject(new Error("EACCES"))))
   files["Bio.md"] = "- Nucleus >> DNA\n"
   plugin.openReview()
   await reveal("Nucleus")
@@ -440,7 +441,7 @@ it("keeps the line endings of a note that is open and was not changed", async ()
   const text = "# Bio\r\n\r\n- Nucleus >> DNA\r\n"
   const { files, plugin, ratings, views } = await openReview({ "Bio.md": text })
   const shown = text.replaceAll("\r", "")
-  views.push(editor("Bio.md", text, shown, async () => void (files["Bio.md"] = shown)))
+  views.push(editor("Bio.md", shown, async () => void (files["Bio.md"] = shown)))
   plugin.openReview()
   await reveal("Nucleus")
   press("3")
