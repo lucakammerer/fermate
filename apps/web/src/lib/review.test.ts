@@ -308,6 +308,28 @@ it("leaves the answers that did not get to the server to the next page, and each
   expect(shelf.length).toBe(0)
 })
 
+it.each([true, false])("does not count an answer that was taken back right before the page was closed, already at the server: %s", async (arrived) => {
+  const { api, graded } = server()
+  const shelf = new Shelf()
+  const session = await open(api, answersOf(api, "first", shelf))
+  const real = api.grade
+  api.grade = async (sent) => {
+    if (arrived) await real(sent)
+    return new Promise(() => {})
+  }
+  session.reveal()
+  void session.grade(3)
+  void session.undo()
+  await new Promise((r) => setTimeout(r, 0))
+  api.grade = real
+  // What a closing page sends can get lost.
+  if (arrived) loseNext(api, "undo")
+  session.keep()
+  await answersOf(api, "second", shelf).restore()
+  expect(graded()).toEqual([])
+  expect(shelf.length).toBe(0)
+})
+
 it("does not leave an answer that was taken back, or that the server has", async () => {
   const { api } = server()
   const shelf = new Shelf()
