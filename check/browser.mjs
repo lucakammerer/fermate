@@ -30,8 +30,8 @@ async function setup(env = {}) {
   const open = new Set()
   const proxy = createServer((client) => {
     const up = connect(net.upstream, "127.0.0.1")
-    const { hole } = net
-    client.on("data", (data) => !hole && !net.hole && setTimeout(() => up.write(data), net.lag))
+    let dead = false
+    client.on("data", (data) => (dead ||= net.hole) || setTimeout(() => up.write(data), net.lag))
     up.pipe(client)
     for (const [from, to] of [[client, up], [up, client]]) {
       open.add(from)
@@ -110,7 +110,6 @@ const answers = {
       const atOnce = entries(vault).length
       at.net.lag = 0
       at.net.hole = false
-      at.cut()
       await page(`${at.base}/note/Other.md`)
       await sleep(3000)
       say(`an answer undone while the connection is a ${way}, then the tab closed: counted ${atOnce} at once, ${entries(vault).length} after the next visit (0 is right)`)
@@ -193,7 +192,6 @@ const answers = {
     await grade({ key: "g-aaaaa0:f", rating: 1, id: "elsewhere1" })
     await grade({ key: "g-aaaaa0:f", rating: 2, id: "elsewhere2" })
     at.net.hole = false
-    at.cut()
     const next = await page(`${at.base}/note/Other.md`)
     await sleep(3000)
     say(`first card graded 1 and 2 elsewhere, both kept answers sent then: log ${entries(vault)} (1,2,4 is right), left in the browser ${(await shelf(next)).length}, errors ${JSON.stringify(errors)}`)
@@ -248,7 +246,6 @@ const answers = {
     await sleep(100)
     await Promise.all([close(a), close(b)])
     at.net.hole = false
-    at.cut()
     await Promise.all([1, 2, 3].map(() => page(`${at.base}/note/Other.md`)))
     await sleep(3500)
     const cards = await (await fetch(`${server.direct}/api/cards?path=Cards.md`)).json()
@@ -256,6 +253,36 @@ const answers = {
     await context.close()
     await server.stop()
   },
+}
+
+answers["the whole browser is closed"] = async () => {
+  for (const undone of [false, true]) {
+    const at = await setup()
+    const vault = newVault({ "Cards.md": questions, "Other.md": "- o\n" })
+    const server = await at.start(vault)
+    const profile = mkdtempSync(join(tmpdir(), "profile-"))
+    const start = () => playwright[engine].launchPersistentContext(profile, { locale: "en-US" })
+    let context = await start()
+    let tab = await context.newPage()
+    await tab.goto(`${at.base}/review?path=Cards.md`)
+    await tab.waitForTimeout(800)
+    at.net.lag = 1500
+    await give(tab, 0, "1")
+    await sleep(100)
+    if (undone) await tab.keyboard.press("u")
+    await sleep(200)
+    await context.close()
+    await sleep(2500)
+    const atOnce = entries(vault).length
+    at.net.lag = 0
+    context = await start()
+    tab = await context.newPage()
+    await tab.goto(`${at.base}/note/Other.md`)
+    await sleep(3000)
+    say(`an answer${undone ? " that was undone" : ""}, slow server, the whole browser closed: counted ${atOnce} at once, ${entries(vault).length} after the next start (${undone ? 0 : 1} is right)`)
+    await context.close()
+    await server.stop()
+  }
 }
 
 const files = (vault) => readdirSync(vault).filter((p) => p.endsWith(".md")).sort().join(" | ")
@@ -284,8 +311,9 @@ const titles = {
         return close(tab)
       },
     }
-    for (const lag of [0, 400]) {
-      for (const [way, leave] of Object.entries(ways)) {
+    const some = { 0: ["link, closed at once", "today, closed at once", "enter, reloaded at once"], 400: ["enter, reloaded after 700 ms", "link, closed after 150 ms"] }
+    for (let round = 0; round < 5; round++) for (const lag of [0, 400]) {
+      await Promise.all(Object.entries(ways).filter(([way]) => some[lag].includes(way)).map(async ([way, leave]) => {
         await guarded(`title, ${way}, lag ${lag}`, async () => {
           const at = await setup()
           const vault = newVault({ "Old name.md": "# Old name\n\ntext\n", "Other.md": "- [[Old name]]\n" })
@@ -309,7 +337,7 @@ const titles = {
           await context.close()
           await server.stop()
         })
-      }
+      }))
     }
   },
 }
@@ -339,7 +367,7 @@ const demo = {
     at.net.hole = false
     server = await at.start()
     at.cut()
-    await sleep(8000)
+    await sleep(35_000)
     say(`demo, the copy is gone while the page is open: kept in the session and for good ${kept}, asked ${JSON.stringify(asked)}, shows ${JSON.stringify((await tab.locator("dialog[open], .empty").first().innerText().catch(() => "")).slice(0, 120))}`)
     asked.length = 0
     let gets = 0
@@ -352,6 +380,7 @@ const demo = {
   },
 }
 
-for (const [name, job] of Object.entries({ answers, titles, demo }[part])) await guarded(name, job)
+const again = ["undone on its way, then closed", "graded elsewhere in between", "two tabs", "the whole browser is closed", "every way to leave", "the copy is gone"]
+await Promise.all(Object.entries({ answers, titles, demo }[part]).filter(([name]) => again.includes(name)).map(([name, job]) => guarded(name, job)))
 await browser.close()
 process.exit()

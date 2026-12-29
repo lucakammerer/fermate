@@ -15,35 +15,6 @@ env:
   OLD: eaa6b62
 
 jobs:
-  units:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - &checkout
-        uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - &pnpm
-        uses: pnpm/action-setup@v6
-      - &node
-        uses: actions/setup-node@v7
-        with: { node-version: 24, cache: pnpm }
-      - &install
-        run: pnpm install --frozen-lockfile
-      - run: pnpm vitest run apps/web/src/lib/check.test.ts
-
-  ago:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - *install
-      - run: pnpm build
-      - run: node check/ago.mjs TypeScript
-      - run: rustup toolchain install && cargo build --locked -p fermate-server
-      - run: node check/ago.mjs Rust
-
   browser:
     strategy:
       fail-fast: false
@@ -51,16 +22,22 @@ jobs:
         browser: [chromium, firefox, webkit]
         ref: [new, old]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       BROWSER: ${{ matrix.browser }}
     steps:
-      - *checkout
+      - &checkout
+        uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - &ref
         run: if [ "${{ matrix.ref }}" = old ]; then git checkout -q $OLD -- apps packages plugins pnpm-lock.yaml; fi
-      - *pnpm
-      - *node
-      - *install
+      - &pnpm
+        uses: pnpm/action-setup@v6
+      - &node
+        uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - &install
+        run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: pnpm build
       - run: |
@@ -69,52 +46,47 @@ jobs:
           node check/browser.mjs ${{ matrix.ref }} demo &
           wait
 
-  demo:
+  # The checks as they were before, against the new code.
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        ref: [new, old]
+        script: [e2e, e2e-save, e2e-save-again]
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: pnpm build && pnpm demo --reset --from demo-vault
+      - run: |
+          cp check/old/e2e.mjs check/old/e2e-save.mjs scripts/
+          export CHROME_PATH=$(ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell)
+          if [ "${{ matrix.script }}" = e2e ]; then
+            FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747 node packages/cli/dist/fermate.js serve &
+            curl -sSf --retry 60 --retry-delay 1 --retry-connrefused http://127.0.0.1:4747/api/health
+            node scripts/e2e.mjs .run/demo-vault
+          else
+            node scripts/e2e-save.mjs TypeScript
+          fi
+
+  # How often the red step of ci on 712ddf3 is red.
+  webkit-save:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - *checkout
-      - *ref
-      - *pnpm
-      - *node
-      - *install
-      - run: pnpm build
-      - run: node check/demo.mjs ${{ matrix.ref }}
-
-  bar:
     strategy:
       fail-fast: false
       matrix:
-        ref: [new, old]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+        round: [1, 2, 3, 4, 5, 6]
+    env:
+      BROWSER: webkit
     steps:
       - *checkout
-      - *ref
       - *pnpm
       - *node
       - *install
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium firefox webkit
+      - run: pnpm exec playwright-core install --with-deps --only-shell webkit
       - run: pnpm build
-      - run: node check/bar.mjs ${{ matrix.ref }}
-      - uses: actions/upload-artifact@v6
-        with: { name: "bar-${{ matrix.ref }}", path: pictures, retention-days: 1 }
-
-  macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [new, old]
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - *checkout
-      - *ref
-      - *pnpm
-      - *node
-      - *install
-      - run: pnpm exec tsx check/watch.mjs ${{ matrix.ref }}
+      - run: node scripts/e2e-save.mjs TypeScript
