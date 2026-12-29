@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import { join } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import { type Card, type ParsedNote, cardsFromNote, dayKey, parseNote } from "@fermate/core"
 import { Vault, addDemoHistory } from "@fermate/core/node"
 import type { HttpBindings } from "@hono/node-server"
@@ -263,9 +264,14 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
     return copy
   }
 
+  let turns = Promise.resolve()
+  /** Reads and answers the requests of others first. Without it, many requests at once are one long piece of work. */
+  const turn = () => (turns = turns.then(() => setImmediate()))
+
   /** Runs `job` with the API of a copy, once all that came before is done. */
   const inCopy = <T>(copy: Copy, job: (api: Hono) => Promise<T>): Promise<T> => {
     const done = copy.queue.then(async () => {
+      await turn()
       if (copy.isOver) throw over()
       copy.used = Date.now()
       try {
@@ -317,6 +323,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
   }
 
   const worked = async <T>(visitor: Visitor, job: () => Promise<T>): Promise<T> => {
+    await turn()
     // Many requests can come at once and then wait for each other.
     expectRested(visitor)
     const start = performance.now()
