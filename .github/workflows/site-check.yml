@@ -37,7 +37,7 @@ jobs:
           fc-cache -f; fc-match system-ui
       - if: matrix.browser == 'chromium'
         run: |
-          git show main:apps/web/src/pages/Review.tsx | sed -n '/^function interval/,/^}/p' > /tmp/old.txt
+          git show origin/main:apps/web/src/pages/Review.tsx | sed -n '/^function interval/,/^}/p' > /tmp/old.txt
           { echo 'type T = any'; sed 's/^function/export function/' /tmp/old.txt; } > apps/web/src/lib/old-interval.ts
           pnpm exec tsx scripts/same-interval.ts
           rm apps/web/src/lib/old-interval.ts
@@ -49,7 +49,6 @@ jobs:
         env:
           FERMATE_DEMO: 1
           BROWSER: ${{ matrix.browser }}
-          ONLY: ${{ vars.NONE }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
