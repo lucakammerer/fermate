@@ -302,11 +302,11 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       let broken
       const tab = await visit("Other.md", (tab) => {
         broken = tab.waitForEvent("requestfailed")
-        return tab.route("**/assets/Pdf-*.css", (route) => route.abort())
+        return tab.route("**/assets/Pdf-*", (route) => route.abort())
       })
       await broken
       await sleep(500)
-      check(!failures.some((text) => text.includes("preload")), "a page that loses its connection while it loads the code of other pages has no error")
+      check(!failures.some((text) => /preload|import/.test(text)), "a page that loses its connection while it loads the code of other pages has no error")
       await tab.close()
     },
   }
