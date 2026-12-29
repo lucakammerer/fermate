@@ -493,6 +493,19 @@ impl Vault {
         places.any(|place| self.root.join(place).is_symlink())
     }
 
+    /// A link would lead a write out of the vault, and a file cannot hold another one.
+    pub(crate) fn expect_folders(&self, path: &str) -> Result<()> {
+        for folder in folders_above(path) {
+            let full = self.root.join(folder);
+            let metadata = if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))?;
+            if metadata.is_some_and(|metadata| !metadata.is_dir()) {
+                let reason = format!("{path}, because {folder} is a link or a file");
+                return Err(Error::InvalidPath(reason));
+            }
+        }
+        Ok(())
+    }
+
     /// Returns what the index has of them now.
     fn index_files(&self, paths: &[String]) -> Result<Vec<Option<Seen>>> {
         let mut files = Vec::new();
@@ -976,7 +989,7 @@ impl Vault {
                     arrived,
                 });
             }
-            atomic_write(&vault.root.join(&path), content.as_bytes())?;
+            vault.put(&path, content.as_bytes())?;
             if let Some(SaveId { page, n }) = save {
                 let sql = "REPLACE INTO saves VALUES (?, ?)";
                 vault.db.execute(sql, params![page, n])?;
@@ -991,8 +1004,13 @@ impl Vault {
         let path = canonical(path)?;
         self.change_file(&path, |vault| {
             vault.expect_free(&path)?;
-            atomic_write(&vault.root.join(&path), content)
+            vault.put(&path, content)
         })
+    }
+
+    fn put(&self, path: &str, content: &[u8]) -> Result<()> {
+        self.expect_folders(path)?;
+        atomic_write(&self.root.join(path), content)
     }
 
     fn expect_free(&self, path: &str) -> Result<()> {
@@ -1025,7 +1043,7 @@ impl Vault {
             let source = vault.source(&path)?.unwrap_or_default();
             let content = change(vault, &source)?;
             if content != source {
-                atomic_write(&vault.root.join(&path), content.as_bytes())?;
+                vault.put(&path, content.as_bytes())?;
             }
             Ok(hash(&content))
         })?;
@@ -1164,6 +1182,7 @@ impl Vault {
             if files.is_empty() || !full.exists() {
                 return Err(Error::NotFound(from.to_owned()));
             }
+            vault.expect_folders(from)?;
             expect_free()?;
             // The index reads them again after the move, which is too late for an error.
             let mut found = Vec::new();
@@ -1204,7 +1223,7 @@ impl Vault {
                 let (before, after) = relinked(note)?;
                 // The index does not know yet what another program has changed or deleted.
                 if after != before {
-                    atomic_write(&vault.root.join(note), after.as_bytes())?;
+                    vault.put(note, after.as_bytes())?;
                     written.push((note, before, after));
                 }
                 Ok(())
@@ -1281,6 +1300,7 @@ impl Vault {
             if !vault.root.join(&path).exists() {
                 return Err(Error::NotFound(path.clone()));
             }
+            vault.expect_folders(&path)?;
             let mut trash = ".trash".to_owned();
             let full = vault.root.join(&trash);
             fs::create_dir_all(&full).map_err(file_error(&full))?;
@@ -1307,7 +1327,7 @@ impl Vault {
         let mut n = 2;
         loop {
             let full = self.root.join(&folder);
-            match if_present(fs::metadata(&full).map_err(file_error(&full)))? {
+            match if_present(fs::symlink_metadata(&full).map_err(file_error(&full)))? {
                 None => create_folder_like(&full, original).map_err(file_error(&full))?,
                 Some(found) if found.is_dir() && Access::of(&found).is_like(&original) => {}
                 Some(_) => {
@@ -2004,7 +2024,7 @@ pub(crate) fn canonical(path: &str) -> Result<String> {
     let is_visible = |name: &&str| {
         // On Windows a drive like `C:` would replace the path in front of it.
         let first = Path::new(name).components().next();
-        !is_ignored(name) && matches!(first, Some(Component::Normal(_)))
+        !is_ignored(name) && !name.contains('\0') && matches!(first, Some(Component::Normal(_)))
     };
     if names.is_empty() || !names.iter().all(is_visible) {
         return Err(Error::InvalidPath(path.to_owned()));
