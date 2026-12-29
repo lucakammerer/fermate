@@ -392,6 +392,14 @@ fn a_copied_note_keeps_its_cards_without_the_original() {
 }
 
 #[test]
+fn what_an_import_added_next_to_a_note_does_not_replace_its_cards() {
+    let (_dir, vault) = vault_with(&[("a (imported).md", CARD), ("a.md", CARD)]);
+    assert_eq!(card_paths(&vault), ["a.md"]);
+    let place = vault.locate_block("g-aaaaaa").unwrap().unwrap();
+    assert_eq!(place.path, "a.md");
+}
+
+#[test]
 fn a_second_file_of_the_same_name_gets_its_own_place_in_the_trash() {
     let (dir, mut vault) = vault_with::<&str>(&[]);
     let mut expected = BTreeMap::new();

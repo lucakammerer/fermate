@@ -45,6 +45,42 @@ const zipped = (files: Files, change = (b: Buffer) => b, name = "export.zip") =>
 const id = (n: number) => String(n).padStart(32, "0123456789abcdef")
 
 describe("reading an export", () => {
+  it("keeps private letters that look like hidden code", () => {
+    const text = "a \uE0015\uE002 b `\uE0010\uE002` c\n"
+    for (const kind of ["remnote", "notion"]) expect(Object.values(plan(kind, { "P.md": text }).files)).toEqual([text])
+  })
+
+  it("does not replace what the user changed since the last import", async () => {
+    const uuid = "11111111-1111-4111-8111-111111111111"
+    const exports: [string, Files][] = [
+      ["logseq", { "pages/Cell.md": `- wall #card\n  id:: ${uuid}\n\t- outside\n` }],
+      ["remnote", { "r.json": JSON.stringify({ docs: [{ _id: "a", key: ["Cell"], children: ["b", "c"] }, { _id: "b", key: ["wall"], value: ["outside"], parent: "a" }, { _id: "c", key: [{ i: "q", _id: "b" }], parent: "a" }] }) }],
+    ]
+    for (const [kind, files] of exports) {
+      const vault = await Vault.open(tempDir())
+      try {
+        const apply = () => applyPlan(vault, IMPORTERS[kind](new Map(Object.entries(files).map(([path, c]) => [path, bytes(c)]))))
+        apply()
+        const { path, blockId } = vault.cards()[0]
+        await vault.write(path, vault.read(path).content.replace("outside", "my own answer"))
+        expect(apply().renamed).toHaveLength(1)
+        expect(vault.cards().map((c) => [c.path, c.back])).toEqual([[path, expect.stringContaining("my own answer")]])
+        expect(vault.locateBlock(blockId!)?.path).toBe(path)
+      } finally {
+        await vault.close()
+      }
+    }
+  })
+
+  it("reads equal names, many signs and long lines of them at once", () => {
+    const start = performance.now()
+    const pages = Object.fromEntries(Array.from({ length: 8000 }, (_, i) => [`Untitled ${id(i)}.md`, "# Untitled"]))
+    expect(plan("notion", pages).files["Notion/Untitled (8000).md"]).toBeDefined()
+    plan("remnote", { "r.json": JSON.stringify({ docs: [{ _id: "a", key: ["std::a b>>c ".repeat(20_000)] }] }) })
+    plan("remnote", { "P.txt": "~".repeat(80_000) })
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
   it("reads names with umlauts from zips of the Finder and of Windows", () => {
     // The Finder writes UTF-8 without the flag that says so.
     const withoutFlag = (b: Buffer) => {
@@ -366,6 +402,11 @@ describe("RemNote", () => {
     const { files, warnings } = plan("remnote", json({ _id: "a", key: ["A"], children: ["b"] }, { _id: "b", key: [gone, { i: "p" }], parent: "a" }, { _id: "c", key: ["1"], parent: "d" }, { _id: "d", key: ["2"], parent: "c" }))
     expect(files["RemNote/A.md"]).toBe("# A\n\n- old name\n")
     expect(warnings).toEqual([expect.stringMatching(/^2 rems of rem\.json belong to no document/), expect.stringMatching(/^1 places of rem\.json/)])
+  })
+
+  it("reads rems that are nested thousands of times", () => {
+    const docs = Array.from({ length: 12_000 }, (_, i) => ({ _id: `${i}`, key: ["x"], children: [`${i + 1}`], parent: i ? `${i - 1}` : null }))
+    expect(plan("remnote", json(...docs)).files["RemNote/x.md"].slice(-5)).toBe(" - x\n")
   })
 
   it("reads names that name others many times", () => {

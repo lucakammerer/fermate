@@ -51,6 +51,15 @@ fn remnote_text_becomes_an_outline_of_cards() {
 }
 
 #[test]
+fn code_after_a_lone_carriage_return_and_private_letters_stay() {
+    let source = TempDir::new().unwrap();
+    let note = "see ` x\r~~~\nWORDS\n~~~ ` more \u{e001}5\u{e002} `\u{e001}0\u{e002}`\n";
+    write_folder(source.path(), &export([("P.md", note)]));
+    let plan = contents(import(Kind::RemNote, source.path(), None).unwrap());
+    assert_eq!(plan["RemNote/P.md"], note);
+}
+
+#[test]
 fn logseq_properties_references_cards_and_names_are_converted() {
     let plan = plan_of_fixture(Kind::Logseq);
     let paths: Vec<&String> = plan.keys().collect();

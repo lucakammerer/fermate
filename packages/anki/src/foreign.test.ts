@@ -243,6 +243,45 @@ it("explains what to do with a package of the new format", () => {
   expect(() => importApkg(both)).toThrow("Support older Anki versions")
 })
 
+it("keeps the reviews of a card when its note gets another one before it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-again-"))
+  const vault = await Vault.open(dir)
+  try {
+    for (const ords of [[1], [0, 1]]) {
+      const opts = { folder: "Anki", log: vault.reviewEntries() }
+      applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "", ""], ords }], { reviews: ords.map((ord) => ({ id: ord + 1, cid: 10000 + ord })) }), opts))
+    }
+    expect(vault.cards().map((c) => [c.front, vault.state(c.key)?.history.map((h) => h.ts)])).toEqual([["house", [2]], ["Haus", [1]], ["house", [2]]])
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it("takes over the reviews of a second card that an earlier version imported", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-again-"))
+  mkdirSync(join(dir, "Anki"))
+  mkdirSync(join(dir, ".fermate"))
+  writeFileSync(join(dir, "Anki/Default.md"), "# Default\n\n- Haus <> house ^g-e3cbba\n")
+  const review = (id: string, key: string, time: number, src: string) => `${JSON.stringify({ id, key, rating: 3, ts: new Date(time).toISOString(), ms: 1000, src })}\n`
+  writeFileSync(join(dir, ".fermate/reviews.jsonl"), review("apkg-1", "g-e3cbba:f", 1, "anki") + review("apkg-2", "g-e3cbba:b", 2, "anki") + review("r-app", "g-e3cbba:b", 3, "web"))
+  const vault = await Vault.open(dir)
+  const apply = () => {
+    const opts = { folder: "Anki", log: vault.reviewEntries() }
+    return applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "", ""], ords: [0, 1] }], { reviews: [{ id: 1, cid: 10000 }, { id: 2, cid: 10001 }, { id: 4, cid: 10001 }] }), opts))
+  }
+  try {
+    const times = () => ["g-e3cbba:f", "g-e3cbba:b", "g-e3cbba-2:f"].map((key) => vault.state(key)?.history.map((h) => h.ts))
+    apply()
+    expect(times()).toEqual([[1], [2, 3], [2, 3, 4]])
+    expect(apply().reviews).toBe(0)
+    expect(times()).toEqual([[1], [2, 3], [2, 3, 4]])
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it("keeps the reviews of cards that an earlier version imported", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fermate-again-"))
   mkdirSync(join(dir, "Anki"))
