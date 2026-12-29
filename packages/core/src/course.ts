@@ -1,4 +1,6 @@
+import type { Card } from "./cards"
 import type { ScheduleOpts } from "./schedule"
+import type { CardRow } from "./types"
 
 export interface Course {
   id: string
@@ -37,6 +39,22 @@ export function courseOf(path: string, courses: Course[]): Course | undefined {
     }
   }
   return best
+}
+
+/** Puts a note before copies like "Note 2" or "Note (conflicted copy)", also if they are of its folder. */
+export const comparePaths = (a: string, b: string) => {
+  const [x, y] = [a, b].map((path) => path.replace(/\.md$/i, "").replaceAll("/", "\t"))
+  return x.localeCompare(y) || a.localeCompare(b)
+}
+
+/** In the order in which new cards are asked. A copied note has the same ids, the first one counts. */
+export function cardRows(cards: Card[], courses: Course[]): CardRow[] {
+  const places = new Map([...new Set(cards.map((c) => c.path))].sort(comparePaths).map((path, i) => [path, i]))
+  const rows = new Map<string, CardRow>()
+  for (const c of [...cards].sort((a, b) => places.get(a.path)! - places.get(b.path)! || a.line - b.line)) {
+    if (!rows.has(c.key)) rows.set(c.key, { ...c, course: courseOf(c.path, courses)?.id })
+  }
+  return [...rows.values()]
 }
 
 export function examStart(exam: string): Date {

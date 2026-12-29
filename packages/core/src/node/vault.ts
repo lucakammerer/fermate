@@ -4,7 +4,7 @@ import { basename as fileName, dirname, join, posix, relative, sep } from "node:
 import { DatabaseSync } from "node:sqlite"
 import { type ChokidarOptions, FSWatcher } from "chokidar"
 import { type Card, cardsFromNote } from "../cards"
-import { type Course, courseFromNote, courseOf, isCourseFile, scheduleOpts } from "../course"
+import { type Course, cardRows, comparePaths, courseFromNote, isCourseFile, scheduleOpts } from "../course"
 import { assignIds, decodeNote, findBlockById, insertBlockId, lineEnding, newBlockId, replaceBlockText } from "../edit"
 import { UNSPACED, basename, parseBlocks, parseNote, relink, shortened } from "../markdown"
 import {
@@ -99,12 +99,6 @@ function inode(path: string, hidden?: number): number | undefined {
   } catch {
     return hidden
   }
-}
-
-/** Puts a note before copies like "Note 2" or "Note (conflicted copy)", also if they are of its folder. */
-const comparePaths = (a: string, b: string) => {
-  const [x, y] = [a, b].map((path) => path.replace(/\.md$/i, "").replaceAll("/", "\t"))
-  return x.localeCompare(y) || a.localeCompare(b)
 }
 
 export class NotFoundError extends Error {}
@@ -1183,21 +1177,14 @@ export class Vault extends EventEmitter {
   cards(): CardRow[] {
     if (!this.cardCache) {
       const rows = this.db.prepare("SELECT data FROM cards ORDER BY path").all() as { data: string }[]
-      const cards = rows.map((r) => {
-        const c = JSON.parse(r.data) as Card
-        return { ...c, course: courseOf(c.path, this.courses)?.id }
-      })
-      const places = new Map([...new Set(cards.map((c) => c.path))].sort(comparePaths).map((path, i) => [path, i]))
-      cards.sort((a, b) => places.get(a.path)! - places.get(b.path)! || a.line - b.line)
+      const cards = rows.map((r) => JSON.parse(r.data) as Card)
       const before = this.cardMap
-      // A copied note has the same ids, the first one counts.
-      this.cardMap = new Map()
       for (const c of cards) {
-        if (!this.cardMap.has(c.key)) this.cardMap.set(c.key, c)
         // A temporary id that another card has now no longer stands for the one that had it.
         if (this.assigned.has(c.tempId) && this.assigned.get(c.tempId) !== c.blockId) this.assigned.delete(c.tempId)
       }
-      this.cardCache = [...this.cardMap.values()]
+      this.cardCache = cardRows(cards, this.courses)
+      this.cardMap = new Map(this.cardCache.map((c) => [c.key, c]))
       // A card that moved to another note may have another course, and with it another schedule.
       const moved = new Set([...this.states.keys()].filter((k) => before?.get(k)?.course !== this.cardMap!.get(k)?.course))
       if (moved.size) {
