@@ -456,6 +456,16 @@ describe("vault", () => {
     expect(readFileSync(join(dir, ".fermate/reviews.jsonl"), "utf8").trim().split("\n")).toHaveLength(3)
   })
 
+  it("takes back an answer that was sent right before, also if its card had no id yet", async () => {
+    const v = await open(vaultWith({ "a.md": `${CARD}- New >> card\n`, "b.md": "- Other >> card\n", ".fermate/reviews.jsonl": reviewLine("before", "2026-10-19") }))
+    for (const [path, id] of [["a.md"], ["b.md", "sent"]]) {
+      const card = () => v.cards().findLast((c) => c.path === path)!
+      const [, undone] = await Promise.all([v.grade(card().key, 1, { id }), v.undo(id)])
+      expect(undone).toEqual({ key: card().key })
+      expect([v.state(card().key), v.state(KEY)?.history.length]).toEqual([undefined, 1])
+    }
+  })
+
   it("replays reviews imported out of order", async () => {
     const dir = copyDemo()
     const v = await open(dir)
@@ -2556,6 +2566,70 @@ aliases: ['${"`"}', DNA]
     expect(v.read("a.md").content).toBe("start\ntyped\nadded\n")
     expect(readdirSync(dir).sort()).toEqual([".fermate", "a.md"])
   })
+
+  it("gives up on a note that another program never stops changing, and leaves it to that one", async () => {
+    const dir = vaultWith({ "Cell.md": "", "a.md": "[[Cell]]\n", "b.md": "[[Cell]]\n" })
+    const v = await open(dir)
+    const start = Date.now()
+    let saves = 0
+    const save = () => {
+      // The test has an end also if the vault does not give up.
+      if (Date.now() - start < 10_000) writeFileSync(join(dir, "b.md"), `[[Cell]] ${++saves}\n`)
+      if (v.read("a.md").content === "[[Zelle]]\n") appendFileSync(join(dir, "a.md"), "typed\n")
+    }
+    for (const change of [() => v.append("b.md", "mine"), () => v.rename("Cell.md", "Zelle.md")]) {
+      await withFlush(save, () => expect(change()).rejects.toMatchObject({ path: "b.md", current: expect.stringContaining("[[Cell]] ") }))
+      expect(v.read("b.md").content).toBe(`[[Cell]] ${saves}\n`)
+    }
+    expect(v.read("a.md").content).toBe("[[Cell]]\ntyped\n")
+    expect(readdirSync(dir)).toEqual([".fermate", "Cell.md", "a.md", "b.md"])
+  }, 30_000)
+
+  it.each([true, false])("keeps a file that another program adds under the name of an attachment or an import that is written (hard links: %s)", async (canLink) => {
+    const dir = vaultWith({ "Attachments/a.png": "", "Bio/a.md": "" })
+    const v = await open(dir)
+    const read = (path: string) => readFileSync(join(dir, path), "utf8")
+    const takes = (path: string) => () => {
+      if (!existsSync(join(dir, path))) writeFileSync(join(dir, path), "theirs")
+    }
+    const link = vi.spyOn(fs, "linkSync")
+    if (!canLink)
+      link.mockImplementation(() => {
+        throw diskError("EPERM")
+      })
+    try {
+      await withFlush(takes("Attachments/cell.png"), async () => expect(await saveAttachment(v, "cell.png", Buffer.from("mine"))).toBe("Attachments/cell 2.png"))
+      const plan = { ...emptyPlan(), files: [{ path: "Bio/Cell.md", content: "mine" }] }
+      await withFlush(takes("Bio/Cell.md"), async () => expect((await applyPlan(v, plan)).renamed).toEqual([{ from: "Bio/Cell.md", to: "Bio/Cell (imported).md" }]))
+    } finally {
+      link.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(["Attachments/cell.png", "Attachments/cell 2.png", "Bio/Cell.md", "Bio/Cell (imported).md"].map(read)).toEqual(["theirs", "mine", "theirs", "mine"])
+    expect(readdirSync(join(dir, "Attachments"))).toHaveLength(3)
+  })
+
+  it("copies what another program saves while a file goes to another file system", async () => {
+    const dir = vaultWith({ "Cell.md": CARD })
+    const v = await open(dir)
+    const { renameSync: rename } = fs
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from).endsWith(".md")) throw diskError("EXDEV")
+      rename(from, to)
+    })
+    let saves = 0
+    try {
+      await withFlush(() => saves < 5 && writeFileSync(join(dir, "Cell.md"), `${++saves}`), () => v.rename("Cell.md", "Zelle.md"))
+      expect([...snapshot(dir)]).toEqual([["Zelle.md", Buffer.from("5")]])
+      const start = Date.now()
+      const save = () => Date.now() - start < 10_000 && writeFileSync(join(dir, "Zelle.md"), `${++saves}`)
+      await withFlush(save, () => expect(v.rename("Zelle.md", "Cell.md")).rejects.toBeInstanceOf(ConflictError))
+      expect([...snapshot(dir)]).toEqual([["Zelle.md", Buffer.from(`${saves}`)]])
+    } finally {
+      spy.mockRestore()
+      syncBuiltinESMExports()
+    }
+  }, 30_000)
 
   it("copies a file to another file system", async () => {
     const dir = vaultWith({ "Cell.md": CARD })

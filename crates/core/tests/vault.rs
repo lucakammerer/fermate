@@ -1382,14 +1382,65 @@ fn a_review_that_does_not_reach_the_disk_is_not_reported_as_saved() {
 /// Errors of the disk for the thread of one test.
 #[cfg(target_os = "linux")]
 mod disk {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::ffi::CStr;
 
-    use libc::{c_int, c_long};
+    use libc::{AT_FDCWD, c_char, c_int, c_long};
 
     thread_local! {
         /// For the log, the only file that is flushed without its times.
         pub static LOG_ERROR: Cell<c_int> = const { Cell::new(0) };
         pub static FOLDER_ERROR: Cell<c_int> = const { Cell::new(0) };
+        /// For notes and folders, not for the temporary files that take the place of a note.
+        pub static RENAME_ERROR: Cell<c_int> = const { Cell::new(0) };
+        pub static LINK_ERROR: Cell<c_int> = const { Cell::new(0) };
+        static ON_FLUSH: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `flushed` at every flush of a file or folder by `run`.
+    pub fn with_flush<T>(flushed: impl FnMut() + 'static, run: impl FnOnce() -> T) -> T {
+        ON_FLUSH.set(Some(Box::new(flushed)));
+        let result = run();
+        ON_FLUSH.set(None);
+        result
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> c_int {
+        // SAFETY: Callers of the one in libc promise the same.
+        let is_temporary = unsafe { CStr::from_ptr(from) }.to_bytes().ends_with(b".tmp");
+        let error = RENAME_ERROR.get();
+        if error == 0 || is_temporary {
+            // SAFETY: As above.
+            let call = unsafe {
+                libc::syscall(libc::SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0)
+            };
+            return call as c_int;
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
+    }
+
+    /// Takes the place of the one in libc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn linkat(
+        from_dir: c_int,
+        from: *const c_char,
+        to_dir: c_int,
+        to: *const c_char,
+        flags: c_int,
+    ) -> c_int {
+        let error = LINK_ERROR.get();
+        if error == 0 {
+            // SAFETY: Callers of the one in libc promise the same.
+            let call = unsafe { libc::syscall(libc::SYS_linkat, from_dir, from, to_dir, to, flags) };
+            return call as c_int;
+        }
+        // SAFETY: The place belongs to this thread.
+        unsafe { *libc::__errno_location() = error };
+        -1
     }
 
     fn flush(call: c_long, file: c_int, error: c_int) -> c_int {
@@ -1417,6 +1468,11 @@ mod disk {
         unsafe { libc::fstat(file, &mut stat) };
         let is_folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
         let error = if is_folder { FOLDER_ERROR.get() } else { 0 };
+        ON_FLUSH.with_borrow_mut(|flushed| {
+            if let Some(flushed) = flushed {
+                flushed();
+            }
+        });
         flush(libc::SYS_fsync, file, error)
     }
 }
@@ -4017,6 +4073,119 @@ fn what_an_editor_saves_while_an_edit_writes_the_note_is_kept() {
     vault.edit("a.md", edit).unwrap();
     assert_eq!(content(&vault, "a.md"), "start\ntyped\nadded\n");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_that_another_program_never_stops_changing_is_given_up_and_left_to_that_one() {
+    let notes = [
+        ("Cell.md", ""),
+        ("a.md", "[[Cell]]\n"),
+        ("b.md", "[[Cell]]\n"),
+    ];
+    let (dir, mut vault) = vault_with(&notes);
+    let [a, b] = ["a.md", "b.md"].map(|note| dir.path().join(note));
+    let start = Instant::now();
+    let save = move || {
+        // The test has an end also if the vault does not give up.
+        if start.elapsed() < Duration::from_secs(10) {
+            std::fs::write(&b, format!("[[Cell]] {:?}\n", start.elapsed())).unwrap();
+        }
+        if std::fs::read_to_string(&a).unwrap() == "[[Zelle]]\n" {
+            std::fs::write(&a, "[[Zelle]]\ntyped\n").unwrap();
+        }
+    };
+    let given_up = disk::with_flush(save, || {
+        [
+            vault.append("b.md", "mine").map(drop),
+            vault.rename("Cell.md", "Zelle.md").map(drop),
+        ]
+    });
+    for change in given_up {
+        let is_conflict = matches!(&change, Err(Error::Conflict { path, .. }) if path == "b.md");
+        assert!(is_conflict, "{change:?}");
+    }
+    let theirs = content(&vault, "b.md");
+    let is_theirs = theirs.starts_with("[[Cell]] ") && !theirs.contains("mine");
+    assert!(is_theirs, "{theirs}");
+    assert_eq!(content(&vault, "a.md"), "[[Cell]]\ntyped\n");
+    let left: Vec<PathBuf> = snapshot(dir.path()).into_keys().collect();
+    assert_eq!(left, notes.map(|(note, _)| dir.path().join(note)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_another_program_adds_under_the_name_of_one_that_is_written_is_kept() {
+    // Some file systems have no hard links.
+    for error in [0, libc::EPERM] {
+        let (dir, mut vault) = vault_with(&[("Attachments/a.png", ""), ("Bio/a.md", "")]);
+        let takes = |path: &str| {
+            let path = dir.path().join(path);
+            move || {
+                if !path.exists() {
+                    std::fs::write(&path, "theirs").unwrap();
+                }
+            }
+        };
+        let plan = ImportPlan {
+            files: vec![PlannedFile {
+                path: "Bio/Cell.md".to_owned(),
+                content: b"mine".to_vec(),
+            }],
+            ..ImportPlan::default()
+        };
+        disk::LINK_ERROR.set(error);
+        let attached = disk::with_flush(takes("Attachments/cell.png"), || {
+            save_attachment(&mut vault, "cell.png", b"mine")
+        });
+        let applied = disk::with_flush(takes("Bio/Cell.md"), || apply_plan(&mut vault, &plan));
+        disk::LINK_ERROR.set(0);
+        let step = &applied.unwrap().steps[0];
+        let new = [attached.unwrap(), step.target.clone()];
+        assert_eq!(new, ["Attachments/cell 2.png", "Bio/Cell (imported).md"]);
+        assert_eq!(step.action, Action::Rename);
+        let files = snapshot(dir.path());
+        assert_eq!(files.len(), 6);
+        for (path, text) in [
+            ("Attachments/cell.png", "theirs"),
+            ("Bio/Cell.md", "theirs"),
+            (new[0].as_str(), "mine"),
+            (new[1].as_str(), "mine"),
+        ] {
+            assert_eq!(files[&dir.path().join(path)], text.as_bytes(), "{path}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_another_program_saves_while_a_file_goes_to_another_file_system_is_copied() {
+    let (dir, mut vault) = vault_with(&[("Cell.md", CARD)]);
+    let [old, new] = ["Cell.md", "Zelle.md"].map(|note| dir.path().join(note));
+    disk::RENAME_ERROR.set(libc::EXDEV);
+    let (note, mut saves) = (old.clone(), 0);
+    let save = move || {
+        if saves < 5 {
+            saves += 1;
+            std::fs::write(&note, saves.to_string()).unwrap();
+        }
+    };
+    let moved = disk::with_flush(save, || vault.rename("Cell.md", "Zelle.md").map(drop));
+    let after = snapshot(dir.path());
+
+    let (note, start) = (new.clone(), Instant::now());
+    let never_stop = move || {
+        if start.elapsed() < Duration::from_secs(10) {
+            std::fs::write(&note, format!("{:?}", start.elapsed())).unwrap();
+        }
+    };
+    let given_up = disk::with_flush(never_stop, || vault.rename("Zelle.md", "Cell.md"));
+    disk::RENAME_ERROR.set(0);
+    moved.unwrap();
+    assert_eq!(after, BTreeMap::from([(new.clone(), b"5".to_vec())]));
+    let is_conflict = matches!(given_up, Err(Error::Conflict { .. }));
+    assert!(is_conflict, "{given_up:?}");
+    assert!(new.exists() && !old.exists());
 }
 
 #[test]
