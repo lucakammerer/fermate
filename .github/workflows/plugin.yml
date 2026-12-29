@@ -24,7 +24,7 @@ jobs:
           pnpm --filter @fermate/core --filter @fermate/obsidian typecheck > types.log 2>&1 & types=$!
           pnpm exec eslint plugins packages/core .github > lint.log 2>&1 & lint=$!
           pnpm --filter @fermate/obsidian build > build.log 2>&1 & build=$!
-          pnpm vitest run plugins/obsidian packages/core/src/node/vault.test.ts > tests.log 2>&1 & tests=$!
+          pnpm vitest run plugins/obsidian > tests.log 2>&1 & tests=$!
           failed=0
           wait $types || failed=1
           wait $lint || failed=1

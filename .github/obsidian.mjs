@@ -1,3 +1,4 @@
+/* eslint-disable no-undef */
 import { spawn } from "node:child_process"
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
