@@ -112,9 +112,20 @@ async function setUp(name, command, serviceWorkers = "allow") {
     const tab = await visitor.newPage()
     await prepare?.(tab)
     keepErrors(tab, name)
+    const open = new Set()
+    const log = []
+    tab.on("request", (r) => (open.add(r), log.push(`> ${r.url()}`)))
+    for (const e of ["requestfinished", "requestfailed"]) tab.on(e, (r) => (open.delete(r), log.push(`${e} ${r.url()} ${r.failure()?.errorText ?? ""}`)))
+    tab.on("console", (m) => log.push(`console ${m.text()}`))
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(urlOf(path), { waitUntil: "networkidle" })
-    await tab.waitForSelector(editor)
+    await tab.waitForSelector(editor).catch(async (e) => {
+      const html = await Promise.race([tab.evaluate(() => `${location.href} | ${document.title} | ${document.readyState} | ${document.body.innerText} | ${document.querySelector("main")?.outerHTML}`), sleep(5000)])
+      console.log(`STATE ${path} exists ${existsSync(join(vault, path))}: ${JSON.stringify(html)}`)
+      for (const r of open) console.log(`STATE open ${r.url()}`)
+      for (const line of log) console.log(`STATE ${line}`)
+      throw e
+    })
     return tab
   }
   const noted = async (path, text = "- a\n") => (await write(path, text), path)
