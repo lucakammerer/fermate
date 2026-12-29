@@ -45,7 +45,7 @@ export interface SaveId {
   n: number
 }
 
-const SCHEMA = 31
+const SCHEMA = 33
 const isIgnored = (name: string) => name.startsWith(".") || name === "node_modules"
 const noteKind = (p: string): FileInfo["kind"] => (/\.md$/i.test(p) ? "note" : /\.pdf$/i.test(p) ? "pdf" : "asset")
 /** Where a file is once the file or folder `from` has moved to `to`. */
@@ -586,7 +586,7 @@ export class Vault extends EventEmitter {
     const link = this.db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, ?)")
     for (const l of note.links) link.run(rel, l.target, l.line, l.embed ? 1 : 0, l.isMarkdown ? 1 : 0)
     const card = this.db.prepare("INSERT INTO cards VALUES (?, ?, ?)")
-    for (const c of cardsFromNote(rel, note, text)) card.run(c.key, rel, JSON.stringify(c))
+    for (const c of cardsFromNote(rel, note)) card.run(c.key, rel, JSON.stringify(c))
     return hash
   }
 
@@ -1192,7 +1192,11 @@ export class Vault extends EventEmitter {
       const before = this.cardMap
       // A copied note has the same ids, the first one counts.
       this.cardMap = new Map()
-      for (const c of cards) if (!this.cardMap.has(c.key)) this.cardMap.set(c.key, c)
+      for (const c of cards) {
+        if (!this.cardMap.has(c.key)) this.cardMap.set(c.key, c)
+        // A temporary id that another card has now no longer stands for the one that had it.
+        if (this.assigned.has(c.tempId) && this.assigned.get(c.tempId) !== c.blockId) this.assigned.delete(c.tempId)
+      }
       this.cardCache = [...this.cardMap.values()]
       // A card that moved to another note may have another course, and with it another schedule.
       const moved = new Set([...this.states.keys()].filter((k) => before?.get(k)?.course !== this.cardMap!.get(k)?.course))

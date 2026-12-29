@@ -9,6 +9,7 @@ pub mod course;
 pub mod edit;
 mod frontmatter;
 pub mod fsrs;
+pub mod import;
 pub mod markdown;
 pub mod new_cards;
 pub mod notes;

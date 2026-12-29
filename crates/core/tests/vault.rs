@@ -394,6 +394,14 @@ fn a_copied_note_keeps_its_cards_without_the_original() {
 }
 
 #[test]
+fn what_an_import_added_next_to_a_note_does_not_replace_its_cards() {
+    let (_dir, vault) = vault_with(&[("a (imported).md", CARD), ("a.md", CARD)]);
+    assert_eq!(card_paths(&vault), ["a.md"]);
+    let place = vault.locate_block("g-aaaaaa").unwrap().unwrap();
+    assert_eq!(place.path, "a.md");
+}
+
+#[test]
 fn a_second_file_of_the_same_name_gets_its_own_place_in_the_trash() {
     let (dir, mut vault) = vault_with::<&str>(&[]);
     let mut expected = BTreeMap::new();
@@ -1225,6 +1233,103 @@ fn a_review_counts_for_the_card_that_was_shown_when_its_text_has_changed_since()
 }
 
 #[test]
+fn no_review_counts_for_another_card_with_the_same_text_when_the_note_changes() {
+    let equal = "- Nucleus >> DNA\n";
+    let (a, b) = ("- Parts >>>\n  - a\n", "- Parts >>>\n  - b\n");
+    // The lines that the reviews of the cards from before count for. None: the review is refused.
+    let changes = [
+        (
+            format!("{equal}\n# B\n\n{equal}"),
+            format!("{equal}\n{equal}\n# B\n\n{equal}"),
+            [None, None],
+        ),
+        (
+            format!("{equal}- RNA\n{equal}"),
+            format!("- RNA\n{equal}"),
+            [None, None],
+        ),
+        (
+            format!("# A\n{equal}# B\n{equal}"),
+            format!("# B\n{equal}# C\n{equal}"),
+            [None, Some(1)],
+        ),
+        (
+            format!("# A\n{equal}# B\n{equal}"),
+            format!("# B\n{equal}# A\n{equal}"),
+            [Some(3), Some(1)],
+        ),
+        (
+            format!("# A\n{a}# B\n{b}"),
+            format!("# B\n{b}# A\n{a}"),
+            [Some(4), Some(1)],
+        ),
+        (
+            format!("{equal}{}", equal.trim_end()),
+            format!("# Cell\n{equal}{equal}- Membrane >> lipids\n"),
+            [Some(1), Some(2)],
+        ),
+    ];
+    for (before, after, lines) in &changes {
+        for (i, line) in lines.iter().enumerate() {
+            let (dir, mut vault) = vault_with(&[("Bio.md", before)]);
+            let key = vault.cards().unwrap()[i].card.key.clone();
+            std::fs::write(dir.path().join("Bio.md"), after).unwrap();
+            let result = vault.grade(&key, Rating::Good, 0, None, "");
+            assert_eq!(result.ok().map(|due| due.row.card.line), *line, "{after:?}");
+            if line.is_none() {
+                assert_eq!(&content(&vault, "Bio.md"), after);
+                assert!(vault.review_entries().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_key_from_before_the_first_review_of_a_card_is_forgotten_when_another_card_has_it() {
+    let cloze = "- {{Nucleus}} holds {{DNA}}\n";
+    let (_dir, mut vault) = vault_with(&[("Bio.md", cloze)]);
+    let keys = vault.cards().unwrap().iter();
+    let keys: Vec<String> = keys.map(|row| row.card.key.clone()).collect();
+    let first = vault.grade(&keys[0], Rating::Good, 0, None, "").unwrap();
+    let id = first.row.card.block_id.unwrap();
+    let text = "{{Nucleus}} contains {{DNA}}";
+    vault.update_block(&id, text).unwrap();
+    vault.append("Bio.md", cloze).unwrap();
+    let mut cards = vault.cards().unwrap().iter();
+    assert!(cards.any(|row| row.card.key == keys[1]));
+    let change = |note: &str| Ok(note.replace(cloze, "- {{Nucleus}} stores {{DNA}}\n"));
+    vault.edit("Bio.md", change).unwrap();
+    assert!(vault.grade(&keys[1], Rating::Good, 0, None, "").is_err());
+}
+
+#[test]
+fn the_reviews_of_cards_with_the_same_text_are_kept_from_an_older_version() {
+    let equal = "- Nucleus >> DNA\n";
+    let log = ["2026-10-01T08:00:00Z", "2026-10-02T08:00:00Z"].map(|ts| review_line(ts, ts));
+    let (dir, vault) = vault_with(&[
+        ("Bio.md", format!("{equal}{CARD}{equal}")),
+        (LOG, log.concat()),
+    ]);
+    drop(vault);
+    let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
+    let old = "UPDATE cards SET key = 'h-' || rowid || ':f', data = json_set(data, '$.key', 'h-' || rowid || ':f', '$.tempId', 'h-' || rowid) WHERE key <> 'g-aaaaaa:f'; PRAGMA user_version = 31";
+    index.execute_batch(old).unwrap();
+    drop(index);
+    let mut vault = open(dir.path());
+    let counts = |vault: &Vault| {
+        let cards = vault.cards().unwrap().iter();
+        let count = |key| vault.state(key).map_or(0, |state| state.history.len());
+        cards.map(|row| count(&row.card.key)).collect::<Vec<_>>()
+    };
+    assert_eq!(counts(&vault), [0, 2, 0]);
+    for i in [0, 2] {
+        let key = vault.cards().unwrap()[i].card.key.clone();
+        vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    }
+    assert_eq!(counts(&vault), [1, 2, 1]);
+}
+
+#[test]
 fn undo_takes_back_one_review_after_the_other() {
     let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
     for (n, rating) in [Rating::Easy, Rating::Again].into_iter().enumerate() {
@@ -2013,6 +2118,76 @@ fn a_mention_is_linked_to_its_note_and_only_where_a_link_can_be() {
         mentions.replace("the cell and", "the [[Bio/Cell|cell]] and")
     );
     assert_eq!(vault.backlinks("Bio/Cell.md").unwrap().len(), 1);
+}
+
+#[test]
+fn no_mention_is_offered_where_a_link_would_break_something() {
+    let text = [
+        "## The cell",
+        "see [the wall of the\ncell](https://x.org/a) now",
+        "A fact.[^cell] and [text][cell]",
+        "[^cell]: Source",
+        "[cell]: wall.pdf 'The cell'",
+        r#"[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)"#,
+        "[![wall](a.png) of a cell](b.pdf)",
+        "> [!cell] Osmosis",
+        "cell@example.com, www.cell.com",
+        "[[wall of a cell",
+        r"[cell and !cell and $x$ \cell",
+    ]
+    .join("\n\n");
+    let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", text.as_str())]);
+    assert_eq!(json!(unlinked(&vault, "Cell.md").unwrap()), json!([]));
+    for line in 0..22 {
+        link_mention(&mut vault, "a.md", line, "Cell.md").unwrap();
+    }
+    assert_eq!(content(&vault, "a.md"), text);
+}
+
+#[test]
+fn a_mention_behind_a_label_and_in_the_text_of_a_footnote_or_callout_is_linked() {
+    let text = "- [ ] [wall](a.pdf) (cell)\n\n[^1]: The cell\n\n> [!note] The cell\n> \\[a cell\n";
+    let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", text)]);
+    let found = unlinked(&vault, "Cell.md").unwrap();
+    let lines: Vec<_> = found.iter().map(|line| line.line).collect();
+    assert_eq!(lines, [0, 2, 4, 5]);
+    for line in lines {
+        link_mention(&mut vault, "a.md", line, "Cell.md").unwrap();
+    }
+    let linked = text.replace("cell", "[[Cell|cell]]");
+    assert_eq!(content(&vault, "a.md"), linked);
+    assert_eq!(vault.backlinks("Cell.md").unwrap().len(), 4);
+}
+
+#[test]
+fn no_mention_is_offered_of_a_name_that_no_link_can_hold() {
+    let text = "Algebra and Physics] now\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("[SS24] Maths.md", "# Algebra\n"),
+        ("B.md", "# Physics] now\n"),
+        ("a.md", text),
+    ]);
+    for path in ["[SS24] Maths.md", "B.md"] {
+        assert_eq!(json!(unlinked(&vault, path).unwrap()), json!([]));
+        link_mention(&mut vault, "a.md", 0, path).unwrap();
+    }
+    assert_eq!(content(&vault, "a.md"), text);
+}
+
+#[test]
+fn the_section_of_a_heading_is_previewed_as_obsidian_links_to_it() {
+    let note = "intro\n## Definition: Cell (a/b)\nthe unit\n## Wall\n### Parts\nof the wall\n## C# parts\nsharp\n### Parts\nof C\n";
+    let (_dir, vault) = vault_with(&[("Cell.md", note)]);
+    for (anchor, markdown) in [
+        ("Definition Cell (a b)", "the unit"),
+        ("C# parts", "sharp\n### Parts\nof C"),
+        ("C parts#Parts", "of C"),
+        ("Wall#Parts", "of the wall"),
+        ("Parts#Wall", note.trim_end()),
+    ] {
+        let shown = preview(&vault, &format!("Cell#{anchor}"), None).unwrap();
+        assert_eq!(shown.markdown, markdown, "{anchor}");
+    }
 }
 
 #[test]

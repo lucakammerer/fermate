@@ -6,7 +6,7 @@ export async function runPlan(vault: Vault, plan: ImportPlan, apply: boolean): P
   const steps = resolvePlan(vault, plan)
   for (const w of plan.warnings) console.log(`warn   ${w}`)
   for (const s of steps) console.log(`${s.action.padEnd(6)} ${s.target}${s.action === "rename" ? `  (exists: ${s.path})` : ""}`)
-  const cards = plan.files.reduce((n, f) => n + (typeof f.content === "string" && f.path.endsWith(".md") ? parseCards(f.path, f.content).length : 0), 0)
+  const cards = plan.files.reduce((n, f) => n + (f.path.endsWith(".md") ? parseCards(f.path, Buffer.from(f.content as string).toString()).length : 0), 0)
   console.log(`\n${steps.filter((s) => s.action !== "skip").length} files, ${cards} cards, ${plan.reviews.length} reviews`)
   if (!apply) {
     console.log("Dry run. Nothing was written. Run again with --apply to import.")

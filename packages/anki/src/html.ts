@@ -24,5 +24,3 @@ export function fromAnkiHtml(html: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 }
-
-export const clozeToMarkdown = (s: string) => s.replace(/\{\{c(\d+)::([\s\S]*?)(?:::[^}]*)?\}\}/g, "{{c$1::$2}}")

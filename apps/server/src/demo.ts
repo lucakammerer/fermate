@@ -231,7 +231,7 @@ export async function createDemo({ webDir, source, dir }: DemoOptions): Promise<
       const others = copy.vault!.files().filter((f) => f.kind === "note" && f.path !== path)
       if (size > LIMITS.note || others.reduce((sum, f) => sum + f.size, size) > LIMITS.notes || text.replace(/[^[\](){}<>]+/g, "").length > LIMITS.brackets) throw tooLarge()
       const note = parseNote(path, text)
-      const cards = cardsFromNote(path, note, text)
+      const cards = cardsFromNote(path, note)
       const all = [...copy.vault!.cards().filter((c) => c.path !== path), ...cards]
       const index = sizeInIndex(path, text, note, cards)
       if (all.length > LIMITS.cards || index > LIMITS.index || sizeOfJson(all) > LIMITS.index) throw tooLarge()

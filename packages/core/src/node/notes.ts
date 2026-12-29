@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type BlockKind, UNSPACED, basename, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
+import { type BlockKind, UNSPACED, basename, headingAt, isProse, maskInline, maskUnlinkable, maskedTags, parseBlocks, splitLines, subtreeEnd, withoutId } from "../markdown"
 import { dayKey } from "../stats"
 import { ConflictError, ifPresent } from "./fs"
 import { NotFoundError, type Vault } from "./vault"
@@ -20,7 +20,7 @@ const wordRe = (name: string) =>
 export function preview(vault: Vault, target: string, from?: string): Preview {
   const { path, anchor: rest } = vault.lead(target, from) ?? { path: "", anchor: "" }
   if (!/\.md$/i.test(path)) throw new NotFoundError(`Not found: ${target}`)
-  const anchor = rest.split("#")[1] ?? ""
+  const anchor = rest.slice(1)
   const source = vault.read(path).content
   const title = vault.files().find((f) => f.path === path)?.title ?? basename(path)
   const blocks = parseBlocks(source)
@@ -34,7 +34,7 @@ export function preview(vault: Vault, target: string, from?: string): Preview {
     end = subtreeEnd(blocks, i)
     indent = /^\s*/.exec(source.slice(start, end).split("\n", 1)[0])![0].length
   } else if (anchor) {
-    const i = blocks.findIndex((b) => b.kind === "heading" && b.text.trim().toLowerCase() === anchor.trim().toLowerCase())
+    const i = headingAt(blocks, anchor)
     if (i >= 0) {
       start = blocks[i].end
       end = blocks.find((b, j) => j > i && b.kind === "heading" && b.level <= blocks[i].level)?.start ?? end
@@ -57,14 +57,14 @@ export interface TaggedLine {
 }
 
 /** The lines in which links and tags count, with what hides them masked. */
-function proseLines(source: string): { kind: BlockKind; line: number; start: number; text: string; masked: string }[] {
+function proseLines(source: string, mask = maskInline): { kind: BlockKind; line: number; start: number; text: string; masked: string }[] {
   return parseBlocks(source)
     .filter(isProse)
     .flatMap((b) => {
       const { kind, line, start, end } = b
       const shown = splitLines(withoutId(source, b))
       const block = source.slice(start, end)
-      const masked = maskInline(block)
+      const masked = mask(block)
       let at = 0
       return splitLines(block).map((text, i) => {
         const from = at
@@ -91,15 +91,13 @@ export function tagged(vault: Vault, tag: string): { notes: { path: string; titl
   return { notes, lines }
 }
 
-/** The names under which other notes may mention this one, but not very short ones. */
-const names = (title: string, path: string) => [...new Set([title, basename(path)].map((n) => n.normalize("NFC")))].filter((n) => n.length >= 3 || TWO_UNSPACED.test(n))
+/** The names under which other notes may mention this one, but not very short ones and none that `[[...]]` cannot hold. */
+const names = (title: string, path: string) =>
+  /[\]|]/.test(path) ? [] : [...new Set([title, basename(path)].map((n) => n.normalize("NFC")))].filter((n) => !n.includes("]") && (n.length >= 3 || TWO_UNSPACED.test(n)))
 const TWO_UNSPACED = new RegExp(`[${UNSPACED}]{2}`, "u")
 
-/** In a table the `|` of a link would start a new cell. */
-const linkable = (source: string) =>
-  proseLines(source)
-    .filter((l) => l.kind !== "table")
-    .map((l) => ({ ...l, masked: maskUnlinkable(l.masked) }))
+/** In a table the `|` of a link would start a new cell, and other links name a heading by its text. */
+const linkable = (source: string) => proseLines(source, maskUnlinkable).filter((l) => l.kind !== "table" && l.kind !== "heading")
 
 export function unlinked(vault: Vault, path: string): TaggedLine[] {
   const info = vault.files().find((f) => f.path === path)
