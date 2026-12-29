@@ -12,6 +12,7 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
   const line = useRef<HTMLSpanElement>(null)
   /** What the title was when somebody began to type, and what it is by now. */
   const typing = useRef<{ from: string; now: string } | null>(null)
+  const isLeft = useRef(false)
   const props = useRef({ title, draft, retitled })
   useEffect(() => {
     props.current = { title, draft, retitled }
@@ -29,6 +30,8 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
     typing.current.now = now
   }
   const finish = useCallback(() => {
+    // Firefox takes the focus away from a page that goes.
+    if (isLeft.current) return
     const { draft, retitled } = props.current
     const { from, now } = typing.current ?? { from: "", now: "" }
     if (!now) write(from)
@@ -39,11 +42,15 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
   useEffect(() => {
     // A file is not renamed by a page that goes: a reload would look for it at its old path.
     const leave = () => {
+      isLeft.current = true
       const { from, now } = typing.current ?? { from: "", now: "" }
       const { draft } = props.current
       if (draft && now && now !== from) leaveTitle({ path: draft.path, from, now })
     }
-    const comeBack = (e: PageTransitionEvent) => void (e.persisted && takeTitle())
+    const comeBack = (e: PageTransitionEvent) => {
+      isLeft.current = false
+      if (e.persisted) takeTitle()
+    }
     window.addEventListener("pagehide", leave)
     window.addEventListener("pageshow", comeBack)
     return () => {
