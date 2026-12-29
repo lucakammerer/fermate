@@ -1,10 +1,12 @@
 import type { DueCard } from "@fermate/core"
 import { ApiError, type api } from "./api"
+import { base } from "./base"
 import type { Pages } from "./pages"
 
 type Api = Pick<typeof api, "grade" | "undo">
 
-const PREFIX = "fermate.answers."
+/** Several demos can lie at one address. */
+const PREFIX = `fermate.answers.${base}.`
 
 /** What one card was graded with, once. */
 export interface Answer {
