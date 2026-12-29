@@ -30,7 +30,8 @@ const servers = {
 }
 const only = process.argv[2]
 const engine = process.env.BROWSER || "chromium"
-const browser = await playwright[engine].launch({ executablePath: engine === "chromium" ? process.env.CHROME_PATH : undefined })
+const executablePath = engine === "chromium" ? process.env.CHROME_PATH : undefined
+const browser = await playwright[engine].launch({ executablePath })
 const errors = []
 
 const listen = (server, port) => new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server.address().port)))
@@ -112,25 +113,35 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
     const path = await noted("Cards.md", [0, 1, 2].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
     const log = join(vault, ".fermate/reviews.jsonl")
     const ratings = () => (existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line).rating) : [])
-    let tab = await visit("Other.md")
+    const profile = mkdtempSync(join(tmpdir(), "fermate-profile-"))
+    const startBrowser = async () => {
+      const context = await playwright[engine].launchPersistentContext(profile, { executablePath, locale: "en-US" })
+      const tab = await context.newPage()
+      tab.on("pageerror", (e) => errors.push(`${name}: ${e.message}`))
+      return tab
+    }
+    let tab = await startBrowser()
+    await tab.goto(urlOf("Other.md"))
     // From then on every request of the app goes through the service worker.
     await tab.waitForFunction(() => navigator.serviceWorker.controller)
     await tab.goto(`http://127.0.0.1:${port}/review?path=${path}`)
-    await tab.locator("main .sheet .card-body", { hasText: "question 0" }).waitFor()
     lag = 1500
     for (const [i, key] of ["3", "1", "4"].entries()) {
       await tab.locator("main .sheet:not([inert]) h1", { hasText: `question ${i}` }).waitFor()
       await tab.keyboard.press("Space")
-      await tab.locator("button", { hasText: "Again" }).waitFor()
+      await tab.locator("main .sheet:not([inert]) .ans").waitFor()
       await tab.keyboard.press(key)
     }
-    await close(tab)
+    await tab.context().close()
+    const arrived = ratings().length
     lag = 100
-    tab = await visit("Other.md")
-    await until(() => ratings().length >= 3)
-    await sleep(2000)
-    check(ratings().sort().join() === "1,3,4", `answers on their way to a slow server when the tab closes count once each (${ratings()})`)
-    await tab.close()
+    tab = await startBrowser()
+    await tab.goto(urlOf("Other.md"))
+    await until(() => ratings().length >= 3, 5000)
+    await sleep(1500)
+    check(ratings().sort().join() === "1,3,4", `three answers count once each, also if the browser is closed while the server is slow (${arrived} at once, then ${ratings()})`)
+    await tab.context().close()
+    rmSync(profile, { recursive: true, force: true })
   }
 
   const ways = {
