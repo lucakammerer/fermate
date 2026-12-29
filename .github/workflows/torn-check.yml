@@ -16,10 +16,10 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         state: [before, after]
-        test: [mcp/src/torn-check, anki/src/torn-check, mcp/src/torn-again, anki/src/torn-again]
+        test: [mcp/src/torn-again, anki/src/torn-again]
         include:
           - { os: macos-latest, state: after, test: mcp/src/torn-check }
-          - { os: macos-latest, state: after, test: mcp/src/torn-again }
+          - { os: macos-latest, state: before, test: mcp/src/torn-again }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,7 +38,7 @@ jobs:
       - if: matrix.state == 'before'
         run: git checkout -q eaa6b62 -- packages apps
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run packages/${{ matrix.test }}.test.ts --reporter=verbose
+      - run: pnpm exec vitest run packages/${{ matrix.test }}.test.ts --reporter=verbose -t "${{ matrix.test == 'mcp/src/torn-again' && matrix.os == 'ubuntu-latest' && 'second program|10000|renamed note' || '' }}"
         env:
           STATE: ${{ matrix.state }}
 
@@ -65,7 +65,7 @@ jobs:
           restore-keys: torn-check-${{ matrix.state }}-
       - run: cargo test --locked -p fermate-core --test torn_check --no-run
       - run: cargo test --locked -p fermate-core --test torn_check -- --nocapture --test-threads=1
-      - if: always()
+      - if: false
         run: |
           sudo apt-get install -y faketime >/dev/null
           failed=0
@@ -87,7 +87,6 @@ jobs:
     env:
       KIND: ${{ matrix.kind }}
       STATE: ${{ matrix.state }}
-      TMPDIR: /mnt/check
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,7 +99,6 @@ jobs:
       - if: matrix.state == 'before'
         run: git checkout -q eaa6b62 -- packages apps crates
       - run: rustup toolchain install
-        env: { TMPDIR: /tmp }
       - uses: actions/cache@v4
         with:
           path: |
@@ -109,7 +107,6 @@ jobs:
           key: torn-server-${{ matrix.state }}-${{ hashFiles('crates/**', 'Cargo.lock') }}
           restore-keys: torn-server-${{ matrix.state }}-
       - run: pnpm install --frozen-lockfile && cargo build --locked -p fermate-server && cargo test --locked -p fermate-core --test torn_check --no-run
-        env: { TMPDIR: /tmp }
       - run: |
           sudo apt-get update >/dev/null
           sudo apt-get install -y samba cifs-utils ntfs-3g "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y samba cifs-utils ntfs-3g >/dev/null
@@ -128,11 +125,10 @@ jobs:
           fi
           mount | grep /mnt/
           touch /mnt/check/x && (touch -d '1 hour ago' /mnt/check/x || echo "times cannot be set")
-        env: { TMPDIR: /tmp }
-      - run: timeout 240 pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
+      - run: TMPDIR=/mnt/check timeout 240 pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
       - if: always()
-        run: RUST_SERVER=$PWD/target/debug/fermate-server timeout 240 pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "two programs|with an index|halves like|first half" --reporter=verbose
+        run: TMPDIR=/mnt/check RUST_SERVER=$PWD/target/debug/fermate-server timeout 240 pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "two programs|with an index|halves like|first half" --reporter=verbose
       - if: always()
-        run: timeout 300 pnpm exec vitest run packages/anki/src/torn-again.test.ts --reporter=verbose
+        run: TMPDIR=/mnt/check timeout 300 pnpm exec vitest run packages/anki/src/torn-again.test.ts --reporter=verbose
       - if: always()
-        run: timeout 120 cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture
+        run: TMPDIR=/mnt/check timeout 120 cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture

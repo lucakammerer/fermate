@@ -128,13 +128,18 @@ it("cards stay while a second program starts in the middle of a save", async () 
   fs.writeSync(file, text.slice(0, 5).join(""))
   setTimeout(() => (fs.writeSync(file, text.slice(5).join("")), fs.closeSync(file)), 150)
   await sleep(20)
-  await open(dir)
-  await v.grade("zzz:f", 3)
-  const seen = [v.cards().length]
+  const second = await open(dir)
+  const seen: number[] = []
+  const inSecond = [second.cards().length]
   for (let i = 0; i < 12; i++) {
-    await sleep(100)
+    // An own change reads the cards again.
+    await v.append("z.md", "more")
     seen.push(v.cards().length)
+    await sleep(100)
   }
+  await second.sync()
+  inSecond.push(second.cards().length)
+  note("cards in the second program, at first and after a sync", inSecond)
   note("cards while a second program starts", seen)
   expect(seen.at(-1)).toBe(21)
   expect(Math.min(...seen)).toBe(21)
@@ -327,3 +332,33 @@ it("changes of others show up once each program is done, in random order", async
   expect(v.cards()).toHaveLength(40)
   expect(stale).toEqual([])
 }, 60_000)
+
+it("a checkout of 10000 notes is read", async () => {
+  const files = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`F${i % 50}/n${i}.md`, `# n${i}\n- old${i} >> a\n`]))
+  const dir = vaultWith(files)
+  const v = await open(dir, true)
+  const delay = monitorEventLoopDelay({ resolution: 5 })
+  const start = performance.now()
+  const child = spawn(process.execPath, ["-e", `const fs = require("fs"); for (let i = 0; i < 10000; i++) fs.writeFileSync("F" + (i % 50) + "/n" + i + ".md", "# n" + i + "\\n- newer" + i + " >> a\\n")`], { cwd: dir, stdio: "inherit" })
+  delay.enable()
+  await once(child, "close")
+  const written = Math.round(performance.now() - start)
+  let read = 0
+  while (read < 10_000 && performance.now() - start < 90_000) {
+    await sleep(500)
+    read = v.cards().filter((c) => c.front.startsWith("newer")).length
+  }
+  note("10000 notes", { written, read, ms: Math.round(performance.now() - start), loop: Math.round(delay.max / 1e6) })
+  expect(read).toBe(10_000)
+}, 150_000)
+
+it("a renamed note is changed at once where no time can be set", async () => {
+  const dir = vaultWith({ "a.md": "# a\n- q >> x\n", "b.md": "[[a]]\n" })
+  await sleep(300)
+  const v = await open(dir)
+  withoutTimes()
+  await v.append("a.md", "one")
+  const steps = [await timed(() => outcome(v.rename("a.md", "c.md"))), await timed(() => outcome(v.append("c.md", "two"))), await timed(() => outcome(v.grade(v.cards()[0].key, 3)))]
+  note("renamed note", { steps, text: readFileSync(join(dir, "c.md"), "utf8") })
+  expect(steps.map(([s]) => s)).toEqual(["ok", "ok", "ok"])
+})

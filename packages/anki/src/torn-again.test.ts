@@ -69,20 +69,20 @@ it.each(cases)("a sync deletes nothing during a save %s, disk %i ms ahead, %i pa
   expect(deleted).toBe(0)
 })
 
-it("two syncs in the middle of a save, two days apart, delete nothing", async () => {
+it.each([0, 100, 300, 1000, -300])("two syncs in the middle of a save, two days apart, delete nothing, disk %i ms ahead", async (ahead) => {
   const { dir, mock, open, sync } = await synced({ "a.md": CARDS.join(""), "b.md": "- x >> y ^g-xxxxxx\n" })
   const deleted: number[] = []
   for (const days of [0, 2]) {
     const vault = await open(days)
     const now = Date.now
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 300)
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
     const saved = saveInParts(join(dir, "a.md"), [CARDS[0], CARDS[1], CARDS[2]], 180)
     deleted.push((await sync(vault)).deleted)
     await saved
     clock.mockRestore()
     await sleep(400)
   }
-  note("two syncs during saves", { deleted, left: mock.notes.size })
+  note(`two syncs during saves, disk ${ahead} ms ahead`, { deleted, left: mock.notes.size })
   expect(deleted).toEqual([0, 0])
 })
 
