@@ -81,7 +81,10 @@ describe("mcp tools", () => {
   it("runs a quiz and grades the card", async () => {
     const q = await call("quiz", {})
     expect(q.card.back).toBeUndefined()
-    const g = await call("grade_card", { key: q.card.key, rating: "easy" })
+    const grade = () => call("grade_card", { key: q.card.key, rating: "easy", reps: q.card.reps })
+    const g = await grade()
+    // An agent that got no answer calls again.
+    await expect(grade()).rejects.toThrow("Already graded")
     expect(g.state).not.toBe("new")
     vault.loadReviews()
     expect(vault.state(g.key)?.history).toHaveLength(1)
