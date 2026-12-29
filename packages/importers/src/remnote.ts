@@ -155,21 +155,24 @@ class RemnoteJson {
   }
 
   private place(ids: string[], path: string): void {
-    for (const id of ids) {
+    const left = [...ids]
+    for (let id = left.pop(); id !== undefined; id = left.pop()) {
       if (this.noteOf.has(id)) continue
       this.noteOf.set(id, path)
-      this.place(this.children.get(id)!, path)
+      for (const child of this.children.get(id)!) left.push(child)
     }
   }
 
-  private outline(ids: string[], depth: number, out: string[]): void {
-    for (const id of ids) {
+  private outline(ids: string[], out: string[]): void {
+    const left = ids.map((id) => ({ id, depth: 0 })).reverse()
+    for (let next = left.pop(); next; next = left.pop()) {
+      const { id, depth } = next
       if (this.written.has(id)) continue
       this.written.add(id)
       const line = this.line(this.byId.get(id)!)
       const children = this.children.get(id)!
       if (line !== "-" || children.length) out.push(`${"  ".repeat(depth)}${line}`)
-      this.outline(children, depth + 1, out)
+      for (const child of children.toReversed()) left.push({ id: child, depth: depth + 1 })
     }
   }
 
@@ -197,7 +200,7 @@ class RemnoteJson {
       const lines: string[] = []
       // The title has only the text of the rem.
       if (n.rem?.value?.length || (n.rem?.key as RichText[] | undefined)?.some((p) => p.i === "i")) lines.push(this.line(n.rem!))
-      this.outline(n.children, 0, lines)
+      this.outline(n.children, lines)
       const title = n.rem ? literal(this.plain(n.rem._id)) : "Loose rems"
       if (!lines.length && (!n.rem || (!title && !this.linked.has(n.rem._id)))) continue
       this.plan.files.push({ path: this.files.path(n.path), content: `${[`# ${title || "Untitled"}`, ...(lines.length ? ["", ...lines] : [])].join("\n")}\n` })

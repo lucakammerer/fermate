@@ -24,13 +24,16 @@ export function safeName(name: string): string {
 
 /** Text from another program, where `std::vector` or `a >> b` makes no card. Code keeps it as it is. */
 export function literal(text: string): string {
-  const words = [...maskInline(text).matchAll(/[^\s\p{Cc}*]+/gu)]
-  return words.reduceRight((out, { 0: word, index }) => {
+  let out = ""
+  let done = 0
+  for (const { 0: word, index } of maskInline(text).matchAll(/[^\s\p{Cc}*]+/gu)) {
     const at = Math.max(...SIGNS.map((s) => word.lastIndexOf(s)))
-    if (at < 0) return out
+    if (at < 0) continue
     const end = index + (at + 2 < word.length && /[.,?!:]$/.test(word) ? word.length - 1 : word.length)
-    return `${out.slice(0, index)}\`${out.slice(index, end)}\`${out.slice(end)}`
-  }, text)
+    out += `${text.slice(done, index)}\`${text.slice(index, end)}\``
+    done = end
+  }
+  return out + text.slice(done)
 }
 
 export const join2 = (...parts: string[]) => parts.filter(Boolean).join("/").replace(/\/+/g, "/")
@@ -46,6 +49,8 @@ export class Files {
   private used = new Set<string>()
   private folders = new Set<string>()
   private names = new Map<string, number>()
+  /** The first number for each name that may be free. */
+  private numbers = new Map<string, number>()
 
   constructor(private into: string) {}
 
@@ -56,24 +61,29 @@ export class Files {
   add(source: string, path: string): void {
     const names = path.split("/").filter(Boolean).map(safeName)
     const name = names.pop() ?? "Untitled"
-    const free = (safe: string, end: string, isTaken: (path: string) => boolean) => {
-      let out = safe + end
-      for (let i = 2; isTaken(out); i++) out = `${safe} (${i})${end}`
-      return out
-    }
     let folder = ""
     // Without its id, a page can have the name of an attachment without an extension.
     for (const n of names) {
-      folder = free(folder + n, "", (p) => this.has(p))
+      folder = this.free(folder + n, "", true)
       this.folders.add(lower(folder))
       folder += "/"
     }
     const dot = name.includes(".") ? name.lastIndexOf(".") : name.length
-    const target = free(folder + name.slice(0, dot), name.slice(dot), (p) => this.has(p) || this.folders.has(lower(p)))
+    const target = this.free(folder + name.slice(0, dot), name.slice(dot), false)
     this.used.add(lower(target))
     this.targets.set(key(source), target)
     const link = lower(stem(fileName(target)))
     this.names.set(link, (this.names.get(link) ?? 0) + 1)
+  }
+
+  private free(name: string, end: string, isFolder: boolean): string {
+    const isTaken = (path: string) => this.has(path) || (!isFolder && this.folders.has(lower(path)))
+    if (!isTaken(name + end)) return name + end
+    const place = lower(`${name}/${isFolder ? "/" : end}`)
+    let i = this.numbers.get(place) ?? 2
+    while (isTaken(`${name} (${i})${end}`)) i++
+    this.numbers.set(place, i)
+    return `${name} (${i})${end}`
   }
 
   /** Both paths of the export lead to the same file. */

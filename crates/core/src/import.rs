@@ -104,6 +104,8 @@ pub struct Files {
     used: HashSet<String>,
     folders: HashSet<String>,
     names: HashMap<String, usize>,
+    /// The first number for each name that may be free.
+    numbers: HashMap<String, usize>,
 }
 
 impl Files {
@@ -114,6 +116,7 @@ impl Files {
             used: HashSet::new(),
             folders: HashSet::new(),
             names: HashMap::new(),
+            numbers: HashMap::new(),
         }
     }
 
@@ -128,17 +131,34 @@ impl Files {
         let mut folder = String::new();
         // Without its id, a page can have the name of an attachment without an extension.
         for name in names {
-            folder = free(&(folder + &name), "", |path| self.has(path));
+            folder = self.free(&(folder + &name), "", true);
             self.folders.insert(folded(&folder));
             folder.push('/');
         }
         let (name, end) = name.split_at(name.rfind('.').unwrap_or(name.len()));
-        let target = free(&(folder + name), end, |path| {
-            self.has(path) || self.folders.contains(&folded(path))
-        });
+        let target = self.free(&(folder + name), end, false);
         self.used.insert(folded(&target));
         *self.names.entry(link_name(&target)).or_default() += 1;
         self.targets.insert(nfc(source), target);
+    }
+
+    /// The first of `a.md`, `a (2).md`, `a (3).md` and so on that is not taken.
+    fn free(&mut self, name: &str, end: &str, is_folder: bool) -> String {
+        let is_taken =
+            |path: &str| self.has(path) || !is_folder && self.folders.contains(&folded(path));
+        let path = format!("{name}{end}");
+        if !is_taken(&path) {
+            return path;
+        }
+        let place = folded(&format!("{name}/{}", if is_folder { "/" } else { end }));
+        let mut n = self.numbers.get(&place).copied().unwrap_or(2);
+        let mut path = format!("{name} ({n}){end}");
+        while is_taken(&path) {
+            n += 1;
+            path = format!("{name} ({n}){end}");
+        }
+        self.numbers.insert(place, n);
+        path
     }
 
     /// Both paths of the export lead to the same file.
@@ -170,13 +190,6 @@ impl Files {
 
 fn link_name(target: &str) -> String {
     folded(basename(target))
-}
-
-/// The first of `a.md`, `a (2).md`, `a (3).md` and so on that is not taken.
-fn free(name: &str, end: &str, is_taken: impl Fn(&str) -> bool) -> String {
-    let numbered = (2..).map(|n| format!("{name} ({n}){end}"));
-    let mut paths = std::iter::once(format!("{name}{end}")).chain(numbered);
-    paths.find(|path| !is_taken(path)).unwrap_or_default()
 }
 
 pub fn wikilink(target: &str, label: &str, is_embed: bool) -> String {
