@@ -268,7 +268,7 @@ it("takes over the reviews of a second card that an earlier version imported", a
   const vault = await Vault.open(dir)
   const apply = () => {
     const opts = { folder: "Anki", log: vault.reviewEntries() }
-    return applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "", ""], ords: [0, 1] }], { reviews: [{ id: 1, cid: 10000 }, { id: 2, cid: 10001 }, { id: 4, cid: 10001 }] }), opts))
+    return applyPlan(vault, importApkg(apkg([{ model: "Vocabulary", fields: ["Haus", "", "house", "my house", ""], ords: [0, 1] }], { reviews: [{ id: 1, cid: 10000 }, { id: 2, cid: 10001 }, { id: 4, cid: 10001 }] }), opts))
   }
   try {
     const times = () => ["g-e3cbba:f", "g-e3cbba:b", "g-e3cbba-2:f"].map((key) => vault.state(key)?.history.map((h) => h.ts))
