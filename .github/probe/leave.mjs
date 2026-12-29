@@ -6,8 +6,7 @@ const swap = (a, b) => {
   s = s.replaceAll(a, () => b)
 }
 swap("await connected(tab)", "")
-swap("  await watch(tab)\n", `  await watch(tab)
-  tab.log = []
+swap("  await watch(tab)\n", `  tab.log = []
   const note = (t) => tab.log.push(\`\${Date.now() % 1000000} \${t}\`)
   tab.note = note
   tab.on("request", (r) => /api\\/(file|events)/.test(r.url()) && note(\`> \${r.method()} \${r.url().slice(21)} \${r.postData() ?? ""}\`))

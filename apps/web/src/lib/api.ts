@@ -36,6 +36,8 @@ const ahead = new Map<string, { value?: unknown; answer: Promise<unknown>; until
 const AHEAD_MS = 60_000
 
 for (const [url, value] of Object.entries(JSON.parse(globalThis.document?.getElementById("start")?.textContent ?? "{}") as Record<string, unknown>)) ahead.set(url, { value, answer: Promise.resolve(value), until: Infinity })
+/** Whether the page came with its data. They can be older than the page, if the browser kept it. */
+export const cameWithData = ahead.size > 0
 
 /** An answer that is there already, for the first picture of a view. It stays there for the call that follows. */
 export const known = <T>(url: string): T | undefined => ahead.get(url)?.value as T | undefined

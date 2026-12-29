@@ -26,17 +26,13 @@ jobs:
       fail-fast: false
       max-parallel: 14
       matrix:
-        browser: [chromium, webkit]
+        browser: [chromium]
         server: [TypeScript]
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        script: [save, keys, e2e]
-        times: [5]
-        include:
-          - { browser: chromium, server: Rust, part: 1, script: save, times: 25 }
-          - { browser: chromium, server: Rust, part: 2, script: save, times: 25 }
-          - { browser: webkit, server: Rust, part: 1, script: save, times: 25 }
-          - { browser: webkit, server: Rust, part: 2, script: save, times: 25 }
-    env: { BROWSER: "${{ matrix.browser }}", TIMES: "${{ matrix.times }}", SCRIPT: "${{ matrix.script }}", SERVER: "${{ matrix.server }}" }
+        part: [1, 2, 3, 4]
+        script: [leave]
+        times: [10]
+        load: [4, 10]
+    env: { BROWSER: "${{ matrix.browser }}", TIMES: "${{ matrix.times }}", SCRIPT: "${{ matrix.script }}", SERVER: "${{ matrix.server }}", LOAD: "${{ matrix.load }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

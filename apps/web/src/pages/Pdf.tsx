@@ -1,6 +1,5 @@
 import { BookmarkPlus, FileText, Highlighter, Plus } from "lucide-react"
 import { type KeyboardEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from "react"
-import { flushSync } from "react-dom"
 import { Link, useSearchParams } from "wouter"
 import { Modal } from "../components/Dialog"
 import { Bar } from "../components/Bar"
@@ -142,8 +141,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
           if (page) go(page)
         },
         onDrawn: colour,
-        // At once, so that the next event finds it.
-        onError: () => (came.current > before ? show() : flushSync(() => setFailed(true))),
+        onError: () => (came.current > before ? show() : setFailed(true)),
       })
     }
     show()
