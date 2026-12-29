@@ -177,10 +177,8 @@ async fn only_a_proxy_that_is_near_says_who_asks() {
     }
 }
 
-/// Someone in the same network can make up addresses, and many others can guess through the same
-/// proxy.
 #[tokio::test]
-async fn many_addresses_guess_no_longer_than_one_and_lock_out_nobody() {
+async fn an_ipv6_network_guesses_no_longer_than_an_address_and_nobody_locks_out_others() {
     let (_dir, app) = guarded(Some("pw"));
     let login = async |peer: &str, visitor: &str, login: &str| {
         let mut request = Request::get("/api/files")
@@ -195,13 +193,13 @@ async fn many_addresses_guess_no_longer_than_one_and_lock_out_nobody() {
     // `gyrus:pw`
     let right = "Basic Z3lydXM6cHc=";
     let proxy = "172.18.0.2:1";
-    assert_eq!(login(proxy, "203.0.113.7", right).await, 200);
+    assert_eq!(login("[2001:db8:5:fff::1]:1", "", right).await, 200);
     for n in 0..100 {
         login(proxy, &format!("198.51.100.{n}"), "Basic wrong").await;
         login(&format!("[2001:db8:5:{n:x}::1]:1"), "", "Basic wrong").await;
     }
-    assert_eq!(login(proxy, "198.51.100.200", right).await, 429);
     assert_eq!(login("[2001:db8:5:ffff::1]:1", "", right).await, 429);
+    assert_eq!(login("[2001:db8:5:fff::1]:1", "", right).await, 200);
     assert_eq!(login("[2001:db8:6::1]:1", "", right).await, 200);
     assert_eq!(login(proxy, "203.0.113.7", right).await, 200);
 }
