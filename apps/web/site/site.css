@@ -363,7 +363,7 @@ h1 {
   border-radius: 20px;
   font-size: 16px;
   line-height: 1.45;
-  background: var(--fog);
+  background: var(--frame);
 }
 .sheet {
   padding: 24px 22px;
