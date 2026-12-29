@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { pathToFileURL } from "node:url"
-import { Vault } from "@fermate/core/node"
+import { ConflictError, Vault } from "@fermate/core/node"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { doctor } from "./doctor"
 import { reviewTerminal } from "./review"
@@ -118,6 +118,15 @@ describe("review", () => {
     expect(reviewed).toEqual(["one:f"])
     expect(output.match(/nothing to undo/g)).toHaveLength(2)
     expect(output).toContain("0 cards reviewed, 2 left.")
+  })
+
+  it("asks again for a card whose note another program is writing", async () => {
+    writeFileSync(join(dir, "A.md"), "- one >> two\n")
+    const vault = await Vault.open(dir)
+    vi.spyOn(vault, "grade").mockRejectedValueOnce(new ConflictError("A.md", "", ""))
+    const output = await review(vault, " 4 4").finally(() => vault.close())
+    expect(output).toContain("A.md changed on disk")
+    expect(output).toContain("1 cards reviewed, 0 left.")
   })
 
   it("does not take back what another program reviewed in between", async () => {

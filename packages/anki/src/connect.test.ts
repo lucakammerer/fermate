@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, closeSync, cpSync, futimesSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -153,7 +153,7 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")("deletes not
   expect(await sync(openedBefore)).toMatchObject({ added: 0, deleted: 0, skipped: [] })
   expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0, skipped: [] })
   // What was closed all along has none of the cards.
-  writeFileSync(join(dir, "Bio/a.md"), "")
+  writeFileSync(join(dir, "Bio/a.md"), "gone\n")
   expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
   expect(mock.notes.size).toBe(1)
   // If a folder stays closed for good, its notes can be deleted by hand.
@@ -259,6 +259,63 @@ it("deletes the cards of a missing note only if it is still missing after a day"
   expect(await sync(await open(8))).toMatchObject({ deleted: 1, skipped: [] })
 })
 
+it("deletes nothing in Anki while another program writes the note", async () => {
+  const { dir, mock, open, sync } = await synced({ "a.md": CARD, "b.md": "- c >> d ^g-bbbbbb\n" })
+  const vault = await open()
+  const file = openSync(join(dir, "a.md"), "w")
+  setTimeout(() => (writeSync(file, CARD), closeSync(file)), 90)
+  expect(await sync(vault)).toMatchObject({ added: 0, deleted: 0, skipped: [] })
+  expect(mock.notes.size).toBe(2)
+})
+
+it.each([-300, 300])("deletes nothing in Anki between two parts of a note, on a disk whose clock is %i ms ahead", async (ahead) => {
+  const { dir, mock, open, sync } = await synced({ "a.md": `- c >> d ^g-bbbbbb\n${CARD}` })
+  const vault = await open()
+  const now = Date.now
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - ahead)
+  cleanup.push(() => clock.mockRestore())
+  const file = openSync(join(dir, "a.md"), "w")
+  writeSync(file, "- c >> d ^g-bbbbbb\n")
+  setTimeout(() => (writeSync(file, CARD), closeSync(file)), 120)
+  expect(await sync(vault)).toMatchObject({ added: 0, deleted: 0 })
+  expect(mock.notes.size).toBe(2)
+})
+
+it("deletes nothing in Anki between two parts of a note that keeps its time until it is closed", async () => {
+  const { dir, mock, open, sync } = await synced({ "a.md": `- c >> d ^g-bbbbbb\n${CARD}` })
+  const vault = await open()
+  const file = openSync(join(dir, "a.md"), "w")
+  const write = (text: string) => (writeSync(file, text), futimesSync(file, 1_700_000_000, 1_700_000_000))
+  write("- c >> d ^g-bbbbbb\n")
+  setTimeout(() => (write("- e"), setTimeout(() => (write(` >> f\n${CARD}`), closeSync(file)), 150)), 120)
+  expect(await sync(vault)).toMatchObject({ deleted: 0 })
+  expect(mock.notes.size).toBeGreaterThan(1)
+})
+
+it("counts no day for a note that is only half there each time", async () => {
+  const { dir, open, sync } = await synced({ "a.md": `- c >> d ^g-bbbbbb\n${CARD}` })
+  const now = Date.now
+  for (const days of [0, 2]) {
+    const vault = await open(days)
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 1000)
+    const file = openSync(join(dir, "a.md"), "w")
+    writeSync(file, "- c >> d ^g-bbbbbb\n")
+    const parts = ["- e", " >> f\n"].map((part, i) => new Promise<void>((r) => setTimeout(() => (writeSync(file, part), r()), 130 * (i + 1))))
+    expect(await sync(vault)).toMatchObject({ deleted: 0 })
+    await Promise.all(parts)
+    writeSync(file, CARD)
+    closeSync(file)
+    clock.mockRestore()
+  }
+})
+
+it.each(["b.md", "Bio/b.md"])("deletes the cards of an empty note only if it is still empty after a day, next to %s", async (other) => {
+  const { dir, open, sync } = await synced({ "a.md": CARD, [other]: "- c >> d ^g-bbbbbb\n" })
+  writeFileSync(join(dir, "a.md"), "")
+  for (const days of [0, 0.5]) expect(await sync(await open(days))).toMatchObject({ deleted: 0, skipped: [expect.stringContaining("a.md")] })
+  expect(await sync(await open(2))).toMatchObject({ deleted: 1, skipped: [] })
+})
+
 it("deletes the cards of a note whose name was in the trash already", async () => {
   const { open, sync } = await synced({ "Bio/a.md": CARD, ".trash/Bio/a.md": "older\n" })
   const vault = await open()
@@ -270,7 +327,7 @@ it("finds the notes of a renamed folder in the new one", async () => {
   const { dir, sync } = await synced({ "Bio/a.md": `${CARD}- c >> d ^g-bbbbbb\n`, "Bio/b.md": "- e >> f ^g-cccccc\n" })
   renameSync(join(dir, "Bio"), join(dir, "Biology"))
   writeFileSync(join(dir, "Biology/a.md"), CARD)
-  writeFileSync(join(dir, "Biology/b.md"), "")
+  writeFileSync(join(dir, "Biology/b.md"), "gone\n")
   expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
 })
 
