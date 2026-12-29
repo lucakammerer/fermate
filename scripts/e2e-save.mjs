@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { connect, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -115,6 +115,22 @@ async function setUp(name, command, serviceWorkers = "allow") {
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
   const open = async (url, prepare) => {
     const tab = await visitor.newPage()
+    const t0 = Date.now()
+    tab.log = []
+    tab.note = (x) => tab.log.push(`${Date.now() - t0} ${x}`)
+    tab.on("request", (r) => /api|sw\.js/.test(r.url()) && tab.note(`> ${r.method()} ${r.url().slice(22)} ${(r.postData() ?? "").slice(0, 160)}`))
+    tab.on("response", async (r) => {
+      if (!/api|sw\.js/.test(r.url())) return
+      tab.note(`< ${r.status()} ${r.url().slice(22)} sw ${r.fromServiceWorker()}`)
+      if (r.url().endsWith("/api/files")) tab.note(`  files ${(await r.json().catch(() => [])).map((f) => f.path)}`)
+    })
+    tab.on("requestfailed", (r) => tab.note(`x ${r.url().slice(22)} ${r.failure()?.errorText}`))
+    tab.on("close", () => tab.note("closed"))
+    tab.dump = async (what) => {
+      console.log(`DIAG ${what}; on disk ${JSON.stringify(readdirSync(vault).map((f) => (f.endsWith(".md") ? [f, read(f)] : f)))}`)
+      console.log(`DIAG server ${JSON.stringify((await fetch(`http://127.0.0.1:${target}/api/files`).then((r) => r.json()).catch((e) => [{ path: e.message }])).map((f) => f.path))}`)
+      for (const line of tab.log) console.log(`DIAG ${line}`)
+    }
     await prepare?.(tab)
     keepErrors(tab, name)
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
@@ -259,6 +275,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       const tab = await visit(path)
       await tab.route("**/api/file", async (route) => {
         await route.fetch()
+        if (read(path) !== "- a\n- mine") await tab.dump("answer lost")
         check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
         writeFileSync(join(vault, path), "- a\n")
         await route.abort()
@@ -280,6 +297,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
           if (!arrives) await tab.route("**/api/file", (route) => route.abort())
           await type(tab, "- mine")
           await close(tab)
+          if (arrives && !(await until(() => read(path) === "- a\n- mine"))) await tab.dump("tab closed")
           if (arrives) check(await until(() => read(path) === "- a\n- mine"), "a save arrives whose tab closes before the answer")
           // The note is on the disk a moment before the server remembers the save.
           await fetch(`http://127.0.0.1:${target}/api/files`)
@@ -310,7 +328,8 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
               tab.route(({ pathname, searchParams }) => /^\/api\/(file|raw)$/.test(pathname) && searchParams.get("path") === path, async (route) => {
                 come()
                 // By then the page has its event.
-                await tab.locator(linkTo(path)).waitFor()
+                tab.note("file written")
+                await tab.locator(linkTo(path)).waitFor({ timeout: 10_000 }).catch(() => tab.dump(`no link to ${path}`))
                 await route.fulfill({ status: 404, json: { error: "Not found" } })
               }, { times: 1 }),
             )

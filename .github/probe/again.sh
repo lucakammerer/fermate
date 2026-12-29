@@ -3,7 +3,7 @@ bad=0
 export FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747
 for i in $(seq $TIMES); do
   code=0
-  if [ "$SCRIPT" = save ]; then timeout 240 node scripts/e2e-save.mjs TypeScript > out.txt 2>&1 || code=$?
+  if [ "$SCRIPT" = save ]; then timeout 240 node scripts/e2e-save.mjs ${SERVER:-TypeScript} > out.txt 2>&1 || code=$?
   else
     pnpm demo --reset --from demo-vault > /dev/null
     node packages/cli/dist/fermate.js serve > server.txt 2>&1 & server=$!
@@ -13,6 +13,7 @@ for i in $(seq $TIMES); do
     kill $server; wait $server || true
   fi
   echo "RUN $SCRIPT $BROWSER $i exit $code, $(grep -c '^ok' out.txt) checks"
-  [ $code = 0 ] || { bad=1; grep -v "^ok" out.txt | cut -c1-600 | head -30; }
+  grep "^DIAG" out.txt | cut -c1-900 | head -120
+  [ $code = 0 ] || { bad=1; grep -vE "^(ok|DIAG)" out.txt | cut -c1-600 | head -30; }
 done
 exit $bad
