@@ -1,16 +1,50 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
 import { expect, it } from "vitest"
 import { planUntil } from "./plan"
 
 const root = join(import.meta.dirname, "../../..")
 const read = (name: string) => readFileSync(join(import.meta.dirname, name), "utf8")
 const [page, english] = [read("index.html"), read("en.html")]
+const text = (html: string) => html.replace(/<[^>]+>/g, "").replaceAll("&gt;", ">")
 /** The text of an element as the browser shows it. */
-const shown = (start: RegExp, html = page) => /^([\s\S]*?)<\/pre>/.exec(html.slice(start.exec(html)!.index).replace(/^<[^>]+>/, ""))![1].replace(/<[^>]+>/g, "").replaceAll("&gt;", ">")
+const shown = (start: RegExp, html = page) => text(/^([\s\S]*?)<\/pre>/.exec(html.slice(start.exec(html)!.index).replace(/^<[^>]+>/, ""))![1])
+const each = (pattern: RegExp, html = page) => [...html.matchAll(pattern)].map(([, ...parts]) => parts.map(text))
+const demo = (name: string) => readFileSync(join(root, "demo", name), "utf8")
 
-it("shows lines that are in the sample data", () => {
-  expect(readFileSync(join(root, "demo/Lineare Algebra/Eigenwerte.md"), "utf8")).toContain(shown(/<pre id="excerpt">/))
+it("shows lines, cards and files that are in the sample data", async () => {
+  expect(demo("Lineare Algebra/Eigenwerte.md")).toContain(shown(/<pre id="excerpt">/))
+  const lines = each(/<div class="line.*?>(.*?)<\/div>/g)
+  expect(lines).toHaveLength(2)
+  for (const [line] of lines) expect(demo("Lineare Algebra/Vektorräume.md")).toContain(`\n- ${line}\n`)
+  const cards = each(/<small>(.*?)<\/small><h4>(.*?)<\/h4><p>(.*?)<\/p>/g)
+  expect(cards).toHaveLength(3)
+  for (const [where, front, back] of cards) expect(demo(`${where.replace(", ", "/")}.md`)).toContain(`\n- ${front} >> ${back}\n`)
+  const files = each(/<li[^>]*>(\S.*?\.\w+)<\/li>/g).flat()
+  expect(files).toEqual(readdirSync(join(root, "demo/Lineare Algebra")).sort((a, b) => a.localeCompare(b, "de")))
+
+  const [[onPage]] = each(/<div class="page">([^]*?)<\/div>/g)
+  const pdf = await getDocument({ data: new Uint8Array(readFileSync(join(root, "demo/Rechnerarchitektur/Speicherhierarchie.pdf"))) }).promise
+  const { items } = await (await pdf.getPage(1)).getTextContent()
+  const bare = (s: string) => s.replace(/\s/g, "")
+  expect(bare(items.map((x) => ("str" in x ? x.str : "")).join(""))).toContain(bare(onPage))
+  expect(demo("Rechnerarchitektur/Caches.md")).toContain(`\n- ${each(/data-text>(.*?)</g)[0][0]} >> `)
+})
+
+it("uses the words of the app", () => {
+  const app = readFileSync(join(root, "apps/web/src/lib/i18n.tsx"), "utf8").split("const de")
+  const own = read("scenes.ts").match(/\{ soon: .* \}/g)!
+  for (const [i, html] of [english, page].entries()) {
+    const word = (key: string) => new RegExp(`^  ${key}: "(.*)",$`, "m").exec(app[i])?.[1]
+    for (const key of ["showAnswer", "again", "hard", "good", "easy", "highlightNote", "highlightCard", "question", "answer", "cancel", "save"]) expect(html, key).toContain(`>${word(key)}<`)
+    for (const [, key, value] of own[1 - i].matchAll(/(\w+): "(.*?)"/g)) expect(value).toBe(word(key))
+  }
+})
+
+it("says the same as the README about what is missing", () => {
+  const list = /## What does not work yet\n\n([^]*?)\n\n/.exec(readFileSync(join(root, "README.md"), "utf8"))![1]
+  expect(each(/<li>(.*?)<\/li>/g, english.slice(english.indexOf('id="missing"'))).map(([x]) => `- ${x}`).join("\n")).toBe(list)
 })
 
 it("has the same install command as the README", () => {

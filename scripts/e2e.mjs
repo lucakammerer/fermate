@@ -1139,6 +1139,27 @@ if (await page.locator("#start").count()) {
   await start.close()
 }
 
+// The website, whose scenes arrive after somebody has begun to write. Its files come from the disk, as this server only has the app.
+const written = Promise.withResolvers()
+const site = await browser.newPage({ viewport: { width: 1280, height: 340 }, locale: "de-DE" })
+site.on("pageerror", (e) => errors.push(e.message))
+await site.route("http://localhost/**", async (route) => {
+  const { pathname } = new URL(route.request().url())
+  if (pathname === "/demo/") return route.fulfill({ body: "" })
+  if (pathname.includes("scenes-")) await written.promise
+  await route.fulfill({ path: join("apps/web/dist/site", pathname === "/" ? "index.html" : pathname) })
+})
+await site.goto("http://localhost/", { waitUntil: "commit" })
+await site.locator("#try").fill("Rang >> Dimension des Bildes")
+written.resolve()
+await site.locator(".features h3 button").first().waitFor()
+await site.waitForTimeout(1500)
+check((await site.locator("#try, #cards dt").allInnerTexts()).join() === "Rang >> Dimension des Bildes,Rang", "scenes that arrive late keep what a visitor wrote")
+await site.locator(".features h3 button").last().click()
+await site.locator("#folder:not(.before)").waitFor()
+check(true, "a scene also plays in a low window")
+await site.close()
+
 // A note can come from somebody else.
 {
   const other = await browser.newPage({ httpCredentials })

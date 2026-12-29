@@ -1,6 +1,3 @@
-import { parseCards } from "@fermate/core"
-import { planUntil } from "./plan"
-
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const isGerman = document.documentElement.lang === "de"
 const say = (de: string, en: string) => (isGerman ? de : en)
@@ -44,6 +41,15 @@ addEventListener("pagereveal", (e) => {
 addEventListener("pageshow", goOn)
 if (frame.contentDocument?.readyState === "complete" && frame.contentWindow?.location.href !== "about:blank") loaded()
 else frame.classList.add("loading")
+// No answer at all. If one still comes, `loaded` shows it.
+setTimeout(() => {
+  if (!frame.classList.contains("loading")) return
+  frame.hidden = true
+  shown.querySelector("p")!.hidden = false
+}, 10_000)
+
+// The bar gets its ground when the title goes below it.
+new IntersectionObserver(([{ boundingClientRect, rootBounds }]) => $(".top").classList.toggle("over", boundingClientRect.top < rootBounds!.top), { rootMargin: "-52px 0px 0px", threshold: [0, 1] }).observe($("h1"))
 
 /** Resolves when the window is in the middle of the screen, or after half a second. */
 function intoView() {
@@ -62,50 +68,12 @@ for (const link of document.querySelectorAll<HTMLAnchorElement>("[data-open]")) 
   })
 }
 
-const line = $("#try")
-const cards = $("#cards")
-const plain = (html: string) => html.replace(/<\/?mark[^>]*>/g, "")
-function showCards() {
-  const found = parseCards("line.md", `- ${line.textContent.replace(/\s+/g, " ").trim()}`)
-  line.classList.toggle("card", found.length > 0)
-  if (!found.length) return cards.replaceChildren(say("Noch keine Karte. Es fehlt >> mit einer Antwort dahinter.", "Not a card yet. It needs >> with an answer after it."))
-  cards.replaceChildren(
-    ...found.flatMap(({ front, back }) => {
-      const question = document.createElement("dt")
-      const answer = document.createElement("dd")
-      question.textContent = plain(front)
-      answer.textContent = plain(back)
-      return [question, answer]
-    }),
-  )
-}
-line.addEventListener("input", showCards)
-line.addEventListener("keydown", (e) => e.key === "Enter" && e.preventDefault())
-showCards()
-
-const slider = $<HTMLInputElement>("#plan input")
-const bars = Array.from({ length: Number(slider.max) }, () => document.createElement("i"))
-$(".days").append(...bars)
-function showPlan() {
-  const { exam, perDay, counts } = planUntil(Number(slider.value), new Date())
-  const day = exam.toLocaleDateString(say("de-DE", "en-GB"), { day: "numeric", month: "long" })
-  const date = say(`Prüfung am ${day}`, `Exam on ${day}`)
-  const pace = `${perDay} ${say("neue Karten am Tag", "new cards a day")}`
-  $(".exam b").textContent = date
-  $(".exam span").textContent = pace
-  slider.ariaValueText = `${date}, ${pace}`
-  const most = Math.max(...counts)
-  bars.forEach((bar, day) => {
-    bar.style.transform = `scaleY(${Math.max(0.03, (counts[day] ?? 0) / most)})`
-    bar.classList.toggle("off", !counts[day])
-  })
-}
-slider.addEventListener("input", showPlan)
-showPlan()
-
 const copy = $<HTMLButtonElement>(".command button")
 copy.addEventListener("click", async () => {
   await navigator.clipboard.writeText($(".command pre").textContent)
   copy.textContent = say("Kopiert", "Copied")
   setTimeout(() => (copy.textContent = say("Kopieren", "Copy")), 1600)
 })
+
+// After the window, which has to be there first.
+void import("./scenes")

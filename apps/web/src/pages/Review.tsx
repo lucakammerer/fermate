@@ -10,7 +10,8 @@ import { useActions } from "../lib/actions"
 import { api, known as asked } from "../lib/api"
 import { type MenuItem, openHelp, openMenu, say } from "../lib/dialog"
 import { useVaultEvents } from "../lib/events"
-import { type T, percent, useI18n } from "../lib/i18n"
+import { percent, useI18n } from "../lib/i18n"
+import { intervals } from "../lib/interval"
 import { usePhone } from "../lib/media"
 import { answerComes, cardComes, cardGoes, goes, play, rises } from "../lib/motion"
 import { nav } from "../lib/nav"
@@ -19,20 +20,6 @@ import { ReviewSession, progress } from "../lib/review"
 import { drafts } from "../lib/unsaved"
 import { coursePath, fileHref, notePath, titleOf, useVault } from "../lib/vault"
 import "./review.css"
-
-function interval(t: T, locale: string, iso: string, inDays = false): string {
-  const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60_000)
-  const hours = Math.round(minutes / 60)
-  const days = Math.round(hours / 24)
-  const months = Math.round(days / 30.4)
-  if (minutes < 2) return t("soon")
-  if (minutes < 60) return t("minutes", { n: minutes })
-  if (hours < 24) return t("hours", { n: hours })
-  if (days < 31 || inDays) return t("days", { n: days })
-  if (months < 12) return t("months", { n: months })
-  const years = Math.round(days / 36.5) / 10
-  return years === 1 ? t("years", { n: 1 }) : t("years", { n: years.toLocaleString(locale) })
-}
 
 const isCapped = (iso: string, course?: Course) => !!course?.examMode && !!course.exam && Math.abs(new Date(iso).getTime() - dayBeforeExam(course.exam).getTime()) < 60_000
 
@@ -88,8 +75,7 @@ function Controls({ session, card, course }: { session: ReviewSession; card: Due
   const { t, locale } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const grades = [1, 2, 3, 4] as const
-  // Two answers that both say "in 2 months" can be weeks apart.
-  const inDays = new Set(grades.map((r) => interval(t, locale, card.intervals[r]))).size < grades.length
+  const labels = intervals(t, locale, grades.map((r) => new Date(card.intervals[r])))
   useLayoutEffect(() => {
     const el = ref.current!
     rises(el.children, { from: "translateY(14px) scale(0.96)", ms: 420, ease: "sp", delay: 70, step: 28 })
@@ -100,7 +86,7 @@ function Controls({ session, card, course }: { session: ReviewSession; card: Due
       {grades.map((r) => (
         <button key={r} title={[r, isCapped(card.intervals[r], course) && t("beforeExam")].filter((x) => x).join(": ")} onClick={(e) => void (e.detail ? session.tap(r) : session.grade(r))}>
           {t(({ 1: "again", 2: "hard", 3: "good", 4: "easy" } as const)[r])}
-          <span>{interval(t, locale, card.intervals[r], inDays)}</span>
+          <span>{labels[r - 1]}</span>
         </button>
       ))}
     </div>
