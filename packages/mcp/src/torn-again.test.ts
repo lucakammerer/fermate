@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import fs, { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import fs, { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -302,6 +302,7 @@ it.each(["rust", "typescript"])("two programs, the other one in %s, take each ot
     }
   }
   const lines = readFileSync(join(dir, "a.md"), "utf8").trim().split("\n")
+  note("indexes", readdirSync(join(dir, ".fermate")).filter((f) => f.startsWith("index")))
   await append("a.md", "[[Cell]]")
   const renamed = await timed(() => outcome(v.rename("Cell.md", "Zelle.md")))
   const grades = [await outcome(v.grade(v.cards()[0].key, 3)), await outcome(v.grade(v.cards()[1].key, 3))]
@@ -362,3 +363,28 @@ it("a renamed note is changed at once where no time can be set", async () => {
   note("renamed note", { steps, text: readFileSync(join(dir, "c.md"), "utf8") })
   expect(steps.map(([s]) => s)).toEqual(["ok", "ok", "ok"])
 })
+
+it("a server answers while a rename goes on behind a sync that writes the linking notes in the same order", async () => {
+  const names = Array.from({ length: 1000 }, (_, i) => `n${String(i).padStart(4, "0")}.md`)
+  const dir = vaultWith({ "Cell.md": "", ...Object.fromEntries(names.map((n) => [n, "[[Cell]]\n"])) })
+  const v = await open(dir, true)
+  let [last, silent] = [performance.now(), 0]
+  const beat = setInterval(() => {
+    silent = Math.max(silent, performance.now() - last)
+    last = performance.now()
+  }, 10)
+  cleanup.push(() => clearInterval(beat))
+  const copy = arrive(dir, names, 40)
+  while (!readFileSync(join(dir, names[1]), "utf8").includes("newer")) await sleep(5)
+  // The pause that a sync makes at times.
+  copy.kill("SIGSTOP")
+  await sleep(260)
+  const renamed = timed(() => outcome(v.rename("Cell.md", "Zelle.md")))
+  setTimeout(() => copy.kill("SIGCONT"), 0)
+  copy.kill("SIGCONT")
+  const rename = await renamed
+  await sleep(100)
+  note("server during a rename behind a sync", { rename, silent: Math.round(silent) })
+  copy.kill("SIGKILL")
+  expect(silent).toBeLessThan(3000)
+}, 120_000)

@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { Vault } from "@fermate/core/node"
@@ -30,7 +30,10 @@ async function synced(files: Record<string, string>) {
     return vault
   }
   const sync = async (vault?: Vault) => syncAnki(vault ?? (await open()), { client: new AnkiConnect(url) })
+  // On a share of root the second sync begins with another `anki.json` than the first.
   await sync()
+  await sync()
+  note("files", readdirSync(join(dir, ".fermate")).filter((f) => /anki|index/.test(f)))
   return { dir, mock, open, sync }
 }
 const CARDS = ["- a >> b ^g-aaaaaa\n", "- c >> d ^g-bbbbbb\n", "- e >> f ^g-cccccc\n"]

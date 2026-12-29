@@ -143,9 +143,41 @@ fn a_review_of_another_program_while_a_rename_meets_linking_notes_for_more_than_
     std::thread::sleep(Duration::from_millis(500));
     let grade = other.grade("zzz:f", Rating::Good, 0, None, "");
     let grade = grade.map(|_| ()).map_err(|error| error.to_string());
-    println!("PROBE grade of another program: {grade:?} after {} ms", start.elapsed().as_millis());
+    println!("\nPROBE grade of another program: {grade:?} after {} ms", start.elapsed().as_millis());
     let renamed = rename.join().unwrap();
     println!("PROBE rename during a long arrival: {renamed:?} after {} ms", start.elapsed().as_millis());
     copy.join().unwrap();
     assert_eq!((renamed, grade), (Ok(()), Ok(())));
+}
+
+#[test]
+fn a_vault_answers_while_a_rename_goes_on_behind_a_sync_in_the_same_order() {
+    let names: Vec<String> = (0..1000).map(|i| format!("n{i:04}.md")).collect();
+    let mut files = vec![("Cell.md", "")];
+    files.extend(names.iter().map(|name| (name.as_str(), "[[Cell]]\n")));
+    let (dir, _) = vault_with(&files);
+    let (vault, _watcher) = watch::open(dir.path(), TimeZone::UTC, |_| {}).unwrap();
+    let folder = dir.path().to_owned();
+    let renaming = Arc::clone(&vault);
+    let start = Instant::now();
+    let rename = std::thread::spawn(move || {
+        let renamed = watch::change(&renaming, |vault| vault.rename("Cell.md", "Zelle.md"));
+        renamed.map(|_| ()).map_err(|error| error.to_string())
+    });
+    let copy = std::thread::spawn(move || {
+        for name in names {
+            std::fs::write(folder.join(name), "[[Cell]] newer\n").unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    });
+    let mut silent = Duration::ZERO;
+    while !rename.is_finished() {
+        let asked = Instant::now();
+        drop(vault.lock().unwrap());
+        silent = silent.max(asked.elapsed());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    println!("\nPROBE rename behind a sync: {:?} after {:?}, longest silence {silent:?}", rename.join().unwrap(), start.elapsed());
+    copy.join().unwrap();
+    assert!(silent < Duration::from_secs(3));
 }
