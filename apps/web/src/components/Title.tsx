@@ -12,6 +12,8 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
   const line = useRef<HTMLSpanElement>(null)
   /** What the title was when somebody began to type, and what it is by now. */
   const typing = useRef<{ from: string; now: string } | null>(null)
+  /** The name that the file is getting. */
+  const renaming = useRef<Parameters<typeof leaveTitle>[0] | null>(null)
   const isLeft = useRef(false)
   const props = useRef({ title, draft, retitled })
   useEffect(() => {
@@ -37,7 +39,9 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
     if (!now) write(from)
     typing.current = null
     if (line.current) show(now || from)
-    if (draft && now && now !== from) void retitled(draft.path, from, now)
+    if (!draft || !now || now === from) return
+    renaming.current = { path: draft.path, from, now }
+    void retitled(draft.path, from, now).finally(() => (renaming.current = null))
   }, [])
   useEffect(() => {
     // A file is not renamed by a page that goes: a reload would look for it at its old path.
@@ -46,6 +50,7 @@ export function Title({ title, draft, onDown }: { title: string; draft: Draft | 
       const { from, now } = typing.current ?? { from: "", now: "" }
       const { draft } = props.current
       if (draft && now && now !== from) leaveTitle({ path: draft.path, from, now })
+      else if (renaming.current) leaveTitle(renaming.current)
     }
     const comeBack = (e: PageTransitionEvent) => {
       isLeft.current = false
