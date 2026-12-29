@@ -33,6 +33,12 @@ import {
 import { type App, Component, type Events, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, TFile, debounce } from "obsidian"
 import { cardHighlighter, highlightRendered } from "./highlight"
 
+/** A save would then give a note from Windows the line endings of the editor and change nothing else. */
+function differsOnlyInEndings(view: MarkdownView): boolean {
+  const [before, now] = [view.data, view.getViewData()]
+  return before !== now && before?.replace(/\r\n?/g, "\n") === now.replace(/\r\n?/g, "\n")
+}
+
 export default class FermatePlugin extends Plugin {
   cards: CardRow[] = []
   cardByKey = new Map<string, CardRow>()
@@ -126,8 +132,8 @@ export default class FermatePlugin extends Plugin {
 
   /** Obsidian saves what is typed two seconds later. An id that is written before that can end up in the middle of it. */
   saveNotes(path?: string): Promise<void>[] {
-    const views = this.app.workspace.getLeavesOfType("markdown").map(({ view }) => view)
-    return views.filter((view) => view instanceof MarkdownView && (path === undefined || view.file?.path === path)).map((view) => (view as MarkdownView).save())
+    const views = this.app.workspace.getLeavesOfType("markdown").map(({ view }) => view).filter((view) => view instanceof MarkdownView)
+    return views.filter((view) => (path === undefined || view.file?.path === path) && !differsOnlyInEndings(view)).map((view) => view.save())
   }
 
   reps(key: string): number {
