@@ -1,4 +1,4 @@
-import { type Backlink, type DueCard, apiUrl, decodeTarget, parseNote } from "@fermate/core"
+import { type Backlink, type DueCard, apiUrl, decodeTarget, headingAt, parseBlocks, parseNote } from "@fermate/core"
 import { snippet } from "@codemirror/autocomplete"
 import { EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
@@ -164,7 +164,7 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
       const link = decodeTarget(target)
       const found = await api.resolve(link, path, isMarkdown)
       const [name, first = ""] = link.split("#")
-      const anchor = found.path ? (found.anchor.split("#")[1] ?? "") : first
+      const anchor = found.path ? found.anchor.slice(1) : first
       const p = found.path
       if (!p) {
         const yes = await sure({ title: t("notYet", { name: nameOf(name) }), action: t("createNote") })
@@ -254,12 +254,13 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
     if (!draft || side || nav.places.has(nav.state.at)) return
     const [row, anchor] = [params.get("line"), params.get("anchor")]
     const lines = draft.text.split("\n")
+    const blocks = parseBlocks(draft.text)
     const line = row
       ? Number(row)
       : anchor?.startsWith("^")
         ? lines.findIndex((l) => l.trimEnd().endsWith(` ${anchor}`))
         : anchor
-          ? lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i").test(l))
+          ? (blocks[headingAt(blocks, anchor)]?.line ?? -1)
           : -1
     if (line < 0 || !view.current) return
     runTo(view.current, line)
