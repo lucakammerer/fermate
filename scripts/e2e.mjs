@@ -22,7 +22,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 const page = await browser.newPage({ ...VISITOR, viewport: { width: 1280, height: 1200 } })
 const errors = []
 /** WebKit also reports requests that a page takes back when it is left. */
-const keepError = ({ message }) => message.endsWith("due to access control checks.") || errors.push(message)
+const keepError = ({ message }) => (engine === "webkit" && message.endsWith("due to access control checks.")) || errors.push(message)
 page.on("pageerror", keepError)
 const check = (ok, msg) => {
   if (!ok) throw new Error(`FAIL ${msg}`)
