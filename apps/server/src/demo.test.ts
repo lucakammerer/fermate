@@ -440,6 +440,21 @@ it("stops the requests of one address that wait for each other once they took to
   expect(answers).toEqual([200, 200, 200, ...Array(7).fill(429)])
 })
 
+it("answers others between the requests of one visitor", async () => {
+  const visitor = await visit()
+  await visitor.write("Mine.md", "- a\n")
+  let turns = 0
+  let timer: NodeJS.Immediate
+  const turn = () => {
+    turns++
+    timer = setImmediate(turn)
+  }
+  turn()
+  await Promise.all(Array.from({ length: 40 }, () => visitor.read("Mine.md")))
+  clearImmediate(timer!)
+  expect(turns).toBeGreaterThan(40)
+})
+
 it("limits the open connections of one address and takes back what they held", async () => {
   vi.useRealTimers()
   const { server, close } = await startDemo({ ...options, dir: join(root, "real"), port: 0 })
