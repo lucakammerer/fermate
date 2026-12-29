@@ -1,4 +1,5 @@
 bad=0
+[ "$SCRIPT" = leave ] && node .github/probe/leave.mjs
 [ "$SCRIPT" = keys ] && sed -i 's|import { chromium } from "playwright-core"|import playwright from "playwright-core"|; s|await chromium.launch(.*|await playwright[process.env.BROWSER].launch()|; s|newContext({ viewport: { width: 1280|newContext({ serviceWorkers: process.env.BROWSER === "webkit" ? "block" : "allow", viewport: { width: 1280|' scripts/e2e-keys.mjs && grep -n "launch()" scripts/e2e-keys.mjs
 export FERMATE_VAULT=.run/demo-vault FERMATE_WEB_DIR=apps/web/dist PORT=4747
 for i in $(seq $TIMES); do

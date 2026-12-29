@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { connect, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -261,7 +261,6 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       const tab = await visit(path)
       await tab.route("**/api/file", async (route) => {
         await route.fetch()
-        if (read(path) !== "- a\n- mine") await tab.dump("answer lost")
         check(read(path) === "- a\n- mine", "a save arrives whose answer gets lost")
         writeFileSync(join(vault, path), "- a\n")
         await route.abort()
@@ -283,7 +282,6 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
           if (!arrives) await tab.route("**/api/file", (route) => route.abort())
           await type(tab, "- mine")
           await close(tab)
-          if (arrives && !(await until(() => read(path) === "- a\n- mine"))) await tab.dump("tab closed")
           if (arrives) check(await until(() => read(path) === "- a\n- mine"), "a save arrives whose tab closes before the answer")
           // The note is on the disk a moment before the server remembers the save.
           await fetch(`http://127.0.0.1:${target}/api/files`)
@@ -314,8 +312,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
               tab.route(({ pathname, searchParams }) => /^\/api\/(file|raw)$/.test(pathname) && searchParams.get("path") === path, async (route) => {
                 come()
                 // By then the page has its event.
-                tab.note("file written")
-                await tab.locator(linkTo(path)).waitFor({ timeout: 10_000 }).catch(() => tab.dump(`no link to ${path}`))
+                await tab.locator(linkTo(path)).waitFor()
                 await route.fulfill({ status: 404, json: { error: "Not found" } })
               }, { times: 1 }),
             )
