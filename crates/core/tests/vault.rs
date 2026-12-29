@@ -2053,6 +2053,76 @@ fn a_mention_is_linked_to_its_note_and_only_where_a_link_can_be() {
 }
 
 #[test]
+fn no_mention_is_offered_where_a_link_would_break_something() {
+    let text = [
+        "## The cell",
+        "see [the wall of the\ncell](https://x.org/a) now",
+        "A fact.[^cell] and [text][cell]",
+        "[^cell]: Source",
+        "[cell]: wall.pdf 'The cell'",
+        r#"[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)"#,
+        "[![wall](a.png) of a cell](b.pdf)",
+        "> [!cell] Osmosis",
+        "info@cell.com, www.cell.com",
+        "[[wall of a cell",
+        r"[cell and !cell and $x$ \cell",
+    ]
+    .join("\n\n");
+    let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", text.as_str())]);
+    assert_eq!(json!(unlinked(&vault, "Cell.md").unwrap()), json!([]));
+    for line in 0..22 {
+        link_mention(&mut vault, "a.md", line, "Cell.md").unwrap();
+    }
+    assert_eq!(content(&vault, "a.md"), text);
+}
+
+#[test]
+fn a_mention_behind_a_label_and_in_the_text_of_a_footnote_or_callout_is_linked() {
+    let text = "- [ ] [wall](a.pdf) (cell)\n\n[^1]: The cell\n\n> [!note] The cell\n> \\[a cell\n";
+    let (_dir, mut vault) = vault_with(&[("Cell.md", ""), ("a.md", text)]);
+    let found = unlinked(&vault, "Cell.md").unwrap();
+    let lines: Vec<_> = found.iter().map(|line| line.line).collect();
+    assert_eq!(lines, [0, 2, 4, 5]);
+    for line in lines {
+        link_mention(&mut vault, "a.md", line, "Cell.md").unwrap();
+    }
+    let linked = text.replace("cell", "[[Cell|cell]]");
+    assert_eq!(content(&vault, "a.md"), linked);
+    assert_eq!(vault.backlinks("Cell.md").unwrap().len(), 4);
+}
+
+#[test]
+fn no_mention_is_offered_of_a_name_that_no_link_can_hold() {
+    let text = "Algebra and Physics] now\n";
+    let (_dir, mut vault) = vault_with(&[
+        ("[SS24] Maths.md", "# Algebra\n"),
+        ("B.md", "# Physics] now\n"),
+        ("a.md", text),
+    ]);
+    for path in ["[SS24] Maths.md", "B.md"] {
+        assert_eq!(json!(unlinked(&vault, path).unwrap()), json!([]));
+        link_mention(&mut vault, "a.md", 0, path).unwrap();
+    }
+    assert_eq!(content(&vault, "a.md"), text);
+}
+
+#[test]
+fn the_section_of_a_heading_is_previewed_as_obsidian_links_to_it() {
+    let note = "intro\n## Definition: Cell (a/b)\nthe unit\n## Wall\n### Parts\nof the wall\n## C# parts\nsharp\n### Parts\nof C\n";
+    let (_dir, vault) = vault_with(&[("Cell.md", note)]);
+    for (anchor, markdown) in [
+        ("Definition Cell (a b)", "the unit"),
+        ("C# parts", "sharp\n### Parts\nof C"),
+        ("C parts#Parts", "of C"),
+        ("Wall#Parts", "of the wall"),
+        ("Parts#Wall", note.trim_end()),
+    ] {
+        let shown = preview(&vault, &format!("Cell#{anchor}"), None).unwrap();
+        assert_eq!(shown.markdown, markdown, "{anchor}");
+    }
+}
+
+#[test]
 fn the_ids_tags_and_links_on_a_line_are_kept_when_a_mention_is_linked() {
     let line = "- [the cell](a.pdf) #cell/wall >> a cell ^cell-wall\n";
     let without_mention = "- #cell >> [cell](a.pdf) ^cell\n";

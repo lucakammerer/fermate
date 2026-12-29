@@ -2362,6 +2362,56 @@ aliases: ['${"`"}', DNA]
     expect(tagged(v, "sum").lines.map((l) => l.text)).toEqual(["- #sum $$ x ^2"])
   })
 
+  it("offers no mention where a link would break something", async () => {
+    const text = [
+      "## The cell",
+      "see [the wall of the\ncell](https://x.org/a) now",
+      "A fact.[^cell] and [text][cell]",
+      "[^cell]: Source",
+      "[cell]: wall.pdf 'The cell'",
+      '[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)',
+      "[![wall](a.png) of a cell](b.pdf)",
+      "> [!cell] Osmosis",
+      "info@cell.com, www.cell.com",
+      "[[wall of a cell",
+      "[cell and !cell and $x$ \\cell",
+    ].join("\n\n")
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": text }))
+    expect(unlinked(v, "Cell.md")).toEqual([])
+    for (let line = 0; line < 22; line++) await linkMention(v, "a.md", line, "Cell.md")
+    expect(v.read("a.md").content).toBe(text)
+  })
+
+  it("links the mention behind a label and in the text of a footnote or callout", async () => {
+    const text = "- [ ] [wall](a.pdf) (cell)\n\n[^1]: The cell\n\n> [!note] The cell\n> \\[a cell\n"
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": text }))
+    expect(unlinked(v, "Cell.md").map((m) => m.line)).toEqual([0, 2, 4, 5])
+    for (const line of [0, 2, 4, 5]) await linkMention(v, "a.md", line, "Cell.md")
+    expect(v.read("a.md").content).toBe(text.replaceAll("cell", "[[Cell|cell]]"))
+    expect(v.backlinks("Cell.md")).toHaveLength(4)
+  })
+
+  it("offers no mention of a name that no link can hold", async () => {
+    const text = "Algebra and Physics] now\n"
+    const v = await open(vaultWith({ "[SS24] Maths.md": "# Algebra\n", "B.md": "# Physics] now\n", "a.md": text }))
+    for (const path of ["[SS24] Maths.md", "B.md"]) {
+      expect(unlinked(v, path)).toEqual([])
+      await linkMention(v, "a.md", 0, path)
+    }
+    expect(v.read("a.md").content).toBe(text)
+  })
+
+  it("previews the section of a heading as Obsidian links to it", async () => {
+    const note = "intro\n## Definition: Cell (a/b)\nthe unit\n## Wall\n### Parts\nof the wall\n## C# parts\nsharp\n### Parts\nof C\n"
+    const v = await open(vaultWith({ "Cell.md": note }))
+    const markdown = (anchor: string) => preview(v, `Cell#${anchor}`).markdown
+    expect(markdown("Definition Cell (a b)")).toBe("the unit")
+    expect(markdown("C# parts")).toBe("sharp\n### Parts\nof C")
+    expect(markdown("C parts#Parts")).toBe("of C")
+    expect(markdown("Wall#Parts")).toBe("of the wall")
+    expect(markdown("Parts#Wall")).toBe(note.trim())
+  })
+
   it("keeps the ids, tags and links on a line when a mention is linked", async () => {
     const line = "- [the cell](a.pdf) #cell/wall >> a cell ^cell-wall\n"
     const v = await open(vaultWith({ "Cell.md": "", "a.md": line, "b.md": "- #cell >> [cell](a.pdf) ^cell\n" }))

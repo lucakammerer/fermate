@@ -78,6 +78,13 @@ it("shows a hit in the name of a picture without the signs around it", () => {
   expect(renderHit("writes it back. [[[[[Caches]]] in a…")).toBe("writes it back. <b>Caches</b> in a…")
 })
 
+it("shows a hit in code, links and addresses as bold and breaks none of them", () => {
+  expect(renderHit("a **[[[cell]]]** in `[[[malloc]]](a < b)` & <i>b</i>")).toBe("a <strong><b>cell</b></strong> in <code><b>malloc</b>(a &lt; b)</code> &amp; &lt;i&gt;b&lt;/i&gt;")
+  expect(renderHit("[[[[[Cell]]]]] and [the [[[cell]]]]([[[cell]]].pdf)")).toBe('<b>Cell</b> and <a href="cell.pdf">the <b>cell</b></a>')
+  expect(renderHit("https://a.b/[[[cell]]]/c")).toBe('<a href="https://a.b/cell/c">https://a.b/<b>cell</b>/c</a>')
+  expect(renderHit("See [[[[[Cell]]] membrane|x]] now")).toBe("See x now")
+})
+
 it("shows a hit from close before the word that was found", () => {
   expect(renderHit("Write-Back >> Änderungen werden erst beim [[[Verdrängen]]] geschrieben", 14)).toBe("… erst beim <b>Verdrängen</b> geschrieben")
   expect(renderHit("A [[[cache]]] is small", 14)).toBe("A <b>cache</b> is small")
