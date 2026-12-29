@@ -137,3 +137,28 @@ jobs:
         with:
           name: bar
           path: .run/bar
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [typescript, rust]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.language == 'typescript'
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do pnpm vitest run packages/core/src/node/vault.test.ts packages/cli packages/server apps/server || failed=1; done
+          [ -z "$failed" ]
+      - if: matrix.language == 'rust'
+        run: |
+          rustup toolchain install
+          for i in 1 2 3 4; do cargo test --locked --no-fail-fast -p fermate-core --test vault || failed=1; done
+          [ -z "$failed" ]
