@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         state: [before, after]
-        test: [mcp/src/torn-again, anki/src/torn-again]
+        test: [mcp/src/torn-again]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,7 +35,7 @@ jobs:
       - if: matrix.state == 'before'
         run: git checkout -q eaa6b62 -- packages apps
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run packages/${{ matrix.test }}.test.ts --reporter=verbose -t "${{ matrix.test == 'mcp/src/torn-again' && matrix.os == 'ubuntu-latest' && 'silence of|time of a note|no save of' || 'of this computer' }}"
+      - run: pnpm exec vitest run packages/${{ matrix.test }}.test.ts --reporter=verbose -t "${{ matrix.test == 'mcp/src/torn-again' && matrix.os == 'ubuntu-latest' && 'leaves alone' || 'of this computer' }}"
         env:
           STATE: ${{ matrix.state }}
 
@@ -126,8 +126,8 @@ jobs:
       - if: false
         run: TMPDIR=/mnt/check timeout 240 pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
       - if: always()
-        run: TMPDIR=/mnt/check RUST_SERVER=$PWD/target/debug/fermate-server timeout 240 pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "time of a note|no save of" --reporter=verbose
-      - if: always()
+        run: TMPDIR=/mnt/check RUST_SERVER=$PWD/target/debug/fermate-server timeout 240 pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "leaves alone" --reporter=verbose
+      - if: false
         run: TMPDIR=/mnt/check timeout 300 pnpm exec vitest run packages/anki/src/torn-again.test.ts -t "of this computer" --reporter=verbose
       - if: always()
         run: TMPDIR=/mnt/check timeout 120 cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture

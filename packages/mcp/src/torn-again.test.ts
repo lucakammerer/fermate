@@ -463,3 +463,28 @@ it("silence of a server when a sync begins right after a rename has changed the 
   note("silence of a server", { renamed, silent: Math.round(silent) })
   expect(silent).toBeLessThan(3000)
 }, 120_000)
+
+it.each(["r", "a", "r+"])("a note can be changed that another program has open and leaves alone, mode %s", async (mode) => {
+  const dir = vaultWith({ "a.md": "- q >> a\n" })
+  await sleep(1500)
+  const v = await open(dir)
+  const holder = spawn(process.execPath, ["-e", `const fs = require("fs"); const f = fs.openSync("a.md", ${JSON.stringify(mode)}); if (${mode === "r"}) fs.readFileSync(f); console.log("open"); setTimeout(() => {}, 60000)`], { cwd: dir, stdio: ["ignore", "pipe", "inherit"] })
+  cleanup.push(() => holder.kill("SIGKILL"))
+  await once(holder.stdout, "data")
+  const steps = [await outcome(v.append("a.md", "one")), await outcome(v.grade(v.cards()[0].key, 3)), await outcome(v.append("a.md", "two"))]
+  await sleep(1500)
+  steps.push(await outcome(v.append("a.md", "three")))
+  const server = process.env.RUST_SERVER
+  if (server) {
+    const child = spawn(server, { env: { ...process.env, FERMATE_VAULT: dir, PORT: "4998" }, stdio: "inherit" })
+    cleanup.push(() => child.kill("SIGKILL"))
+    await vi.waitFor(async () => expect((await fetch("http://127.0.0.1:4998/api/health")).ok).toBe(true), { timeout: 10_000, interval: 50 })
+    const r = await fetch("http://127.0.0.1:4998/api/append", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "a.md", markdown: "rust" }) })
+    steps.push(`rust ${r.status} ${(await r.text()).slice(0, 120)}`)
+  }
+  holder.kill("SIGKILL")
+  await once(holder, "close")
+  steps.push(await outcome(v.append("a.md", "after")))
+  note(`open elsewhere, mode ${mode}`, { steps, text: execFileSync("cat", [join(dir, "a.md")], { encoding: "utf8" }), files: readdirSync(dir) })
+  expect(steps.filter((s) => s !== "ok" && !s.startsWith("rust 200"))).toEqual([])
+}, 60_000)
