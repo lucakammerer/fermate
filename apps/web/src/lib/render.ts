@@ -29,7 +29,7 @@ function attribute(name: string, written = ""): string {
 }
 
 /** HTML in a note keeps the tags and attributes that only show something, and every other tag is shown as text. */
-const clean = (html: string) =>
+const clean = (html: string): string =>
   html.replace(/<!--[^]*?(?:-->|$)|<(\/?)([a-z][a-z\d]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>|</gi, (all, slash: string, name: string | undefined, rest: string) => {
     if (!name) return all === "<" ? "&lt;" : ""
     if (!TAGS.has(name.toLowerCase())) return `&lt;${clean(all.slice(1))}`
