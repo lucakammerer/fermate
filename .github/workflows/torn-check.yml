@@ -9,13 +9,17 @@ permissions:
 
 jobs:
   typescript:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         state: [before, after]
-        part: [mcp]
+        test: [mcp/src/torn-check, anki/src/torn-check, mcp/src/torn-again, anki/src/torn-again]
+        include:
+          - { os: macos-latest, state: after, test: mcp/src/torn-check }
+          - { os: macos-latest, state: after, test: mcp/src/torn-again }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,13 +29,20 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # Each state next to the version with the schema before it.
+      - if: matrix.test == 'mcp/src/torn-again'
+        run: |
+          git worktree add -q ../old ${{ matrix.state == 'before' && '1364867~1' || 'eaa6b62' }}
+          cd ../old && pnpm install --frozen-lockfile >/dev/null && grep "const SCHEMA" packages/core/src/node/vault.ts
+          echo "OLD=$PWD" >> "$GITHUB_ENV"
       - if: matrix.state == 'before'
         run: git checkout -q eaa6b62 -- packages apps
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run packages/${{ matrix.part }}/src/torn-check.test.ts --reporter=verbose
+      - run: pnpm exec vitest run packages/${{ matrix.test }}.test.ts --reporter=verbose
+        env:
+          STATE: ${{ matrix.state }}
 
   rust:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -58,7 +69,7 @@ jobs:
         run: |
           sudo apt-get install -y faketime >/dev/null
           failed=0
-          for offset in -0.1 -0.3 -1 +0.1 +1; do
+          for offset in -0.1 -0.3 -1 +0.1 +0.3 +1; do
             echo "clock $offset s"
             NO_FAKE_STAT=1 FAKETIME_DONT_FAKE_MONOTONIC=1 faketime -f "$offset" cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture || failed=1
           done
@@ -67,12 +78,16 @@ jobs:
   # A share that root mounted for everybody, as for a network drive or a disk of Windows.
   mounts:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         state: [before, after]
-        kind: [cifs]
+        kind: [cifs, ntfs3]
+    env:
+      KIND: ${{ matrix.kind }}
+      STATE: ${{ matrix.state }}
+      TMPDIR: /mnt/check
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,32 +100,39 @@ jobs:
       - if: matrix.state == 'before'
         run: git checkout -q eaa6b62 -- packages apps crates
       - run: rustup toolchain install
+        env: { TMPDIR: /tmp }
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             target
-          key: torn-check-${{ matrix.state }}-${{ hashFiles('crates/**', 'Cargo.lock') }}
-          restore-keys: torn-check-${{ matrix.state }}-
-      - run: pnpm install --frozen-lockfile
+          key: torn-server-${{ matrix.state }}-${{ hashFiles('crates/**', 'Cargo.lock') }}
+          restore-keys: torn-server-${{ matrix.state }}-
+      - run: pnpm install --frozen-lockfile && cargo build --locked -p fermate-server && cargo test --locked -p fermate-core --test torn_check --no-run
+        env: { TMPDIR: /tmp }
       - run: |
           sudo apt-get update >/dev/null
           sudo apt-get install -y samba cifs-utils ntfs-3g "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -y samba cifs-utils ntfs-3g >/dev/null
-          sudo mkdir -p /mnt/check /srv/share
+          sudo mkdir -p /mnt/check /mnt/other /srv/share
           if [ "$KIND" = cifs ]; then
             sudo chmod 777 /srv/share
-            printf '[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = root\n[global]\nmap to guest = Bad User\n' | sudo tee /etc/samba/smb.conf >/dev/null
+            printf '[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = root\nforce create mode = 0777\nforce directory mode = 0777\n[global]\nmap to guest = Bad User\n' | sudo tee /etc/samba/smb.conf >/dev/null
             sudo systemctl restart smbd
             sudo mount -t cifs -o guest,nobrl,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/check
+            sudo mount -t cifs -o guest,nobrl,nosharesock,file_mode=0777,dir_mode=0777 //127.0.0.1/share /mnt/other
+            echo "SHARE=/mnt/other,/srv/share" >> "$GITHUB_ENV"
           else
-            truncate -s 300M disk.img
-            mkntfs -F -Q disk.img >/dev/null
-            sudo mount -t ntfs3 -o loop,uid=0,gid=0,umask=000 disk.img /mnt/check
+            truncate -s 300M /tmp/disk.img
+            mkntfs -F -Q /tmp/disk.img >/dev/null
+            sudo mount -t ntfs3 -o loop,uid=0,gid=0,umask=000 /tmp/disk.img /mnt/check
           fi
-          mount | grep /mnt/check
+          mount | grep /mnt/
           touch /mnt/check/x && (touch -d '1 hour ago' /mnt/check/x || echo "times cannot be set")
-        env:
-          KIND: ${{ matrix.kind }}
-      - run: TMPDIR=/mnt/check pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
+        env: { TMPDIR: /tmp }
+      - run: timeout 240 pnpm exec vitest run packages/mcp/src/torn-check.test.ts -t "own writes|goes back|link stays|gets over|added right before" --reporter=verbose
       - if: always()
-        run: TMPDIR=/mnt/check cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture
+        run: RUST_SERVER=$PWD/target/debug/fermate-server timeout 240 pnpm exec vitest run packages/mcp/src/torn-again.test.ts -t "two programs|with an index|halves like|first half" --reporter=verbose
+      - if: always()
+        run: timeout 300 pnpm exec vitest run packages/anki/src/torn-again.test.ts --reporter=verbose
+      - if: always()
+        run: timeout 120 cargo test --locked -p fermate-core --test torn_check own_writes -- --nocapture
