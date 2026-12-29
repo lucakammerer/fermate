@@ -344,6 +344,8 @@ struct Grade {
     ms: Option<i64>,
     id: Option<String>,
     reps: Option<u32>,
+    /// How long ago the answer was given.
+    ago: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -593,7 +595,7 @@ async fn grade(State(api): Api, Json(review): Json<Grade>) -> Response {
     let Some(rating) = rating else {
         return failed(StatusCode::BAD_REQUEST, "rating must be 1-4");
     };
-    let now = (api.now)();
+    let now = (api.now)().saturating_sub(review.ago.unwrap_or(0).max(0));
     let ms = review.ms.and_then(|ms| u64::try_from(ms).ok());
     let grade = move |vault: &mut Vault| {
         let shown = Shown {

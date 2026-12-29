@@ -128,10 +128,10 @@ export function vaultApi(vault: Vault, report: (e: Error) => void = console.erro
     return c.json({ path: await saveAttachment(vault, name, new Uint8Array(await c.req.arrayBuffer())) })
   })
   app.post("/api/grade", async (c) => {
-    const { key, rating, ms, id, reps } = await c.req.json<{ key: string; rating: number; ms?: number; id?: string; reps?: number }>()
+    const { key, rating, ms, id, reps, ago } = await c.req.json<{ key: string; rating: number; ms?: number; id?: string; reps?: number; ago?: number }>()
     if (!isGrade(rating)) return c.json({ error: "rating must be 1-4" }, 400)
     if (id !== undefined && typeof id !== "string") return c.json({ error: "id must be a string" }, 400)
-    return c.json(await vault.grade(key, rating, { ms, src: "web", id, reps }))
+    return c.json(await vault.grade(key, rating, { ms, src: "web", id, reps, now: new Date(vault.now().getTime() - Math.max(0, Number(ago) || 0)) }))
   })
   app.post("/api/undo", async (c) => {
     const { id } = await c.req.json<{ id?: string }>().catch(() => ({ id: undefined }))

@@ -1,16 +1,6 @@
 import { type DueCard, type Grade4, dayKey, newId } from "@fermate/core"
+import { type Answer, type Answers, isRefused } from "./answers"
 import { ApiError, type api } from "./api"
-
-type Api = Pick<typeof api, "due" | "grade" | "undo">
-
-/** What one card was graded with, once. */
-interface Answer {
-  id: string
-  key: string
-  rating: number
-  from: number
-  to: number
-}
 
 /** An answer whose card has left the screen before the server has said that it counts. */
 interface Pending {
@@ -53,9 +43,6 @@ const sideOf = (rating: number) => (rating > 2 ? 1 : -1)
 
 const DOUBLE_TAP = 400
 
-/** The server said no, and would say it again. Too many requests at once are no such case. */
-const isRefused = (e: unknown) => e instanceof ApiError && e.status < 500 && e.status !== 429
-
 /**
  * One visit to the review page. A card that is shown and answered is one line in the log. The next card is there at once,
  * and the answers go to the server one after the other. One that does not get there brings its card back.
@@ -69,7 +56,8 @@ export class ReviewSession {
   private revealedAt = 0
 
   constructor(
-    private api: Api,
+    private api: Pick<typeof api, "due" | "undo">,
+    private answers: Answers,
     private course?: string,
     private path?: string,
     /** The cards that are known already. The page shows the first one at once. */
@@ -113,8 +101,9 @@ export class ReviewSession {
     const { queue, revealed, unsure, done, pending } = this.state
     const card = queue?.[0]
     if (!card || !revealed) return
-    const answer = unsure?.rating === rating ? unsure : { id: newId(), key: card.key, rating, from: this.shownAt, to: Date.now() }
+    const answer = unsure?.rating === rating ? unsure : { id: newId(), key: card.key, reps: card.reps, rating, from: this.shownAt, to: Date.now() }
     const own = { card, answer }
+    this.answers.keep(answer)
     this.set({ unsure: undefined, error: "", done: [...done, answer], pending: [...pending, own] })
     this.put(queue.slice(1), false, sideOf(rating))
     return this.run(async () => {
@@ -124,7 +113,7 @@ export class ReviewSession {
       try {
         if (unsure && unsure !== answer) await this.api.undo(unsure.id)
         doubt = answer
-        const { key } = await this.send(card, answer)
+        const { key } = await this.answers.send(answer)
         // The first answer gives a new card its id, and it comes back with that.
         this.set({ done: this.state.done.map((a) => (a === answer ? { ...a, key } : a)) })
       } catch (e) {
@@ -163,19 +152,16 @@ export class ReviewSession {
 
   /** For a page that is closed or hidden: nobody may be left to send what waits in line. The server counts each answer once. */
   keep = () => {
-    for (const { card, answer } of this.state.pending) this.send(card, answer).catch(() => {})
+    for (const { answer } of this.state.pending) this.answers.send(answer).catch(() => {})
   }
 
   /** When all that was answered is on the server, or will not get there. */
   settled = () => this.chain
 
-  private send({ key, reps }: DueCard, { rating, from, to, id }: Answer) {
-    return this.api.grade({ key, rating, ms: to - from, id, reps })
-  }
-
   private takeBack(answer: Answer) {
     // The reply can be lost here too. No grade may use this id again, the server would only say that it knows it.
     if (this.state.unsure) this.set({ unsure: { ...answer, rating: 0 } })
+    this.answers.forget(answer)
     return this.api.undo(answer.id)
   }
 

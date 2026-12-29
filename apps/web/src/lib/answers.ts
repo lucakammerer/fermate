@@ -1,0 +1,87 @@
+import type { DueCard } from "@fermate/core"
+import { ApiError, type api } from "./api"
+import type { Pages } from "./pages"
+
+const PREFIX = "fermate.answers."
+
+/** What one card was graded with, once. */
+export interface Answer {
+  id: string
+  key: string
+  /** How many reviews the card had when it was shown. */
+  reps: number
+  rating: number
+  from: number
+  to: number
+}
+
+/** The server said no, and would say it again. A proxy that cannot reach it gives no reason, and too many requests at once are no such case. */
+export const isRefused = (e: unknown) => e instanceof ApiError && !!e.body.error && e.status < 500 && e.status !== 429
+
+/**
+ * Keeps every answer in the browser until the server has it. What a closing page sends can get lost, in Firefox and Safari
+ * on its way through the service worker, so the next page sends it again. The server counts each one once.
+ */
+export class Answers {
+  /** The last one for each card. */
+  private readonly own = new Map<string, Answer>()
+
+  constructor(
+    private readonly api: Pick<typeof api, "grade">,
+    private readonly storage: Storage,
+    private readonly pages: Pick<Pages, "id" | "open">,
+  ) {}
+
+  keep(answer: Answer): void {
+    this.own.delete(answer.key)
+    this.own.set(answer.key, answer)
+    this.store()
+  }
+
+  forget({ key, id }: Answer): void {
+    if (this.own.get(key)?.id !== id) return
+    this.own.delete(key)
+    this.store()
+  }
+
+  async send(answer: Answer): Promise<DueCard> {
+    const { key, rating, from, to, id, reps } = answer
+    try {
+      const card = await this.api.grade({ key, rating, ms: to - from, id, reps, ago: Date.now() - to })
+      this.forget(answer)
+      return card
+    } catch (e) {
+      if (isRefused(e)) this.forget(answer)
+      throw e
+    }
+  }
+
+  /** Sends the answers of pages that are gone. One that is still open sends its own. */
+  async restore(): Promise<void> {
+    const kept = () => Array.from({ length: this.storage.length }, (_, i) => this.storage.key(i)!).filter((key) => key.startsWith(PREFIX) && key !== PREFIX + this.pages.id)
+    if (!kept().length) return
+    const open = await this.pages.open()
+    for (const place of kept()) {
+      if (open.has(place.slice(PREFIX.length))) continue
+      for (const answer of JSON.parse(this.storage.getItem(place) ?? "[]") as Answer[]) {
+        try {
+          await this.send(answer)
+        } catch (e) {
+          // All of them wait for the next connection.
+          if (!isRefused(e)) return
+        }
+      }
+      this.storage.removeItem(place)
+    }
+  }
+
+  private store(): void {
+    const place = PREFIX + this.pages.id
+    try {
+      if (this.own.size) this.storage.setItem(place, JSON.stringify([...this.own.values()]))
+      else this.storage.removeItem(place)
+    } catch {
+      // Without room they are only sent.
+    }
+  }
+}

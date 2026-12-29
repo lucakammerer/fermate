@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { Answers } from "./answers"
 import { api } from "./api"
 import { isDemo } from "./demo"
 import { Drafts } from "./drafts"
@@ -7,9 +8,15 @@ import { Pages } from "./pages"
 
 // The next visit to the demo gets another copy of the notes.
 const storage = isDemo ? sessionStorage : localStorage
-export const drafts = new Drafts(api, storage, new Pages(new BroadcastChannel("fermate.pages")))
+const pages = new Pages(new BroadcastChannel("fermate.pages"))
+export const drafts = new Drafts(api, storage, pages)
+export const answers = new Answers(api, storage, pages)
 drafts.restore()
-onVaultEvent((e) => drafts.event(e))
+void answers.restore()
+onVaultEvent((e) => {
+  drafts.event(e)
+  if (e.type === "reconnect") void answers.restore()
+})
 window.addEventListener("online", () => void drafts.saveAll())
 
 document.addEventListener("visibilitychange", () => {

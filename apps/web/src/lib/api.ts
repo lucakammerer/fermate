@@ -113,7 +113,8 @@ export const api = {
   /** Can change links in many notes. */
   renameFolder: (from: string, to: string) => req<{ moved: string[] }>("POST", "/api/rename-folder", { from, to }, timed(120_000)),
   tags: () => req<{ tag: string; count: number }[]>("GET", "/api/tags"),
-  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
+  /** `ago`: how long ago the answer was given, as the clocks can differ. */
+  grade: (body: { key: string; rating: number; ms: number; id: string; reps: number; ago: number }) => req<DueCard>("POST", "/api/grade", body, { ...timed(), keepalive: true }),
   undo: (id: string) => req<{ card: DueCard | null }>("POST", "/api/undo", { id }, timed()),
   stats: (course?: string) => req<Stats>("GET", apiUrl("/api/stats", { course })),
   courses: () => req<Course[]>("GET", "/api/courses"),

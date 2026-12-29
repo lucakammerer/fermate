@@ -17,7 +17,7 @@ import { answerComes, cardComes, cardGoes, goes, play, rises } from "../lib/moti
 import { nav } from "../lib/nav"
 import { renderMarkdown } from "../lib/render"
 import { ReviewSession, progress } from "../lib/review"
-import { drafts } from "../lib/unsaved"
+import { answers as kept, drafts } from "../lib/unsaved"
 import { coursePath, fileHref, notePath, titleOf, useVault } from "../lib/vault"
 import "./review.css"
 
@@ -120,7 +120,7 @@ export function Review() {
   const course = params.get("course") ?? undefined
   const path = params.get("path") ?? undefined
   const of = JSON.stringify([course, path])
-  const session = useMemo(() => (last?.of === of && (nav.state.came === "history" || last.session.state.unsure) ? last.session : new ReviewSession(api, course, path, known<DueCard[]>(apiUrl("/api/due", { course, path })))), [of, course, path])
+  const session = useMemo(() => (last?.of === of && (nav.state.came === "history" || last.session.state.unsure) ? last.session : new ReviewSession(api, kept, course, path, known<DueCard[]>(apiUrl("/api/due", { course, path })))), [of, course, path])
   const state = useSyncExternalStore(session.subscribe, () => session.state)
   const { queue, revealed, done: answers, unsure, busy, error, turn } = state
   const { grade, undo, reveal } = session

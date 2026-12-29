@@ -1,5 +1,6 @@
 import { type DueCard, type LogEntry, type Review, isUndo, undoneIds } from "@fermate/core"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { Answers } from "./answers"
 import { ApiError } from "./api"
 import { ReviewSession, progress } from "./review"
 
@@ -29,8 +30,24 @@ function server() {
   return { api, log, graded }
 }
 
-async function open(api: ReturnType<typeof server>["api"]) {
-  const session = new ReviewSession(api)
+type Api = ReturnType<typeof server>["api"]
+
+/** What a browser keeps. */
+class Shelf {
+  map = new Map<string, string>()
+  get length() {
+    return this.map.size
+  }
+  key = (i: number) => [...this.map.keys()][i] ?? null
+  getItem = (k: string) => this.map.get(k) ?? null
+  setItem = (k: string, v: string) => void this.map.set(k, v)
+  removeItem = (k: string) => void this.map.delete(k)
+}
+const answersOf = (api: Api, page = "page", shelf = new Shelf(), others: string[] = []) => new Answers(api, shelf as unknown as Storage, { id: page, open: async () => new Set(others) })
+const visit = (api: Api, answers = answersOf(api)) => new ReviewSession(api, answers)
+
+async function open(api: Api, answers?: Answers) {
+  const session = visit(api, answers)
   await session.refresh()
   return session
 }
@@ -131,7 +148,7 @@ it("goes on with the next card when the queue cannot be loaded", async () => {
 
 it("says so when it starts without a connection, and goes on when there is one", async () => {
   const { api } = server()
-  const session = new ReviewSession({ ...api, due: vi.fn(api.due).mockRejectedValueOnce(new TypeError("Failed to fetch")) })
+  const session = visit({ ...api, due: vi.fn(api.due).mockRejectedValueOnce(new TypeError("Failed to fetch")) })
   await session.refresh()
   expect(session.state).toMatchObject({ queue: null, error: "offline" })
   await session.refresh()
@@ -193,7 +210,7 @@ it("undoes only the reviews of this visit, each once", async () => {
 })
 
 it("loads the queue although undo is pressed before it is there", async () => {
-  const session = new ReviewSession(server().api)
+  const session = visit(server().api)
   await Promise.all([session.refresh(), session.undo()])
   expect(shown(session)).toBe("a")
 })
@@ -267,4 +284,39 @@ it("sends what waits in line when the page is closed, and each answer counts onc
   go()
   await session.settled()
   expect(graded()).toHaveLength(3)
+})
+
+it("leaves the answers that did not get to the server to the next page, and each counts once", async () => {
+  const { api, graded } = server()
+  const shelf = new Shelf()
+  const session = await open(api, answersOf(api, "first", shelf))
+  const real = api.grade
+  api.grade = async () => Promise.reject(new TypeError("Failed to fetch"))
+  await answer(session, 3)
+  await session.grade(1)
+  await answer(session, 4)
+  // A proxy says this while the server starts again.
+  api.grade = async () => Promise.reject(new ApiError(404, {}))
+  await answersOf(api, "second", shelf).restore()
+  api.grade = real
+  await answersOf(api, "second", shelf, ["first"]).restore()
+  expect(graded()).toEqual([])
+  loseNext(api, "grade")
+  await answersOf(api, "second", shelf).restore()
+  await answersOf(api, "second", shelf).restore()
+  expect(graded()).toEqual([["a", 4]])
+  expect(shelf.length).toBe(0)
+})
+
+it("does not leave an answer that was taken back, or that the server has", async () => {
+  const { api } = server()
+  const shelf = new Shelf()
+  const session = await open(api, answersOf(api, "first", shelf))
+  await answer(session, 3)
+  expect(shelf.length).toBe(0)
+  loseNext(api, "grade")
+  await answer(session, 3)
+  expect(shelf.length).toBe(1)
+  await session.undo()
+  expect(shelf.length).toBe(0)
 })
