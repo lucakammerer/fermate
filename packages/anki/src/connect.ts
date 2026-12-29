@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { basename, dirname, join, posix } from "node:path"
 import { type CardRow, EncodingError, type Grade4, type Review, State, dayKey, findBlockById, findDelimiter, hasCloze, replaceBlockText, startOfDay } from "@fermate/core"
-import { ConflictError, NotFoundError, type Vault, atomicWrite, ifShared, ownFile, sha1 } from "@fermate/core/node"
+import { ConflictError, NotFoundError, REST, type Vault, atomicWrite, ifShared, ownFile, sha1 } from "@fermate/core/node"
 import { fromAnkiHtml, toAnkiHtml } from "./html"
 
 /** The note type and the root deck. A collection from when Fermate was called Gyrus keeps the old name. */
@@ -288,7 +288,8 @@ export async function syncAnki(vault: Vault, opts: { url?: string; deck?: string
   // A deleted note loses its schedule in Anki, so the card has to be gone for certain, and its reviews are in the log by now.
   await vault.sync()
   const current = new Map(vault.cards().map((c) => [c.key, c.path]))
-  const files = new Set(vault.files().map((f) => f.path))
+  // Another program can be about to write one that is empty or has just changed, so its cards count as those of a missing note.
+  const files = new Set(vault.files().flatMap((f) => (f.size && Math.abs(Date.now() - f.mtime) >= REST ? [f.path] : [])))
   const renamed = new Map<string, string>()
   for (const [key, path] of current) {
     const before = state.notes[key]?.path

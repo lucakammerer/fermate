@@ -30,7 +30,7 @@ import {
 } from "../schedule"
 import { type Stats, computeStats, daysUntil, dueQueue, inCourse, studyPlan } from "../stats"
 import type { Backlink, CardRow, DueCard, FileInfo, SearchHit, VaultEvent } from "../types"
-import { ConflictError, GradedError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, patience, removeLeftover, sha1, vaultDir, writeNew } from "./fs"
+import { ConflictError, GradedError, REST, UnsettledError, atomicWrite, commonAccess, flushFolder, ifPresent, ifShared, insist, isFolderLike, makeFolder, makeFolderLike, moveFile, ownFile, patience, readResting, readWhole, removeLeftover, sha1, vaultDir, writeNew } from "./fs"
 
 export interface VaultOptions {
   watch?: boolean
@@ -451,14 +451,21 @@ export class Vault extends EventEmitter {
     return [...closed, ...elsewhere, ...found]
   }
 
-  sync(): Promise<void> {
-    return this.locked(() => {
-      this.repaired(() => this.tx(() => this.readChanges()))
-      this.loadCourses()
-    })
+  /** Waits for notes that another program is writing, but takes them as they are after a second. */
+  async sync(): Promise<void> {
+    for (let tries = 5; ; tries--) {
+      const busy = tries ? new Set<string>() : undefined
+      await this.locked(() => {
+        this.repaired(() => this.tx(() => this.readChanges(busy)))
+        this.loadCourses()
+      })
+      if (!busy?.size) return
+      await new Promise((r) => setTimeout(r, REST))
+    }
   }
 
-  private readChanges(): void {
+  /** `busy` gets the notes that another program is writing. Those that the index has stay in it as they are, or their cards would be gone meanwhile. */
+  private readChanges(busy?: Set<string>): void {
     const seen = new Set<string>()
     const known = new Map(
       (this.db.prepare("SELECT path, mtime, size FROM files").all() as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]),
@@ -470,7 +477,7 @@ export class Vault extends EventEmitter {
       seen.add(rel)
       const k = known.get(rel)
       if (k && k.mtime === st.mtimeMs && k.size === st.size) continue
-      this.indexFile(rel, st.mtimeMs, st.size)
+      this.indexFile(rel, st.mtimeMs, st.size, busy)
     }
     for (const rel of known.keys()) if (!seen.has(rel)) this.removeFile(rel)
     this.seen = new Map(this.files().map((f) => [f.path, f.hash ?? `${f.mtime}:${f.size}`]))
@@ -479,7 +486,7 @@ export class Vault extends EventEmitter {
   /**
    * Keeps other programs from writing while `fn` runs, after all earlier writes of this one. Only one program at a time waits
    * for that, or one that writes without a break would leave no gap for it. Reads go on meanwhile, so `fn` has to look again
-   * at everything that it relies on.
+   * at everything that it relies on. It runs again if it meets a note that a program without the lock is writing.
    */
   private locked<T>(fn: () => T): Promise<T> {
     const done = this.writes.then(async () => {
@@ -490,7 +497,15 @@ export class Vault extends EventEmitter {
         this.turn.exec("ROLLBACK")
       }
       try {
-        return fn()
+        for (const waitAfter = patience(); ; ) {
+          let wait: number
+          try {
+            return fn()
+          } catch (e) {
+            wait = waitAfter(e)
+          }
+          await new Promise((r) => setTimeout(r, wait))
+        }
       } finally {
         this.lock.exec("ROLLBACK")
       }
@@ -549,32 +564,38 @@ export class Vault extends EventEmitter {
     for (const t of ["files", "ids", "links", "cards"]) this.db.prepare(`DELETE FROM ${t} WHERE path = ?`).run(rel)
   }
 
-  /** Returns the hash of a note. */
-  private indexFile(rel: string, mtime: number, size: number): string | undefined {
+  /** Returns the hash of a note. `busy` is as in `readChanges`. */
+  private indexFile(rel: string, mtime: number, size: number, busy?: Set<string>): string | undefined {
     const kind = noteKind(rel)
     if (kind !== "note") {
       this.removeFile(rel)
       this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL)").run(rel, kind, rel.split("/").pop()!.normalize("NFC"), mtime, size)
       return
     }
-    const text = ifShared(() => readFileSync(join(this.root, rel), "utf8"))
-    if (text === undefined) {
+    const file = ifShared(() => readResting(join(this.root, rel)))
+    if (!file) {
       this.removeFile(rel)
       return
     }
+    if (file.wait && busy) {
+      busy.add(rel)
+      const known = this.db.prepare("SELECT hash FROM files WHERE path = ?").get(rel) as { hash: string } | undefined
+      if (known) return known.hash
+    }
+    const text = file.data.toString()
     const hash = sha1(text)
     // An index from another device often has other times for the same notes.
     if (this.db.prepare("UPDATE files SET mtime = ?, size = ? WHERE path = ? AND hash = ?").run(mtime, size, rel, hash).changes) return hash
     this.removeFile(rel)
     const note = parseNote(rel, text)
-    const file = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
+    const row = this.db.prepare("INSERT INTO files VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)").run(rel, kind, note.title, mtime, size, hash, JSON.stringify(note.frontmatter), JSON.stringify(note.tags))
     const ids = this.db.prepare("INSERT INTO ids VALUES (?, ?, ?)")
     const fts = this.db.prepare("INSERT INTO fts(rowid, title, context, text, bid) VALUES (? << 32 | ?, ?, ?, ?, ?)")
     const names = [...new Set([note.title, basename(rel), ...aliasesOf(note.frontmatter)])].join("\n")
     const [title, context] = [forSearch(names), forSearch(shortened(names, 500))]
     let isFirst = true
     const addText = (line: number, body: string, id?: string) => {
-      fts.run(file.lastInsertRowid, line, isFirst ? title : "", isFirst ? "" : context, forSearch(body), id ?? null)
+      fts.run(row.lastInsertRowid, line, isFirst ? title : "", isFirst ? "" : context, forSearch(body), id ?? null)
       isFirst = false
     }
     for (const b of note.blocks) {
@@ -600,8 +621,8 @@ export class Vault extends EventEmitter {
     if (this.entries.length) this.states = this.repaired(() => replay(this.entries, (k) => this.optsFor(k)))
   }
 
-  /** Runs `write`, which changes files and returns their paths, and updates the index. */
-  private reindexAll(write: () => string[], onlyReads = false): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
+  /** Runs `write`, which changes files and returns their paths, and updates the index. `busy` is as in `readChanges`. */
+  private reindexAll(write: () => string[], onlyReads = false, busy = new Set<string>()): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     let paths: string[] | undefined
     const read = () =>
       this.tx(() => {
@@ -611,7 +632,7 @@ export class Vault extends EventEmitter {
           if (!onlyReads) for (const folder of new Set(written.map((path) => dirname(join(this.root, path))))) flushFolder(folder)
           paths = written
         }
-        return paths.map((path) => ({ path, version: this.updateIndex(path) }))
+        return paths.map((path) => ({ path, version: this.updateIndex(path, busy) }))
       })
     let versions: ReturnType<typeof read>
     try {
@@ -635,8 +656,8 @@ export class Vault extends EventEmitter {
   }
 
   /** Like `reindexAll`, and reports what changed. */
-  private reindexAndReport(write: () => string[], onlyReads = false): void {
-    for (const { path, hash, changed, deleted } of this.reindexAll(write, onlyReads)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
+  private reindexAndReport(write: () => string[], onlyReads = false, busy?: Set<string>): void {
+    for (const { path, hash, changed, deleted } of this.reindexAll(write, onlyReads, busy)) if (changed) this.emit("event", { type: "file", path, hash, deleted } satisfies VaultEvent)
   }
 
   /** No other program changes files between the reads and writes of `write`, which returns their paths. */
@@ -656,14 +677,14 @@ export class Vault extends EventEmitter {
     }
   }
 
-  private updateIndex(rel: string): string | undefined {
+  private updateIndex(rel: string, busy: Set<string>): string | undefined {
     const full = join(this.root, rel)
     const st = ifShared(() => lstatSync(full))
     if (!st?.isFile() || this.isLinked(rel) || ifShared(() => this.onDisk(rel)) !== rel) {
       this.removeFile(rel)
       return undefined
     }
-    if (noteKind(rel) === "note") return this.indexFile(rel, st.mtimeMs, st.size)
+    if (noteKind(rel) === "note") return this.indexFile(rel, st.mtimeMs, st.size, busy)
     const prev = this.db.prepare("SELECT mtime, size FROM files WHERE path = ?").get(rel) as { mtime: number; size: number } | undefined
     if (prev?.mtime !== st.mtimeMs || prev.size !== st.size) this.indexFile(rel, st.mtimeMs, st.size)
     return `${st.mtimeMs}:${st.size}`
@@ -680,13 +701,25 @@ export class Vault extends EventEmitter {
         if (rel === "" || DATA_DIRS.some((dir) => dir === rel) || isReviewLog(rel)) return false
         return rel.split("/").some(isIgnored)
       },
-      awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
+      awaitWriteFinish: { stabilityThreshold: REST, pollInterval: 20 },
     })
+    const waiting = new Set<string>()
     const onFile = (p: string) => {
       const rel = relative(root, p).split(sep).join("/")
       // A folder that a link replaces at once is one change, without any for its files.
       const paths = () => [rel, ...[...this.seen.keys()].filter((p) => p.startsWith(`${rel}/`))]
-      this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true))).catch((e) => console.error(e))
+      const busy = new Set<string>()
+      const readLater = () => {
+        for (const path of busy) {
+          if (waiting.has(path)) continue
+          waiting.add(path)
+          setTimeout(() => {
+            waiting.delete(path)
+            if (this.db.isOpen) onFile(join(root, path))
+          }, REST).unref()
+        }
+      }
+      this.locked(() => (isReviewLog(rel) ? this.noticeReviews() : this.reindexAndReport(paths, true, busy))).then(readLater).catch((e) => console.error(e))
     }
     this.watcher.on("error", (e) => console.error(e))
     await new Promise<void>((res) => this.watcher!.once("ready", () => res()))
@@ -794,9 +827,10 @@ export class Vault extends EventEmitter {
     return readFileSync(full)
   }
 
-  private source(rel: string): string | undefined {
-    const full = join(this.root, rel)
-    return existsSync(full) ? decodeNote(rel, readFileSync(full)) : undefined
+  /** The text of a note that is about to be changed. Throws while another program writes it. */
+  private source(rel: string, full = join(this.root, rel), ahead?: number): string | undefined {
+    const data = ifPresent(() => readWhole(full, rel, ahead))
+    return data && decodeNote(rel, data)
   }
 
   write(rel: string, content: string, baseHash?: string | null, save?: SaveId): Promise<{ hash: string }> {
@@ -804,13 +838,10 @@ export class Vault extends EventEmitter {
       rel = this.canonical(rel)
       this.reindexAll(() => {
         const arrived = !!save && !!this.db.prepare("SELECT 1 FROM saves WHERE page = ? AND n >= ?").get(save.page, save.n)
-        const again = patience(rel)
-        let current: string | undefined
-        do {
-          current = this.source(rel)
-          const hash = current === undefined ? null : sha1(current)
-          if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
-        } while (!this.replace(rel, current, content) && again(current))
+        const current = this.source(rel)
+        const hash = current === undefined ? null : sha1(current)
+        if (arrived || (baseHash !== undefined && hash !== baseHash)) throw new ConflictError(rel, current ?? "", hash ?? "", arrived)
+        this.replace(rel, current, content)
         if (save) this.db.prepare("REPLACE INTO saves VALUES (?, ?)").run(save.page, save.n)
         return [rel]
       })
@@ -825,24 +856,32 @@ export class Vault extends EventEmitter {
     return this.locked(() => {
       let rel = ""
       this.reindexAll(() => {
-        do {
-          rel = this.canonical(find())
-          this.expectFree(rel)
-        } while (!this.replace(rel, undefined, data))
+        rel = this.canonical(find())
+        this.expectFree(rel)
+        this.replace(rel, undefined, data)
         return [rel]
       })
       this.emit("event", { type: "file", path: rel } satisfies VaultEvent)
     })
   }
 
-  /** Returns false if the text is no longer `before`, or if there is a file by now. Obsidian and folder syncs do not know the lock and may write until the last moment. */
-  private replace(rel: string, before: string | undefined, after: string | Uint8Array): boolean {
+  /** Obsidian and folder syncs do not know the lock and may write until the last moment. */
+  private expectText(rel: string, text: string) {
+    return (full: string, ahead: number) => {
+      const current = this.source(rel, full, ahead)
+      if (current !== text) throw new UnsettledError(rel, current, 0)
+    }
+  }
+
+  /** Throws an `UnsettledError` if the text is no longer `before`, or if there is a file by now. */
+  private replace(rel: string, before: string | undefined, after: string | Uint8Array): void {
     this.expectFolders(rel)
     this.allow(rel, after)
     const full = join(this.root, rel)
     // Fails where a link leads out of the vault or to a hidden file.
     if (ifPresent(() => lstatSync(full))?.isSymbolicLink()) this.canonical(relative(realpathSync(this.root), realpathSync(full)))
-    return before === undefined ? writeNew(full, after) : atomicWrite(full, after, () => this.source(rel) === before)
+    if (before !== undefined) atomicWrite(full, after, this.expectText(rel, before))
+    else if (!writeNew(full, after)) throw new UnsettledError(rel, undefined, 0)
   }
 
   private expectFree(rel: string): void {
@@ -869,13 +908,10 @@ export class Vault extends EventEmitter {
     let content = ""
     const [{ path, changed }] = this.reindexAll(() => {
       const rel = find()
-      const again = patience(rel)
-      let current: string | undefined
-      do {
-        current = this.source(rel)
-        source = current ?? ""
-        content = fn(source)
-      } while (content !== source && !this.replace(rel, current, content) && again(current))
+      const current = this.source(rel)
+      source = current ?? ""
+      content = fn(source)
+      if (content !== source) this.replace(rel, current, content)
       return [rel]
     })
     const hash = sha1(content)
@@ -937,9 +973,13 @@ export class Vault extends EventEmitter {
     const findMoved = () => {
       // Another program has moved it. What else it changed is still to be reported.
       const { seen } = this
-      this.readChanges()
+      const busy = new Set<string>()
+      this.readChanges(busy)
       this.seen = seen
-      return find()
+      const path = find()
+      // It can be in a part that another program has not written yet.
+      if (path === undefined) for (const note of busy) this.source(note)
+      return path
     }
     const notFound = () => new NotFoundError(`Block not found: ^${blockId}`)
     const { path, hash } = await this.editAt(
@@ -1044,20 +1084,22 @@ export class Vault extends EventEmitter {
       const { notes, relinked } = this.linksAfter(from, target)
       for (const note of notes) relinked(note)
       try {
-        for (const note of notes) {
-          const again = patience(note)
-          let version = relinked(note)
-          while (version.after !== version.before && !this.replace(note, version.before, version.after) && again(version.before)) version = relinked(note)
-          // The index does not know yet what another program has changed or deleted.
-          if (version.after !== version.before) written.push({ note, ...version })
-        }
+        // All of them rested right before, so there is hardly ever something to wait for.
+        for (const note of notes)
+          insist(() => {
+            const version = relinked(note)
+            // The index does not know yet what another program has changed or deleted.
+            if (version.after === version.before) return
+            this.replace(note, version.before, version.after)
+            written.push({ note, ...version })
+          })
         // Programs that do not know the lock may have taken the name since.
         expectFree()
         this.makeFolders(from, target)
         if (isFolder) {
           renameSync(src, dest)
           for (const path of [dest, src]) flushFolder(dirname(path))
-        } else moveFile(this.root, from, target)
+        } else insist(() => moveFile(this.root, from, target))
       } catch (e) {
         if (existsSync(src)) for (const { note, ...links } of written) this.restore(note, links)
         throw e
@@ -1079,15 +1121,13 @@ export class Vault extends EventEmitter {
 
   private restore(note: string, { before, after, back }: Relinked): void {
     try {
-      const again = patience(note)
-      let current: string | undefined
-      let restored: string
-      do {
-        current = this.source(note)
+      insist(() => {
+        const current = this.source(note)
         if (current === undefined) return
         // Another program may have saved something else in it since.
-        restored = current === after ? before : relink(current, (target) => back.get(target))
-      } while (restored !== current && !atomicWrite(join(this.root, note), restored, () => this.source(note) === current) && again())
+        const restored = current === after ? before : relink(current, (target) => back.get(target))
+        if (restored !== current) atomicWrite(join(this.root, note), restored, this.expectText(note, current))
+      })
     } catch {
       // The error that stopped the rename is the one to report.
     }

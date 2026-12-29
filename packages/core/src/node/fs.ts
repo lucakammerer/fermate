@@ -1,27 +1,72 @@
 import { createHash, randomBytes } from "node:crypto"
-import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { type Stats, chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, futimesSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { dataDir } from "../schedule"
 
 export const sha1 = (s: string) => createHash("sha1").update(s).digest("hex")
 
 /**
- * Who may read and write the file stays the same as for the one it replaces. Changes nothing and returns false if
- * `isCurrent` does so once the content is on the disk.
+ * How long nobody may have written a file for its text to count as whole. Other programs empty a file first and write
+ * the text a moment later, a long one in parts.
  */
-export function atomicWrite(abs: string, content: string | Uint8Array, isCurrent = () => true): boolean {
+export const REST = 200
+
+/**
+ * `wait` is how long the file still has to rest. A time far in the future says nothing. `ahead` is how much the clock of
+ * the disk is ahead of the one here.
+ */
+export function readResting(abs: string, ahead = 0): { data: Buffer; wait: number } {
+  const fd = openSync(abs, "r")
+  try {
+    const data = readFileSync(fd)
+    const age = Date.now() + ahead - fstatSync(fd).mtimeMs
+    return { data, wait: Math.abs(age) < REST ? Math.ceil(REST - age) + 10 : 0 }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Throws while another program writes the file, which is `path` in the vault. */
+export function readWhole(abs: string, path: string, ahead?: number): Buffer {
+  const { data, wait } = readResting(abs, ahead)
+  if (wait) throw new UnsettledError(path, data.toString(), wait)
+  return data
+}
+
+/**
+ * Who may read and write the file stays the same as for the one it replaces. Changes nothing if `check` throws, which
+ * looks at the file once the content is on the disk.
+ */
+export function atomicWrite(abs: string, content: string | Uint8Array, check: (abs: string, ahead: number) => void = () => {}): void {
   // A link stays one, and the file it leads to gets the text.
   const isLink = ifPresent(() => lstatSync(abs))?.isSymbolicLink()
   if (isLink) abs = realpathSync(abs)
   const old = ifPresent(() => statSync(abs))
-  const isWritten = writeBeside(abs, content, old, (tmp) => {
-    if (!isCurrent()) return false
-    renameSync(tmp, abs)
-    return true
-  })
+  const replaced = nameBeside(abs)
+  try {
+    writeBeside(abs, content, old, (tmp, ahead) => {
+      try {
+        linkSync(abs, replaced)
+      } catch {
+        // Some file systems have no hard links, and then the first look has to do.
+      }
+      check(abs, ahead)
+      renameSync(tmp, abs)
+      if (!existsSync(replaced)) return true
+      try {
+        check(replaced, ahead)
+      } catch (e) {
+        // A program that opened the file right before goes on writing to the old one, so that one gets its place back.
+        renameSync(replaced, abs)
+        throw e
+      }
+      return true
+    })
+  } finally {
+    rmSync(replaced, { force: true })
+  }
   // Callers only know the folder of the link.
-  if (isLink && isWritten) flushFolder(dirname(abs))
-  return isWritten
+  if (isLink) flushFolder(dirname(abs))
 }
 
 /** Changes nothing and returns false if there is a file already, also one that another program adds at the last moment. */
@@ -38,21 +83,32 @@ export function writeNew(abs: string, content: string | Uint8Array, like?: Acces
   })
 }
 
-/** `place` gets a file with the content that is on the disk. The same users may read and write it as `like`. */
-function writeBeside(abs: string, content: string | Uint8Array, like: Access | undefined, place: (tmp: string) => boolean): boolean {
+const nameBeside = (abs: string) => join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
+
+/** `place` gets a file with the content that is on the disk, and how much its clock is ahead. The same users may read and write it as `like`. */
+function writeBeside(abs: string, content: string | Uint8Array, like: Access | undefined, place: (tmp: string, ahead: number) => boolean): boolean {
   makeFolder(dirname(abs))
-  const tmp = join(dirname(abs), `.${randomBytes(8).toString("hex")}.tmp`)
+  const tmp = nameBeside(abs)
+  let ahead = 0
   try {
     const fd = openSync(tmp, "w", like ? 0o600 : 0o666)
     try {
       if (like) keepAccess(fd, like)
       // `writeSync` stops without an error where the disk is full.
       writeFileSync(fd, content)
+      const { mtimeMs } = fstatSync(fd)
+      ahead = mtimeMs - Date.now()
+      try {
+        // It is whole, so nobody has to wait before the next change. The clock of a disk goes in steps of up to 16 ms.
+        futimesSync(fd, mtimeMs / 1000, (mtimeMs - REST - 20) / 1000)
+      } catch {
+        // Then they wait.
+      }
       fsyncSync(fd)
     } finally {
       closeSync(fd)
     }
-    return place(tmp)
+    return place(tmp, ahead)
   } finally {
     rmSync(tmp, { force: true })
   }
@@ -172,7 +228,7 @@ export function ownFile(dir: string, name: string): string {
   return file
 }
 
-/** At no time is the file in neither place. The paths are in the folder `root`. */
+/** At no time is the file in neither place. The paths are in the folder `root`. Throws an `UnsettledError` if it has to be copied while another program writes it. */
 export function moveFile(root: string, source: string, target: string): void {
   const [from, to] = [join(root, source), join(root, target)]
   if (statSync(from).isDirectory()) throw Object.assign(new Error(`EISDIR: ${from} is a folder`), { code: "EISDIR" })
@@ -195,24 +251,21 @@ export function moveFile(root: string, source: string, target: string): void {
 
 function moveCopy(root: string, source: string, target: string): void {
   const [from, to] = [join(root, source), join(root, target)]
-  const again = patience(source)
+  const content = readWhole(from, source)
+  if (!writeNew(to, content, statSync(from))) throw new Error(`Invalid path: ${target} already exists`)
   let isMoved = false
-  do {
-    const content = readFileSync(from)
-    if (!writeNew(to, content, statSync(from))) throw new Error(`Invalid path: ${target} already exists`)
-    try {
-      // The original must not be gone before the copy is on the disk.
-      flushFolder(dirname(to))
-      // What another program has saved meanwhile is not in the copy.
-      if (content.equals(readFileSync(from))) {
-        unlinkSync(from)
-        isMoved = true
-      }
-    } finally {
-      // If the file is gone all the same, the copy is the only one.
-      if (!isMoved && existsSync(from)) rmSync(to, { force: true })
-    }
-  } while (!isMoved && again())
+  try {
+    // The original must not be gone before the copy is on the disk.
+    flushFolder(dirname(to))
+    // What another program has saved meanwhile is not in the copy.
+    const current = readWhole(from, source)
+    if (!content.equals(current)) throw new UnsettledError(source, current.toString(), 0)
+    unlinkSync(from)
+    isMoved = true
+  } finally {
+    // If the file is gone all the same, the copy is the only one.
+    if (!isMoved && existsSync(from)) rmSync(to, { force: true })
+  }
 }
 
 /** Undefined if the file is gone, as other programs can delete it at any time. */
@@ -249,16 +302,39 @@ export class ConflictError extends Error {
   }
 }
 
+/** Another program is writing the note or has just changed it. After `wait` it is worth another try. */
+export class UnsettledError extends ConflictError {
+  constructor(
+    path: string,
+    current: string | undefined,
+    readonly wait: number,
+  ) {
+    super(path, current ?? "", current === undefined ? "" : sha1(current))
+  }
+}
+
 /**
- * For another try after another program has changed the file. The first tries are free, but a program that never stops
+ * Returns how long to wait before another try after this error. The first tries are free, but a program that never stops
  * would keep all others waiting, so after a second this throws.
  */
-export function patience(path: string): (current?: string) => true {
+export function patience(): (e: unknown) => number {
   const end = performance.now() + 1000
   let tries = 0
-  return (current) => {
-    if (++tries > 2 && performance.now() > end) throw new ConflictError(path, current ?? "", current === undefined ? "" : sha1(current))
-    return true
+  return (e) => {
+    if (!(e instanceof UnsettledError)) throw e
+    if (++tries > 2 && performance.now() > end) throw new ConflictError(e.path, e.current, e.hash)
+    return e.wait
+  }
+}
+
+/** Tries again until no other program writes the note. All of this one waits, so it is only for a move that has begun and cannot start again. */
+export function insist<T>(run: () => T): T {
+  for (const waitAfter = patience(); ; ) {
+    try {
+      return run()
+    } catch (e) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitAfter(e))
+    }
   }
 }
 

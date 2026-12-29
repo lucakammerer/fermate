@@ -153,7 +153,7 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")("deletes not
   expect(await sync(openedBefore)).toMatchObject({ added: 0, deleted: 0, skipped: [] })
   expect(await sync()).toMatchObject({ added: 0, updated: 0, deleted: 0, skipped: [] })
   // What was closed all along has none of the cards.
-  writeFileSync(join(dir, "Bio/a.md"), "")
+  writeFileSync(join(dir, "Bio/a.md"), "gone\n")
   expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
   expect(mock.notes.size).toBe(1)
   // If a folder stays closed for good, its notes can be deleted by hand.
@@ -286,7 +286,7 @@ it("finds the notes of a renamed folder in the new one", async () => {
   const { dir, sync } = await synced({ "Bio/a.md": `${CARD}- c >> d ^g-bbbbbb\n`, "Bio/b.md": "- e >> f ^g-cccccc\n" })
   renameSync(join(dir, "Bio"), join(dir, "Biology"))
   writeFileSync(join(dir, "Biology/a.md"), CARD)
-  writeFileSync(join(dir, "Biology/b.md"), "")
+  writeFileSync(join(dir, "Biology/b.md"), "gone\n")
   expect(await sync()).toMatchObject({ added: 0, deleted: 2, skipped: [] })
 })
 
