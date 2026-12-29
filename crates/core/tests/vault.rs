@@ -1223,6 +1223,103 @@ fn a_review_counts_for_the_card_that_was_shown_when_its_text_has_changed_since()
 }
 
 #[test]
+fn no_review_counts_for_another_card_with_the_same_text_when_the_note_changes() {
+    let equal = "- Nucleus >> DNA\n";
+    let (a, b) = ("- Parts >>>\n  - a\n", "- Parts >>>\n  - b\n");
+    // The lines that the reviews of the cards from before count for. None: the review is refused.
+    let changes = [
+        (
+            format!("{equal}\n# B\n\n{equal}"),
+            format!("{equal}\n{equal}\n# B\n\n{equal}"),
+            [None, None],
+        ),
+        (
+            format!("{equal}- RNA\n{equal}"),
+            format!("- RNA\n{equal}"),
+            [None, None],
+        ),
+        (
+            format!("# A\n{equal}# B\n{equal}"),
+            format!("# B\n{equal}# C\n{equal}"),
+            [None, Some(1)],
+        ),
+        (
+            format!("# A\n{equal}# B\n{equal}"),
+            format!("# B\n{equal}# A\n{equal}"),
+            [Some(3), Some(1)],
+        ),
+        (
+            format!("# A\n{a}# B\n{b}"),
+            format!("# B\n{b}# A\n{a}"),
+            [Some(4), Some(1)],
+        ),
+        (
+            format!("{equal}{}", equal.trim_end()),
+            format!("# Cell\n{equal}{equal}- Membrane >> lipids\n"),
+            [Some(1), Some(2)],
+        ),
+    ];
+    for (before, after, lines) in &changes {
+        for (i, line) in lines.iter().enumerate() {
+            let (dir, mut vault) = vault_with(&[("Bio.md", before)]);
+            let key = vault.cards().unwrap()[i].card.key.clone();
+            std::fs::write(dir.path().join("Bio.md"), after).unwrap();
+            let result = vault.grade(&key, Rating::Good, 0, None, "");
+            assert_eq!(result.ok().map(|due| due.row.card.line), *line, "{after:?}");
+            if line.is_none() {
+                assert_eq!(&content(&vault, "Bio.md"), after);
+                assert!(vault.review_entries().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_key_from_before_the_first_review_of_a_card_is_forgotten_when_another_card_has_it() {
+    let cloze = "- {{Nucleus}} holds {{DNA}}\n";
+    let (_dir, mut vault) = vault_with(&[("Bio.md", cloze)]);
+    let keys = vault.cards().unwrap().iter();
+    let keys: Vec<String> = keys.map(|row| row.card.key.clone()).collect();
+    let first = vault.grade(&keys[0], Rating::Good, 0, None, "").unwrap();
+    let id = first.row.card.block_id.unwrap();
+    let text = "{{Nucleus}} contains {{DNA}}";
+    vault.update_block(&id, text).unwrap();
+    vault.append("Bio.md", cloze).unwrap();
+    let mut cards = vault.cards().unwrap().iter();
+    assert!(cards.any(|row| row.card.key == keys[1]));
+    let change = |note: &str| Ok(note.replace(cloze, "- {{Nucleus}} stores {{DNA}}\n"));
+    vault.edit("Bio.md", change).unwrap();
+    assert!(vault.grade(&keys[1], Rating::Good, 0, None, "").is_err());
+}
+
+#[test]
+fn the_reviews_of_cards_with_the_same_text_are_kept_from_an_older_version() {
+    let equal = "- Nucleus >> DNA\n";
+    let log = ["2026-10-01T08:00:00Z", "2026-10-02T08:00:00Z"].map(|ts| review_line(ts, ts));
+    let (dir, vault) = vault_with(&[
+        ("Bio.md", format!("{equal}{CARD}{equal}")),
+        (LOG, log.concat()),
+    ]);
+    drop(vault);
+    let index = Connection::open(dir.path().join(".fermate/index.db")).unwrap();
+    let old = "UPDATE cards SET key = 'h-' || rowid || ':f', data = json_set(data, '$.key', 'h-' || rowid || ':f', '$.tempId', 'h-' || rowid) WHERE key <> 'g-aaaaaa:f'; PRAGMA user_version = 31";
+    index.execute_batch(old).unwrap();
+    drop(index);
+    let mut vault = open(dir.path());
+    let counts = |vault: &Vault| {
+        let cards = vault.cards().unwrap().iter();
+        let count = |key| vault.state(key).map_or(0, |state| state.history.len());
+        cards.map(|row| count(&row.card.key)).collect::<Vec<_>>()
+    };
+    assert_eq!(counts(&vault), [0, 2, 0]);
+    for i in [0, 2] {
+        let key = vault.cards().unwrap()[i].card.key.clone();
+        vault.grade(&key, Rating::Good, 0, None, "").unwrap();
+    }
+    assert_eq!(counts(&vault), [1, 2, 1]);
+}
+
+#[test]
 fn undo_takes_back_one_review_after_the_other() {
     let (dir, mut vault) = vault_with(&[("Bio.md", CARD)]);
     for (n, rating) in [Rating::Easy, Rating::Again].into_iter().enumerate() {

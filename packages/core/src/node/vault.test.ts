@@ -136,6 +136,55 @@ describe("vault", () => {
     expect((await v.grade(queue[1].key, 3)).line).toBe(0)
   })
 
+  const equal = "- Nucleus >> DNA\n"
+  // The lines that the reviews of the cards from before count for. No line: the review is refused.
+  it.each([
+    ["was added", `${equal}\n# B\n\n${equal}`, `${equal}\n${equal}\n# B\n\n${equal}`, [undefined, undefined]],
+    ["was deleted", `${equal}- RNA\n${equal}`, `- RNA\n${equal}`, [undefined, undefined]],
+    ["was replaced", `# A\n${equal}# B\n${equal}`, `# B\n${equal}# C\n${equal}`, [undefined, 1]],
+    ["was moved", `# A\n${equal}# B\n${equal}`, `# B\n${equal}# A\n${equal}`, [3, 1]],
+    ["has other answers", "# A\n- Parts >>>\n  - a\n# B\n- Parts >>>\n  - b\n", "# B\n- Parts >>>\n  - b\n# A\n- Parts >>>\n  - a\n", [4, 1]],
+    ["got a heading and a line below", `${equal}- Nucleus >> DNA`, `# Cell\n${equal}${equal}- Membrane >> lipids\n`, [1, 2]],
+  ])("counts no review for another card with the same text when one %s", async (_, before, after, lines) => {
+    for (const [i, line] of lines.entries()) {
+      const dir = vaultWith({ "Bio.md": before })
+      const v = await open(dir)
+      const { key } = v.cards()[i]
+      writeFileSync(join(dir, "Bio.md"), after)
+      if (line !== undefined) expect((await v.grade(key, 3)).line).toBe(line)
+      else {
+        await expect(v.grade(key, 3)).rejects.toThrow()
+        expect(readFileSync(join(dir, "Bio.md"), "utf8")).toBe(after)
+        expect(v.reviewEntries()).toHaveLength(0)
+      }
+    }
+  })
+
+  it("forgets the key from before the first review of a card when another card has it", async () => {
+    const cloze = "- {{Nucleus}} holds {{DNA}}\n"
+    const v = await open(vaultWith({ "Bio.md": cloze }))
+    const [first, second] = v.cards().map((c) => c.key)
+    const { blockId } = await v.grade(first, 3)
+    await v.updateBlock(blockId!, "{{Nucleus}} contains {{DNA}}")
+    await v.append("Bio.md", cloze)
+    expect(v.cards().map((c) => c.key)).toContain(second)
+    await v.edit("Bio.md", (note) => note.replace(cloze, "- {{Nucleus}} stores {{DNA}}\n"))
+    await expect(v.grade(second, 3)).rejects.toThrow()
+  })
+
+  it("keeps the reviews of cards with the same text from an older version", async () => {
+    const log = [1, 2].map((day) => reviewLine(`r-${day}`, `2026-10-0${day}`)).join("")
+    const dir = vaultWith({ "Bio.md": `${equal}${CARD}${equal}`, ".fermate/reviews.jsonl": log })
+    await (await open(dir)).close()
+    const index = new DatabaseSync(join(dir, ".fermate/index.db"))
+    index.exec(`UPDATE cards SET key = 'h-' || rowid || ':f', data = json_set(data, '$.key', 'h-' || rowid || ':f', '$.tempId', 'h-' || rowid) WHERE key <> '${KEY}'; PRAGMA user_version = 31`)
+    index.close()
+    const v = await open(dir)
+    expect(v.cards().map((c) => v.state(c.key)?.history.length ?? 0)).toEqual([0, 2, 0])
+    for (const { key } of v.cards().filter((c) => !c.blockId)) await v.grade(key, 3)
+    expect(v.cards().map((c) => v.state(c.key)?.history.length)).toEqual([1, 2, 1])
+  })
+
   it("applies concurrent block updates to one file without losing any", async () => {
     const dir = copyDemo()
     const path = "Inbox.md"
