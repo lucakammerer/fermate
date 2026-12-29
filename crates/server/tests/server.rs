@@ -91,7 +91,11 @@ fn guarded_at(password: Option<&str>, now: fn() -> i64) -> (TempDir, Router) {
     guarded_with(password, None, now)
 }
 
-fn guarded_with(password: Option<&str>, token: Option<&str>, now: fn() -> i64) -> (TempDir, Router) {
+fn guarded_with(
+    password: Option<&str>,
+    token: Option<&str>,
+    now: fn() -> i64,
+) -> (TempDir, Router) {
     let dir = tempfile::tempdir().unwrap();
     let vault = Vault::open(dir.path(), TimeZone::UTC).unwrap();
     let vault = Arc::new(Mutex::new(vault));
