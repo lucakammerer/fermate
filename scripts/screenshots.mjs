@@ -18,11 +18,12 @@ async function picture(path, url, locale, [width, height], style = "") {
 /** The first screen of the website, without what can only be clicked. */
 const FIRST = `
   .top nav, .go, .caption { display: none }
+  .top { position: absolute; inset: 24px 0 auto }
   .top .wide, .land .wide { max-width: none; padding: 0 60px }
-  .top .name { margin-top: 24px; gap: 14px; font-size: 30px }
+  .top .name { gap: 14px; font-size: 30px }
   .top .name img { width: 46px; height: 46px }
-  .land { padding-top: 128px }
-  h1 { max-width: none; font-size: 60px }
+  .land { margin-top: 0; padding-top: 128px }
+  h1 { max-width: none; font-size: 56px }
   .lead p { font-size: 26px }
   .valley { margin-top: 44px }`
 

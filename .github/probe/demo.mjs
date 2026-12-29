@@ -11,8 +11,9 @@ const check = (ok, msg) => {
   if (!ok) process.exitCode = 1
 }
 const memory = () => {
-  const pid = readdirSync("/proc").find((p) => /^\d+$/.test(p) && (() => { try { return readFileSync(`/proc/${p}/cmdline`, "utf8").includes("4751") && readFileSync(`/proc/${p}/comm`, "utf8").startsWith("node") } catch { return false } })())
-  return /VmRSS:\s+(\d+ kB)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))[1]
+  const says = (pid, file) => readFileSync(`/proc/${pid}/${file}`, "utf8")
+  const pid = readdirSync("/proc").find((p) => /^\d+$/.test(p) && p !== String(process.pid) && /fermate\.js\0serve\0--port\0004751/.test(says(p, "cmdline")))
+  return /VmRSS:\s+(\d+ kB)/.exec(says(pid, "status"))[1]
 }
 console.log("memory before", memory())
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE", colorScheme: "light" })
