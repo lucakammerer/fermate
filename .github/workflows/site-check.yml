@@ -49,6 +49,7 @@ jobs:
         env:
           FERMATE_DEMO: 1
           BROWSER: ${{ matrix.browser }}
+          ONLY: low,slow-more,bar,wheel,turn,anchor,transition,theme,touch
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -277,7 +277,7 @@ await section("transition", async () => {
     const page = await open(w, h)
     await page.waitForTimeout(800)
     const frame = () => page.frames().find((f) => f !== page.mainFrame())
-    await frame().locator("a[href*='/note/'], a[href*='/courses']").first().click()
+    await frame().evaluate(() => document.querySelector("a[href*='/note/'], a[href*='/courses?']").click())
     await sleep(700)
     const inside = frame().url()
     await page.locator(".caption [data-open]").click()
@@ -286,7 +286,7 @@ await section("transition", async () => {
     log("into", w, "window had", inside.replace(url, ""), "app has", page.url().replace(url, ""))
     await page.evaluate(() => { history.length })
     const links = page.locator("a[href*='/demo/plan'], a[href*='/demo/notes'], a[href='/demo/']")
-    await links.first().click().catch((e) => log("no link", e.message.slice(0, 80)))
+    await page.evaluate(() => [...document.querySelectorAll("a[href]")].find((a) => /\/demo\/(plan|review|notes|note\/)/.test(a.href) && a.href !== location.href).click()).catch((e) => log("no link", e.message.slice(0, 80)))
     await sleep(500)
     const app = page.url()
     let steps = 0
@@ -320,7 +320,7 @@ await section("theme", async () => {
   for (const n of [1, 2]) {
     await page.keyboard.press("Control+k")
     await sleep(300)
-    await page.keyboard.type("Darstellung")
+    await page.keyboard.type("Darstellung wechseln")
     await sleep(500)
     await page.keyboard.press("Enter")
     await sleep(900)
@@ -419,19 +419,100 @@ await section("slow", async () => {
   await page.done()
 })
 
+await section("low", async () => {
+  // A phone on its side with the bars of the browser, and a low window.
+  for (const [w, h] of [[844, 340], [667, 331], [568, 320], [1280, 340]]) {
+    const page = await open(w, h, w > 1000 ? { phone: false } : {})
+    const shots = []
+    for (let i = 0; i < 5; i++) {
+      for (const part of [0, 0.5, 1]) { await show(page, i, part); await sleep(i === 2 ? 3500 : 2400) }
+      const s = await page.evaluate((id) => document.getElementById(id).offsetHeight, IDS[i])
+      log("low", `${w}x${h}`, IDS[i], "scene", s, "most", +(h / s).toFixed(2), "end", (await state(page))[IDS[i]])
+      await show(page, i, 0.5)
+      await sleep(200)
+      shots.push(await page.screenshot(jpeg))
+    }
+    await montage(`low-${w}x${h}`, shots, 3)
+    await page.done()
+  }
+})
+
+await section("slow-more", async () => {
+  // Somebody still writes, or has moved the slider, while the scenes arrive.
+  for (const [w, h] of [[1440, 900], [390, 844]]) {
+    const page = await open(w, h, { before: (p) => p.route(/scenes-.*\.js/, async (r) => { await sleep(5000); await r.continue() }), wait: "commit", rest: 1500 })
+    await page.evaluate(() => scrollTo(0, document.querySelector("#line").getBoundingClientRect().top + scrollY - 200))
+    await page.locator("#try").click()
+    await page.keyboard.press("ControlOrMeta+a")
+    const text = "Rang einer Matrix >> Dimension des Bildes der linearen Abbildung"
+    await page.keyboard.type(text, { delay: 110 })
+    const now = (await state(page)).line
+    await sleep(4000)
+    log("slow-more", w, { wanted: text, right_after: now, later: (await state(page)).line })
+    await page.screenshot({ path: `${out}/${name}-slow-more-${w}.jpg`, ...jpeg })
+    await page.done()
+  }
+})
+
+await section("bar", async () => {
+  const page = await open(1440, 900)
+  await page.evaluate(() => scrollTo(0, 1385))
+  await sleep(500)
+  log("bar", await page.evaluate(() => { const s = getComputedStyle(document.querySelector(".top")); return [s.backdropFilter, s.webkitBackdropFilter, s.backgroundColor, CSS.supports("animation-timeline: scroll()")] }))
+  await page.screenshot({ path: `${out}/${name}-bar.jpg`, clip: { x: 0, y: 0, width: 1440, height: 260 }, ...jpeg })
+  await page.done()
+})
+
+await section("wheel", async () => {
+  if (name === "x") return
+  const page = await open(1440, 900)
+  const frame = page.frames().find((f) => f !== page.mainFrame())
+  await frame.evaluate(() => [...document.querySelectorAll("a[href*='/note/']")][0].click())
+  await sleep(900)
+  await page.mouse.move(800, 700)
+  const at = []
+  for (let i = 0; i < 14; i++) { await page.mouse.wheel(0, 120); await sleep(160); at.push(`${await page.evaluate(() => Math.round(scrollY))}/${await frame.evaluate(() => Math.round(document.querySelector(".view")?.scrollTop ?? -1))}`) }
+  log("wheel, page/app", at.join(" "))
+  await page.done()
+})
+
+await section("turn", async () => {
+  const page = await open(390, 844)
+  await show(page, 1)
+  await sleep(4000)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await sleep(900)
+  const m = () => page.evaluate(() => ({ buttons: document.querySelectorAll(".features h3 button").length, seen: ["line", "plan", "learn", "pdf", "folder"].filter((i) => document.getElementById(i).offsetParent), vw: document.documentElement.style.getPropertyValue("--vw"), sideways: document.documentElement.scrollWidth - innerWidth }))
+  log("turn to the side", await m())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sleep(900)
+  log("turn back", await m())
+  await page.done()
+})
+
+await section("anchor", async () => {
+  for (const [w, h] of [[390, 844], [1440, 900]])
+    for (const id of ["installieren", "funktionen"]) {
+      const page = await open(w, h, { path: `/#${id}`, rest: 2500 })
+      log("anchor", w, id, await page.evaluate((id) => Math.round(document.getElementById(id).getBoundingClientRect().top), id))
+      await page.done()
+    }
+})
+
 if (name === "chromium") {
   await section("touch", async () => {
     // A finger scrolls the page and begins on a scene.
-    for (const i of [0, 2]) {
+    for (const [i, finger] of [[0, true], [1, true], [2, true], [0, false], [1, false], [2, false]]) {
       const page = await open(390, 844)
       const cdp = await page.context().newCDPSession(page)
       await page.evaluate((id) => { const e = document.getElementById(id); scrollTo(0, e.getBoundingClientRect().top + scrollY - 400) }, IDS[i])
       await sleep(400)
-      await cdp.send("Input.synthesizeScrollGesture", { x: 200, y: 600, yDistance: -250, gestureSourceType: "touch", speed: 900 })
+      // The control: the finger is on the heading above the scene.
+      await cdp.send("Input.synthesizeScrollGesture", { x: 200, y: finger ? 600 : 300, yDistance: -250, gestureSourceType: "touch", speed: 900 })
       const a = (await state(page))[IDS[i]]
       await sleep(6500)
-      log("touch", IDS[i], "after the finger", a, "7 s later", (await state(page))[IDS[i]], "in view", await page.evaluate((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.top, r.bottom] }, IDS[i]))
-      await page.screenshot({ path: `${out}/${name}-touch-${IDS[i]}.jpg`, ...jpeg })
+      log("touch", finger ? "on the scene" : "above it", IDS[i], "after the finger", a, "7 s later", (await state(page))[IDS[i]], "in view", await page.evaluate((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.top, r.bottom] }, IDS[i]))
+      await page.screenshot({ path: `${out}/${name}-touch-${finger}-${IDS[i]}.jpg`, ...jpeg })
       await page.done()
     }
   })
