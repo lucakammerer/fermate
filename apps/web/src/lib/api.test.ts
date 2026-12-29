@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest"
-import { api } from "./api"
+import { api, askAhead } from "./api"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -9,4 +9,19 @@ test("a save outlives its page unless the browser would refuse it for its size",
   for (const text of ["short", "a".repeat(59_000), "ä".repeat(33_000), "\n".repeat(33_000)]) await api.save("a.md", text, null, { page: "p", n: 1 })
   expect(sent.map((init) => init.keepalive)).toEqual([true, true, false, false])
   for (const { body, keepalive } of sent) expect(new Blob([body as string]).size < 64 * 1024).toBe(keepalive)
+})
+
+test("what was asked for ahead while a save was on its way is asked for again after it", async () => {
+  let content = "old"
+  let arrive = () => {}
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    if (init.method === "PUT") await new Promise<void>((done) => (arrive = done))
+    return { ok: true, json: async () => content }
+  })
+  const save = api.save("a.md", "new", null, { page: "p", n: 1 })
+  askAhead("/review?path=a.md")
+  content = "new"
+  arrive()
+  await save
+  expect(await api.due(undefined, "a.md")).toBe("new")
 })
