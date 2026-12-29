@@ -7,6 +7,7 @@
 - Linking a mention no longer changes headings, footnotes, references or addresses
 - Links to headings with punctuation and to `Note#Heading#Subheading` lead to the heading
 - Hits of the search in code and links are shown right
+- Imports from Notion, Logseq, RemNote and Anki keep text, links, images and cards that were lost or changed, and name what they cannot convert
 - A review no longer counts for another card with the same text when the note changed since the card was shown
 - The Anki sync no longer deletes cards whose notes could not be read, are in a folder that is not mounted, behind a link or only in iCloud. It names them, and you can delete them in Anki. Reviews are taken from Anki before a card is deleted there
 - The Anki sync no longer overwrites what another program writes to a card meanwhile

@@ -345,14 +345,12 @@ fn rems_that_contain_each_other_are_written_once() {
     }
 
     // A name that would have 60 to the power of 5 parts.
-    let many = Value::from(vec![reference("a"); 60]);
+    let mut many = vec![reference("a"); 60];
+    many.push(json!("x"));
     let plan = plan_of(vec![
-        rem("a", many, json!(["b"])),
-        json!({ "_id": "b", "parent": "a" }),
+        rem("a", many.into(), json!(["b"])),
+        json!({ "_id": "b", "key": ["y"], "parent": "a" }),
     ]);
-    assert_eq!(paths(&plan), Vec::<&str>::new());
-    assert_eq!(
-        plan.warnings,
-        ["Could not read rem.json as a RemNote JSON export"]
-    );
+    assert_eq!(plan.warnings, Vec::<String>::new());
+    assert!(plan.files.iter().all(|file| file.content.len() < 100_000));
 }

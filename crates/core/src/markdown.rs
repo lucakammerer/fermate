@@ -99,7 +99,7 @@ pub(crate) const MAX_ABOVE: usize = 200;
 
 /// For text that stands with every line or card below it, which would otherwise take a hundred
 /// times the size of the note. `length` is in UTF-16 units, as in TypeScript.
-pub(crate) fn shortened(text: &str, length: usize) -> String {
+pub fn shortened(text: &str, length: usize) -> String {
     let mut units = 0;
     for (at, c) in text.char_indices() {
         units += c.len_utf16();
@@ -1303,7 +1303,7 @@ pub(crate) fn nfc(text: &str) -> String {
 }
 
 /// `is_alphanumeric` would also take vowel signs and circled letters.
-pub(crate) fn is_letter_or_number(c: char) -> bool {
+pub fn is_letter_or_number(c: char) -> bool {
     use GeneralCategoryGroup::{Letter, Number};
     matches!(c.general_category_group(), Letter | Number)
 }
