@@ -10,7 +10,7 @@ import { Cards } from "../components/icons"
 import { useActions } from "../lib/actions"
 import { api } from "../lib/api"
 import { openMenu, say, tell } from "../lib/dialog"
-import { useVaultEvents } from "../lib/events"
+import { mayBring, useVaultEvents } from "../lib/events"
 import { type Highlight, parseHighlights } from "../lib/highlights"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
@@ -80,6 +80,8 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
   const host = useRef<HTMLDivElement>(null)
   const [pages, setPages] = useState(0)
   const [failed, setFailed] = useState(false)
+  /** Goes up when the file may have come. */
+  const came = useRef(0)
   const [marked, setMarked] = useState<Marked | null>(null)
   const [asCard, setAsCard] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
@@ -103,7 +105,10 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     loadHighlights().catch(() => {})
   }, [loadHighlights])
   useVaultEvents((e) => {
-    if (e.type === "reconnect") setFailed(false)
+    if (mayBring(e, path)) {
+      came.current++
+      setFailed(false)
+    }
     if (e.type === "reconnect" || (e.type === "file" && isNote(e.path) && (e.path === target || linking.includes(e.path)))) loadHighlights().catch(() => {})
   })
 
@@ -125,15 +130,21 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
   useEffect(() => {
     const el = host.current
     if (!el || failed) return
-    const close = showPdf(el, api.raw(path), {
-      onReady: (n) => {
-        setPages(n)
-        const page = pdfOpened(path, go)
-        if (page) go(page)
-      },
-      onDrawn: colour,
-      onError: () => setFailed(true),
-    })
+    let close = () => {}
+    const show = () => {
+      const before = came.current
+      close()
+      close = showPdf(el, api.raw(path), {
+        onReady: (n) => {
+          setPages(n)
+          const page = pdfOpened(path, go)
+          if (page) go(page)
+        },
+        onDrawn: colour,
+        onError: () => (came.current > before ? show() : setFailed(true)),
+      })
+    }
+    show()
     const letGo = markByMouse(el)
     const all = coloured.current
     return () => {
@@ -150,6 +161,7 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     if (pages && wanted && !nav.places.has(nav.state.at)) go(Number(wanted))
   }, [pages, wanted, go])
 
+  const tools = useRef<HTMLDivElement>(null)
   /** Whether the last text was marked with the keyboard, which then gets the focus back. */
   const byKey = useRef(false)
   const read = useCallback(() => {
@@ -157,7 +169,11 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     if (asCard) return
     const s = window.getSelection()
     const text = s?.toString().replace(/\s+/g, " ").trim() ?? ""
-    if (!s || !text || !host.current?.contains(s.anchorNode)) return setMarked(null)
+    if (!s || !text || !host.current?.contains(s.anchorNode)) {
+      // In WebKit nothing is marked any more once a button for it has the focus.
+      if (!tools.current?.contains(document.activeElement)) setMarked(null)
+      return
+    }
     const range = s.getRangeAt(0)
     const page = range.startContainer.parentElement?.closest<HTMLElement>("[data-page]")
     const r = range.getBoundingClientRect()
@@ -183,7 +199,6 @@ function Pdf({ path, pane = "main" }: { path: string; pane?: "main" | "side" }) 
     }
   }, [read])
 
-  const tools = useRef<HTMLDivElement>(null)
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === "Enter" && marked) tools.current?.querySelector("button")?.focus()

@@ -1,10 +1,10 @@
 import { autocompletion, clearSnippet, closeBrackets, closeBracketsKeymap, nextSnippetField, prevSnippetField, snippetKeymap } from "@codemirror/autocomplete"
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
-import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown"
-import { codeFolding, foldKeymap, indentUnit, syntaxHighlighting } from "@codemirror/language"
+import { deleteMarkupBackward, insertNewlineContinueMarkupCommand, markdown, markdownLanguage } from "@codemirror/lang-markdown"
+import { codeFolding, foldKeymap, forceParsing, indentUnit, syntaxHighlighting } from "@codemirror/language"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
 import { EditorState, type Extension } from "@codemirror/state"
-import { EditorView, drawSelection, keymap, tooltips } from "@codemirror/view"
+import { type Command, EditorView, drawSelection, keymap, tooltips } from "@codemirror/view"
 import { languages } from "@codemirror/language-data"
 import { blockWidgets } from "./blocks"
 import { type EditorEnv, blockRefCompletion, formatKeymap, formatToolbar, pasteFiles, slashCompletion } from "./commands"
@@ -29,6 +29,9 @@ const PHRASES = [
   ["replace all", "replaceAll"],
   ["close", "close"],
 ] as const
+
+/** After an edit a slow computer may not have read the note up to the cursor yet, and then a bullet there counts as text. */
+const whenRead = (run: Command): Command => (view) => (forceParsing(view, view.state.selection.main.head, 500), run(view))
 
 export function editorExtensions(opts: {
   indent: string
@@ -69,7 +72,7 @@ export function editorExtensions(opts: {
     keepIds,
     head(opts.placeholder, opts.onUp),
     // In an empty bullet it ends the list, and does not put an empty line above it.
-    keymap.of([{ key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) }, ...markdownKeymap, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+    keymap.of([{ key: "Enter", run: whenRead(insertNewlineContinueMarkupCommand({ nonTightLists: false })) }, { key: "Backspace", run: whenRead(deleteMarkupBackward) }, ...closeBracketsKeymap, ...foldKeymap, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
     theme,
   ]
 }

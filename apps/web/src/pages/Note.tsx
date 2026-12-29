@@ -27,7 +27,7 @@ import { ApiError, type Mention, api, known } from "../lib/api"
 import { base } from "../lib/base"
 import { openMenu, say, sure, tell } from "../lib/dialog"
 import { type Draft, statusOf } from "../lib/drafts"
-import { useVaultEvents } from "../lib/events"
+import { mayBring, useVaultEvents } from "../lib/events"
 import { useI18n } from "../lib/i18n"
 import { usePhone } from "../lib/media"
 import { nav } from "../lib/nav"
@@ -73,6 +73,8 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   const aliasesRef = useRef(aliases)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [failed, setFailed] = useState<"missing" | "offline" | null>(null)
+  /** Goes up when the file may have come. */
+  const came = useRef(0)
   const changes = useDrafts()
   const missing = failed ?? (draft?.missing ? "missing" : null)
   const [backlinks, setBacklinks] = useState(() => known<Backlink[]>(apiUrl("/api/backlinks", { path })) ?? [])
@@ -248,10 +250,17 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
         v.focus()
       }
     }
+    const load = () => {
+      const before = came.current
+      drafts.load(path).then(open, (e) => {
+        if (cancelled) return
+        if (came.current > before) load()
+        else setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline")
+      })
+    }
     const d = drafts.get(path)
     if (d) open(d)
-    // There is nothing to load where the draft has just found the file gone.
-    else if (!draft?.missing) drafts.load(path).then(open, (e) => setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline"))
+    else if (!missing) load()
     return () => {
       cancelled = true
       close?.()
@@ -293,11 +302,15 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
   }, [cards, stateOf, draft])
 
   useVaultEvents((e) => {
-    if (e.type === "reviews") return loadCards()
-    if (e.type === "reconnect") {
-      loadMeta()
-      if (failed === "offline") setFailed(null)
+    if (mayBring(e, path)) {
+      came.current++
+      if (missing) {
+        setDraft(null)
+        setFailed(null)
+      }
     }
+    if (e.type === "reviews") return loadCards()
+    if (e.type === "reconnect") loadMeta()
     else if (e.path !== path && !side) api.backlinks(path).then(setBacklinks, () => {})
   })
 

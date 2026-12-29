@@ -7,6 +7,8 @@ import { demoIsOver } from "./demo"
 /** After a reconnect, and after the start of a page that came with its data, anything can have changed, as the events in between are lost. */
 export type LiveEvent = VaultEvent | { type: "reconnect" }
 type Listener = (e: LiveEvent) => void
+/** Whether there can be a file now that was not there before. */
+export const mayBring = (e: LiveEvent, path: string): boolean => e.type === "reconnect" || (e.type === "file" && e.path === path && !e.deleted)
 const listeners = new Set<Listener>()
 let source: EventSource | undefined
 let lost = cameWithData
