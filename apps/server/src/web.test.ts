@@ -148,14 +148,12 @@ it.each<[string, (i: number) => string, (i: number) => string]>([
   expect(last).toBe(429)
 })
 
-it("lets nobody lock out an address that has logged in by guessing from others behind the same proxy", async () => {
+it("lets nobody lock out the others behind the same proxy", async () => {
   const status = async (visitor: string, password: string) => {
     const headers = { authorization: `Basic ${btoa(`fermate:${password}`)}`, "x-forwarded-for": visitor }
     return (await app.request("http://fermate.example/api/files", { headers }, { incoming: { socket: { remoteAddress: "172.18.0.2" } } })).status
   }
-  expect(await status("203.0.113.7", "pw")).toBe(200)
   for (let i = 0; i < 100; i++) await status(`198.51.100.${i}`, "wrong")
-  expect(await status("198.51.100.200", "pw")).toBe(429)
   expect(await status("203.0.113.7", "pw")).toBe(200)
 })
 
