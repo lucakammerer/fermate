@@ -118,6 +118,7 @@ async function session(base: string, vault: string): Promise<unknown[]> {
   for (const shown of [{ id: "first", reps }, { id: "first", reps }, { id: "second", reps }, { id: "second", reps: reps + 1 }, { id: "second" }]) await post("grade", { key, rating: 3, ...shown })
   const late = due.filter((card) => card.blockId && card.key !== key)
   for (const [i, ago] of [3 * 86_400_000, -5].entries()) await post("grade", { key: late[i].key, rating: 2, ago })
+  for (const ago of [1e15, 1e300, 3.5, "3600000", null]) await post("grade", { key: late[1].key, rating: 2, ago })
   for (const id of ["first", "first", "none"]) await post("undo", { id })
   await post("undo")
   for (const path of ["stats", "plan", "due", "cards"]) await get(path)

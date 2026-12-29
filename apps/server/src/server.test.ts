@@ -58,6 +58,9 @@ it("grades a card as it was shown and undoes the review it is asked to", async (
     // Given an hour before it could be sent.
     await grade("g-bbbbbb:f", { id: "r4", reps: 0, ago: 3_600_000 })
     expect(Date.now() - Date.parse(vault.reviewEntries().at(-1)!.ts)).toBeGreaterThan(3_500_000)
+    // The clock was set since then.
+    for (const [i, ago] of [60 * 365 * 86_400_000, 1e15, 1e300].entries()) expect(await grade("g-bbbbbb:f", { ago })).toMatchObject({ status: 200, body: { reps: i + 2 } })
+    expect((await grade("g-bbbbbb:f", { ago: "3600000" })).status).toBe(400)
   } finally {
     await vault.close()
     rmSync(dir, { recursive: true, force: true })
