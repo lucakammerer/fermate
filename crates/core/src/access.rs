@@ -99,8 +99,7 @@ mod unix {
         DirBuilder::new().mode(0o700).create(path)?;
         let mode = like.mode | 0o700;
         keep_access(&File::open(path)?, Access { mode, ..like });
-        path.parent().into_iter().for_each(flush_folder);
-        Ok(())
+        path.parent().map_or(Ok(()), flush_folder)
     }
 
     /// Some file systems have no permissions, and only root can give a file to another user or to

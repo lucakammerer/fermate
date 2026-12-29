@@ -51,6 +51,20 @@ function snapshot(dir: string): Map<string, Buffer> {
   return out
 }
 
+/** Runs `flush` in the place of every flush to the disk. */
+async function withFlush(flush: (fd: number) => void, run: () => unknown) {
+  const spy = vi.spyOn(fs, "fsyncSync").mockImplementation(flush)
+  syncBuiltinESMExports()
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+    syncBuiltinESMExports()
+  }
+}
+
+const diskError = (code: string) => Object.assign(new Error(code), { code })
+
 async function open(dir: string, watch = false) {
   const v = await Vault.open(dir, { watch })
   vaults.push(v)
@@ -351,6 +365,8 @@ describe("vault", () => {
     await v.append("Inbox.md", "b")
     await v.write("Inbox.md", `${v.read("Inbox.md").content}c\n`)
     expect(readFileSync(file, "utf8")).toBe("a\nb\nc\n")
+    // The new name would get a copy.
+    await expect(v.rename("Inbox.md", "Start.md")).rejects.toThrow("Invalid path")
     expect(readlinkSync(link)).toBe(file)
     rmSync(file)
     await expect(v.append("Inbox.md", "d")).rejects.toThrow("ENOENT")
@@ -487,6 +503,59 @@ describe("vault", () => {
       syncBuiltinESMExports()
     }
   })
+
+  it.each<[string, (v: Vault) => unknown, string, number]>([
+    ["a review", (v) => v.grade(KEY, 3, { id: "r1", reps: 1 }), '"id":"r1"', 2],
+    ["a review without an id", (v) => v.grade(KEY, 3, { src: "mcp" }), '"src":"mcp"', 2],
+    ["an undo", (v) => v.undo("first"), '"undo":"first"', 0],
+    ["an import", (v) => v.importReviews([{ id: "anki-1", key: KEY, rating: 3, ts: "2026-10-05T08:00:00Z" }]), '"id":"anki-1"', 2],
+  ])("writes %s again that did not reach the disk, and counts it once", async (_, send, line, reviews) => {
+    const dir = vaultWith({ "a.md": CARD })
+    const v = await open(dir)
+    await v.grade(KEY, 3, { id: "first" })
+    const fail = () => {
+      throw diskError("EIO")
+    }
+    await withFlush(fail, () => expect((async () => send(v))()).rejects.toThrow("EIO"))
+    // The system forgets what it could not write, so only what is written after the error gets there.
+    const { size } = statSync(join(dir, ".fermate/reviews.jsonl"))
+    let onDisk = ""
+    await withFlush(() => void (onDisk = readFileSync(join(dir, ".fermate/reviews.jsonl")).toString("utf8", size)), () => send(v))
+    expect(onDisk).toContain(line)
+    expect(v.state(KEY)?.history ?? []).toHaveLength(reviews)
+    expect((await open(dir)).state(KEY)).toEqual(v.state(KEY))
+  })
+
+  it("keeps a note in its place until the name of its copy is on the disk, unless folders cannot be flushed", async () => {
+    const dir = vaultWith({ "a.md": CARD, ".trash/old.md": "" })
+    const v = await open(dir)
+    const failForFolders = (code: string) => (fd: number) => {
+      if (fstatSync(fd).isDirectory()) throw diskError(code)
+    }
+    for (const code of ["EIO", "ENOSPC"]) {
+      await withFlush(failForFolders(code), () => expect(v.trash("a.md")).rejects.toThrow(code))
+      await withFlush(failForFolders(code), () => expect(v.rename("a.md", "b.md")).rejects.toThrow(code))
+      expect([readdirSync(dir), readdirSync(join(dir, ".trash"))]).toEqual([[".fermate", ".trash", "a.md"], ["old.md"]])
+    }
+    await withFlush(failForFolders("EINVAL"), () => v.rename("a.md", "b.md"))
+    expect(v.cards().map((c) => c.path)).toEqual(["b.md"])
+  })
+
+  it("counts one of the grades that two programs give a card at once", async () => {
+    const dir = vaultWith({ "a.md": CARD })
+    const script = `import { Vault } from ${JSON.stringify(join(import.meta.dirname, "vault.ts"))}
+      const v = await Vault.open(process.argv[1])
+      for (let reps = 0; reps < 500; reps++) {
+        await v.grade("${KEY}", 3, { id: reps + " " + process.pid, reps }).catch((e) => {
+          if (!e.message.startsWith("Already graded")) throw e
+        })
+      }
+      await v.close()`
+    const run = () => once(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script, dir], { stdio: "inherit" }), "exit")
+    expect(await Promise.all([run(), run()])).toEqual([[0, null], [0, null]])
+    const graded = (await open(dir)).reviewEntries().map((e) => Number.parseInt(e.id))
+    expect(graded).toEqual(Array.from({ length: 500 }, (_, reps) => reps))
+  }, 120_000)
 
   it("counts every line with a byte order mark and without a last line ending", async () => {
     const line = (id: string, day: number) => reviewLine(id, `2026-10-0${day}`)
@@ -1168,6 +1237,14 @@ aliases: ['${"`"}', DNA]
     expect([...snapshot(dir).keys()].sort()).toEqual(paths)
     expect(v.files().map((f) => f.path)).toEqual(paths)
     expect(v.read("Chem/x\\y.md").content).toBe("[[z]]\n")
+  })
+
+  it.skipIf(process.platform === "win32")("keeps notes in a folder with a backslash in its name", async () => {
+    const dir = vaultWith({ "Bio\\Sub/a.md": CARD })
+    const v = await open(dir)
+    await v.rename("Bio\\Sub/a.md", "Bio\\Sub/b.md")
+    await v.create("Bio\\Sub/New/c", "")
+    expect([...snapshot(dir).keys()].sort()).toEqual(["Bio\\Sub/New/c.md", "Bio\\Sub/b.md"])
   })
 
   it("writes to no file behind a link, but still reads it", async () => {

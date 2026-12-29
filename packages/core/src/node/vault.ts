@@ -185,6 +185,8 @@ export class Vault extends EventEmitter {
   private reviewOffset = 0
   private reviewTail = Buffer.alloc(0)
   private lastReviewAt = 0
+  /** What an error kept from the disk. The log can have it all the same, and then another flush would not write it. */
+  private unsaved: LogEntry[] = []
   private copiesRead = "[]"
   private cardCache?: CardRow[]
   private cardMap?: Map<string, CardRow>
@@ -334,8 +336,8 @@ export class Vault extends EventEmitter {
   }
 
   abs(rel: string): string {
-    // Bad zip files leave names with a backslash outside of Windows. There it separates folders only if there is no such file.
-    const isName = sep === "/" && rel.includes("\\") && existsSync(join(this.root, rel))
+    // Bad zip files leave names with a backslash outside of Windows. There it separates folders only if no file or folder of the path has it in its name.
+    const isName = sep === "/" && [...foldersOf(rel), rel].some((path) => path.includes("\\") && existsSync(join(this.root, path)))
     const clean = (isName ? rel : rel.replace(/\\/g, "/")).replace(/^\/+/, "")
     const full = join(this.root, clean)
     const inside = relative(this.root, full)
@@ -350,18 +352,20 @@ export class Vault extends EventEmitter {
     return relative(this.root, this.abs(rel)).split(sep).join("/")
   }
 
-  /** Private folders of other users are left out, or an error with `ifPresent`. */
-  private walk(dir = this.root, attempt = ifShared, out: string[] = []): string[] {
+  /** Private folders of other users are left out, or an error with `ifPresent`. `elsewhere` gets the links and the notes that iCloud keeps off this device. */
+  private walk(dir = this.root, attempt = ifShared, out: string[] = [], elsewhere: string[] = []): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (isIgnored(e.name)) continue
       const full = join(dir, e.name)
-      if (e.isDirectory()) attempt(() => this.walk(full, attempt, out))
+      const isOffloaded = /^\..+\.md\.icloud$/i.test(e.name)
+      if (isIgnored(e.name) && !isOffloaded) continue
+      if (e.isDirectory()) attempt(() => this.walk(full, attempt, out, elsewhere))
+      else if (isOffloaded || e.isSymbolicLink()) elsewhere.push(relative(this.root, full).split(sep).join("/"))
       else if (e.isFile()) out.push(relative(this.root, full).split(sep).join("/"))
     }
     return out
   }
 
-  /** The notes on the disk that are not in the index, and what may not be read. A card that the index does not have can still be there. */
+  /** The notes on the disk that are not in the index, what may not be read, and links. A card that the index does not have can still be there. */
   leftOut(): string[] {
     const known = new Set(this.files().map((f) => f.path))
     const closed: string[] = []
@@ -372,10 +376,11 @@ export class Vault extends EventEmitter {
         closed.push(relative(this.root, (e as NodeJS.ErrnoException).path!).split(sep).join("/"))
       }
     }
-    const notes = this.walk(this.root, orClosed).filter((rel) => noteKind(rel) === "note" && !known.has(rel))
+    const elsewhere: string[] = []
+    const notes = this.walk(this.root, orClosed, [], elsewhere).filter((rel) => noteKind(rel) === "note" && !known.has(rel))
     // Node lists files whose names are not valid UTF-8, but does not find them.
     const found = notes.filter((rel) => orClosed(() => statSync(join(this.root, rel))))
-    return [...closed, ...found]
+    return [...closed, ...elsewhere, ...found]
   }
 
   sync(): void {
@@ -524,7 +529,16 @@ export class Vault extends EventEmitter {
   /** The lock keeps other programs from changing files between the reads and writes of `write`, which returns their paths. */
   private reindexAll(write: () => string[], onlyReads = false): { path: string; hash?: string; changed: boolean; deleted: boolean }[] {
     let paths: string[] | undefined
-    const read = () => this.tx(() => (paths ??= write()).map((path) => ({ path, version: this.updateIndex(path) })))
+    const read = () =>
+      this.tx(() => {
+        if (!paths) {
+          const written = write()
+          // After an error, what was written is found like a change of another program.
+          if (!onlyReads) for (const folder of new Set(written.map((path) => dirname(join(this.root, path))))) flushFolder(folder)
+          paths = written
+        }
+        return paths.map((path) => ({ path, version: this.updateIndex(path) }))
+      })
     let versions: ReturnType<typeof read>
     try {
       versions = read()
@@ -535,7 +549,6 @@ export class Vault extends EventEmitter {
       if (!paths) throw e
       versions = read()
     }
-    if (!onlyReads) for (const folder of new Set(versions.map(({ path }) => dirname(join(this.root, path))))) flushFolder(folder)
     this.cardCache = undefined
     const files = versions.map(({ path, version }) => {
       const changed = this.seen.get(path) !== version
@@ -786,9 +799,27 @@ export class Vault extends EventEmitter {
     const start = (before?.size ?? 0) > this.reviewOffset || !this.hasLineEnding() ? "\n" : ""
     const lines = start + entries.map((e) => `${JSON.stringify(e)}\n`).join("")
     this.allow(REVIEW_LOG, lines)
+    const isNew = !before || this.unsaved.length > 0
+    this.unsaved = entries
     appendFileSync(this.reviewsFile, lines, { flush: true })
-    if (!before) for (const folder of [this.dir, this.root]) flushFolder(folder)
+    if (isNew) for (const folder of [this.dir, this.root]) flushFolder(folder)
+    this.unsaved = []
     this.loadReviews()
+  }
+
+  /** No other program adds a review between the look at the log and what `run` adds to it. */
+  private withReviews<T>(run: () => T): T {
+    // This can need the lock for itself.
+    this.repaired(() => this.cards())
+    return this.locked(() => {
+      this.noticeReviews()
+      if (this.unsaved.length) {
+        const logged = new Set(this.entries.map((e) => e.id))
+        const again = this.unsaved.filter((e) => logged.has(e.id))
+        if (again.length) this.appendEntries(again)
+      }
+      return run()
+    })
   }
 
   locateBlock(blockId: string): { path: string; line: number } | undefined {
@@ -871,7 +902,7 @@ export class Vault extends EventEmitter {
       // Fails for a folder before any link is changed.
       else this.readRaw(from)
       if (!files.length || !existsSync(src)) throw new NotFoundError(`Not found: ${from}`)
-      this.expectFolders(from)
+      if (this.isLinked(from)) throw new Error(`Invalid path: ${from} is a link or behind one`)
       // What was only a file until now can become a note.
       for (const file of files) this.allow(placeOf(file), noteKind(file) === noteKind(placeOf(file)) ? "" : this.readRaw(file))
       expectFree()
@@ -1078,38 +1109,43 @@ export class Vault extends EventEmitter {
       card = this.cardByKey(key)
       if (!card?.blockId) throw new ConflictError(path, "", "")
     }
+    const row = card
     const now = opts.now ?? this.now()
-    this.noticeReviews()
-    if (this.review(opts.id)) return this.toDue(card, now)
-    const before = this.states.get(card.key)?.card
-    if (opts.reps !== undefined && opts.reps !== (before?.reps ?? 0)) throw new GradedError(card.key)
-    const ts = reviewTime(before, now).toISOString()
-    const review: Review = { id: opts.id ?? newId(), key: card.key, rating, ts, ms: opts.ms, src: opts.src }
-    this.appendEntries([review])
-    this.emit("event", { type: "reviews" } satisfies VaultEvent)
-    return this.toDue(card, now)
+    // Without an id, the same answer after an error is taken for the one that failed.
+    const id = opts.id ?? this.unsaved.find((e) => !isUndo(e) && e.key === row.key && e.rating === rating)?.id
+    return this.withReviews(() => {
+      if (this.review(id)) return this.toDue(row, now)
+      const before = this.states.get(row.key)?.card
+      if (opts.reps !== undefined && opts.reps !== (before?.reps ?? 0)) throw new GradedError(row.key)
+      const ts = reviewTime(before, now).toISOString()
+      this.appendEntries([{ id: id ?? newId(), key: row.key, rating, ts, ms: opts.ms, src: opts.src }])
+      this.emit("event", { type: "reviews" } satisfies VaultEvent)
+      return this.toDue(row, now)
+    })
   }
 
   importReviews(reviews: Review[]): number {
-    this.noticeReviews()
-    const known = new Set(this.entries.map((e) => e.id))
-    const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
-    if (!fresh.length) return 0
-    this.appendEntries(fresh)
-    this.emit("event", { type: "reviews" } satisfies VaultEvent)
-    return fresh.length
+    return this.withReviews(() => {
+      const known = new Set(this.entries.map((e) => e.id))
+      const fresh = reviews.filter((r) => !known.has(r.id)).sort((a, b) => a.ts.localeCompare(b.ts))
+      if (!fresh.length) return 0
+      this.appendEntries(fresh)
+      this.emit("event", { type: "reviews" } satisfies VaultEvent)
+      return fresh.length
+    })
   }
 
   /** Takes back the review with this id, or else the last one. */
   undo(id?: string): { key: string } | undefined {
-    this.noticeReviews()
-    const review = id === undefined ? lastReview(this.entries) : this.review(id)
-    if (!review) return undefined
-    if (!undoneIds(this.entries).has(review.id)) {
-      this.appendEntries([{ id: newId("u"), undo: review.id, ts: this.now().toISOString() }])
-      this.emit("event", { type: "reviews" } satisfies VaultEvent)
-    }
-    return { key: review.key }
+    return this.withReviews(() => {
+      const review = id === undefined ? lastReview(this.entries) : this.review(id)
+      if (!review) return undefined
+      if (!undoneIds(this.entries).has(review.id)) {
+        this.appendEntries([{ id: newId("u"), undo: review.id, ts: this.now().toISOString() }])
+        this.emit("event", { type: "reviews" } satisfies VaultEvent)
+      }
+      return { key: review.key }
+    })
   }
 
   reviewEntries(): readonly LogEntry[] {
