@@ -9,7 +9,7 @@ import { chromium } from "playwright-core"
 const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
 const vault = process.argv[2]
 if (!vault) throw new Error("usage: node scripts/e2e-keys.mjs <vault dir>")
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? chromium.executablePath() })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
 const write = (path, text) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
