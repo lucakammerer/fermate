@@ -1,0 +1,112 @@
+name: recheck
+
+on:
+  push:
+    branches: ["work/recheck"]
+
+permissions:
+  contents: read
+
+jobs:
+  parser-and-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: mkdir packages/core/old && git archive 0976530 packages/core/src | tar x --strip-components=3 -C packages/core/old
+      - run: for s in 1 2 3; do pnpm exec tsx recheck/fuzz.ts $s; done
+      - if: always()
+        run: pnpm exec tsx recheck/html.ts
+      - if: always()
+        run: pnpm exec tsx recheck/http.ts
+
+  systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: mkdir disk && pnpm exec tsx recheck/disk.ts disk
+      - if: always()
+        run: pnpm exec vitest run packages/core packages/anki
+
+  disks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: uname -r; sudo apt-get update -q; sudo apt-get install -yq "linux-modules-extra-$(uname -r)" || true
+      - run: |
+          for p in samba cifs-utils nfs-kernel-server bindfs sshfs ntfs-3g exfatprogs dosfstools diod gocryptfs mergerfs rclone davfs2; do sudo apt-get install -yq $p > /dev/null 2>&1 || echo "no $p"; done
+      - run: |
+          set +e
+          W=$PWD; U=$(id -u); G=$(id -g); B=$HOME/disks; mkdir -p "$B"; cd "$B"
+          try() { echo "::group::$1"; findmnt -no FSTYPE,OPTIONS "$2" || echo "not mounted"; mountpoint -q "$2" && (cd "$W" && timeout 200 pnpm exec tsx recheck/disk.ts "$2"); echo "::endgroup::"; }
+          mkdir -p src; for d in cifs cifs1 nfs bindfs sshfs ntfs exfat vfat diod gocrypt merger rclone overlay; do mkdir -p $d src/$d; done
+          printf '[global]\nserver min protocol = NT1\nmap to guest = Bad User\n[t]\npath = %s\nguest ok = yes\nread only = no\nforce user = %s\n' "$B/src/cifs" "$USER" | sudo tee /etc/samba/smb.conf; sudo chmod 755 "$HOME"; sudo systemctl restart smbd
+          sudo mount -t cifs //127.0.0.1/t cifs -o guest,uid=$U,gid=$G; try cifs "$B/cifs"
+          sudo mount -t cifs //127.0.0.1/t cifs1 -o guest,uid=$U,gid=$G,nobrl,vers=2.1; try "cifs nobrl" "$B/cifs1"
+          echo "$B/src/nfs 127.0.0.1(rw,no_subtree_check,insecure,no_root_squash)" | sudo tee /etc/exports; sudo exportfs -ra; sudo systemctl restart nfs-kernel-server
+          sudo mount -t nfs 127.0.0.1:$B/src/nfs nfs; try nfs "$B/nfs"
+          bindfs src/bindfs bindfs; try bindfs "$B/bindfs"
+          mkdir -p ~/.ssh; ssh-keygen -qt ed25519 -N '' -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; sudo systemctl start ssh
+          sshfs -o StrictHostKeyChecking=no 127.0.0.1:$B/src/sshfs sshfs; try sshfs "$B/sshfs"
+          for f in ntfs exfat vfat; do truncate -s 300M $f.img; mkfs.$f $([ $f = ntfs ] && echo -F -Q) $f.img > /dev/null; done
+          sudo ntfs-3g ntfs.img ntfs -o uid=$U,gid=$G; try ntfs-3g "$B/ntfs"
+          sudo mount -o loop,uid=$U,gid=$G exfat.img exfat; try exfat "$B/exfat"
+          sudo mount -o loop,uid=$U,gid=$G vfat.img vfat; try vfat "$B/vfat"
+          sudo diod -n -e "$B/src/diod" -l 127.0.0.1:5640 & sleep 2
+          sudo chmod 777 src/diod; sudo mount -t 9p -o trans=tcp,port=5640,version=9p2000.L,aname=$B/src/diod,uname=$USER,access=any 127.0.0.1 diod; try 9p "$B/diod"
+          echo pw > pw; gocryptfs -q -init -passfile pw src/gocrypt; gocryptfs -q -passfile pw src/gocrypt gocrypt; try gocryptfs "$B/gocrypt"
+          mergerfs src/merger merger; try mergerfs "$B/merger"
+          rclone mount --daemon --vfs-cache-mode writes "$B/src/rclone" rclone; try rclone "$B/rclone"
+          exit 0
+
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: node recheck/large.mjs "$HOME/large" && du -sh "$HOME/large"
+      - run: docker build -q -t ghcr.io/lucakammerer/fermate:recheck .
+      - run: |
+          set +e
+          export FERMATE_VERSION=recheck FERMATE_PASSWORD=pw FERMATE_NOTES=$HOME/large
+          docker compose up -d
+          id=$(docker compose ps -q fermate)
+          g=$(find /sys/fs/cgroup -maxdepth 4 -name "docker-$id.scope")
+          state() { echo "$1: $(docker inspect -f '{{.State.Health.Status}} oom {{.State.OOMKilled}} restarts {{.RestartCount}}' "$id") peak $(($(cat "$g/memory.peak") / 1000000)) MB now $(docker stats --no-stream --format '{{.MemUsage}}' "$id") $(grep -h 'oom_kill ' "$g/memory.events")"; }
+          for i in $(seq 180); do curl -sf -o /dev/null http://127.0.0.1:4747/api/health && break; sleep 1; done
+          echo "answers after $i s"; state start
+          get() { curl -sS -m 120 -u x:pw -o /dev/null -w "$1 %{http_code} %{time_total}s %{size_download}\n" "http://127.0.0.1:4747$1"; }
+          for p in / /review /stats /plan /api/files "/api/search?q=ba" /api/tags "/note/Folder%200/Note%200.md"; do get "$p"; done; state pages
+          for i in $(seq 12); do get / & get /review & get /stats & done; wait; state "many at once"
+          truncate -s 95M big.pdf
+          for i in 1 2 3 4; do curl -sS -m 120 -u x:pw -o /dev/null -w "upload %{http_code}\n" --data-binary @big.pdf "http://127.0.0.1:4747/api/upload?name=big$i.pdf" & done; wait; state "four uploads"
+          find "$HOME/large" -name '*.md' -exec touch {} +; sleep 20; get /; state "all touched"
+          docker compose restart; sleep 5; for i in $(seq 180); do curl -sf -o /dev/null http://127.0.0.1:4747/api/health && break; sleep 1; done; echo "again after $i s"; state restart
+          docker compose logs --no-log-prefix | tail -30
