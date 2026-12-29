@@ -1,11 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { parseCards } from "@fermate/core"
+import { Vault, applyPlan } from "@fermate/core/node"
 import { strToU8, zipSync } from "fflate"
 import { expect, it } from "vitest"
 import { importApkg } from "./apkg"
+import { convertNote } from "./foreign"
 
 interface Template {
   qfmt: string
@@ -157,6 +159,11 @@ it("reads a very long word quickly", () => {
   expect(only({ fields: [dna, "gene"] })).toEqual([dna, "gene"])
 })
 
+it("reads a cloze with a large image in it", () => {
+  const image = `data:image/png;base64,${"A".repeat(12_000_000)}`
+  expect(convertNote({ id: "x", model: { name: "Cloze", type: 1, flds: [{ name: "Text", ord: 0 }], tmpls: [{ ord: 0, qfmt: "{{cloze:Text}}", afmt: "{{cloze:Text}}" }] }, values: [`x {{c1::<img src="${image}">}}`], tags: [], deck: "", ords: [0], embed: () => "" }).lines[0]).toHaveLength(image.length + 20)
+})
+
 it("makes one card of each card of a note type with its own templates", () => {
   const word = ["Haus", "[sound:haus.mp3]", "house", "Das Haus :: neu", "book 1"]
   const { cards, files, plan } = imported([{ model: "Vocabulary", fields: word, ords: [0, 1], tags: " german::a1 noun " }], { media: { "haus.mp3": "mp3" }, reviews: [{ id: 5, cid: 10001 }] })
@@ -234,4 +241,34 @@ it("explains what to do with a package of the new format", () => {
   const old = apkg([{ fields: ["Please update to the latest Anki version, then import the .colpkg/.apkg file again.", ""] }])
   const both = zipSync({ "collection.anki2": old, "collection.anki21b": strToU8("zstd"), media: strToU8("zstd") })
   expect(() => importApkg(both)).toThrow("Support older Anki versions")
+})
+
+it("keeps the reviews of cards that an earlier version imported", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fermate-again-"))
+  mkdirSync(join(dir, "Anki"))
+  mkdirSync(join(dir, ".fermate"))
+  const before = "Anki/Default.md"
+  const keys = ["g-e3cbba:f", "g-dd0190:f", "g-dd0190:b", "g-a5b1d7:c1", "g-a5b1d7:c2"]
+  writeFileSync(join(dir, before), "# Default\n\n- a >> 1 2 ^g-e3cbba\n- b <> c ^g-dd0190\n- {{c1::d}} {{c2::e}} ^g-a5b1d7\n")
+  writeFileSync(join(dir, ".fermate/reviews.jsonl"), keys.map((key, i) => `${JSON.stringify({ id: `apkg-${i + 1}`, key, rating: 3, ts: new Date(i + 1).toISOString(), ms: 1000, src: "anki" })}\n`).join(""))
+  const { plan } = imported(
+    [
+      { fields: ["a", "1<br>2"] },
+      { model: "Reversed", fields: ["b", "c"], ords: [0, 1] },
+      { model: "Cloze", fields: ["{{c1::d}} {{c2::e}}", ""], ords: [0, 1] },
+    ],
+    { reviews: [10000, 10010, 10011, 10020, 10021].map((cid, i) => ({ id: i + 1, cid })) },
+  )
+  let vault = await Vault.open(dir)
+  try {
+    const { reviews, renamed } = applyPlan(vault, plan)
+    expect([reviews, renamed.length]).toEqual([0, 1])
+    await vault.close()
+    rmSync(join(dir, before))
+    vault = await Vault.open(dir)
+    expect(vault.cards().map((c) => [c.key, vault.state(c.key)?.history.length])).toEqual(keys.map((key) => [key, 1]))
+  } finally {
+    await vault.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

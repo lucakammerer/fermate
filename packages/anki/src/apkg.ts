@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { type Grade4, type Review, State, startOfDay } from "@fermate/core"
+import { APP_NAME, Files, type Grade4, type Review, State, literal, startOfDay } from "@fermate/core"
 import { type ImportPlan, type Vault, emptyPlan, sha1 } from "@fermate/core/node"
 import { strToU8, unzipSync, zipSync } from "fflate"
 import { ANKI_NAMES } from "./connect"
-import { clozeToMarkdown, fromAnkiHtml, toAnkiHtml } from "./html"
+import { type Model, convertNote } from "./foreign"
+import { fromAnkiHtml, toAnkiHtml } from "./html"
 
 const idOf = (s: string) => parseInt(sha1(s).slice(0, 12), 16)
 const strip = (html: string) => html.replace(/<[^>]+>/g, "").trim()
@@ -135,49 +136,61 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
   return zipSync({ "collection.anki2": bytes, media: strToU8("{}") })
 }
 
-interface Model {
-  name: string
-  type: number
-  flds: { name: string; ord: number }[]
-  tmpls: unknown[]
-}
-
 export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): ImportPlan {
   const folder = opts.folder ?? "Anki"
   const files = unzipSync(data)
   const plan = emptyPlan()
+  // It also has a collection of the old format, with one note that says "Please update".
+  if (files["collection.anki21b"]) throw new Error('This .apkg uses the new compressed format. Export it again in Anki with "Support older Anki versions" checked.')
   const collection = files["collection.anki21"] ?? files["collection.anki2"]
-  if (!collection) {
-    if (files["collection.anki21b"]) throw new Error('This .apkg uses the new compressed format. Export it again in Anki with "Support older Anki versions" checked.')
-    throw new Error("Not an Anki package: no collection inside")
-  }
+  if (!collection) throw new Error("Not an Anki package: no collection inside")
+  const targets = new Files(folder)
   const media: Record<string, string> = files.media ? JSON.parse(new TextDecoder().decode(files.media)) : {}
-  for (const [num, name] of Object.entries(media)) if (files[num]) plan.files.push({ path: `${folder}/media/${name}`, content: files[num] })
+  for (const [num, name] of Object.entries(media)) {
+    if (!files[num]) continue
+    targets.add(`media/${name}`, `media/${name.replace(/[\\/]/g, "-")}`)
+    plan.files.push({ path: targets.path(`media/${name}`), content: files[num] })
+  }
+  const missingMedia = new Set<string>()
+  const embed = (src: string) => {
+    let name = src
+    try {
+      name = decodeURIComponent(src)
+    } catch {
+      // A name with a plain % is not encoded.
+    }
+    const found = [name, src].find((n) => targets.find(`media/${n}`))
+    if (!found) missingMedia.add(name)
+    return `![[${found ? targets.path(`media/${found}`) : name}]]`
+  }
 
   withTempDb((db) => {
     const col = db.prepare("SELECT models, decks FROM col").get() as { models: string; decks: string }
     const models = JSON.parse(col.models) as Record<string, Model>
     const decks = JSON.parse(col.decks) as Record<string, { name: string }>
     if (Object.values(models).some((m) => m.name.includes("please update"))) plan.warnings.push("The package looks like a placeholder for a newer Anki format.")
-    const notes = db.prepare("SELECT id, mid, flds FROM notes ORDER BY id").all() as { id: number; mid: number; flds: string }[]
-    const cards = db.prepare("SELECT id, nid, did, ord FROM cards ORDER BY id").all() as { id: number; nid: number; did: number; ord: number }[]
+    const notes = db.prepare("SELECT id, mid, tags, flds FROM notes ORDER BY id").all() as { id: number; mid: number; tags: string; flds: string }[]
+    const cards = db.prepare("SELECT id, nid, iif(odid, odid, did) AS did, ord, queue, reps FROM cards ORDER BY id").all() as { id: number; nid: number; did: number; ord: number; queue: number; reps: number }[]
     const byNote = new Map<number, typeof cards>()
     for (const c of cards) byNote.set(c.nid, [...(byNote.get(c.nid) ?? []), c])
 
     const lines = new Map<string, string[]>()
     const keys = new Map<number, string>()
+    const ids = new Set<string>()
+    let withoutCard = 0
     const blocks = new Map<string, { file: string; index: number; variants: Set<string> }>()
     for (const n of notes) {
       const model = models[String(n.mid)]
       const own = byNote.get(n.id) ?? []
       const deck = decks[String(own[0]?.did)]?.name ?? "Default"
-      const file = `${folder}/${deck.split("::").map((p) => p.replace(/[\\/:*?"<>|]/g, "-")).join("/")}.md`
+      if (!targets.find(deck)) targets.add(deck, `${deck.split("::").map((p) => p.replace(/[\\/]/g, "-") || "Untitled").join("/")}.md`)
+      const file = targets.path(deck)
       const values = n.flds.split("\x1f")
       const named = Object.fromEntries((model?.flds ?? []).map((f) => [f.name, values[f.ord] ?? ""]))
       const ownKey = ANKI_NAMES.includes(model?.name ?? "") ? named.Key : undefined
       const keyId = ownKey?.split(":")[0]
       const id = keyId && !keyId.startsWith("h-") ? keyId : `g-${sha1(keyId ?? `${n.id}`).slice(0, 6)}`
-      const list = lines.get(file) ?? [`# ${deck.split("::").pop()}`, ""]
+      const list = lines.get(file) ?? [`# ${literal(deck.split("::").pop()!)}`, ""]
       lines.set(file, list)
       if (ownKey) {
         const variant = ownKey.split(":")[1]
@@ -198,23 +211,33 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
         list.push(text)
         continue
       }
-      if (model?.type === 1) {
-        const extra = fromAnkiHtml(values[1] ?? "")
-        list.push(`- ${clozeToMarkdown(fromAnkiHtml(values[0] ?? "")).replace(/\n/g, " ")} ^${id}`, ...(extra ? [`  - ${extra.replace(/\n/g, " ")}`] : []))
-        for (const c of own) keys.set(c.id, `${id}:c${c.ord + 1}`)
-        continue
+      // Six digits come twice in a few thousand notes, and the cards would share their reviews.
+      let unique = id
+      for (let length = 8; ids.has(unique); length += 2) unique = `g-${sha1(`${n.id}`).slice(0, length)}`
+      ids.add(unique)
+      const converted = convertNote({ id: unique, model, values, tags: n.tags.split(/\s+/).filter(Boolean), deck, ords: own.map((c) => c.ord).sort((a, b) => a - b), embed })
+      list.push(...converted.lines)
+      for (const c of own) {
+        const key = converted.keys.get(c.ord)
+        if (key) keys.set(c.id, key)
+        else withoutCard++
       }
-      const both = (model?.tmpls.length ?? 1) > 1
-      list.push(`- ${fromAnkiHtml(values[0] ?? "").replace(/\n/g, " ")} ${both ? "<>" : ">>"} ${fromAnkiHtml(values[1] ?? "").replace(/\n/g, " ")} ^${id}`)
-      for (const c of own) keys.set(c.id, `${id}:${c.ord === 0 ? "f" : "b"}`)
     }
     for (const [file, list] of lines) plan.files.push({ path: file, content: `${list.join("\n")}\n` })
 
+    const reviewed = new Set<number>()
     for (const r of db.prepare("SELECT id, cid, ease, time, type FROM revlog ORDER BY id").all() as { id: number; cid: number; ease: number; time: number; type: number }[]) {
       const key = keys.get(r.cid)
       if (!key || r.ease < 1 || r.ease > 4 || r.type > 2) continue
+      reviewed.add(r.cid)
       plan.reviews.push({ id: `apkg-${r.id}`, key, rating: r.ease as Grade4, ts: new Date(r.id).toISOString(), ms: r.time, src: "anki" } satisfies Review)
     }
+
+    const warn = (count: number, text: string) => count && plan.warnings.push(`${count} ${text}`)
+    warn(withoutCard, `cards have no question or no answer in ${APP_NAME}. Their text is imported.`)
+    warn(cards.filter((c) => c.queue === -1).length, `cards are suspended in Anki. ${APP_NAME} asks them again.`)
+    warn(cards.filter((c) => c.reps > 0 && keys.has(c.id) && !reviewed.has(c.id)).length, "cards start again as new, because the package has no log of their reviews.")
+    warn(missingMedia.size, `files are used by cards but not in the package: ${[...missingMedia].slice(0, 5).join(", ")}`)
   }, collection)
   return plan
 }
