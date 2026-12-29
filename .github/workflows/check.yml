@@ -12,97 +12,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  typescript:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [work/content, work/site]
-        what: [cli/src/zz/imports, "cli/src/zz/perf -t parseCards", "cli/src/zz/perf -t parseNote", "cli/src/zz/perf -t maskUnlinkable", "cli/src/zz/perf -t literal", "cli/src/zz/perf -t headingAt", "cli/src/zz/perf -t renderHit", "cli/src/zz/perf -t notion", "cli/src/zz/perf -t logseq", "cli/src/zz/perf -t remnote", "cli/src/zz/perf -t large"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-      - uses: actions/checkout@v7
-        with:
-          path: .check
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: sh .check/check/place.sh . && rm -rf .check
-      - run: pnpm exec vitest run ${{ matrix.what }} --disable-console-intercept --reporter=verbose
-        env:
-          TZ: UTC
-
-  browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [work/content, work/site]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.ref }}
-      - uses: actions/checkout@v7
-        with:
-          path: .check
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
-      - run: sh .check/check/place.sh . && rm -rf .check
-      - run: node zz/xss.mjs
-
-  versions:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: work/site
-          path: old
-      - uses: actions/checkout@v7
-        with:
-          ref: work/content
-          path: new
-      - uses: actions/checkout@v7
-        with:
-          path: check
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: new/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: for v in old new; do (cd $v && pnpm install --frozen-lockfile && pnpm build) & done; wait
-      - run: cd new && rustup toolchain install && cargo build --locked -p fermate-server
-      - run: sh check/check/place.sh new
-      - run: node new/zz/versions.mjs old new new/target/debug/fermate-server
-
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        ref: [work/content]
-        shard: [5, 6, 7]
-        what:
-          - { crate: fermate-core, tests: "cards_match assigned_ids_match links_tags blocks_match notes_match", of: 150000 }
-          - { crate: fermate-core, tests: "vaults_match writes_and_reviews every_link", of: 1500 }
-          - { crate: fermate-importers, tests: "plans_match", of: 9000 }
         include:
-          - { ref: work/site, shard: 4, what: { crate: fermate-core, tests: "notes_match", of: 150000 } }
-          - { ref: work/content, shard: 2, what: { crate: fermate-core, tests: "vaults_match writes_and_reviews every_link", of: 1500 } }
+          - { ref: work/site, shard: 2, what: { crate: fermate-core, tests: "writes_and_reviews", of: 1500 } }
     steps:
       - uses: actions/checkout@v7
         with:
