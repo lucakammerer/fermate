@@ -98,16 +98,50 @@ const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 pub(crate) const MAX_ABOVE: usize = 200;
 
 /// For text that stands with every line or card below it, which would otherwise take a hundred
-/// times the size of the note. `length` is in UTF-16 units, as in TypeScript.
+/// times the size of the note. What would lose its end, like a formula, code or bold text, is left
+/// out. `length` is in UTF-16 units, as in TypeScript.
 pub(crate) fn shortened(text: &str, length: usize) -> String {
     let mut units = 0;
-    for (at, c) in text.char_indices() {
+    let first_out = text.char_indices().find(|(_, c)| {
         units += c.len_utf16();
-        if units > length {
-            return format!("{}…", &text[..at]);
+        units > length
+    });
+    let Some((limit, _)) = first_out else {
+        return text.to_owned();
+    };
+    let masked = mask_inline(text);
+    let mut end = limit;
+    while end > 0 && masked.as_bytes()[end - 1..=end] == [1, 1] {
+        end -= 1;
+    }
+    let is_text = |c: Option<char>| c.is_some_and(|c| !is_space(c));
+    let mut open: HashMap<&str, usize> = HashMap::new();
+    for place in find_all(&masked, emphasis) {
+        let sign = &masked[place.clone()];
+        let is_after_text = is_text(masked[..place.start].chars().next_back());
+        if is_after_text && let Some(start) = open.remove(sign) {
+            // Of a text that is bold as a whole, something has to be left.
+            if start > 0 && start < limit && place.end > limit {
+                end = end.min(start);
+            }
+        } else if is_text(masked[place.end..].chars().next())
+            && !(sign.starts_with('_') && is_after_text)
+        {
+            open.insert(sign, place.start);
         }
     }
-    text.to_owned()
+    format!("{}…", &text[..end])
+}
+
+/// The signs around text that is bold, in italics, crossed out or marked.
+fn emphasis(s: &str) -> Option<usize> {
+    let sign = s.chars().next()?;
+    let len = s.len() - s.trim_start_matches(sign).len();
+    match sign {
+        '*' | '_' => Some(len),
+        '~' | '=' if len > 1 => Some(len),
+        _ => None,
+    }
 }
 
 pub fn parse_note(path: &str, note: &str) -> ParsedNote {
