@@ -48,7 +48,7 @@ German and English, light and dark, on the phone in the browser.
 - No accounts. One server has one folder and one password.
 - No sync of its own and no offline editing. Use any folder sync for the files.
 - No app in the app stores.
-- The Obsidian plugin is not in the plugin directory and is only tested against a stand-in for Obsidian.
+- The Obsidian plugin is not in the plugin directory. In Obsidian itself it was only tried on Linux, not on a Mac, Windows or a phone.
 - RemNote's JSON backup is imported as far as its format is known.
 
 ## Commands
