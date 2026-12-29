@@ -1,0 +1,66 @@
+name: check
+
+on:
+  push:
+    branches: [work/plugin-check]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: pnpm vitest run --dir .github/check --reporter=verbose --disable-console-intercept
+
+  obsidian:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [write, notes, notes before, keys, keys before, large, large before, large 100000, large before 100000]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Obsidian and both plugins at once
+        run: |
+          mkdir "$RUNNER_TEMP/obsidian"
+          (cd "$RUNNER_TEMP/obsidian" && curl -sSfLo app https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.AppImage && chmod +x app && ./app --appimage-extract > /dev/null) & app=$!
+          (sudo apt-get update -qq && sudo apt-get install -qqy xvfb strace) > /dev/null & apt=$!
+          pnpm install --frozen-lockfile > /dev/null
+          git checkout -q origin/work/content -- plugins/obsidian/src packages/core/src
+          pnpm --filter @fermate/obsidian build
+          mkdir "$RUNNER_TEMP/before"
+          cp plugins/obsidian/main.js plugins/obsidian/manifest.json plugins/obsidian/styles.css "$RUNNER_TEMP/before/"
+          git checkout -q HEAD -- plugins/obsidian/src packages/core/src
+          pnpm --filter @fermate/obsidian build
+          cmp plugins/obsidian/main.js "$RUNNER_TEMP/before/main.js" && exit 1
+          wait $app
+          wait $apt
+      - name: Check
+        run: |
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &
+          sleep 1
+          set -- $RUN
+          name=$1; before=""; reviews=""
+          for word in $RUN; do case $word in before) before="$RUNNER_TEMP/before";; 1*) reviews=$word;; esac; done
+          timeout 780 pnpm exec tsx ".github/check/$name.mjs" "$RUNNER_TEMP/obsidian/squashfs-root" "$before" $reviews
+        env:
+          RUN: ${{ matrix.run }}
