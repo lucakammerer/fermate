@@ -466,7 +466,7 @@ const maskWith = (s: string, re: RegExp, within?: RegExp): string =>
 
 const MATH = /\$\$[\s\S]*?\$\$|\$(?=\S)(?:\\\$|[^$\n])*?\S\$|\$[^\s$]\$/g
 /** What follows the label of a Markdown link: the target, in `<>` or with brackets in pairs, and maybe a title. */
-const TARGET = /\]\((?:[ \t]*(<[^<>\n]*>|(?![ \t<])(?:(?:\([^()\s]*\)|[^()\s])*|[^)\s]*))(?:[ \t]+(?:"[^\n]{0,1000}?"|'[^\n]{0,1000}?'|\([^\n]{0,1000}?\)))?[ \t]*\)|(?<open>)(?:(?!<)(?:(?!\]\([ \t<])[^)\s])+)?)/
+const TARGET = /\]\((?:[ \t]*(<[^<>\n]*>|(?![ \t<])(?:[^()\s]*(?:\([^()\s]*\)[^()\s]*)*|[^)\s]*))(?:[ \t]+(?:"[^\n]{0,1000}?"|'[^\n]{0,1000}?'|\([^\n]{0,1000}?\)))?[ \t]*\)|(?<open>)(?:(?!<)[^)\s\]]*(?:\](?!\([ \t<])[^)\s\]]*)*)?)/
 const TARGETS = new RegExp(TARGET, "g")
 const COMMENT = /<!--[\s\S]*?(?:-->|(?<open>$))/g
 const COMMENTS = /<!--[\s\S]*?(?:-->|(?<open>$))|%%[\s\S]*?%%/g
