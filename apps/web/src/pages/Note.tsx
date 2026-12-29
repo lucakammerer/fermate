@@ -4,6 +4,7 @@ import { EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { BookOpenText, Calendar, Ellipsis, FolderInput, LayoutTemplate, Link as LinkIcon, List, Pin, PinOff, SlidersHorizontal, Sparkles, Trash2 } from "lucide-react"
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { useLocation, useSearchParams } from "wouter"
 import { Bar } from "../components/Bar"
 import { Empty } from "../components/Empty"
@@ -255,7 +256,8 @@ function Note({ path, pane = "main" }: { path: string; pane?: "main" | "side" })
       drafts.load(path).then(open, (e) => {
         if (cancelled) return
         if (came.current > before) load()
-        else setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline")
+        // At once, so that the next event finds it.
+        else flushSync(() => setFailed(e instanceof ApiError && e.status === 404 ? "missing" : "offline"))
       })
     }
     const d = drafts.get(path)
