@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { setTimeout } from "node:timers"
 import { URL } from "node:url"
 import playwright from "playwright-core"
+import { connected, watch } from "./connected.mjs"
 
 const base = process.env.FERMATE_URL ?? "http://127.0.0.1:4747"
 const vault = process.argv[2]
@@ -547,7 +548,9 @@ const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
   const tab = await (context ?? (await browser.newContext(VISITOR))).newPage()
   tab.on("pageerror", keepError)
+  await watch(tab)
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
+  await connected(tab)
   await tab.locator("main .cm-line").first().click()
   await tab.keyboard.press("ControlOrMeta+End")
   await tab.locator("main .cm-line", { hasText: "start" }).first().click()
@@ -621,7 +624,10 @@ for (const [way, leave] of Object.entries({
     }
     check(await until(() => new RegExp(part === "title" ? `^# Note ${word}$` : `^start.* ${word}$`, "m").test(read("Leaving.md"))), `the last word in the ${part} is not lost by ${way}`)
     if (way === "closing") tab = part === "text" ? await typingIn("Leaving.md", { text: read("Leaving.md") }) : await typingIn("Untitled.md", { text: "start\n" })
-    else await tab.locator("main .cm-line", { hasText: "start" }).waitFor()
+    else {
+      await tab.locator("main .cm-line", { hasText: "start" }).waitFor()
+      await connected(tab)
+    }
   }
 // The app has looked at the new file when this is over. A look that is under way at the end can hold the name back.
 await tab.waitForTimeout(800)
