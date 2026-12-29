@@ -90,7 +90,7 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
   }
 
   await startServer()
-  const visitor = await browser.newContext({ locale: "en-US" })
+  let visitor = await browser.newContext({ locale: "en-US" })
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
   const visit = async (path) => {
     const tab = await visitor.newPage()
@@ -203,6 +203,11 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
     }
   }
 
+  // In WebKit Playwright cannot hold back a request that a service worker has seen.
+  if (engine === "webkit") {
+    await visitor.close()
+    visitor = await browser.newContext({ locale: "en-US", serviceWorkers: "block" })
+  }
   {
     const path = await noted("Lost answer.md")
     const tab = await visit(path)

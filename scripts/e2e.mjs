@@ -13,11 +13,13 @@ const engine = process.env.BROWSER || "chromium"
 const launch = (name) => playwright[name].launch({ executablePath: name === "chromium" ? process.env.CHROME_PATH : undefined })
 // With FERMATE_PASSWORD the browser logs in.
 const httpCredentials = process.env.FERMATE_PASSWORD ? { username: "fermate", password: process.env.FERMATE_PASSWORD } : undefined
+// In WebKit Playwright cannot hold back a request that a service worker has seen.
+const VISITOR = { httpCredentials, serviceWorkers: engine === "webkit" ? "block" : "allow" }
 const browser = await launch(engine)
 // Playwright cannot make Firefox a phone, but give it the size and the finger of one.
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: engine !== "firefox" }
 // High enough for the editor to draw a whole note.
-const page = await browser.newPage({ httpCredentials, viewport: { width: 1280, height: 1200 } })
+const page = await browser.newPage({ ...VISITOR, viewport: { width: 1280, height: 1200 } })
 const errors = []
 page.on("pageerror", (e) => errors.push(e.message))
 const check = (ok, msg) => {
@@ -106,7 +108,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await pause()
   check(lost.logged().length === 1 && (await question(page)) === "question 1", "grading again after a lost answer counts once")
 
-  const other = await browser.newPage({ httpCredentials })
+  const other = await browser.newPage(VISITOR)
   const twice = await deck("twice")
   await other.goto(twice.url, { waitUntil: "networkidle" })
   await give(page, "3")
@@ -209,7 +211,7 @@ const reviewed = () => readFileSync(join(vault, ".fermate/reviews.jsonl"), "utf8
   await page.waitForSelector("main .sheet")
   check(true, "a link on a card opens its note, and back leads to the review")
 
-  const touch = await browser.newPage({ httpCredentials, ...PHONE })
+  const touch = await browser.newPage({ ...VISITOR, ...PHONE })
   const tap = await deck("tap", touch)
   const at = await touch.locator("button", { hasText: "Show answer" }).boundingBox()
   await touch.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)
@@ -533,7 +535,7 @@ const typingIn = async (path, { text = "# Note\n\nstart\n", context } = {}) => {
   mkdirSync(dirname(join(vault, path)), { recursive: true })
   writeFileSync(join(vault, path), text)
   await page.waitForFunction(async ([url, p]) => (await (await fetch(url)).json()).some((f) => f.path === p), [`${base}/api/files`, path])
-  const tab = await (context ?? (await browser.newContext({ httpCredentials }))).newPage()
+  const tab = await (context ?? (await browser.newContext(VISITOR))).newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   await tab.goto(`${base}/note/${path.split("/").map(encodeURIComponent).join("/")}`, { waitUntil: "networkidle" })
   await tab.locator("main .cm-line").first().click()
@@ -844,7 +846,7 @@ check(read("Daily/Renamed day.md").includes("# Renamed day"), "a new title renam
 
 const website = createWebsite((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html>"))
 await new Promise((resolve) => website.listen(0, "127.0.0.1", resolve))
-const other = await browser.newPage({ httpCredentials })
+const other = await browser.newPage(VISITOR)
 await other.goto(`http://127.0.0.1:${website.address().port}`)
 const files = () => readdirSync(vault, { recursive: true }).filter((path) => !path.startsWith(".fermate")).join("\n")
 const [filesBefore, reviewsBefore] = [files(), reviews()]
@@ -873,7 +875,7 @@ const stop = () => {
   proxy.close()
   for (const c of connections) c.destroy()
 }
-const visitor = await browser.newContext({ httpCredentials })
+const visitor = await browser.newContext(VISITOR)
 const visit = async (path) => {
   const tab = await visitor.newPage()
   await tab.goto(`http://127.0.0.1:${port}${new URL(base).pathname.replace(/\/$/, "")}/note/${path.split("/").map(encodeURIComponent).join("/")}`)
@@ -1020,7 +1022,7 @@ stop()
 
 // Somebody with a phone and a finger, from the first note to the study plan.
 {
-  const phone = await browser.newContext({ httpCredentials, ...PHONE })
+  const phone = await browser.newContext({ ...VISITOR, ...PHONE })
   const tab = await phone.newPage()
   tab.on("pageerror", (e) => errors.push(e.message))
   const wide = async () => (await tab.evaluate(() => [document.documentElement, ...document.querySelectorAll("main")].some((e) => e.offsetParent !== null && e.scrollWidth > e.clientWidth))) || !(await tab.evaluate(() => document.documentElement.scrollWidth <= 390))
@@ -1092,7 +1094,7 @@ stop()
 
 // Nothing is there yet: every page says what to do first, with one main button.
 {
-  const nothing = await browser.newPage({ httpCredentials, serviceWorkers: "block" })
+  const nothing = await browser.newPage({ ...VISITOR, serviceWorkers: "block" })
   nothing.on("pageerror", (e) => errors.push(e.message))
   const none = { total: 0, new: 0, due: 0, queue: 0, newToday: 0, reviewsToday: 0, streak: 0, retention: null, heatmap: [], forecast: [], courses: [] }
   for (const [url, json] of [["files", []], ["courses", []], ["tags", []], ["due*", []], ["stats", none], ["plan", { courses: [], days: [] }]]) await nothing.route(`**/api/${url}`, (r) => r.fulfill({ json }))
@@ -1117,7 +1119,7 @@ for (const path of ["/", "/review", "/plan", "/courses", "/courses?course=Linear
 
 // The first picture is the finished page: nothing moves and no word is added after it. The Rust server does not put the data into the page yet.
 if (await page.locator("#start").count()) {
-  const start = await browser.newContext({ httpCredentials, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
+  const start = await browser.newContext({ ...VISITOR, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" })
   await start.addInitScript(() => {
     window.moved = 0
     new window.PerformanceObserver((all) => all.getEntries().forEach((e) => (window.moved += e.value))).observe({ type: "layout-shift", buffered: true })
@@ -1157,7 +1159,7 @@ await site.close()
 
 // A note can come from somebody else.
 {
-  const other = await browser.newPage({ httpCredentials })
+  const other = await browser.newPage(VISITOR)
   writeFileSync(join(vault, "Target.md"), "mine\n")
   writeFileSync(join(vault, "Foreign table.md"), "| a |\n| --- |\n| <meta http-equiv=\"refresh\" content=\"0;url=/plan\"> |\n")
   writeFileSync(join(vault, "Foreign card.md"), `- <form method="post" action="/api/append" enctype="text/plain"><button name='{"path":"Target.md","markdown":"' value='theirs"}'>Open</button></form> >> answer\n`)
