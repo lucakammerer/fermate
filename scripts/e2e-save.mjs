@@ -144,7 +144,8 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
       const path = await noted("Cards.md", [0, 1, 2, 3].map((i) => `- question ${i} >> answer ${i}\n`).join(""))
       const log = join(vault, ".fermate/reviews.jsonl")
       const ratings = () => {
-        const entries = existsSync(log) ? read(".fermate/reviews.jsonl").trim().split("\n").map((line) => JSON.parse(line)) : []
+        // The server may be in the middle of the last line.
+        const entries = existsSync(log) ? read(".fermate/reviews.jsonl").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : []
         return entries.filter((e) => e.rating && !entries.some(({ undo }) => undo === e.id)).map((e) => e.rating)
       }
       const profile = mkdtempSync(join(tmpdir(), "fermate-profile-"))
