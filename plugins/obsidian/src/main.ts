@@ -223,6 +223,11 @@ function interval(due: Date): string {
 }
 
 const DOUBLE_TAP = 400
+/** A note in a card can take half a second. */
+const DRAW_MS = 1000
+
+/** Other plugins draw too, and one of them can fail or never be done. What is there by then is shown. */
+const drawn = (parts: Promise<void>[]) => Promise.race([Promise.all(parts.map((part) => part.catch(console.error))), new Promise((r) => setTimeout(r, DRAW_MS))])
 
 class ReviewModal extends Modal {
   private card?: CardRow
@@ -310,16 +315,17 @@ class ReviewModal extends Modal {
     el.createDiv({ cls: "fermate-muted fermate-context", text: card.context })
     const q = el.createDiv({ cls: "fermate-row" })
     q.createDiv({ cls: "fermate-label", text: "Question" })
-    await MarkdownRenderer.render(this.app, card.front, q.createDiv({ cls: "fermate-front" }), card.path, this.view)
+    const front = q.createDiv({ cls: "fermate-front" })
     const a = el.createDiv({ cls: "fermate-row" })
     a.createDiv({ cls: "fermate-label", text: "Answer" })
     const back = a.createDiv({ cls: "fermate-back" })
     const bar = el.createDiv({ cls: "fermate-bar" })
+    const render = (markdown: string, to: HTMLElement) => MarkdownRenderer.render(this.app, markdown, to, card.path, this.view)
+    await drawn([render(card.front, front), ...(isAnswer ? [render(card.back, back)] : [])])
     if (!isAnswer) {
       bar.createEl("button", { cls: "mod-cta", text: "Show answer (Space)" }).onclick = () => this.reveal()
       return
     }
-    await MarkdownRenderer.render(this.app, card.back, back, card.path, this.view)
     const p = preview(this.plugin.states.get(card.key)?.card, new Date(), this.plugin.optsFor(card.key))
     ;["Again", "Hard", "Good", "Easy"].forEach((label, i) => {
       const b = bar.createEl("button", { cls: "fermate-grade" })
