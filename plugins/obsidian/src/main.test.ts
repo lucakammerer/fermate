@@ -6,7 +6,7 @@ import { expect, it, onTestFinished, vi } from "vitest"
 
 type Press = (e: { repeat: boolean; target: { closest: () => unknown } }) => unknown
 
-const { El, dialog, notices } = vi.hoisted(() => {
+const { El, dialog, notices, other } = vi.hoisted(() => {
   class El {
     children: El[] = []
     onclick = () => {}
@@ -33,7 +33,7 @@ const { El, dialog, notices } = vi.hoisted(() => {
       return this.children.map((el) => el.button(label)).find(Boolean)
     }
   }
-  return { El, dialog: { content: new El(), keys: new Map<string, Press>() }, notices: [] as string[] }
+  return { El, dialog: { content: new El(), keys: new Map<string, Press>() }, notices: [] as string[], other: { plugin: "" } }
 })
 
 vi.mock("obsidian", () => {
@@ -79,6 +79,8 @@ vi.mock("obsidian", () => {
   const render = async (_: unknown, markdown: string, el: InstanceType<typeof El>) => {
     await new Promise((resolve) => setTimeout(resolve, 2))
     el.text = markdown
+    if (other.plugin === "fails") throw new Error("Another plugin")
+    if (other.plugin === "never ends") await new Promise(() => {})
   }
   return { TFile, Plugin, Modal, Component, MarkdownView, MarkdownRenderer: { render }, Notice, debounce: (f: () => void) => f }
 })
@@ -126,7 +128,7 @@ async function openReview(notes: Record<string, string | Buffer>, isRead = true)
   const ratings = () => log().map((e) => (e.undo ? `undo ${log().find((x) => x.id === e.undo).key}` : `${e.key} ${e.rating}`))
   return { ...fake, plugin, ratings }
 }
-const shows = (text: string) => vi.waitFor(() => expect(dialog.content.all()).toContain(text))
+const shows = (text: string) => vi.waitFor(() => expect(dialog.content.all()).toContain(text), 3000)
 const press = (key: string, { repeat = false, button = undefined as unknown } = {}) => dialog.keys.get(key)!({ repeat, target: { closest: () => button } })
 async function reveal(question: string) {
   await shows(question)
@@ -323,6 +325,16 @@ it("does not take the second tap on Show answer for a grade", async () => {
   dialog.content.button("1 Again")!.onclick()
   await pause(30)
   expect(ratings()).toEqual([])
+})
+
+it.each(["fails", "never ends"])("goes on when another plugin that draws the cards %s", async (how) => {
+  other.plugin = how
+  onTestFinished(() => void (other.plugin = ""))
+  const { ratings } = await openReview({ "Bio.md": TWO })
+  await reveal("Nucleus")
+  press("3")
+  await shows("Ribosome")
+  expect(ratings()).toEqual(["g-aaaaaa:f 3"])
 })
 
 it("undoes only grades of this review, also one that is still being saved", async () => {
