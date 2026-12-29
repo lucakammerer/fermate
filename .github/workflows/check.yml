@@ -14,63 +14,59 @@ defaults:
     working-directory: programs
 
 jobs:
-  typescript:
+  names:
     strategy:
       fail-fast: false
       matrix:
-        tree: [site, programs]
-        proofs: ["large", "again stopping"]
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: programs }
+      - uses: ./programs/.github/actions/setup
+      - run: rustup toolchain install && cargo build --locked -p fermate-server
+      - run: node --import tsx check/names.mjs ../programs rust
+
+  servers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: programs }
+      - uses: ./programs/.github/actions/setup
+      - run: for tree in site programs; do node --import tsx check/servers.mjs ../$tree ts ts 60 kill || echo "RESULT $tree ended with $?"; done
+
+  typescript:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with: { path: programs }
       - uses: ./programs/.github/actions/setup
-      - run: for proof in ${{ matrix.proofs }}; do timeout 700 node --import tsx check/proofs.mjs ../${{ matrix.tree }} ts $proof || echo "RESULT $proof ended with $?"; done
+      - run: |
+          for proof in cliundo target order; do for tree in site programs; do
+            timeout 200 node --import tsx check/proofs.mjs ../$tree ts $proof || echo "RESULT $tree $proof ended with $?"
+          done; done
 
   rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        tree: [site, programs]
-        proofs: ["large", "again stopping nolock"]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: ./programs/.github/actions/setup
-      # Built from the same commits by the first run.
-      - uses: actions/download-artifact@v7
-        with:
-          name: ${{ matrix.tree }}
-          path: built
-          run-id: 52491497628
-          github-token: ${{ github.token }}
-      - run: |
-          mkdir -p ../${{ matrix.tree }}/target/debug && install -m 755 ../built/fermate-server ../${{ matrix.tree }}/target/debug/fermate-server
-          for proof in ${{ matrix.proofs }}; do timeout 700 node --import tsx check/proofs.mjs ../${{ matrix.tree }} rust $proof || echo "RESULT $proof ended with $?"; done
-
-  move:
-    strategy:
-      fail-fast: false
-      matrix:
-        pause: [6, 30, 100]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with: { path: programs }
       - uses: ./programs/.github/actions/setup
-      - run: for tree in site programs; do timeout -s KILL 100 node --import tsx check/race.mjs ../$tree move 45 ${{ matrix.pause }} || echo "RESULT $tree ${{ matrix.pause }} ended with $?"; done
-
-  speed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v7
-        with: { path: programs }
-      - uses: ./programs/.github/actions/setup
+      # Built from the same commit by the first run.
+      - uses: actions/download-artifact@v7
+        with:
+          name: programs
+          path: built
+          run-id: 52491497628
+          github-token: ${{ github.token }}
       - run: |
-          pnpm exec tsx scripts/gates.ts $RUNNER_TEMP/notes 2>&1 | head -40 || true
-          for i in 1 2; do for tree in site programs; do node --import tsx check/speed.mjs ../$tree $RUNNER_TEMP/notes || echo "RESULT $tree ended with $?"; done; done
+          mkdir -p target/debug && install -m 755 ../built/fermate-server target/debug/fermate-server
+          timeout 200 node --import tsx check/proofs.mjs ../programs rust order

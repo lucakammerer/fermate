@@ -172,6 +172,68 @@ const proofs = {
     result("grade, save, grade, save:", all, "in the log", reviews(dir).length, "ids in the note", (readFileSync(join(dir, "a.md"), "utf8").match(/\^g-/g) ?? []).length, JSON.stringify(readFileSync(join(dir, "b.md"), "utf8")))
     await stop(s)
   },
+  /** "u" in the terminal, after another program added a review. The two steps are those of packages/cli/src/review.ts. */
+  async cliundo() {
+    const { core } = await import("./common.mjs")
+    const { Vault } = await core(tree)
+    const dir = vaultWith({ "a.md": "- One >> 1 ^g-aaaaaa\n- Two >> 2 ^g-bbbbbb\n" })
+    const [terminal, app] = [await Vault.open(dir), await Vault.open(dir)]
+    await terminal.grade("g-aaaaaa:f", 3, { id: "terminal" })
+    await app.grade("g-bbbbbb:f", 3, { id: "app" })
+    const last = terminal.reviewEntries().at(-1)
+    if (last.id === "terminal") await terminal.undo()
+    result("the terminal takes back", reviews(dir).flatMap((e) => e.undo ?? []), "and should take back terminal")
+    for (const v of [terminal, app]) await v.close()
+  },
+  /** Requests for the same note that arrive one after the other while the lock is held. */
+  async order() {
+    const at = "path=a.md"
+    const steps = {
+      save: (s, hash) => s.ask("PUT", "/api/file", { path: "a.md", content: "# A\n- typed\n", baseHash: hash }),
+      trash: (s) => s.ask("DELETE", `/api/file?${at}`),
+      rename: (s) => s.ask("POST", "/api/rename", { from: "a.md", to: "b.md" }),
+      append: (s) => s.ask("POST", "/api/append", { path: "a.md", markdown: "- added" }),
+      grade: async (s) => s.ask("POST", "/api/grade", { key: (await s.ask("GET", "/api/due")).data[0].key, rating: 3, id: "x", reps: 0 }),
+    }
+    for (const names of [["save", "trash"], ["trash", "save"], ["rename", "save"], ["save", "rename"], ["rename", "append"], ["grade", "trash"], ["grade", "rename"], ["grade", "save"], ["rename", "grade"]]) {
+      const dir = vaultWith({ "a.md": "# A\n- Nucleus >> DNA\n" })
+      const s = await serve(kind, tree, dir)
+      const { hash } = (await s.ask("GET", `/api/file?${at}`)).data
+      const held = await hold(dir, 700)
+      const all = []
+      for (const n of names) {
+        all.push(steps[n](s, hash))
+        await sleep(150)
+      }
+      const statuses = (await Promise.all(all)).map((r) => r.status)
+      await held.done
+      const { allFiles } = await import("./common.mjs")
+      const notes = Object.fromEntries(allFiles(dir).map((p) => [p, readFileSync(join(dir, p), "utf8").replace(/g-\w{6}/, "g-id")]))
+      result(names.join(", then "), statuses, notes, "reviews", reviews(dir).length)
+      await stop(s, "SIGKILL")
+    }
+  },
+  /** Another program makes a file with the new name right when a note gets it. */
+  async target() {
+    const { core } = await import("./common.mjs")
+    const { Vault } = await core(tree)
+    const dir = vaultWith({ "x.md": "x\n" })
+    const v = await Vault.open(dir)
+    const p = node("taker.mjs", [dir])
+    await p.says("running")
+    let refused = 0
+    for (let i = 0; i < 2500; i++) {
+      await v.write(`s${i}.md`, `- ours ${i}\n`, null)
+      await v.rename(`s${i}.md`, `t${i}.md`).catch(() => refused++)
+      await new Promise((r) => setTimeout(r, 1))
+    }
+    p.stdin.write("stop")
+    await p.done
+    const taken = p.text.split("\n").filter((l) => l.startsWith("- theirs"))
+    const ours = Array.from({ length: 2500 }, (_, i) => `- ours ${i}`)
+    result(`2500 renames, ${refused} refused, ${taken.length} files made by the other program, ${missing(dir, taken).length} of them lost, ${missing(dir, ours).length} of ours lost`)
+    await v.close()
+  },
   /** The server is told to stop while a write waits. */
   async stopping() {
     const dir = vaultWith({ "a.md": "# A\n" })
