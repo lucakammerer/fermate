@@ -101,8 +101,9 @@ async function setUp(name, command, serviceWorkers = "allow") {
   await startServer()
   const visitor = await browser.newContext({ locale: "en-US", serviceWorkers })
   const urlOf = (path) => `http://127.0.0.1:${port}/note/${encodeURIComponent(path)}`
-  const visit = async (path) => {
+  const visit = async (path, prepare) => {
     const tab = await visitor.newPage()
+    await prepare?.(tab)
     tab.on("pageerror", (e) => failures.push(`${name}: a page says ${e.message}`))
     // Once its events connect, a page saves at once what is typed by then, and the rest after that.
     await tab.goto(urlOf(path), { waitUntil: "networkidle" })
@@ -277,6 +278,18 @@ for (const [name, command] of Object.entries(servers).filter(([n]) => !only || n
           await tab.close()
         }
       }
+    },
+    async "code that is loaded ahead"() {
+      const { visit } = await start("block")
+      let broken
+      const tab = await visit("Other.md", (tab) => {
+        broken = tab.waitForEvent("requestfailed")
+        return tab.route("**/assets/Pdf-*.css", (route) => route.abort())
+      })
+      await broken
+      await sleep(500)
+      check(!failures.some((text) => text.includes("preload")), "a page that loses its connection while it loads the code of other pages has no error")
+      await tab.close()
     },
   }
   // Each has its own server, so they do not wait for each other.
