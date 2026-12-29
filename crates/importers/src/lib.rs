@@ -1,6 +1,7 @@
 //! Reads the exports of other programs, a folder or a zip file. What would be added to a vault is an
 //! `ImportPlan`, nothing is written.
 
+mod links;
 mod logseq;
 mod notion;
 mod remnote;
@@ -10,10 +11,12 @@ mod text;
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
+use fermate_core::app_name;
+use fermate_core::import::join;
 use fermate_core::markdown::strip_extension;
 use fermate_core::plan::{ImportPlan, PlannedFile};
 
-use source::{Files, read_source};
+use source::{Exported, read_source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -66,34 +69,46 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// The files go to the folder `into` of the vault, or to one with the name of the other program.
 pub fn import(kind: Kind, source: &Path, into: Option<&str>) -> Result<ImportPlan> {
-    let files = read_source(source)?;
+    let source = read_source(source)?;
+    let has_files = !source.files.is_empty();
     let into = into.unwrap_or_else(|| kind.default_folder());
-    Ok(match kind {
-        Kind::RemNote => remnote::import(files, into),
-        Kind::Logseq => logseq::import(files, into),
-        Kind::Notion => notion::import(files, into),
-        Kind::Markdown => import_markdown(files, into),
-    })
+    let mut plan = match kind {
+        Kind::RemNote => remnote::import(source.files, into),
+        Kind::Logseq => logseq::import(source.files, into),
+        Kind::Notion => notion::import(source.files, into),
+        Kind::Markdown => import_markdown(source.files, into),
+    };
+    let skipped = source.skipped.iter();
+    plan.warnings
+        .extend(skipped.map(|file| format!("Skipped {file}")));
+    if !has_files {
+        plan.warnings.push("No files found".to_owned());
+    }
+    Ok(plan)
 }
 
-fn import_markdown(files: Files, into: &str) -> ImportPlan {
+fn import_markdown(files: Exported, into: &str) -> ImportPlan {
     let mut plan = ImportPlan::default();
     for (path, data) in files {
-        let path = with_extension(&path, "markdown", ".md").unwrap_or(path);
-        plan.files.push(planned(into, &path, data));
-    }
-    if plan.files.is_empty() {
-        plan.warnings.push("No files found".to_owned());
+        // Fermate hides names that start with a dot. All others stay, because links use them.
+        let names = path.split('/').map(|name| match name.strip_prefix('.') {
+            Some(rest) => format!("-{rest}"),
+            None => name.to_owned(),
+        });
+        let visible = names.collect::<Vec<_>>().join("/");
+        if visible != path {
+            plan.warnings.push(format!(
+                "{path} becomes {visible}, because {} hides names that start with a dot.",
+                app_name()
+            ));
+        }
+        let target = with_extension(&visible, "markdown", ".md").unwrap_or(visible);
+        plan.files.push(planned(join(into, &target), data));
     }
     plan
 }
 
-fn planned(into: &str, path: &str, content: impl Into<Vec<u8>>) -> PlannedFile {
-    let parts = [into, path].into_iter().filter(|part| !part.is_empty());
-    let mut path = parts.collect::<Vec<_>>().join("/");
-    while path.contains("//") {
-        path = path.replace("//", "/");
-    }
+fn planned(path: String, content: impl Into<Vec<u8>>) -> PlannedFile {
     PlannedFile {
         path,
         content: content.into(),

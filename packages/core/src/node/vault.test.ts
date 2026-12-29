@@ -164,6 +164,55 @@ describe("vault", () => {
     expect((await v.grade(queue[1].key, 3)).line).toBe(0)
   })
 
+  const equal = "- Nucleus >> DNA\n"
+  // The lines that the reviews of the cards from before count for. No line: the review is refused.
+  it.each([
+    ["was added", `${equal}\n# B\n\n${equal}`, `${equal}\n${equal}\n# B\n\n${equal}`, [undefined, undefined]],
+    ["was deleted", `${equal}- RNA\n${equal}`, `- RNA\n${equal}`, [undefined, undefined]],
+    ["was replaced", `# A\n${equal}# B\n${equal}`, `# B\n${equal}# C\n${equal}`, [undefined, 1]],
+    ["was moved", `# A\n${equal}# B\n${equal}`, `# B\n${equal}# A\n${equal}`, [3, 1]],
+    ["has other answers", "# A\n- Parts >>>\n  - a\n# B\n- Parts >>>\n  - b\n", "# B\n- Parts >>>\n  - b\n# A\n- Parts >>>\n  - a\n", [4, 1]],
+    ["got a heading and a line below", `${equal}- Nucleus >> DNA`, `# Cell\n${equal}${equal}- Membrane >> lipids\n`, [1, 2]],
+  ])("counts no review for another card with the same text when one %s", async (_, before, after, lines) => {
+    for (const [i, line] of lines.entries()) {
+      const dir = vaultWith({ "Bio.md": before })
+      const v = await open(dir)
+      const { key } = v.cards()[i]
+      writeFileSync(join(dir, "Bio.md"), after)
+      if (line !== undefined) expect((await v.grade(key, 3)).line).toBe(line)
+      else {
+        await expect(v.grade(key, 3)).rejects.toThrow()
+        expect(readFileSync(join(dir, "Bio.md"), "utf8")).toBe(after)
+        expect(v.reviewEntries()).toHaveLength(0)
+      }
+    }
+  })
+
+  it("forgets the key from before the first review of a card when another card has it", async () => {
+    const cloze = "- {{Nucleus}} holds {{DNA}}\n"
+    const v = await open(vaultWith({ "Bio.md": cloze }))
+    const [first, second] = v.cards().map((c) => c.key)
+    const { blockId } = await v.grade(first, 3)
+    await v.updateBlock(blockId!, "{{Nucleus}} contains {{DNA}}")
+    await v.append("Bio.md", cloze)
+    expect(v.cards().map((c) => c.key)).toContain(second)
+    await v.edit("Bio.md", (note) => note.replace(cloze, "- {{Nucleus}} stores {{DNA}}\n"))
+    await expect(v.grade(second, 3)).rejects.toThrow()
+  })
+
+  it("keeps the reviews of cards with the same text from an older version", async () => {
+    const log = [1, 2].map((day) => reviewLine(`r-${day}`, `2026-10-0${day}`)).join("")
+    const dir = vaultWith({ "Bio.md": `${equal}${CARD}${equal}`, ".fermate/reviews.jsonl": log })
+    await (await Vault.open(dir)).close()
+    const index = new DatabaseSync(join(dir, ".fermate/index.db"))
+    index.exec(`UPDATE cards SET key = 'h-' || rowid || ':f', data = json_set(data, '$.key', 'h-' || rowid || ':f', '$.tempId', 'h-' || rowid) WHERE key <> '${KEY}'; PRAGMA user_version = 31`)
+    index.close()
+    const v = await open(dir)
+    expect(v.cards().map((c) => v.state(c.key)?.history.length ?? 0)).toEqual([0, 2, 0])
+    for (const { key } of v.cards().filter((c) => !c.blockId)) await v.grade(key, 3)
+    expect(v.cards().map((c) => v.state(c.key)?.history.length)).toEqual([1, 2, 1])
+  })
+
   it("applies concurrent block updates to one file without losing any", async () => {
     const dir = copyDemo()
     const path = "Inbox.md"
@@ -2436,6 +2485,56 @@ aliases: ['${"`"}', DNA]
     expect(preview(v, "open").markdown).toBe("$$\nx ^2")
     expect(v.cards().map((c) => c.back)).toEqual([formula])
     expect(tagged(v, "sum").lines.map((l) => l.text)).toEqual(["- #sum $$ x ^2"])
+  })
+
+  it("offers no mention where a link would break something", async () => {
+    const text = [
+      "## The cell",
+      "see [the wall of the\ncell](https://x.org/a) now",
+      "A fact.[^cell] and [text][cell]",
+      "[^cell]: Source",
+      "[cell]: wall.pdf 'The cell'",
+      '[a](wall(1).pdf "The cell") and [the `x` cell](<my wall.pdf>)',
+      "[![wall](a.png) of a cell](b.pdf)",
+      "> [!cell] Osmosis",
+      "cell@example.com, www.cell.com",
+      "[[wall of a cell",
+      "[cell and !cell and $x$ \\cell",
+    ].join("\n\n")
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": text }))
+    expect(unlinked(v, "Cell.md")).toEqual([])
+    for (let line = 0; line < 22; line++) await linkMention(v, "a.md", line, "Cell.md")
+    expect(v.read("a.md").content).toBe(text)
+  })
+
+  it("links the mention behind a label and in the text of a footnote or callout", async () => {
+    const text = "- [ ] [wall](a.pdf) (cell)\n\n[^1]: The cell\n\n> [!note] The cell\n> \\[a cell\n"
+    const v = await open(vaultWith({ "Cell.md": "", "a.md": text }))
+    expect(unlinked(v, "Cell.md").map((m) => m.line)).toEqual([0, 2, 4, 5])
+    for (const line of [0, 2, 4, 5]) await linkMention(v, "a.md", line, "Cell.md")
+    expect(v.read("a.md").content).toBe(text.replaceAll("cell", "[[Cell|cell]]"))
+    expect(v.backlinks("Cell.md")).toHaveLength(4)
+  })
+
+  it("offers no mention of a name that no link can hold", async () => {
+    const text = "Algebra and Physics] now\n"
+    const v = await open(vaultWith({ "[SS24] Maths.md": "# Algebra\n", "B.md": "# Physics] now\n", "a.md": text }))
+    for (const path of ["[SS24] Maths.md", "B.md"]) {
+      expect(unlinked(v, path)).toEqual([])
+      await linkMention(v, "a.md", 0, path)
+    }
+    expect(v.read("a.md").content).toBe(text)
+  })
+
+  it("previews the section of a heading as Obsidian links to it", async () => {
+    const note = "intro\n## Definition: Cell (a/b)\nthe unit\n## Wall\n### Parts\nof the wall\n## C# parts\nsharp\n### Parts\nof C\n"
+    const v = await open(vaultWith({ "Cell.md": note }))
+    const markdown = (anchor: string) => preview(v, `Cell#${anchor}`).markdown
+    expect(markdown("Definition Cell (a b)")).toBe("the unit")
+    expect(markdown("C# parts")).toBe("sharp\n### Parts\nof C")
+    expect(markdown("C parts#Parts")).toBe("of C")
+    expect(markdown("Wall#Parts")).toBe("of the wall")
+    expect(markdown("Parts#Wall")).toBe(note.trim())
   })
 
   it("keeps the ids, tags and links on a line when a mention is linked", async () => {

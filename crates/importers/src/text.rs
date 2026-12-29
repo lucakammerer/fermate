@@ -2,19 +2,12 @@
 //! in the core.
 
 use fermate_core::markdown::is_space;
+use serde_json::Value;
 
 /// `TextDecoder` in JavaScript, which removes a byte order mark.
 pub fn decode(bytes: &[u8]) -> String {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     String::from_utf8_lossy(bytes).into_owned()
-}
-
-pub fn text(bytes: &[u8]) -> String {
-    without_mark(&decode(bytes)).to_owned()
-}
-
-pub fn without_mark(text: &str) -> &str {
-    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 pub fn is_line_end(c: char) -> bool {
@@ -24,10 +17,6 @@ pub fn is_line_end(c: char) -> bool {
 /// `\w` in JavaScript.
 pub fn is_word(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric()
-}
-
-pub fn is_reserved(c: char) -> bool {
-    matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')
 }
 
 /// At most one blank line after the other.
@@ -91,4 +80,9 @@ pub fn decode_uri_component(text: &str) -> Option<String> {
         decoded.extend_from_slice(rest.as_bytes());
     }
     String::from_utf8(decoded).ok()
+}
+
+/// A text in JSON, which is also one in YAML.
+pub fn quoted(text: &str) -> String {
+    Value::from(text).to_string()
 }

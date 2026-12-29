@@ -1,5 +1,5 @@
-import { blockTempIds } from "./cards"
-import { type Block, isCodeItem, parseBlocks, splitLines, stripEol } from "./markdown"
+import { cardsFromNote } from "./cards"
+import { type Block, isCodeItem, parseBlocks, parseNote, splitLines, stripEol } from "./markdown"
 
 export class EncodingError extends Error {
   constructor(path: string) {
@@ -72,17 +72,18 @@ export function lineEnding(source: string): string {
 export function assignIds(path: string, source: string, tempIds: string[]): { source: string; ids: Map<string, string> } {
   const ids = new Map<string, string>()
   const wanted = new Set(tempIds)
-  const blocks = parseBlocks(source)
-  const temps = blockTempIds(path, source, blocks)
+  const note = parseNote(path, source)
+  const temps = new Map(cardsFromNote(path, note).map((c) => [c.line, c.tempId]))
   let out = ""
   let at = 0
-  blocks.forEach((b, i) => {
-    if (b.id || !wanted.has(temps[i])) return
+  for (const b of note.blocks) {
+    const temp = temps.get(b.line)
+    if (b.id || b.kind === "blank" || !temp || !wanted.has(temp)) continue
     const id = newBlockId()
     const place = idPlace(source, b)
     out += `${source.slice(at, place)} ^${id}`
     at = place
-    ids.set(temps[i], id)
-  })
+    ids.set(temp, id)
+  }
   return { source: out + source.slice(at), ids }
 }

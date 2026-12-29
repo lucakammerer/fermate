@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use exports::{Export, edit_headers, export, fixtures, write_folder, zipped, zipped_with};
-use fermate_core::plan::{Action, ImportPlan, apply_plan, resolve_plan};
+use fermate_core::plan::{Action, ImportPlan, PlannedFile, apply_plan, resolve_plan};
 use fermate_core::vault::Vault;
 use fermate_importers::{Kind, import};
 use jiff::tz::TimeZone;
@@ -48,6 +48,15 @@ fn remnote_text_becomes_an_outline_of_cards() {
         plan["RemNote/Bio.md"],
         "- Mitose >> Zellteilung\n- Meiose >>>\n  - Reduktionsteilung\n  - Keimzellen\n- Hund <> dog\n"
     );
+}
+
+#[test]
+fn code_after_a_lone_carriage_return_and_private_letters_stay() {
+    let source = TempDir::new().unwrap();
+    let note = "see ` x\r~~~\nWORDS\n~~~ ` more \u{e001}5\u{e002} `\u{e001}0\u{e002}`\n";
+    write_folder(source.path(), &export([("P.md", note)]));
+    let plan = contents(import(Kind::RemNote, source.path(), None).unwrap());
+    assert_eq!(plan["RemNote/P.md"], note);
 }
 
 #[test]
@@ -134,27 +143,22 @@ fn nothing_is_written_outside_of_the_vault() {
     ];
     let source = write_zip(&dir, &zipped(&export(names.map(|name| (name, "text")))));
     let plan = import(Kind::Markdown, &source, None).unwrap();
-    assert_eq!(
-        paths(&plan),
-        [
-            "Imported/ok.md",
-            "Imported/up.md",
-            "Imported/x\\..\\..\\..\\up.md"
-        ]
-    );
-    let error = apply_plan(&mut open(&vault), &plan).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Invalid path: Imported/x\\..\\..\\..\\up.md"
-    );
-    assert!(!vault.join("Imported").exists());
+    assert_eq!(paths(&plan), ["Imported/ok.md", "Imported/up.md"]);
+    for name in ["../../up.md", "x/../../../up.md"] {
+        let warning = format!("Skipped {name}, which leads out of the export");
+        assert!(plan.warnings.contains(&warning), "{:?}", plan.warnings);
+    }
+    apply_plan(&mut open(&vault), &plan).unwrap();
 
     // Logseq escapes the slashes in the name of a page.
     let page = export([("a.md", "text"), ("pages/x%2F..%2F..%2F..%2Fup.md", "text")]);
     let source = write_zip(&dir, &zipped(&page));
     let plan = import(Kind::Logseq, &source, None).unwrap();
-    assert_eq!(paths(&plan), ["Logseq/a.md", "Logseq/x/../../../up.md"]);
-    assert!(apply_plan(&mut open(&vault), &plan).is_err());
+    assert_eq!(paths(&plan), ["Logseq/a.md", "Logseq/x/-/-/-/up.md"]);
+    apply_plan(&mut open(&vault), &plan).unwrap();
+    let outside: Vec<_> = fs::read_dir(dir.path().join("a/b")).unwrap().collect();
+    assert_eq!(outside.len(), 1);
+    assert!(!dir.path().join("a/up.md").exists());
 }
 
 #[cfg(unix)]
@@ -171,6 +175,9 @@ fn links_in_a_folder_are_left_out() {
     link(source.path(), "loop");
     let plan = import(Kind::Markdown, source.path(), None).unwrap();
     assert_eq!(paths(&plan), ["Imported/a.md"]);
+    let skipped =
+        ["file.md", "folder", "loop"].map(|n| format!("Skipped {n}, a link to another place"));
+    assert_eq!(plan.warnings, skipped);
 }
 
 /// Other systems have no such names.
@@ -299,53 +306,60 @@ fn names_that_are_not_unicode_are_read_as_well_as_possible() {
 }
 
 #[test]
-fn rems_that_contain_each_other_give_a_warning() {
+fn rems_that_contain_each_other_are_written_once() {
     let rem = |id: &str, key: Value, children: Value| json!({ "_id": id, "key": key, "children": children });
     let reference = |id: &str| json!({ "i": "q", "_id": id });
     let fine = rem("fine", json!(["Fine"]), json!(["leaf"]));
     let leaf = json!({ "_id": "leaf", "key": ["leaf"], "parent": "fine" });
-    // Each level doubles the text, or only the work.
-    let doubled = |key: fn(usize) -> Value, children: fn(usize) -> Value| {
-        let levels = (0..64).map(|i| json!({ "_id": i.to_string(), "key": key(i), "children": children(i), "parent": if i == 0 { "" } else { "0" } }));
-        levels.collect::<Vec<_>>()
-    };
-    let next_twice = |i: usize| json!([(i + 1).to_string(), (i + 1).to_string()]);
-    let cases = [
-        vec![rem("a", json!(["A"]), json!(["a"]))],
-        vec![
-            rem("a", json!(["A"]), json!(["b"])),
-            json!({ "_id": "b", "children": ["b"], "parent": "a" }),
-        ],
-        vec![rem("a", json!([reference("a")]), json!(["leaf"]))],
-        doubled(|_| json!(["A"]), next_twice),
-        doubled(
-            |i| match i {
-                0 => json!(["A"]),
-                _ => Value::Null,
-            },
-            next_twice,
-        ),
-        doubled(
-            |i| {
-                let next = json!({ "i": "q", "_id": (i + 1).to_string() });
-                json!([next, next])
-            },
-            |_| json!(["1"]),
-        ),
-    ];
-    for (i, case) in cases.into_iter().enumerate() {
+    let plan_of = |rems: Vec<Value>| {
         let source = TempDir::new().unwrap();
         let docs: Vec<Value> = [fine.clone(), leaf.clone()]
             .into_iter()
-            .chain(case)
+            .chain(rems)
             .collect();
         let json = json!({ "docs": docs }).to_string();
         write_folder(source.path(), &export([("rem.json", &json)]));
-        let plan = import(Kind::RemNote, source.path(), None).unwrap();
-        assert_eq!(paths(&plan), ["RemNote/Fine.md"], "case {i}");
-        assert_eq!(
-            plan.warnings,
-            ["Could not read rem.json as a RemNote JSON export"]
-        );
+        import(Kind::RemNote, source.path(), None).unwrap()
+    };
+    // Each level doubles the text of an outline that follows all children.
+    let doubled = (0..64).map(|i| json!({ "_id": i.to_string(), "key": ["A"], "children": [(i + 1).to_string(), (i + 1).to_string()], "parent": if i == 0 { "" } else { "0" } }));
+    let cases = [
+        (vec![rem("a", json!(["A"]), json!(["a"]))], 2),
+        (
+            vec![
+                rem("a", json!(["A", reference("b")]), json!(["b"])),
+                json!({ "_id": "b", "key": [reference("a")], "children": ["b"], "parent": "a" }),
+            ],
+            2,
+        ),
+        (doubled.collect(), 64),
+        // A depth that would end the program if it was followed on the stack.
+        (
+            (0..5_000).map(|i| json!({ "_id": i.to_string(), "key": ["A"], "children": [(i + 1).to_string()], "parent": if i == 0 { "" } else { "0" } })).collect(),
+            5_000,
+        ),
+    ];
+    for (i, (case, lines)) in cases.into_iter().enumerate() {
+        let plan = plan_of(case);
+        assert_eq!(plan.warnings, Vec::<String>::new(), "case {i}");
+        let text = |file: &PlannedFile| String::from_utf8(file.content.clone()).unwrap();
+        let written: String = plan.files.iter().map(text).collect();
+        assert!(written.contains("# Fine\n\n- leaf\n"), "case {i}");
+        let count = written
+            .lines()
+            .filter(|line| line.starts_with("# A") || line.trim_start().starts_with("- "))
+            .count();
+        assert!(count >= lines, "case {i}: {count} lines");
+        assert!(count <= lines + 64, "case {i}: {count} lines");
     }
+
+    // A name that would have 60 to the power of 5 parts.
+    let mut many = vec![reference("a"); 60];
+    many.push(json!("x"));
+    let plan = plan_of(vec![
+        rem("a", many.into(), json!(["b"])),
+        json!({ "_id": "b", "key": ["y"], "parent": "a" }),
+    ]);
+    assert_eq!(plan.warnings, Vec::<String>::new());
+    assert!(plan.files.iter().all(|file| file.content.len() < 100_000));
 }
