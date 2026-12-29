@@ -531,10 +531,31 @@ export const clozeSpans = (masked: string) => [...masked.matchAll(CLOZE)].filter
 
 export const maskClozes = (masked: string) => maskWith(masked, CLOZE)
 
-const LABEL = new RegExp(`\\[[^\\]${MASK}]*(?:${MASK}|(?<open>))`, "g")
+/** The definition of where a reference leads. */
+const DEFINITION = /\[(?!\^)[^\][\n]*\]:[^\n]*/g
+/** What an open `[[` could take in, a word that a link must not begin with, a tag or a block id. */
+const UNLINKABLE = /\[\[[^\n]*|[[!\\][\p{L}\p{N}]+|#[\p{L}\p{N}\p{M}_/-]+|[ \t]\^[A-Za-z0-9-]+[^\S\n]*(?=\n|$)/gu
 
-/** Also masks the labels of links, tags and the block id in a line from `maskInline`, which a link in them would break. */
-export const maskUnlinkable = (masked: string) => maskWith(maskWith(masked, LABEL), /#[\p{L}\p{N}\p{M}_/-]+|[ \t]\^[A-Za-z0-9-]+\s*$/gu)
+/** Like `maskInline`, but also masks what another link would break: labels, footnotes and callout types, addresses, tags and block ids. */
+export function maskUnlinkable(text: string): string {
+  // `maskInline` takes the bracket before a target for a part of it.
+  const inline = maskInline(text).replaceAll(MASK, (m, at: number) => (text.startsWith("](", at) ? "]" : m))
+  const s = maskWith(inline, DEFINITION)
+  const open: number[] = []
+  const outer: { start: number; end: number }[] = []
+  for (const { 0: bracket, index } of s.matchAll(/\\[^]|[[\]]/g)) {
+    if (bracket === "[") open.push(index)
+    const start = bracket === "]" ? open.pop() : undefined
+    if (start === undefined) continue
+    while (outer.length && outer.at(-1)!.start > start) outer.pop()
+    outer.push({ start, end: index + 1 })
+  }
+  let masked = ""
+  for (const { start, end } of outer) masked += s.slice(masked.length, start) + MASK.repeat(end - start)
+  masked += s.slice(masked.length)
+  const words = masked.replace(/\S+/g, (word) => (/@|www\./.test(word) ? MASK.repeat(word.length) : word))
+  return maskWith(words, UNLINKABLE)
+}
 
 const WIKILINK = /(!?)\[\[([^\]\n]*)(\]\])?/g
 /** Without an extension it can also be `P[X](t)` in a formula. */
@@ -729,6 +750,24 @@ function toJson(v: unknown): unknown {
 export function basename(path: string): string {
   const name = path.split("/").pop() ?? path
   return name.replace(/\.md$/i, "")
+}
+
+const withoutPunctuation = (heading: string) => heading.replace(/[\s!"#$%&()*+,./:;<=>?@[\\\]^`{|}~]+/g, " ").trim().toLowerCase()
+
+/** The index of the heading that a link means. Obsidian leaves out punctuation and can name the headings above it first, as in `Cell#Parts#Wall`. */
+export function headingAt(blocks: Block[], anchor: string): number {
+  const exact = blocks.findIndex((b) => b.kind === "heading" && b.text.trim().toLowerCase() === anchor.trim().toLowerCase())
+  if (exact >= 0) return exact
+  const nested = (names: string[]) => {
+    let at = -1
+    for (const name of names.map(withoutPunctuation).filter(Boolean)) {
+      at = blocks.findIndex((b, i) => i > at && b.kind === "heading" && withoutPunctuation(b.text) === name)
+      if (at < 0) break
+    }
+    return at
+  }
+  const whole = nested([anchor])
+  return whole >= 0 ? whole : nested(anchor.split("#"))
 }
 
 /** For text that stands with every line or card below it, which would otherwise take a hundred times the size of the note. */

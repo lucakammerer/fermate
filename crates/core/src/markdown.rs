@@ -956,22 +956,74 @@ pub fn mask_inline(text: &str) -> String {
     mask(&masked, html_tag)
 }
 
-/// The label of a link, a tag or the block id at the start of what is left of a line from
-/// `mask_inline`. Another link in them would break them.
-pub(crate) fn unlinkable() -> impl FnMut(&str) -> Option<usize> {
-    let mut end = Ahead::default();
-    move |s| {
-        if let Some(label) = s.strip_prefix('[') {
-            return end.closed(s, label, |c| matches!(c, ']' | '\u{1}'), "\u{1}");
-        }
-        if let Some(tag) = s.strip_prefix('#') {
-            let rest = tag.trim_start_matches(is_tag_char);
-            return (rest.len() < tag.len()).then(|| s.len() - rest.len());
-        }
-        let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
-        let rest = id.trim_start_matches(is_id_char);
-        (rest.len() < id.len() && is_blank(rest)).then_some(s.len())
+/// Like `mask_inline`, but also masks what another link would break: labels, footnotes and callout
+/// types, addresses, tags and block ids.
+pub(crate) fn mask_unlinkable(text: &str) -> String {
+    let mut masked = mask_inline(text);
+    for (at, _) in text.match_indices("](") {
+        // `mask_inline` takes this bracket for a part of the target.
+        masked.replace_range(at..=at, "]");
     }
+    let masked = mask(&masked, definition);
+    let masked = mask_ranges(&masked, outer_brackets(&masked));
+    let words = masked.split_inclusive(is_space).map(|word| {
+        let end = trim_end(word).len();
+        match word.contains('@') || word.contains("www.") {
+            true => "\u{1}".repeat(end) + &word[end..],
+            false => word.to_owned(),
+        }
+    });
+    mask(&words.collect::<String>(), unlinkable)
+}
+
+/// The definition of where a reference leads.
+fn definition(s: &str) -> Option<usize> {
+    let label = s
+        .strip_prefix('[')
+        .filter(|label| !label.starts_with('^'))?;
+    let end = label.find(['[', ']', '\n'])?;
+    let is_definition = label[end..].starts_with("]:");
+    is_definition.then(|| s.find('\n').unwrap_or(s.len()))
+}
+
+fn outer_brackets(text: &str) -> Vec<Range<usize>> {
+    let mut open = Vec::new();
+    let mut outer: Vec<Range<usize>> = Vec::new();
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => open.push(at),
+            ']' => {
+                let Some(start) = open.pop() else { continue };
+                while outer.pop_if(|inside| inside.start > start).is_some() {}
+                outer.push(start..at + 1);
+            }
+            _ => {}
+        }
+    }
+    outer
+}
+
+/// What an open `[[` could take in, a word that a link must not begin with, a tag or a block id.
+fn unlinkable(s: &str) -> Option<usize> {
+    if s.starts_with("[[") {
+        return Some(s.find('\n').unwrap_or(s.len()));
+    }
+    if let Some(word) = s.strip_prefix(['[', '!', '\\']) {
+        let rest = word.trim_start_matches(is_letter_or_number);
+        return (rest.len() < word.len()).then(|| s.len() - rest.len());
+    }
+    if let Some(tag) = s.strip_prefix('#') {
+        let rest = tag.trim_start_matches(is_tag_char);
+        return (rest.len() < tag.len()).then(|| s.len() - rest.len());
+    }
+    let id = s.strip_prefix([' ', '\t'])?.strip_prefix('^')?;
+    let rest = id.trim_start_matches(is_id_char);
+    let end = rest.split('\n').next().unwrap_or_default();
+    (rest.len() < id.len() && is_blank(end)).then(|| s.len() - rest.len() + end.len())
 }
 
 /// `line` is the line of the note that `text` starts on.
