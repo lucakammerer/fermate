@@ -95,7 +95,8 @@ for (const url of reads(["Inbox.md", "Full 1.md"])) await timed(`full: ${url}`.s
 await timed("full: save", () => full("PUT", "file", { path: "Full 1.md", content: "- a >> b\n" }))
 await timed("full: rename Inbox, which all link to", () => full("POST", "rename", { from: "Inbox.md", to: "Inbox new.md" }))
 await timed("full: rename back", () => full("POST", "rename", { from: "Inbox new.md", to: "Inbox.md" }))
-await timed("full: course", () => full("PATCH", "courses", { path: (JSON.parse(await (await full("GET", "courses")).text())[0]).path, retention: 0.95 }))
+const [course] = await (await full("GET", "courses")).json()
+await timed("full: course", () => full("PATCH", "courses", { path: course.path, retention: 0.95 }))
 await timed("full: upload 1 MB", () => full("POST", "upload?name=a.pdf", new Uint8Array(1_000_000)))
 await timed("full: page", () => full("GET", "../"))
 // Twenty others push its database out, and it is opened again.

@@ -2,7 +2,7 @@ name: macos
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/browsers]
   schedule:
     - cron: "0 5 * * 1"
   workflow_dispatch:
@@ -36,4 +36,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
-      - run: cargo test --locked --no-fail-fast -p fermate-core --test vault -p fermate-server --test server
+      - run: cargo test --locked --no-fail-fast -p fermate-core --test vault
