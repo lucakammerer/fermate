@@ -1,0 +1,30 @@
+name: macos
+
+on:
+  push:
+    branches: [work/programs]
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run packages/core/src/node/vault.test.ts
+
+  rust:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: cargo test --locked -p fermate-core --test vault
