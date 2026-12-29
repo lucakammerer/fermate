@@ -2911,7 +2911,7 @@ aliases: ['${"`"}', DNA]
     const v = await open(dir)
     const copy = await start(
       `running()
-      while (!fs.existsSync(".go")) {}
+      while (!fs.existsSync(".go") && performance.now() < 20_000) {}
       for (let i = 101; i < 500; i++) {
         fs.writeFileSync(i + ".md", "[[Cell]] newer\\n")
         if (i > 250) await new Promise((r) => setTimeout(r, 40))
@@ -2951,7 +2951,7 @@ aliases: ['${"`"}', DNA]
     const editor = await start(
       `const file = fs.openSync("a.md", "a")
       running()
-      while (!fs.existsSync(".go")) await new Promise((r) => setTimeout(r, 5))
+      while (!fs.existsSync(".go") && performance.now() < 20_000) await new Promise((r) => setTimeout(r, 5))
       await new Promise((r) => setTimeout(r, 60))
       if (${writes}) fs.writeSync(file, "typed\\n")`,
       dir,
