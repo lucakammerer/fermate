@@ -214,7 +214,7 @@ async fn large_bodies_and_too_many_pages_with_events_are_refused() {
     let large = vec![b' '; 30_000_000];
     for (path, expected) in [("/api/file", 413), ("/api/upload?name=a.pdf", 200)] {
         let request = Request::post(path).header(host.0, host.1);
-        let request = request.header(json.0, json.1).body(large.clone().into());
+        let request = request.header(json.0, json.1).body(Body::from(large.clone()));
         let got = app.clone().oneshot(request.unwrap()).await.unwrap();
         assert_eq!(got.status(), expected, "{path}");
     }

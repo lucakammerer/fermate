@@ -215,7 +215,7 @@ describe("card syntax", () => {
   it("finds properties and cards behind a byte order mark", () => {
     const note = parseNote("n.md", "\uFEFF---\ntitle: Cell\n---\ntext")
     expect(note.title).toBe("Cell")
-    expect(note.blocks.map((b) => [b.kind, b.start, b.line])).toEqual([["frontmatter", 0, 0], ["paragraph", 24, 3]])
+    expect(note.blocks.map((b) => [b.kind, b.start, b.line])).toEqual([["frontmatter", 0, 0], ["paragraph", 21, 3]])
     expect(parseCards("n.md", "\uFEFF# Cell\n- a >> b")[0].context).toBe("Cell")
   })
 })
