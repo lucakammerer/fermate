@@ -223,12 +223,12 @@ export function convertNote(note: ForeignNote): ConvertedNote {
     })
     const plain = (s: string) => (hasCloze(s) ? literal(s) : s)
     const [first, second] = cards
-    if (cards.length === 2 && first.front === literal(second.back) && literal(first.back) === second.front) {
+    if (cards.length === 2 && cards.every((c, i) => c.ord === i) && first.front === literal(second.back) && literal(first.back) === second.front) {
       lines.push(`- ${inItem(first.front)} <> ${inItem(second.front)} ^${id}`)
       keys.set(first.ord, `${id}:f`).set(second.ord, `${id}:b`)
     } else {
-      cards.forEach((c, i) => {
-        const block = i ? `${id}-${c.ord + 1}` : id
+      cards.forEach((c) => {
+        const block = c.ord ? `${id}-${c.ord + 1}` : id
         lines.push(`- ${inItem(c.front)}${c.back ? ` >> ${inItem(plain(c.back))}` : ""} ^${block}`)
         keys.set(c.ord, `${block}:f`)
       })

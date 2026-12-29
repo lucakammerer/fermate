@@ -137,7 +137,7 @@ vaultOpt(program.command("import <kind> <source>"))
   .action(async (kind: string, source: string, o: { vault?: string; apply?: boolean; into?: string }) => {
     const vault = await openVault(o.vault)
     const plans: Record<string, () => ReturnType<typeof importApkg>> = {
-      apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki" }),
+      apkg: () => importApkg(new Uint8Array(readFileSync(source)), { folder: o.into ?? "Anki", log: vault.reviewEntries() }),
       ...Object.fromEntries(Object.entries(IMPORTERS).map(([k, fn]) => [k, () => fn(readSource(source), o.into)])),
     }
     const make = plans[kind]

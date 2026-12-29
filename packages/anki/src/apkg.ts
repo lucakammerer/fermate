@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { APP_NAME, Files, type Grade4, type Review, State, literal, startOfDay } from "@fermate/core"
+import { APP_NAME, Files, type Grade4, type LogEntry, type Review, State, isUndo, literal, startOfDay, undoneIds } from "@fermate/core"
 import { type ImportPlan, type Vault, emptyPlan, sha1 } from "@fermate/core/node"
 import { strToU8, unzipSync, zipSync } from "fflate"
 import { ANKI_NAMES } from "./connect"
@@ -136,7 +136,8 @@ export function exportApkg(vault: Vault, opts: { course?: string; deck?: string 
   return zipSync({ "collection.anki2": bytes, media: strToU8("{}") })
 }
 
-export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): ImportPlan {
+/** `log` has the reviews of the vault, as an earlier import can have given a card another key. */
+export function importApkg(data: Uint8Array, opts: { folder?: string; log?: readonly LogEntry[] } = {}): ImportPlan {
   const folder = opts.folder ?? "Anki"
   const files = unzipSync(data)
   const plan = emptyPlan()
@@ -177,6 +178,8 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
     const lines = new Map<string, string[]>()
     const keys = new Map<number, string>()
     const ids = new Set<string>()
+    /** The cards that are not the first of their note. */
+    const others: { key: string; before: string; ord: number }[] = []
     let withoutCard = 0
     const blocks = new Map<string, { file: string; index: number; variants: Set<string> }>()
     for (const n of notes) {
@@ -221,6 +224,7 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
         const key = converted.keys.get(c.ord)
         if (key) keys.set(c.id, key)
         else withoutCard++
+        if (key && c.ord && model?.type !== 1) others.push({ key, before: key === `${unique}:b` ? `${unique}-2:f` : `${unique}:b`, ord: c.ord })
       }
     }
     for (const [file, list] of lines) plan.files.push({ path: file, content: `${list.join("\n")}\n` })
@@ -231,6 +235,17 @@ export function importApkg(data: Uint8Array, opts: { folder?: string } = {}): Im
       if (!key || r.ease < 1 || r.ease > 4 || r.type > 2) continue
       reviewed.add(r.cid)
       plan.reviews.push({ id: `apkg-${r.id}`, key, rating: r.ease as Grade4, ts: new Date(r.id).toISOString(), ms: r.time, src: "anki" } satisfies Review)
+    }
+
+    const undone = undoneIds(opts.log ?? [])
+    const known = new Map<string, Review[]>()
+    for (const e of opts.log ?? []) if (!isUndo(e) && !undone.has(e.id)) known.set(e.key, [...(known.get(e.key) ?? []), e])
+    const imported = new Map(plan.reviews.map((r) => [r.id, r.key]))
+    for (const { key, before, ord } of others) {
+      if (known.has(key)) continue
+      // Reviews that are not from Anki were most likely of the second card.
+      const own = known.get(before)?.filter((r) => (imported.has(r.id) ? imported.get(r.id) === key : ord === 1)) ?? []
+      plan.reviews.push(...own.map((r) => ({ ...r, id: `${r.id}:${key}`, key })))
     }
 
     const warn = (count: number, text: string) => count && plan.warnings.push(`${count} ${text}`)
